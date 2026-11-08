@@ -1396,6 +1396,15 @@ impl App {
             &mut state.diag,
             &mut state.match_state,
         );
+        // Checked on every screen, so a match ending or a world replacement
+        // restores the player's camera even when no in-game frame follows.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_map_view::sync(state);
+        // A dashboard asked the held match to start (`RA2_QUICKPLAY_HOLD=1`):
+        // drop the hold and its catch-up frame before this pass decides how
+        // much the world advances.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_capture::service_match_start(state);
         if let Some(session) = hidden_run.as_deref_mut() {
             session.drive_before_render(state)?;
         }
@@ -2618,6 +2627,11 @@ impl App {
                     render_output
                 } else {
                     let render_output = render::render_game(state, &mut encoder, times, cadence)?;
+                    // A subscribed whole-map viewer reads the composed frame
+                    // back for the dashboard. The window keeps showing the same
+                    // picture, so the player sees what is being streamed.
+                    #[cfg(feature = "telemetry-dashboard")]
+                    let _ = crate::app::telemetry_map_view::capture(state, &mut encoder)?;
                     state
                         .renderer
                         .copy_game_frame_to(&mut encoder, &output.texture);
@@ -3331,6 +3345,11 @@ impl App {
             ),
             &state.shell_rules,
         );
+        // Pump the spectator's completed GPU readback and publish its tile.
+        // Poll never waits; a frame that is still in flight simply publishes
+        // nothing this pass.
+        #[cfg(feature = "telemetry-dashboard")]
+        crate::app::telemetry_map_view::poll_and_publish(state);
 
         Ok(FrameRenderOutcome::Presented)
     }

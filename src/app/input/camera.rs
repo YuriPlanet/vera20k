@@ -2228,6 +2228,14 @@ pub(crate) fn tactical_viewport_size(
     presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> (u32, u32) {
+    // The spectator's whole-map frame has no sidebar: the tactical viewport
+    // is the entire dedicated render target, so the scissor covers the map.
+    #[cfg(feature = "telemetry-dashboard")]
+    if *screen == GameScreen::InGame
+        && let Some(size) = renderer.spectator_view_size
+    {
+        return size;
+    }
     crate::app::state::sidebar_frame(
         platform,
         settings,
@@ -2676,17 +2684,27 @@ fn constrain_zoom_to_texture(
     // VERA-only zoom: the complete logical view must fit the one A source.
     // A truncated texture would make its missing edge appear fully revealed.
     // Native1x is unaffected: the render target itself already fits this limit.
-    let texture_floor = extent_zoom_floor(
-        [sw, sh],
-        renderer.gpu.device().limits().max_texture_dimension_2d,
-    );
+    let texture_limit = renderer.gpu.device().limits().max_texture_dimension_2d;
+    let texture_floor = extent_zoom_floor([sw, sh], texture_limit);
     #[cfg(feature = "video")]
-    let minimum_zoom = input
+    let player_floor = input
         .zoom_floor_override
         .unwrap_or(MIN_ZOOM)
         .max(texture_floor);
     #[cfg(not(feature = "video"))]
-    let minimum_zoom = MIN_ZOOM.max(texture_floor);
+    let player_floor = MIN_ZOOM.max(texture_floor);
+    // The whole-map spectator draws into its own dedicated frame, never into a
+    // larger source texture, so framing a big map in one render may go below
+    // the player-facing floor. A too-small zoom only reduces coverage; it never
+    // leaves a target or a camera uniform at an invalid size.
+    #[cfg(feature = "telemetry-dashboard")]
+    let minimum_zoom = if renderer.spectator_view_size.is_some() {
+        (sw.max(sh) / texture_limit as f32).max(0.02)
+    } else {
+        player_floor
+    };
+    #[cfg(not(feature = "telemetry-dashboard"))]
+    let minimum_zoom = player_floor;
     input.zoom_level = input.zoom_level.clamp(minimum_zoom, MAX_ZOOM);
     input.zoom_target = input.zoom_target.clamp(minimum_zoom, MAX_ZOOM);
 }

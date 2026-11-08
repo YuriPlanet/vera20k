@@ -1,9 +1,9 @@
 //! Application facade and shared imports for the focused orchestrator modules
 //! under `app/`. GPU initialization remains deferred to `resumed()`.
 
+use crate::util::time::Instant;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use crate::util::time::Instant;
 
 use anyhow::Result;
 use winit::application::ApplicationHandler;
@@ -44,12 +44,12 @@ use crate::util::config::GameConfig;
 
 pub mod app_bundle;
 pub(crate) mod audio_runtime;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+mod browser_lifecycle;
 pub(crate) mod campaign_defeat;
 pub(crate) mod campaign_victory;
 pub(crate) mod chrono_screen;
 mod cncnet;
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-mod browser_lifecycle;
 #[cfg(any(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -64,8 +64,6 @@ mod cooperative_round;
 pub(crate) mod debug_tools;
 mod device_loss;
 pub(crate) mod diagnostics;
-#[cfg(target_os = "macos")]
-pub(crate) mod quit_guard;
 /// Which screen the game opens on: the Display list's own translation between
 /// VERA's profile value and the window system's monitors.
 pub(crate) mod display_target;
@@ -73,15 +71,17 @@ mod external_launch;
 mod frame;
 pub mod frontend;
 mod game_data_check;
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-mod graphics_recovery;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod graphics_lost;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+mod graphics_recovery;
 mod handler;
 mod headless;
+#[cfg(target_os = "macos")]
+pub(crate) mod quit_guard;
+pub(crate) use headless::RunHost;
 #[cfg(target_os = "android")]
 pub use headless::run_map_picture_helper;
-pub(crate) use headless::RunHost;
 mod hidden_run;
 mod in_game;
 mod initialize;
@@ -108,29 +108,34 @@ pub(crate) mod match_diagnostics;
 pub(crate) mod match_runtime;
 pub(crate) mod mod_additions;
 pub(crate) mod mod_files;
-#[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
 mod mod_import_picker;
 pub(crate) mod mods;
 pub(crate) mod movie_playback;
-pub(crate) mod new_mod;
+pub(crate) mod movie_subtitles;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod network_goodbye;
-pub(crate) mod movie_subtitles;
-pub(crate) mod persistence;
+pub(crate) mod new_mod;
 /// The build description's native version metadata (`Phobos.version.h`).
 pub(crate) mod os_clipboard;
+pub(crate) mod persistence;
 pub(crate) mod phobos_version;
 pub(crate) mod presentation;
 pub(crate) mod process_assets;
 mod process_exit;
 mod process_random;
-mod recent_replays;
 #[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
 pub(crate) mod process_stats;
 pub(crate) mod radar_movie;
 pub(crate) mod random_map_file;
 #[cfg(all(test, tests_app))]
 mod random_map_lifecycle_tests;
+mod recent_replays;
 pub(crate) mod renderer_state;
 pub(crate) mod restart;
 pub(crate) mod rules_parts;
@@ -142,7 +147,12 @@ mod shell_load_saved_game;
 mod shell_main_menu;
 pub(crate) mod shell_maps;
 mod shell_menu;
-#[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
 mod shell_mod_import;
 mod shell_mods;
 mod shell_movies_credits;
@@ -169,7 +179,11 @@ pub mod system_dialog;
 #[cfg(feature = "telemetry-dashboard")]
 pub mod telemetry;
 #[cfg(feature = "telemetry-dashboard")]
+pub(crate) mod telemetry_audio;
+#[cfg(feature = "telemetry-dashboard")]
 pub(crate) mod telemetry_capture;
+#[cfg(feature = "telemetry-dashboard")]
+pub(crate) mod telemetry_map_view;
 #[cfg(feature = "telemetry-dashboard")]
 pub(crate) mod telemetry_server;
 pub(crate) mod types;
@@ -450,11 +464,9 @@ impl App {
             map_beside: request.map_beside.clone(),
             video: Some(request.clone()),
         });
-        app.hidden_run = hidden_run::DesktopRun::new(hidden_run::HiddenRun::ReplayVideo(
-            Box::new(crate::app::diagnostics::replay_video::session::ReplayVideoSession::new(
-                request,
-            )),
-        ));
+        app.hidden_run = hidden_run::DesktopRun::new(hidden_run::HiddenRun::ReplayVideo(Box::new(
+            crate::app::diagnostics::replay_video::session::ReplayVideoSession::new(request),
+        )));
         app
     }
 

@@ -9,9 +9,9 @@ use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsP
 use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
 
 use super::{
-    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection,
-    BitFont, GameConfig, GameScreen, GpuContext, HashMap, HouseRoster, Instant, PhysicalSize,
-    PlatformState, RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec, SidebarTab,
+    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection, BitFont, GameConfig,
+    GameScreen, GpuContext, HashMap, HouseRoster, Instant, PhysicalSize, PlatformState,
+    RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec, SidebarTab,
     StartupAudioDisposition, Window, WindowAttributes, frontend::startup_splash,
 };
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -424,7 +424,9 @@ impl App {
                 && let Err(error) =
                     crate::assets::ice_pack::install_editor_files(config.paths.settings_dir())
             {
-                log::warn!("Could not copy the installed terrain files for the map editor: {error}");
+                log::warn!(
+                    "Could not copy the installed terrain files for the map editor: {error}"
+                );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
         }
@@ -842,7 +844,7 @@ impl App {
                     &resources.archives,
                 )
                 .and_then(|assets| assets.with_resource_config(&resources))
-                    .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
+                .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
                 &mut main_menu_shell_error,
             )
         });
@@ -1187,9 +1189,9 @@ impl App {
                 // Player-supplied in-match music: read once at startup from
                 // <settings>/musics/music.ini. Any absence or error keeps the
                 // retail playlist; this is a VERA-only, data-gated extension.
-                let custom_music = game_config
-                    .as_ref()
-                    .and_then(|config| crate::audio::custom_music::load(&config.paths.musics_dir()));
+                let custom_music = game_config.as_ref().and_then(|config| {
+                    crate::audio::custom_music::load(&config.paths.musics_dir())
+                });
                 let mut startup_theme = crate::audio::theme::ThemeRuntime::default();
                 startup_theme.set_custom_music(custom_music);
                 let mut startup_audio_runtime = crate::app::audio_runtime::AppAudioRuntime::new(
@@ -1430,6 +1432,7 @@ impl App {
                         configured_input_delay_ticks: input_delay_ticks,
                         sandbox_full_visibility: false,
                         debug_pause: false,
+                        spectate_hold: quickplay_hold_requested(),
                         ui_modules: None,
                     },
 
@@ -1618,23 +1621,111 @@ impl App {
     }
 }
 
+/// `RA2_QUICKPLAY_HOLD`: load the quickplay match, render it at tick zero,
+/// and let nothing advance until a dashboard asks for the start
+/// (`vera-match.start`).
+///
+/// The point is the recording. A dashboard that attaches to a running match
+/// cannot record what already happened, and the first seconds of a match are
+/// exactly the ones an opening build order lives in. Held at tick zero, the
+/// first frame of the file is the first frame of the match. Only the quickplay
+/// shortcut is held; a match launched from the menus keeps its own pacing,
+/// because there is no dashboard-driven flow behind it.
+///
+/// A telemetry launch waits by default — the dashboard is the only thing that
+/// can start such a match, and nobody wants to miss its opening while the page
+/// loads. Setting the variable decides explicitly: `0` starts the match the
+/// moment it loads, which is the old behaviour and handy for a plain quickplay
+/// run. A launch with no telemetry address never waits.
+fn quickplay_hold_requested() -> bool {
+    let explicit = std::env::var("RA2_QUICKPLAY_HOLD").ok();
+    let requested = match explicit.as_deref() {
+        Some(value) => matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "on" | "true" | "yes"
+        ),
+        None => std::env::var_os("VERA_TELEMETRY_ADDR").is_some(),
+    };
+    if !requested {
+        return false;
+    }
+    if std::env::var_os("RA2_QUICKPLAY").is_none() {
+        log::warn!("RA2_QUICKPLAY_HOLD needs RA2_QUICKPLAY; the match starts as usual");
+        return false;
+    }
+    if explicit.is_none() {
+        log::info!(
+            "Quickplay hold defaults on for a telemetry launch: the match loads and waits for \
+             the dashboard's start (RA2_QUICKPLAY_HOLD=0 starts it immediately)"
+        );
+    } else {
+        log::info!("RA2_QUICKPLAY_HOLD: the match loads and waits for the dashboard's start");
+    }
+    true
+}
+
 /// `RA2_QUICKPLAY=<map>`: VERA-internal authored-map sandbox using the legacy
 /// Battle loader, with one local house and no generated opponents or forces.
 /// The mode is the roster's Battle row, as the skirmish shell would select it;
 /// without one the shortcut does not launch. Map pictures load their map with
 /// it too (`map_picture::session`).
+///
+/// `RA2_QUICKPLAY_AI_COUNT=N` turns the shortcut into an AI-only match: N
+/// computer houses build and fight, while the single local slot is a
+/// non-playing observer (no base, no starting forces). The fixture path
+/// (count 0) keeps its no-bases, no-forces semantics unchanged.
 pub(crate) fn quickplay_launch_session(
     selected_map: String,
     modes: &[crate::skirmish_modes::SkirmishGameMode],
 ) -> Option<crate::skirmish_launch::SkirmishLaunchSession> {
     use crate::skirmish_launch::{
-        BATTLE_MODE_ID, LaunchCountry, LaunchStartPosition, LaunchTeam, SkirmishLaunchMode,
-        SkirmishLaunchOptions, SkirmishLaunchSession, SkirmishLocalSlot,
+        AiDifficulty, BATTLE_MODE_ID, LaunchCountry, LaunchStartPosition, LaunchTeam,
+        SkirmishLaunchMode, SkirmishLaunchOptions, SkirmishLaunchSession, SkirmishLocalSlot,
     };
     let Some(battle) = crate::skirmish_modes::mode_by_id(modes, BATTLE_MODE_ID) else {
         log::warn!("RA2_QUICKPLAY needs the MPModesMD.ini Battle row; not launching");
         return None;
     };
+    let ai_count = std::env::var("RA2_QUICKPLAY_AI_COUNT")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
+    if ai_count > 0 {
+        // Retail's hardest row is `[Difficult]`; the dashboard calls it
+        // "brutal"/"冷酷". `AiDifficulty::Hard` is its VERA representation.
+        let difficulty = match std::env::var("RA2_QUICKPLAY_AI_DIFFICULTY").as_deref() {
+            Ok("easy") => AiDifficulty::Easy,
+            Ok("normal") => AiDifficulty::Normal,
+            _ => AiDifficulty::Hard,
+        };
+        let countries = [
+            LaunchCountry::Russia,
+            LaunchCountry::Yuri,
+            LaunchCountry::Iraq,
+            LaunchCountry::Korea,
+            LaunchCountry::France,
+            LaunchCountry::Cuba,
+            LaunchCountry::GreatBritain,
+        ];
+        let roster: Vec<(LaunchCountry, AiDifficulty)> = (0..ai_count)
+            .map(|index| (countries[index % countries.len()], difficulty))
+            .collect();
+        // `battle_session` already fills the AI slots and the default options
+        // (bases on, starting units), which the fixture path turns off.
+        let mut session = crate::headless_scenario::battle_session(&selected_map, &roster);
+        session.mode = SkirmishLaunchMode::from_game_mode(battle);
+        // No human takes part: the one local slot is a non-playing observer.
+        // The scenario bootstrap skips observers when handing out bases and
+        // starting forces, so only the computer houses fight. The slot must
+        // stay because `local_player()` is indexed by most of the app.
+        session.humans[0].name = "Observer".to_string();
+        session.humans[0].role = crate::skirmish_launch::LaunchHumanRole::from_observer(true);
+        log::info!(
+            "RA2_QUICKPLAY: {ai_count} {difficulty:?} AI opponents on {selected_map}, local slot is an observer"
+        );
+        return Some(session);
+    }
     Some(SkirmishLaunchSession::from_rows(
         SkirmishLaunchMode::from_game_mode(battle),
         Some(selected_map),
@@ -2048,17 +2139,33 @@ mod tests {
     }
 }
 
+/// Leave this run's dashboard URL where the machine's user can find it again.
+/// Loopback-only, and the credential is regenerated on every launch.
+#[cfg(feature = "telemetry-dashboard")]
+fn write_dashboard_url(url: &str) -> std::io::Result<()> {
+    let directory = std::path::Path::new("logs");
+    std::fs::create_dir_all(directory)?;
+    std::fs::write(directory.join("dashboard-url.txt"), format!("{url}\n"))
+}
+
 /// The credential is printed only to the local terminal, outside captured logs.
 #[cfg(feature = "telemetry-dashboard")]
 fn attach_dashboard(diag: &mut crate::app::diagnostics::state::DiagnosticsState) {
-    diag.telemetry_server = match crate::app::telemetry_server::start_from_env() {
+    let server = match crate::app::telemetry_server::start_from_env() {
         Some(Ok(server)) => {
             crate::util::logging::enable_telemetry_capture();
             #[cfg(feature = "debug-tools")]
             let description = "Telemetry dashboard (offline debug tools enabled)";
             #[cfg(not(feature = "debug-tools"))]
             let description = "Read-only telemetry dashboard";
-            eprintln!("{description}: {}", server.bootstrap_url());
+            let url = server.bootstrap_url();
+            eprintln!("{description}: {url}");
+            // A double-clicked launch, or a console that scrolled away, leaves
+            // no terminal to read the credential from. Keep the same URL in the
+            // log directory; it is loopback-only and regenerated every run.
+            if let Err(error) = write_dashboard_url(&url) {
+                log::warn!("Dashboard URL file unavailable: {error}");
+            }
             Some(server)
         }
         Some(Err(error)) => {
@@ -2067,4 +2174,10 @@ fn attach_dashboard(diag: &mut crate::app::diagnostics::state::DiagnosticsState)
         }
         None => None,
     };
+    if let Some(server) = server.as_ref() {
+        diag.audio_pump = Some(crate::app::telemetry_audio::AudioPump::spawn(
+            server.audio_sink(),
+        ));
+    }
+    diag.telemetry_server = server;
 }

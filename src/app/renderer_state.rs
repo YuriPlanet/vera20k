@@ -68,6 +68,12 @@ pub(crate) struct RendererState {
     /// Replay-video-only presentation gates and clock.
     #[cfg(feature = "video")]
     pub(crate) video: VideoCapture,
+    /// The whole-map spectator's own render resolution
+    /// (`telemetry_map_view::start`): one picture of the entire map instead of
+    /// a window-sized battlefield. Only a match frame reads it; frontend layout
+    /// keeps the window.
+    #[cfg(feature = "telemetry-dashboard")]
+    pub(crate) spectator_view_size: Option<(u32, u32)>,
 }
 
 /// The depth target the frame's draws test against: the window's, or while
@@ -363,6 +369,8 @@ impl RendererState {
             },
             #[cfg(feature = "video")]
             video: Default::default(),
+            #[cfg(feature = "telemetry-dashboard")]
+            spectator_view_size: None,
         }
     }
 
@@ -404,6 +412,15 @@ impl RendererState {
     /// optional zoom pass. Loading artwork explicitly uses GPU/window
     /// dimensions in loading::pump.
     pub(crate) fn render_size(&self, screen: &GameScreen) -> (u32, u32) {
+        // The whole-map spectator gives the match its own render resolution:
+        // one picture of the entire map instead of a window-sized battlefield.
+        // Only InGame reads this; frontend layout keeps the window below.
+        #[cfg(feature = "telemetry-dashboard")]
+        if *screen == GameScreen::InGame
+            && let Some(size) = self.spectator_view_size
+        {
+            return size;
+        }
         render_dimensions(
             screen,
             (self.gpu.config().width, self.gpu.config().height),
