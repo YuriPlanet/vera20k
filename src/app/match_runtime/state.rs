@@ -99,6 +99,13 @@ pub(crate) struct MatchState {
     /// pays nothing for them. Built when the world is installed, dropped
     /// with it ([`crate::app::ui_modules`]).
     pub(crate) ui_modules: Option<crate::app::ui_modules::UiModules>,
+    /// The pre-match hold a `RA2_QUICKPLAY_HOLD=1` launch takes: the match is
+    /// loaded and rendered at tick zero, but the world does not advance until
+    /// a dashboard asks it to. It is a pause for the same reasons the debug
+    /// pause is — the credit clock, the audio pump and the simulation all read
+    /// [`MatchState::paused`] — but it is not a modal and nothing but the start
+    /// request (or leaving the match) clears it.
+    pub(crate) spectate_hold: bool,
 }
 
 impl MatchState {
@@ -139,6 +146,7 @@ impl MatchState {
         self.match_presentation.in_game_menu.is_open()
             || self.match_presentation.narrative_sync.pending()
             || self.debug_pause
+            || self.spectate_hold
             || self
                 .match_presentation
                 .radar_anim

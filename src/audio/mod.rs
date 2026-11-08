@@ -16,7 +16,10 @@ pub mod music;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub mod output_health;
 pub mod sfx;
-pub mod theme;
+/// Native output that both players share and the dashboard taps.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub mod tap_output;
+pub(crate) mod theme;
 pub mod voice_queue;
 pub mod vox;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
