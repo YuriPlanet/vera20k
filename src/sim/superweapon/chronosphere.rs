@@ -966,6 +966,9 @@ pub(super) fn ares_tick_chrono_warps(
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) {
+    if sim.ares_chrono_warps.machines.is_empty() {
+        return;
+    }
     let machines = std::mem::take(&mut sim.ares_chrono_warps.machines);
     let mut kept = Vec::with_capacity(machines.len());
     for mut machine in machines {

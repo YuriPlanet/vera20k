@@ -1,7 +1,6 @@
 # Ares GenericWarhead
 
-A game that ships `ares.mix` reads and plays these keys in every build
-([Ares](ares.md)); other games keep the original superweapons.
+`Base-for-modders` recognizes `Type=GenericWarhead` with Ares Off.
 
 VERA supports an initial, INI-selected `Type=GenericWarhead` implementation.
 It detonates an existing warhead at the selected cell without creating a

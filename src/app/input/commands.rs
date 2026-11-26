@@ -166,7 +166,9 @@ pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
     let Some(sw) = runtime.resources.rules.super_weapon(section) else {
         return true;
     };
-    if sw.kind != crate::rules::superweapon_type::SuperWeaponKind::ForceShield {
+    if sw.kind != crate::rules::superweapon_type::SuperWeaponKind::ForceShield
+        || sw.uses_ares_handler(&runtime.resources.rules)
+    {
         return true;
     }
     let Some(viewer) =
@@ -630,9 +632,9 @@ pub(crate) fn special_place_type<'a>(
                     .is_some_and(|sw| sw.uses_extension_rules(rules)) =>
         {
             rules
-            .super_weapon(armed)
-            .is_some_and(|sw| sw.has_action(action))
-            .then_some(armed)
+                .super_weapon(armed)
+                .is_some_and(|sw| sw.has_action(action))
+                .then_some(armed)
         }
         PlaceAction::Stock(action) => {
             crate::sim::superweapon::first_super_type_with_action(rules, action)

@@ -1,8 +1,6 @@
-# Optional Ares UnitDelivery
+# Ares UnitDelivery
 
-A game whose Rules were read the Ares way (it ships `ares.mix`) reads and plays these
-keys in every build (`RuleSet::ares_form`, [Ares](ares.md)); other games keep the
-original superweapons.
+`Base-for-modders` recognizes `Type=UnitDelivery` with Ares Off.
 
 ```ini
 [SuperWeaponTypes]

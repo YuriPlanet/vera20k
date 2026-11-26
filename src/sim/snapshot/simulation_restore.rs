@@ -24,8 +24,8 @@ impl Simulation {
         }
     }
 
-    /// Attachment and paired selections need Ares. Pending deliveries and
-    /// their building overrides can also come from a built-in definition.
+    /// Validate extension state against its rules. Paid selections and
+    /// deliveries can come from built-in superweapon definitions.
     pub(crate) fn validate_ares_state_for_load(
         &self,
         rules: &crate::rules::ruleset::RuleSet,
@@ -64,7 +64,7 @@ impl Simulation {
                     .is_some()
             })
             .map_err(SnapshotRestoreError::InvalidUnitDelivery)?;
-        self.validate_paid_super_weapon_selections_for_load(ares)
+        self.validate_paid_super_weapon_selections_for_load(rules)
             .map_err(SnapshotRestoreError::InvalidPaidSuperWeaponSelection)?;
         Ok(())
     }

@@ -1481,16 +1481,16 @@ fn commit_entity(
         // past the type gates: an active firestorm wall section returns 0
         // and the hit shortens its House's firestorm drain instead.
         if world
-                .substrate
-                .entities
-                .get(target_id)
-                .is_some_and(|target| {
-                    target.category() == EntityCategory::Structure
-                        && !super::receiver_call::building_type_gate_returns_zero(
-                            world.interner.object_type(target.type_ref(), rules),
-                            event.receiver_flags,
-                        )
-                })
+            .substrate
+            .entities
+            .get(target_id)
+            .is_some_and(|target| {
+                target.category() == EntityCategory::Structure
+                    && !super::receiver_call::building_type_gate_returns_zero(
+                        world.interner.object_type(target.type_ref(), rules),
+                        event.receiver_flags,
+                    )
+            })
             && world.ares_firestorm_absorbs_damage(target_id, event.damage, rules)
         {
             break 'receiver;
@@ -3468,14 +3468,11 @@ fn nuke_maker(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     // Ares hook 46B371 (10036880): a superweapon's falling nuke takes that
     // type's `Nuke.Payload` (its speed and BulletType) with its GetDamage
     // and GetWarhead; without a payload it logs and keeps NukePayload.
-    let nuke_sw = rules.ares().then(|| {
-        world
-            .projectiles
-            .get(detonation.projectile_id)
-            .and_then(|bullet| bullet.ares_nuke_sw())
-    });
+    let nuke_sw = world
+        .projectiles
+        .get(detonation.projectile_id)
+        .and_then(|bullet| bullet.ares_nuke_sw());
     let (weapon, warhead, damage) = match nuke_sw
-        .flatten()
         .and_then(|sw| rules.super_weapon(world.interner.resolve(sw)))
         .and_then(|sw| crate::sim::superweapon::nuke::ares_payload_hit(rules, sw))
     {
@@ -3521,7 +3518,7 @@ fn nuke_maker(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
         super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet);
     }
     // Hook 46B423 (10036930): the falling nuke keeps the superweapon type.
-    if let Some(nuke_sw) = nuke_sw {
+    if nuke_sw.is_some() {
         world.projectiles.set_ares_nuke_sw(bullet_id, nuke_sw);
     }
 }

@@ -467,8 +467,7 @@ pub(super) struct ProcessedType {
     /// BuildingTypeExt rubble and repair keys (`rules::ares_building_type`).
     #[serde(default)]
     pub(super) building_type_ext: crate::rules::ares_building_type::BuildingTypeExtRules,
-    /// Extension<WarheadTypeClass>::LoadFromINI 10051D10 has left its first
-    /// state, which ran the `NUKE` warhead's Initialize.
+    /// Ares 3.0p1 0x100529C0 first-visit state, which initializes `NUKE`.
     #[serde(default)]
     pub(super) ares_warhead_loaded: bool,
     /// TechnoTypeExt Experience.* and Promote.* (`rules::ares_veterancy`).

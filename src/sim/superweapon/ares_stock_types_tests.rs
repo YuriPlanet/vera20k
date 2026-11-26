@@ -22,6 +22,59 @@ fn retail_ares_rules(patch: &str) -> Option<RuleSet> {
     Some(rules)
 }
 
+#[test]
+fn builtin_force_shield_uses_protect_range_duration_and_force_byte() {
+    use crate::sim::superweapon::invulnerability::InvulnKind;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let Some(rules) = retail_ares_rules(
+        "[ForceShieldSpecial]\nIsPowered=no\nSW.Range=1,1\nProtect.Duration=60\n\
+         Protect.PowerOutage=10\n[GAPOWR]\nForceShield.Modifier=50%\n",
+    ) else {
+        return;
+    };
+    let (rules, mut sim, owner) = world_with(rules, 64, &[]);
+    let hit = sim
+        .spawn_object("GAPOWR", "Americans", 30, 30, 0, &rules)
+        .unwrap();
+    let far = sim
+        .spawn_object("GAPOWR", "Americans", 33, 30, 0, &rules)
+        .unwrap();
+    let typ = crate::sim::superweapon::chronosphere_tests::charge_super(
+        &mut sim,
+        owner,
+        "ForceShieldSpecial",
+    );
+    assert!(!rules.ares_form());
+    assert!(sim.fire_super_weapon(
+        &rules,
+        owner,
+        typ,
+        (30, 30),
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+        false,
+    ));
+    let protected = |id| {
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .invulnerability
+            .as_ref()
+    };
+    let state = protected(hit).unwrap();
+    assert_eq!(
+        (state.kind(), state.timer().duration()),
+        (InvulnKind::ForceShield, 30)
+    );
+    assert!(protected(far).is_none());
+    assert_eq!(
+        sim.power_states[&owner].blackout_remaining(sim.session.binary_frame()),
+        10
+    );
+}
+
 /// SW_ChronoSphere::Initialize (1006EF10) and LoadFromINI (1006EF90) over
 /// two layers, the Flags-forced click tags (10033370's tail) and TechnoTypeExt
 /// `Chronoshift.*` (1003DFB0).
@@ -115,7 +168,7 @@ fn ares_chronosphere_reads_its_handler_keys_over_layers() {
 /// the warp's come from the source's type.
 #[test]
 fn ares_chrono_warp_uses_the_last_super_and_its_keys() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let Some(rules) = retail_ares_rules(
         "[ChronoSphereSpecial]\nChronosphere.KillTeleporters=yes\nSW.Range=5,5\n\
          [HTNK]\nChronoshift.Allow=no\n",
@@ -269,7 +322,7 @@ fn ares_nuke_reads_its_handler_and_warhead_keys() {
 /// (0, 0, -100), the ally-only radar event and DigSound.
 #[test]
 fn ares_nuke_without_a_silo_drops_its_payload() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let rules = nuke_rules("[NukeSpecial]\nNuke.SiloLaunch=no\nSW.Damage=77\n");
     let (rules, mut sim, americans) = world_with(rules, 64, &[]);
     let typ = crate::sim::superweapon::chronosphere_tests::charge_super(
@@ -448,7 +501,7 @@ fn ares_dominator_and_mutator_read_their_handler_keys() {
 /// is refused by AbortFire (10070780). `Light.*` tints the scenario.
 #[test]
 fn ares_dominator_captures_through_its_state_machine() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let Some(rules) = retail_ares_rules(
         "[PsychicDominatorSpecial]\nDominator.FirstAnim=none\nDominator.SecondAnim=none\n\
          Dominator.Ripple=no\nDominator.PermanentCapture=no\nSW.Damage=0\n\
@@ -752,7 +805,7 @@ fn ares_warped_tank_stays_at_its_landing() {
 /// (in `SpyPlane.Mission`); Initialize clears `SW.CreateRadarEvent`.
 #[test]
 fn ares_spy_plane_sends_its_count_of_its_type() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let Some(rules) = retail_ares_rules(
         "[SpyPlaneSpecial]\nSpyPlane.Count=2\nSpyPlane.Type=PDPLANE\nSpyPlane.Mission=Move\n",
     ) else {
@@ -787,7 +840,7 @@ fn ares_spy_plane_sends_its_count_of_its_type() {
 /// Initialize clears `SW.CreateRadarEvent`.
 #[test]
 fn ares_american_paradrop_sends_its_vehicles_in_one_plane() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     const SUPER: &str = "AmericanParaDropSpecial";
     let Some(rules) =
         retail_ares_rules(&format!("[{SUPER}]\nParaDrop.Types=SREF\nParaDrop.Num=3\n"))

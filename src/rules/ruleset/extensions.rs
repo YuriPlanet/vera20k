@@ -92,7 +92,7 @@ impl RuleSet {
         id: &str,
     ) -> Option<crate::rules::ares_mouse_cursor::SuperWeaponCursors> {
         let sw = self.super_weapon(id)?;
-        (sw.launch_kind(self).has_ares_handler()
+        (sw.uses_ares_handler(self)
             || sw
                 .action
                 .as_deref()

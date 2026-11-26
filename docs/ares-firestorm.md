@@ -1,10 +1,10 @@
-# Optional Ares firestorm walls
+# Ares firestorm walls
 
 Ares 3.0 brings back Tiberian Sun's firestorm
 wall as a superweapon (`Type=Firestorm`, SW_Firewall) that powers a House's
-`Firestorm.Wall=` building sections while it drains. Every build reads these
-keys in Ares games. On Base-for-modders, a Firestorm with nonzero
-`Money.Amount` also uses this wall path and its startup fee with Ares off.
+`Firestorm.Wall=` building sections while it drains. On `Base-for-modders`,
+`Type=Firestorm` works with Ares Off, including its optional startup fee.
+Map actions 92 and 93 can also toggle the trigger House's firestorm.
 [Ares rules](ares.md) · [Startup fees](ares-superweapon-money.md)
 
 ```ini

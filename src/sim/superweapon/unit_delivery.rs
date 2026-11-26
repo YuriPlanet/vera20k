@@ -156,7 +156,6 @@ pub(crate) fn admits(
 }
 
 /// Target-independent preflight is also shared with the AI before search/RNG.
-/// Only a game Ares plays in ([`RuleSet::ares`]) delivers.
 pub(crate) fn configured(
     sim: &Simulation,
     rules: &RuleSet,
@@ -417,19 +416,26 @@ fn place(
         return;
     }
     if !building {
-        let mission =
-            if sim.houses[&request.owner].is_controlled_by_human(sim.session.rule_policy()) {
-                MissionType::AreaGuard
-            } else {
-                MissionType::Hunt
-            };
-        let _ = sim.mission_queue_exact(
-            id,
-            MissionId::from_known(mission),
-            1,
-            sim.session.binary_frame(),
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
+        // Ares 3.0p1 SW_UnitDelivery::PlaceUnits (0x10076E01..0x10076E19)
+        // queues Hunt only for an AI recipient with a current AreaGuard mission.
+        if sim
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.mission.current().known() == Some(MissionType::AreaGuard))
+            && sim
+                .houses
+                .get(&request.owner)
+                .is_some_and(|house| !house.is_controlled_by_human(sim.session.rule_policy()))
+        {
+            let _ = sim.mission_queue_exact(
+                id,
+                MissionId::from_known(MissionType::Hunt),
+                1,
+                sim.session.binary_frame(),
+                &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+            );
+        }
         // Ares PlaceUnits explicitly scatters flying Foot types after Put. Their
         // ground-idle locomotor does not start moving merely from AreaGuard/Hunt.
         // Reuse the class Scatter owner, including its existing Scenario draws

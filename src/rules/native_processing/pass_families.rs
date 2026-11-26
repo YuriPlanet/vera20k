@@ -456,6 +456,7 @@ impl RulesPassProcessor {
                     );
                 }
             }
+            self.read_warhead_nuke_impact(pass, index, ares_way);
             if ares_way {
                 let sparkle = pass
                     .section(&self.families[&RulesTypeFamily::Warhead][index].native_stored_id)
@@ -514,42 +515,13 @@ impl RulesPassProcessor {
                     pass.section(&self.families[&RulesTypeFamily::Warhead][index].native_stored_id)
                         .and_then(|raw| self.resolve_existing_type_from(raw, key, family))
                 });
-                // 10051D10's first call finds NUKEBALL for a NUKE warhead;
-                // PreImpactAnim is a ValueableIdx<Anim> FindIndex read.
-                let nuke_ball = self
-                    .find_existing(
-                        RulesTypeFamily::Animation,
-                        crate::rules::effect_asset_catalog::NUKE_BALL_ANIM,
-                    )
-                    .map(|index| self.resolved_type_key(RulesTypeFamily::Animation, index));
-                let pre_impact_anim = pass
-                    .section(&self.families[&RulesTypeFamily::Warhead][index].native_stored_id)
-                    .and_then(|raw| {
-                        self.resolve_existing_type_from(
-                            raw,
-                            "PreImpactAnim",
-                            RulesTypeFamily::Animation,
-                        )
-                    });
                 let member = &mut self
                     .families
                     .get_mut(&RulesTypeFamily::Warhead)
                     .expect("Warhead family exists during its reader")[index];
-                if !member.ares_warhead_loaded {
-                    member.ares_warhead_loaded = true;
-                    if member.native_stored_id.eq_ignore_ascii_case("NUKE") {
-                        member
-                            .ares_warhead
-                            .as_mut()
-                            .expect("WH Ares extension")
-                            .combat_mut()
-                            .initialize_nuke(nuke_ball);
-                    }
-                }
                 let section = pass.section(&member.native_stored_id);
                 if let Some(section) = section {
                     let ares = member.ares_warhead.as_mut().expect("WH Ares extension");
-                    ares.combat_mut().read_nuke_pass(section, pre_impact_anim);
                     ares.read_pass(section, sparkle, animation);
                     ares.combat_mut().read_pass(
                         section,
@@ -598,6 +570,41 @@ impl RulesPassProcessor {
                 }
             }
             index += 1;
+        }
+    }
+
+    fn read_warhead_nuke_impact(&mut self, pass: &IniFile, index: usize, ares_way: bool) {
+        // The built-in Nuke can first appear in a later layer. Keep the live
+        // WarheadTypeExt nuclear fields from every pass without enabling Ares.
+        let _builtin = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
+        let member = &self.families[&RulesTypeFamily::Warhead][index];
+        let section = pass.section(&member.native_stored_id);
+        // Ares 3.0p1 0x75DEAF -> 0x10053B70 calls 0x100529C0. Its first
+        // visit initializes NUKE even without a section, using FindIndex.
+        let initialize =
+            !member.ares_warhead_loaded && member.native_stored_id.eq_ignore_ascii_case("NUKE");
+        let nuke_ball = if initialize {
+            self.find_existing(
+                RulesTypeFamily::Animation,
+                crate::rules::effect_asset_catalog::NUKE_BALL_ANIM,
+            )
+            .map(|index| self.resolved_type_key(RulesTypeFamily::Animation, index))
+        } else {
+            None
+        };
+        let pre_impact_anim = section.and_then(|section| {
+            self.resolve_existing_type_from(section, "PreImpactAnim", RulesTypeFamily::Animation)
+        });
+        let member = &mut self.family_mut(RulesTypeFamily::Warhead)[index];
+        member.ares_warhead_loaded = true;
+        if initialize || section.is_some() {
+            let combat = member.ares_warhead.get_or_insert_default().combat_mut();
+            if initialize {
+                combat.initialize_nuke(nuke_ball);
+            }
+            if let Some(section) = section {
+                combat.read_nuke_pass(section, pre_impact_anim);
+            }
         }
     }
 

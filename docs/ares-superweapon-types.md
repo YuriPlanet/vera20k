@@ -1,8 +1,8 @@
-# Optional Ares handlers for the stock Chronosphere, Nuke, Dominator and Genetic Mutator
+# Ares superweapon handlers
 
-A game that ships `ares.mix` reads and plays these keys in every build ([Ares](ares.md)).
-On `Base-for-modders`, configured Iron Curtains can also use the Protect handler
-with Ares Off.
+On `Base-for-modders`, an authored Ares superweapon type or stock handler
+override works with Ares Off. An ordinary stock definition uses its original
+handler in that mode.
 
 ```ini
 [ChronoSphereSpecial]
@@ -42,8 +42,12 @@ handlers and the `Ext/SWType` hooks); no Ares DLL is loaded.
 
 ## The redirect
 
-In an Ares game the stock `Type=` ChronoSphere, ChronoWarp, MultiMissile,
-PsychicDominator and GeneticConverter are handed to their NewSWType handlers, on the
+`ChronoSphere`, `ChronoWarp`, `MultiMissile`, `PsychicDominator`,
+`GeneticConverter`, `ParaDrop`, `AmerParaDrop`, `SpyPlane`, `LightningStorm`
+and `PsychicReveal` select their NewSWType handlers in an Ares game or when
+their definition supplies a handler key, such as `Nuke.Payload`,
+`SpyPlane.Type` or `Lightning.Duration`. A configured ChronoSphere also
+selects its paired ChronoWarp handler. These handlers use the
 dispatch [the common keys](ares-superweapon-common.md) introduced: each handler's
 Initialize sets its defaults on the first rules pass with the section, its LoadFromINI
 reads its keys, the custom action replaces `Action=`, `PreClick`/`PostClick` come from
@@ -55,17 +59,20 @@ plays `SW.Sound`, raises the radar event and prints `Message.Launch`, each unles
 Flags skip it, and remembers the House's last Super (SWLastIndex), which a PostClick
 Super uses as its source.
 
-The paradrops, Spy Plane, Lightning Storm and Psychic Reveal use their Ares
-redirects. The Force Shield uses its stock handler.
+`GenericWarhead`, `UnitDelivery`, `Protect`, `Battery`, `SonarPulse`,
+`HunterSeeker`, `EMPulse`, `Firestorm` and `DropPod` select their built-in
+handlers from `Type=` alone. Common limits, availability, charges, prices
+and targeting can also be set on stock definitions.
 
-## Iron Curtain
+## Iron Curtain and Force Shield
 
-The Protect handler accepts the stock `Type=IronCurtain` identity (Ares 3.0p1
-`SW_Protect::HandlesType`, `0x10075BF0`). With Ares Off, the definition uses this
-handler when it supplies a resolved `SW.Animation` (including `none`), a
-non-default `SW.Range`, or a retained `Protect.Duration`, `Protect.PowerOutage`
-or `Protect.PlayFadeSoundTime`. The stock Iron Curtain without these overrides
-uses its original handler.
+The Protect handler accepts `Type=IronCurtain` and `Type=ForceShield` (Ares
+3.0p1 `SW_Protect::HandlesType`, `0x10075BF0`). With Ares Off, such a definition
+selects Protect through its handler keys, including `SW.Animation`, `SW.Range`,
+`Protect.Duration`, `Protect.PowerOutage` and `Protect.PlayFadeSoundTime`.
+Force Shield uses its Force Shield timer and protection byte and defaults to
+friendly buildings in `[General] ForceShieldRadius`. Its duration, blackout,
+fade and animation defaults come from the stock Force Shield keys.
 
 ```ini
 [IronCurtainSpecial]
@@ -75,15 +82,16 @@ Protect.Duration=450
 ```
 
 The shared launch creates one invocation animation. It uses
-`[General] IronCurtainInvokeAnim` when `SW.Animation` is omitted. An explicit
+`[General] IronCurtainInvokeAnim` or `ForceShieldInvokeAnim` when `SW.Animation`
+is omitted. An explicit
 `SW.Animation=none` skips the animation. The animation plays its ARTMD
 `StartSound`, with `Report` as its fallback. The superweapon's own
 `StartSound` and `SW.Sound` are independent cues. The default animation
 height is 5 leptons. Protect's duration, area and outage settings are listed
 in [the common superweapon keys](ares-superweapon-common.md#battery-protect-and-sonarpulse).
 
-Scenarios saved before this change with an Iron Curtain that now uses Protect
-fail the save's rules compatibility check. Start a new scenario for that ruleset.
+Older saves can fail the rules compatibility check when a definition now
+selects a built-in handler. Start a new scenario for that ruleset.
 
 ## Psychic Reveal
 
@@ -155,8 +163,9 @@ common Launch builds `SW.Animation` (else `IonBlast=`) and plays `SW.Sound` (els
 
 ## Not included
 
-The nuke flash's later relights (CurrentNukeType) are not applied. The other stock redirects, `NoCursor`/`Cursor` and the Ares trigger
-events remain outside this port; part 2 below lists what it adds and what still stays out.
+Later nuke-flash relights still lack the type's `Light.*`. With Ares Off,
+the warhead's `NukeFlash.Duration`, `PreImpactAnim` and `PreImpactAnim.Moves`
+apply to a missile from a configured Nuke handler.
 
 ## Part 2: building chronoshift, make-room, Spy Plane
 
@@ -215,9 +224,11 @@ computer's planning, and placing it does not extend the base either.
 
 ### Still not included
 
-- EMPulse and `Type=DropPod` (part 4 adds EMPulse and the DropPod readers).
 - During a building chronoshift its light stays on, a cloak generator keeps cloaking
   and `AboutToChronoshift` has no reader (Ares's own CanWarpTarget is not ported).
+- The Teleport locomotor's MakeRoom and Unwarp hooks still need the global Ares
+  path. A built-in ChronoSphere applies its own fields through the launch and
+  relocation handler.
 - An unknown `SpyPlane.Type` sends nothing (natively it reads out of range), and an
   off-map target cell is not replaced by the shared dummy cell.
 
@@ -286,8 +297,7 @@ rules. A nuke flash with a duration below -1 never ends.
 ### Still not included after part 3
 
 - The building chronoshift's light and cloak generator, `AboutToChronoshift`
-  and Ares's CanWarpTarget (see part 2's list); EMPulse and DropPod are
-  part 4's.
+  and Ares's CanWarpTarget (see part 2's list).
 - A palette built while a storm, nuke flash or Dominator is active takes the
   stock colours, not the type's `Light.*` (hook `0x555E50`).
 
@@ -353,7 +363,6 @@ mode.
 
 ### Still not included after part 4
 
-- `Type=DropPod`'s launch: see part 5.
 - An EMP cannon whose weapon 0 is `IsLaser=` aims its barrel by vt+0x2C8's
   laser arm (`0x0043E968`); VERA uses the EMP arm. When no arc reaches the
   cell, the stock barrel takes an uninitialized word; VERA's barrel counts
@@ -422,8 +431,8 @@ near the cell for twice its Damage unless an ally stands there. On the
 ground the Foot leaves limbo again at its Location with `DropPodPuff=` and
 `DropPod=` item 0 (item 1 for a far-side entry), idles, commences its
 mission and scatters; a refused Unlimbo blows 100 `C4Warhead=` and leaves it
-in limbo. The stock RulesClass keys are kept only in an Ares game: no stock
-path installs the DropPod locomotor.
+in limbo. The RulesClass keys are available when a `Type=DropPod` definition
+installs the DropPod locomotor.
 
 A computer House fires it through the Ares AI's DropPod mode (PickTarget
 `10038640`, case 0x13): one Scenario `RandomRanged(1, 4)` picks a zone

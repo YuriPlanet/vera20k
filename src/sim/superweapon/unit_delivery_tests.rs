@@ -143,13 +143,17 @@ fn unit_delivery_vehicle_appears_at_deferment_not_one_frame_before() {
 }
 
 #[test]
-fn unit_delivery_zero_deferment_sets_human_area_guard_and_ai_hunt() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules("[Delivery]\nSW.Deferment=0\n");
-    for (owner, mission) in [
-        ("Americans", MissionType::AreaGuard),
-        ("Russians", MissionType::Hunt),
+fn unit_delivery_converts_only_ai_area_guard_to_hunt() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let unarmed = "[Delivery]\nSW.Deferment=0\n";
+    let armed = "[Delivery]\nSW.Deferment=0\n[MTNK]\nPrimary=DeliveryGun\nDefaultToGuardArea=yes\n\
+                 [DeliveryGun]\nDamage=20\nRange=3\nProjectile=InvisibleLow\nWarhead=SA\n";
+    for (ini, owner, mission) in [
+        (armed, "Americans", MissionType::AreaGuard),
+        (armed, "Russians", MissionType::Hunt),
+        (unarmed, "Russians", MissionType::Guard),
     ] {
+        let rules = rules(ini);
         let mut sim = world(&rules);
         fire(&mut sim, &rules, owner, (12, 10));
         let ids = payloads(&sim, "MTNK");
@@ -798,7 +802,7 @@ fn unit_delivery_ai_ground_rally_arm_completes_a_delivery() {
     let unit = sim.substrate.entities.get(ids[0]).unwrap();
     assert_eq!(unit.owner(), owner);
     assert_eq!((unit.position.rx(), unit.position.ry()), (12, 10));
-    assert_eq!(unit.mission.effective().known(), Some(MissionType::Hunt));
+    assert_eq!(unit.mission.effective().known(), Some(MissionType::Guard));
     assert!(!sim.super_weapons[&owner][&sw].is_ready);
 }
 

@@ -146,9 +146,8 @@ impl AresGeneralRules {
         }
     }
 
-    /// 1002A800's reads of these keys: InfantryElectrocuted first (its
-    /// Find-only lookup `electrocuted`), then after EngineerAlwaysCaptureTech
-    /// EnemyWrench, and after HSBuilding the hunter-seeker values.
+    /// 1002A800 reads InfantryElectrocuted first (Find only), then EnemyWrench
+    /// after EngineerAlwaysCaptureTech.
     pub(super) fn read_after_type_data(
         &mut self,
         pass: &IniFile,
@@ -162,6 +161,13 @@ impl AresGeneralRules {
             return;
         };
         self.enemy_wrench = general.read_ares_bool("EnemyWrench", self.enemy_wrench);
+    }
+
+    /// 1002A800 reads the stock hunter-seeker flight tunables after HSBuilding.
+    pub(super) fn read_hunter_seeker_speeds(
+        &mut self,
+        general: &crate::rules::ini_parser::IniSection,
+    ) {
         for (slot, key) in [
             "HunterSeekerDetonateProximity",
             "HunterSeekerDescendProximity",

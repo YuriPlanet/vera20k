@@ -491,18 +491,16 @@ impl WarheadCombatRules {
         );
     }
 
-    /// The `NUKE` Initialize of Extension<WarheadTypeClass>::LoadFromINI
-    /// 10051D10's first call (with or without a section; the caller keeps
-    /// that state): `PreImpactAnim` = FindIndex("NUKEBALL") and
-    /// `NukeFlash.Duration` = 30.
+    /// Ares 3.0p1 `NUKE` initializes on the first call (0x100529D9..0x10052A04):
+    /// `PreImpactAnim` = FindIndex("NUKEBALL") and `NukeFlash.Duration` = 30.
     pub(crate) fn initialize_nuke(&mut self, nuke_ball: Option<String>) {
         self.pre_impact_anim = nuke_ball;
         self.nuke_flash_duration = Some(30);
     }
 
-    /// LoadFromINIFile 10051D80's NukeFlash.Duration, PreImpactAnim (a
-    /// ValueableIdx: a found name or `none` replaces, an unknown keeps) and
-    /// PreImpactAnim.Moves.
+    /// Ares 3.0p1 0x10052CF5..0x10052D29 reads NukeFlash.Duration,
+    /// PreImpactAnim (a ValueableIdx: a found name or `none` replaces, an
+    /// unknown keeps) and PreImpactAnim.Moves.
     pub(crate) fn read_nuke_pass(
         &mut self,
         section: &IniSection,
@@ -531,6 +529,12 @@ impl WarheadCombatRules {
     /// `PreImpactAnim.Moves`.
     pub(crate) fn pre_impact_anim_moves(&self) -> bool {
         self.pre_impact_anim_moves
+    }
+
+    pub(crate) fn clear_nuke_impact(&mut self) {
+        self.nuke_flash_duration = None;
+        self.pre_impact_anim = None;
+        self.pre_impact_anim_moves = false;
     }
 
     /// The Voc overrides, read with NullableIdx<Voc> 1000E9D0.
