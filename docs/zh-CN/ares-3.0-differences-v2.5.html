@@ -3830,6 +3830,7 @@
 <p>上一轮续查 <a href="#ares-entry-difference-027">超武防御首选格</a> · <a href="#ares-entry-not-supported-012">奴隶主易主</a> · <a href="#ares-entry-not-supported-022">调试日志</a> · <a href="#ares-entry-not-supported-008">FinalAlert2 定义</a></p>
 <p><strong>本地修复同步</strong> 按当前 <code>Base-for-modders</code> 工作区更新了<a href="#ares-entry-difference-016">子目录包含</a>、<a href="#ares-entry-not-supported-038">小队脚本 65</a>、<a href="#ares-entry-already-supported-213">小队脚本 67</a>、<a href="#ares-entry-partially-supported-031">力场护盾倍率</a>、<a href="#ares-entry-partially-supported-048">超时空附加动画</a>、<a href="#ares-entry-partially-supported-054">普通 Hover 落地部署</a>、<a href="#ares-entry-difference-173">墙端与闸门连接</a>和<a href="#ares-entry-partially-supported-073">手动切电</a>。这些已接通的路径可以按相应 INI 键或脚本动作直接使用。正文保留原条目锚点。</p>
 <p><strong>本地修复续更</strong> 本次同步<a href="#ares-entry-partially-supported-080">持续耗能超武的启动费用</a>、<a href="#ares-entry-not-supported-037">AI 的己方和敌方基地选点</a>、<a href="#ares-entry-partially-supported-052">已出土 Tunnel 载具的 EMP</a>、<a href="#ares-entry-not-supported-031">超过十格的普通视野</a>和<a href="#ares-entry-partially-supported-059">批量登车与摆渡的乘客容量</a>。各条记录列出了关闭 Ares 时可用的条件。</p>
+<p><strong>上游铁幕修复同步</strong> <code>Type=IronCurtain</code> 的保护范围、选点及发射表现已接入 Protect。关闭 Ares 时，配置可解析的 <code>SW.Animation</code>（含 <code>none</code>）、非缺省的 <code>SW.Range</code> 或任一有效的 <code>Protect.*</code> 参数即可使用。详见<a href="#ares-entry-partially-supported-029">范围</a>、<a href="#ares-entry-partially-supported-030">选点和充能</a>及<a href="#ares-entry-partially-supported-032">动画、声音和指针</a>。<a href="https://github.com/YuriPlanet/vera20k/pull/5237">上游修复 #5237</a> · <a href="https://github.com/YuriPlanet/vera20k/pull/5242">配套测试 #5242</a></p>
 <details id="v2.0" class="prior-description"><summary>V2.0 修订说明</summary>
 <p>逐条检查此前的 545 个条目，其中 92 项有本轮指令核对结论，2 项已核实部分路径，327 项找到读取线索，94 项定位到字符引用或相关钩子，30 项的 DLL 证据待定位。已核条目写明所核对的具体分支。其余条目带有「原分类」或「待核」标记，先保留历史位置和文字。</p>
 </details>
@@ -4578,7 +4579,7 @@
 <h3 id="events-757677" class="entry-heading kind-difference"><span class="status-label kind-difference">行为有差异</span> 地图 <code>[Events]</code>：超武发射、停用与附近发射事件</h3>
 <p><strong><code>76,0,&lt;超武编号&gt;</code>、<code>77,2,&lt;路径点&gt;,&lt;超武类型&gt;</code></strong></p>
 <p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>本地 3.0p1 DLL 指令</strong> 超武 Launch <code>0x006CC390</code> 到 <code>0x10036000</code>，接着在 <code>0x10032A00</code> 调实际处理。成功返回后 <code>0x10032A85</code> 和 <code>0x10032AB2</code> 分别写出事件 77 和 75。放电停用在 <code>0x10032FD0</code> 通知事件链。铁幕和力场护盾由 Protect 自定义处理器经这个公共入口发射。</p>
-<p><strong>VERA现状</strong> 普通扩展发射触发 75/77，放电停用触发 76；仍用原版专用发射的铁幕和力场护盾跳过相应事件。</p>
+<p><strong>VERA现状</strong> Ares 地图事件可用时，共享扩展发射成功后依次触发 77、75，放电停用触发 76。接入 Protect 的铁幕也进入这条事件链。力场护盾的原版发射跳过它。关闭 Ares 时，单独配置铁幕可使用 Protect 效果，地图事件 75–77 仍由地图的 Ares 开关控制。</p>
 <p>对应源码 <a href="../../src/sim/superweapon/fire.rs" title="src/sim/superweapon/fire.rs">fire.rs</a> · <a href="../../src/sim/superweapon/mod.rs" title="src/sim/superweapon/mod.rs">mod.rs</a> · <a href="../../src/sim/superweapon/iron_curtain.rs" title="src/sim/superweapon/iron_curtain.rs">iron_curtain.rs</a> · <a href="../../src/sim/superweapon/force_shield.rs" title="src/sim/superweapon/force_shield.rs">force_shield.rs</a></p>
 <details class="prior-description"><summary>V2.0 旧记录</summary>
 <p><strong>事件 <code>75,0,&lt;超武编号&gt;</code></strong>、<strong><code>76,0,&lt;超武编号&gt;</code></strong>、<strong><code>77,2,&lt;路径点&gt;,&lt;超武类型&gt;</code></strong></p>
@@ -12205,7 +12206,7 @@ VERA 也会分别读取其他松散的 PKT 文件；如果两个 PKT 都列出�
 <p><strong><code>[SuperWeapon]►SW.AnyDesignator=</code>、<code>SW.AnyInhibitor=</code></strong></p>
 <p><strong><code>[TechnoType]►DesignatorRange=</code>、<code>InhibitorRange=</code></strong></p>
 <p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>本地 3.0p1 DLL 指令</strong> 公共 CanFireAt <code>0x1006DDB0</code> 在 <code>0x1006DE6F</code> 至 <code>0x1006DF2F</code> 运行影响检查。<code>0x1006E890</code> 扫描同所属方存活指示者，<code>0x1006E910</code> 用抑制者所属方的盟友表过滤，排除未运行的建筑。范围判断在该选点链中实际执行。</p>
-<p><strong>VERA现状</strong> Ares targeting 对接同所属方指示者、按抑制者方向判定单向同盟、Any 开关、范围和正常运作的建筑。铁幕和力场护盾的原版专用路径另列。</p>
+<p><strong>VERA现状</strong> Ares targeting 对接同所属方指示者、按抑制者方向判定单向同盟、Any 开关、范围和正常运作的建筑。接入 Protect 的铁幕使用这条公共路径。普通铁幕和力场护盾的原版路径见<a href="#ares-entry-partially-supported-030">铁幕与力场护盾的选点和充能</a>。</p>
 <p>对应源码 <a href="../../src/sim/superweapon/targeting.rs" title="src/sim/superweapon/targeting.rs">targeting.rs 第 28 行</a> · <a href="../../src/sim/superweapon/targeting.rs" title="src/sim/superweapon/targeting.rs">targeting.rs 第 90 行</a></p>
 <details class="prior-description"><summary>V2.0 旧记录</summary>
 <p><strong><code>[SuperWeapon]►SW.Designators=</code></strong>、<strong><code>SW.Inhibitors=</code></strong>（对象类型列表；默认空列表）</p>
@@ -12237,7 +12238,7 @@ VERA 也会分别读取其他松散的 PKT 文件；如果两个 PKT 都列出�
 <h3 id="superweapon-35" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[SuperWeapon]</code>：超武建筑的发射距离</h3>
 <p><strong><code>[SuperWeapon]►SW.RangeMinimum=</code>、<code>SW.RangeMaximum=</code></strong></p>
 <p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>本地 3.0p1 DLL 指令</strong> 最小和最大距离读点为 <code>0x10034362</code> 和 <code>0x10034378</code>。通用 CanFireAt <code>0x1006DDD8</code> 至 <code>0x1006DE6F</code> 检查提供超武的各发射建筑；EMP 发射器 <code>0x100724A0</code> 既可走非空名单，也可在 <code>0x100724F8</code> 至 <code>0x1007250B</code> 走符合基础供能条件的 EMP 炮。</p>
-<p><strong>VERA现状</strong> 通用扩展超武使用正常运作的发射点和范围限制。EMP 的名单优先、主武器射程回退和 TargetSelf 走专用路径。铁幕及力场护盾的原版路径另列。</p>
+<p><strong>VERA现状</strong> 通用扩展超武使用正常运作的发射点和范围限制。EMP 的名单优先、主武器射程回退和 TargetSelf 走专用路径。接入 Protect 的铁幕使用这条公共路径。普通铁幕和力场护盾的原版路径见<a href="#ares-entry-partially-supported-030">铁幕与力场护盾的选点和充能</a>。</p>
 <p>对应源码 <a href="../../src/sim/superweapon/targeting.rs" title="src/sim/superweapon/targeting.rs">targeting.rs 第 347 行</a> · <a href="../../src/sim/superweapon/emp_pulse.rs" title="src/sim/superweapon/emp_pulse.rs">emp_pulse.rs</a></p>
 <details class="prior-description"><summary>V2.0 旧记录</summary>
 <p><strong><code>[SuperWeapon]►SW.RangeMinimum=</code></strong>、<strong><code>SW.RangeMaximum=</code></strong>（浮点数，格；通常默认 <code>-1</code>）</p>
@@ -12289,7 +12290,7 @@ VERA 也会分别读取其他松散的 PKT 文件；如果两个 PKT 都列出�
 <h3 id="superweapon-37" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[SuperWeapon]</code>：手动选点的目标条件</h3>
 <p><strong><code>[SuperWeapon]►SW.RequiresTarget=</code>、<code>SW.RequiresHouse=</code></strong></p>
 <p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>本地 3.0p1 DLL 指令</strong> 手动掩码读点 <code>0x1003404A</code>、<code>0x10034060</code>；实际选点 <code>0x10032C10</code> 在 <code>0x10032C7B</code> 和 <code>0x10032D04</code> 取手动字段，<code>0x10032C85</code> 至 <code>0x10032CA1</code> 先筛地形，之后按当前格对象或空格检查所属方及对象类型。</p>
-<p><strong>VERA现状</strong> 扩展超武的手动选点有地形、对象和所属方筛选，多个对象查找可满足者。铁幕及力场护盾的独立原版路径另列。</p>
+<p><strong>VERA现状</strong> 扩展超武的手动选点有地形、对象和所属方筛选，多个对象查找可满足者。接入 Protect 的铁幕使用这条公共路径。普通铁幕和力场护盾的原版路径见<a href="#ares-entry-partially-supported-030">铁幕与力场护盾的选点和充能</a>。</p>
 <p>对应源码 <a href="../../src/sim/superweapon/targeting.rs" title="src/sim/superweapon/targeting.rs">targeting.rs 第 167 行</a> · <a href="../../src/rules/superweapon_targeting.rs" title="src/rules/superweapon_targeting.rs">superweapon_targeting.rs</a></p>
 <details class="prior-description"><summary>V2.0 旧记录</summary>
 <p><strong><code>[SuperWeapon]►SW.RequiresTarget=</code></strong>、<strong><code>SW.RequiresHouse=</code></strong>（目标类型及所属方枚举）</p>
@@ -12524,7 +12525,7 @@ VERA 也会分别读取其他松散的 PKT 文件；如果两个 PKT 都列出�
 <h3 id="superweapon-44" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[SuperWeapon]</code>：自动发射和侧栏图标</h3>
 <p><strong><code>[SuperWeapon]►SW.AutoFire=</code>、<code>SW.ManualFire=</code>、<code>SW.ShowCameo=</code></strong></p>
 <p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>本地 3.0p1 DLL 指令</strong> AI 例程 <code>0x005098F0</code> 跳 <code>0x100398B0</code>，<code>0x100398E4</code> 检查就绪及未处放电，玩家路径还要求 AutoFire，<code>0x1003990E</code> 调公共发射。侧栏手点 <code>0x100357E0</code> 另处理 ManualFire 和选点条件。</p>
-<p><strong>VERA现状</strong> 扩展超武自动发射在策略链中使用就绪、供电和可选点检查，玩家可禁用手动发射或隐藏图标；间谍授予走相同图标资格。铁幕和力场护盾的原版分支另列。</p>
+<p><strong>VERA现状</strong> 扩展超武自动发射在策略链中使用就绪、供电和可选点检查，玩家可禁用手动发射或隐藏图标；间谍授予走相同图标资格。接入 Protect 的铁幕使用这条公共路径。普通铁幕和力场护盾的原版路径见<a href="#ares-entry-partially-supported-030">铁幕与力场护盾的选点和充能</a>。</p>
 <p>对应源码 <a href="../../src/sim/superweapon/ai_fire.rs" title="src/sim/superweapon/ai_fire.rs">ai_fire.rs</a> · <a href="../../src/sim/house_strategy.rs" title="src/sim/house_strategy.rs">house_strategy.rs</a> · <a href="../../src/app/input/superweapon_cameo.rs" title="src/app/input/superweapon_cameo.rs">superweapon_cameo.rs</a></p>
 <details class="prior-description"><summary>V2.0 旧记录</summary>
 <p><strong><code>[SuperWeapon]►SW.AutoFire=</code></strong>、<strong><code>SW.ManualFire=</code></strong>、<strong><code>SW.ShowCameo=</code></strong>（布尔值）</p>
@@ -16061,17 +16062,15 @@ VERA 当前的错误提示没有生成崩溃转储文件的选项。
 <p><strong><code>[SuperWeapon]►Type=IronCurtain</code></strong>、<strong><code>Type=ForceShield</code></strong></p>
 <p><strong><code>[SuperWeapon]►SW.Range=</code></strong>、<strong><code>SW.AffectsHouse=</code></strong>、<strong><code>SW.AffectsTarget=</code></strong></p>
 <p><strong><code>[SuperWeapon]►Protect.Duration=</code></strong>、<strong><code>Protect.PowerOutage=</code></strong>、<strong><code>Protect.PlayFadeSoundTime=</code></strong>（整数，帧）</p>
-<p class="dll-evidence" data-dll-kind="verified"><strong>本地 3.0p1 DLL 指令</strong> 本地 DLL 的保护超武初始化在 <code>0x10075C1D</code> 写入 <code>Protect.Height</code> 的默认值 5，铁幕分支 <code>0x10075CAE</code> 起设置选点模式 15 和指针索引 57。</p>
+<p class="dll-evidence" data-dll-kind="verified"><strong>本地 3.0p1 DLL 指令</strong> <code>SW_Protect::HandlesType</code> 在 <code>0x10075BF0</code> 接受铁幕和力场护盾的原版类型编号。<code>LoadFromINI 0x10075CD0</code> 读三个 <code>Protect.*</code> 参数，<code>GetRange 0x10075B80</code> 在范围缺省时用 3×3 格。<code>Activate 0x10075800</code> 遍历范围并按目标筛选；铁幕在 <code>0x10075889</code> 取原版默认时长。</p>
 <p><strong>VERA现状：</strong></p>
-<p>VERA 可以发射铁幕和力场护盾，但不使用这里列出的 Ares 自定义设置。铁幕作用于目标周围 3×3 格；
-力场护盾使用 <code>[General]</code> 中的范围、持续时间和停电时间，并保护范围内的友方建筑。
-见<a href="https://ares-developers.github.io/Ares-docs/new/superweapons/types/protect.html">官方保护超武说明</a>
-及<a href="../../src/sim/superweapon/iron_curtain.rs">铁幕</a>、<a href="../../src/sim/superweapon/force_shield.rs">力场护盾</a>处理。</p>
+<p>接入 Protect 的铁幕按 <code>SW.Range</code> 使用矩形或半径，缺省范围为 3×3 格。<code>SW.AffectsHouse</code> 和 <code>SW.AffectsTarget</code> 筛选受影响对象。<code>Protect.Duration</code> 缺省取 <code>[CombatDamage] IronCurtainDuration</code>，<code>Protect.PowerOutage</code> 为正时让发射方停电，<code>Protect.PlayFadeSoundTime</code> 控制 <code>SpecialSound</code> 的提前播放时间。超出引擎格网跨度限制的范围没有区域效果。接收单位自己的 <code>IronCurtain.Modifier</code> 仍由 Ares 规则控制。</p>
+<p>关闭 Ares 时，指定可解析的 <code>SW.Animation</code>、非缺省的 <code>SW.Range</code> 或有效的 <code>Protect.Duration</code>、<code>Protect.PowerOutage</code>、<code>Protect.PlayFadeSoundTime</code> 可接入这条路径。普通铁幕按原版处理。力场护盾仍读取 <code>[General]</code> 的范围、时长和停电时间，保护范围内的友方建筑。地图动作 <code>109</code> 直接给指定对象施加铁幕，仍走自己的流程。<a href="../../src/sim/superweapon/protect.rs">Protect 处理器</a> · <a href="../../src/sim/superweapon/iron_curtain.rs">原版铁幕和地图动作</a> · <a href="../../src/sim/superweapon/force_shield.rs">力场护盾</a></p>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-partially-supported-030"></a></p>
 <h3 id="superweapon-61" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[SuperWeapon]</code>：铁幕与力场护盾的选点和充能</h3>
 <p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>本地 3.0p1 DLL 指令</strong> Protect 的自定义选点 <code>0x10075AC0</code> 明确调用通用 <code>0x1006DDB0</code>，后者取目标掩码、发射建筑和指示/抑制。<code>0x10075C1D</code> 起给铁幕与力场护盾分别赋默认，公共授予、充能与侧栏入口另有 <code>0x100333E0</code>、<code>0x10035F20</code>、<code>0x100357E0</code>。</p>
-<p><strong>VERA现状</strong> 铁幕和力场护盾仍走各自的原版选点与充能流程，其中部分提供者和侧栏配置可用。力场护盾手动选建筑时已处理<a href="#ares-entry-partially-supported-031"><code>ForceShield.Modifier</code></a>。扩展目标掩码、射程、指示或抑制条件以及部分收费和时序设置仍缺。</p>
+<p><strong>VERA现状</strong> 接入 Protect 的铁幕使用共享扩展路径处理手动选点、可用性和充能，包括目标掩码、发射建筑范围、指示者和抑制者，以及 <code>SW.InitialReady</code>、<code>SW.VirtualCharge</code> 和 <code>SW.Shots</code>。默认的 <code>SW.AITargeting=IronCurtain</code> 自动选点器仍缺。力场护盾走原版选点与充能，手动选建筑时已处理<a href="#ares-entry-partially-supported-031"><code>ForceShield.Modifier</code></a>。铁幕的配置条件见<a href="#ares-entry-partially-supported-029">保护范围</a>。</p>
 <p>对应源码 <a href="../../src/sim/superweapon/targeting.rs" title="src/sim/superweapon/targeting.rs">targeting.rs</a> · <a href="../../src/app/input/commands.rs" title="src/app/input/commands.rs">commands.rs 第 131 行</a> · <a href="../../src/sim/superweapon/force_shield.rs" title="src/sim/superweapon/force_shield.rs">force_shield.rs</a></p>
 <details class="prior-description"><summary>V2.0 旧记录</summary>
 <details class="dll-evidence" data-prior-evidence><summary>本地 DLL 发现读取线索，行为待核</summary>
@@ -16204,15 +16203,10 @@ VERA 当前的错误提示没有生成崩溃转储文件的选项。
 <p><strong><code>[SuperWeapon]►SW.Animation=</code></strong>、<strong><code>SW.AnimationHeight=</code></strong>、<strong><code>SW.AnimationVisibility=</code></strong>、<strong><code>SW.Sound=</code></strong></p>
 <p><strong><code>[SuperWeapon]►EVA.Detected=</code></strong>、<strong><code>EVA.Ready=</code></strong>、<strong><code>EVA.Activated=</code></strong>、<strong><code>Message.Launch=</code></strong>、<strong><code>Cursor=</code></strong>、<strong><code>NoCursor=</code></strong></p>
 <p><strong><code>[SuperWeapon]►SW.CreateRadarEvent=</code></strong>（布尔值）</p>
-<p class="dll-evidence" data-dll-kind="verified"><strong>本地 3.0p1 DLL 指令</strong> DLL 力场护盾的初始化 <code>0x10075C4A</code> 至 <code>0x10075C70</code> 写入力场模式、己方与盟友的所属方掩码、建筑目标掩码，以及指针索引 79、80。两个指针名分别为 <code>ForceShield</code> 和 <code>NoForceShield</code>。</p>
+<p class="dll-evidence" data-dll-kind="verified"><strong>本地 3.0p1 DLL 指令</strong> 铁幕的 <code>GetAnim 0x10075B40</code> 优先返回显式 <code>SW.Animation</code>（含空值），缺省取 <code>IronCurtainInvokeAnim</code>。公共 Launch 在 <code>0x10033AF7</code> 构造动画，由原版 <code>AnimClass::Start 0x00424CE0</code> 播放动画自己的声音。超武的 <code>StartSound</code> 和 <code>SW.Sound</code> 分别沿 <code>0x100758AF</code> 和 <code>0x10033B6E</code> 播放。初始化在 <code>0x10075C1D</code> 写动画高度 5，自 <code>0x10075C7E</code> 绑定铁幕 EVA，并在铁幕分支指定默认指针 <code>IronCurtain</code>。</p>
 <p><strong>VERA现状：</strong></p>
-<p>对于 <code>Type=IronCurtain</code> 和 <code>Type=ForceShield</code>，VERA 不会按这些设置替换发射动画、声音、相应 EVA 或发射提示。
-自定义指针也不会生效。设置 <code>Action=Custom</code> 后，超武充能完毕且满足其他发射条件时，
-点击图标会直接向地图坐标 <code>(0,0)</code> 发出发射命令，不会进入手动选点。
-设置 <code>SW.CreateRadarEvent=no</code> 不会关闭铁幕的雷达提示；对力场护盾设置 <code>yes</code> 也不会产生雷达提示。
-见<a href="https://ares-developers.github.io/Ares-docs/new/superweapons/animsound.html">官方动画和声音说明</a>、
-<a href="https://ares-developers.github.io/Ares-docs/new/superweapons/cursors.html">指针说明</a>
-及<a href="../../src/sim/superweapon/fire.rs">发射处理</a>。</p>
+<p>接入 Protect 的铁幕只生成一次施放动画。<code>SW.Animation</code> 指定动画，<code>none</code> 抑制动画，缺省使用 <code>[General] IronCurtainInvokeAnim</code>。动画启动时使用 <code>ARTMD.INI</code> 中动画自己的 <code>StartSound</code>，没有可用的 <code>StartSound</code> 时使用 <code>Report</code>。超武独立配置的 <code>StartSound</code> 和 <code>SW.Sound</code> 另行播放。桥上施放时，<code>StartSound</code> 与淡出音记录取地面高度，公共发射动画与 <code>SW.Sound</code> 取桥面高度。</p>
+<p>同一条路径使用共享的动画高度、可见性、EVA、发射提示、雷达事件与手动选点指针。它按 Protect 的自定义动作进入选点。新增的 <code>[MouseCursors]</code> 条目需要 Ares 规则读取器。<code>SW.CreateRadarEvent=no</code> 可关闭发射雷达事件。力场护盾的动画、音效和指针继续由原版路径处理。铁幕的配置条件见<a href="#ares-entry-partially-supported-029">保护范围</a>。<a href="../../src/sim/superweapon/ares_presentation.rs">发射表现</a> · <a href="../../src/rules/native_processing/pass_families.rs">动画声音读取</a></p>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-partially-supported-037"></a></p>
 <h3 id="technotypeifv-1" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[TechnoType]</code>：IFV 的炮塔数量</h3>

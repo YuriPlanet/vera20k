@@ -103,6 +103,8 @@ click queues the same On/Off Line record as the original engine.
 - Overrides another selected object's What_Action left in the same frame are
   not reproduced; only the best object's answer writes them. An Attack that a
   class arm answers without the Techno rung still takes `Cursor.Attack`.
-- Unported stock redirects (ParaDrop, IronCurtain, ForceShield,
-  PsychicReveal) keep the stock superweapon cursor; UnitDelivery and the other
-  handled types now show their `Cursor`.
+- Force Shield uses its stock superweapon cursor. The
+  [Iron Curtain Protect path](ares-superweapon-types.md#iron-curtain), ParaDrop,
+  PsychicReveal and UnitDelivery use the extension's cursor settings when
+  their shared targeting path applies. New entries in `[MouseCursors]` are read
+  only when the rules use the Ares reader.

@@ -1,7 +1,8 @@
 # Optional Ares handlers for the stock Chronosphere, Nuke, Dominator and Genetic Mutator
 
-A game that ships `ares.mix` reads and plays these keys in every build ([Ares](ares.md));
-other games keep the original superweapons.
+A game that ships `ares.mix` reads and plays these keys in every build ([Ares](ares.md)).
+On `Base-for-modders`, configured Iron Curtains can also use the Protect handler
+with Ares Off.
 
 ```ini
 [ChronoSphereSpecial]
@@ -54,8 +55,35 @@ plays `SW.Sound`, raises the radar event and prints `Message.Launch`, each unles
 Flags skip it, and remembers the House's last Super (SWLastIndex), which a PostClick
 Super uses as its source.
 
-The Iron Curtain and Force Shield keep their stock handlers. The paradrops,
-Spy Plane, Lightning Storm and Psychic Reveal use their Ares redirects.
+The paradrops, Spy Plane, Lightning Storm and Psychic Reveal use their Ares
+redirects. The Force Shield uses its stock handler.
+
+## Iron Curtain
+
+The Protect handler accepts the stock `Type=IronCurtain` identity (Ares 3.0p1
+`SW_Protect::HandlesType`, `0x10075BF0`). With Ares Off, the definition uses this
+handler when it supplies a resolved `SW.Animation` (including `none`), a
+non-default `SW.Range`, or a retained `Protect.Duration`, `Protect.PowerOutage`
+or `Protect.PlayFadeSoundTime`. The stock Iron Curtain without these overrides
+uses its original handler.
+
+```ini
+[IronCurtainSpecial]
+Type=IronCurtain
+SW.Animation=IRONBLST
+Protect.Duration=450
+```
+
+The shared launch creates one invocation animation. It uses
+`[General] IronCurtainInvokeAnim` when `SW.Animation` is omitted. An explicit
+`SW.Animation=none` skips the animation. The animation plays its ARTMD
+`StartSound`, with `Report` as its fallback. The superweapon's own
+`StartSound` and `SW.Sound` are independent cues. The default animation
+height is 5 leptons. Protect's duration, area and outage settings are listed
+in [the common superweapon keys](ares-superweapon-common.md#battery-protect-and-sonarpulse).
+
+Scenarios saved before this change with an Iron Curtain that now uses Protect
+fail the save's rules compatibility check. Start a new scenario for that ruleset.
 
 ## Psychic Reveal
 

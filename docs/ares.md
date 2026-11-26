@@ -60,8 +60,9 @@ answer it was started with.
 
 `[#include]` works in every setting and accepts files in subdirectories of the
 selected mod or installation, for example `0=rules/infantry.ini`. Team script
-actions [65 and 67](ares-triggers.md#team-scripts) and `ForceShield.Modifier=`
-also work directly from their configuration.
+actions [65 and 67](ares-triggers.md#team-scripts), `ForceShield.Modifier=` and
+[configured Iron Curtains](ares-superweapon-types.md#iron-curtain) also
+work directly from their configuration.
 
 A save records no Ares capability; a save from an older build with the retired `ares`
 feature does not load.

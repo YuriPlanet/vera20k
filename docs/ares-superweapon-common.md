@@ -1,7 +1,8 @@
 # Optional Ares superweapon common keys, Battery, Protect and SonarPulse
 
-A game that ships `ares.mix` reads and plays these keys in every build ([Ares](ares.md));
-other games keep the original superweapons.
+A game that ships `ares.mix` reads and plays these keys in every build ([Ares](ares.md)).
+The [Iron Curtain redirect](ares-superweapon-types.md#iron-curtain) also
+uses this configuration with Ares Off on `Base-for-modders`.
 
 ```ini
 [SuperWeaponTypes]
@@ -83,7 +84,11 @@ deactivates it. The 3.0p1 Activate entry (`0x1006FBD0`) requires a current grant
 `Type=Protect` is an Iron Curtain with its own duration, a `SW.Range` rectangle or
 radius (default 3x3), `SW.AffectsHouse`/`SW.AffectsTarget` filters, the type's
 `StartSound=`, a `SpecialSound=` fade (`Protect.PlayFadeSoundTime`) and an optional
-`Protect.PowerOutage` blackout of its owner.
+`Protect.PowerOutage` blackout of its owner. The same handler accepts
+`Type=IronCurtain` as described in the [redirect rules](ares-superweapon-types.md#iron-curtain).
+An omitted `Protect.Duration` uses `[CombatDamage] IronCurtainDuration`.
+The receiver's per-unit `IronCurtain.Modifier` still uses the Ares rules.
+Authored ranges beyond the engine's cell-grid extent have no area effect.
 
 `Type=SonarPulse` restarts the affected Technos' sonar timer with the longer of
 its time left and `SonarPulse.Delay` (default 60) and starts uncloaking any that
@@ -93,10 +98,8 @@ needs no target. By default it affects enemies on water only.
 
 ## Not included
 
-`Type=DropPod` (needs the DropPod locomotor), `NoCursor`/`Cursor`
-(Ares `[MouseCursors]` cursor types), `Light.*`, `Message.Abort`
-and the retail-type redirects (`IronCurtain`/`ForceShield` through Protect and the
-other stock handlers) remain outside this port, as do the AI's Stealth and
-IronCurtain target pickers (a computer House does not fire SonarPulse or
-Protect on its own). The trigger events raised on activation and deactivation
-are in [ares-triggers.md](ares-triggers.md).
+Force Shield still uses its stock handler. The AI's Stealth and IronCurtain
+target pickers are pending. Scripted firing can supply the target for a
+Protect launch. The activation and deactivation events use the map's Ares
+event gate. See [Ares trigger events](ares-triggers.md) and
+[superweapon cursors](ares-cursors.md).
