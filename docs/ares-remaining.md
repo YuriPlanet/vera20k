@@ -4,7 +4,7 @@ This page lists what the Ares 3.0 port still lacks, and for each gap the gamemd 
 depends on. The supported chains are listed in [ares.md](ares.md); each chain's addresses,
 dispositions and smaller residuals are in its own `docs/ares-*.md`, and the hooks skipped
 on purpose are in [ares-skipped-hooks.md](ares-skipped-hooks.md).
-The [Ares 3.0p1 V2.5 index](zh-CN/ares-3.0-differences-v2.5.html) tracks
+The [Ares 3.0p1 V3.0 index](zh-CN/ares-3.0-differences-v3.0.html) tracks
 the individual items and their implementation status on `Base-for-modders`.
 
 ## Where it stands
@@ -63,7 +63,7 @@ only that house.
 | Deactivated objects | The deactivated What_Action over an object gates only the hover cursor of the object that owns it; the click paths keep their stock rungs below the ClickedAction refusal | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | `StartInMultiplayer.WithConst` | By the ported chain a human's starting yard is never Grand_Opened (no lights or active anims), and its House's primary centre falls back to the start cell (4FD150 republishes none, 1001ED60 restores the saved cell); compare with the game in a mod that sets it | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
 | DropPod | Repeated vision reveal and custom class-triggered locomotor replacement differ. | [ares-superweapon-types.md](ares-superweapon-types.md) |
-| GenericWarhead | With Ares Off, ordinary damage uses the stock spread table and receiver flash after the built-in special effects. | [ares-generic-warhead.md](ares-generic-warhead.md) |
+| GenericWarhead | With Ares Off, the receiver still uses the stock protection flash. Charge-drain payloads and exact automatic target tie order remain outside the verified launch path. | [ares-generic-warhead.md](ares-generic-warhead.md) |
 | HunterSeeker | The tube coordinate of a target in a tunnel; the facing conversion may differ by one binary-angle unit | [ares-hunter-seeker.md](ares-hunter-seeker.md) |
 | Terrain fire | Finish_Fire_Death's crumble of a zero-health tree (a lethal hit removes the tree first), the spread runs after the animation step | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
 
@@ -71,12 +71,12 @@ only that house.
 
 - The limits on planes, passengers, pods, scatter attempts and debris bound the work a
   rules value can trigger in one frame. Drop pods also reject out-of-bounds landing
-  animation indices. [V2.5 limits](zh-CN/ares-3.0-differences-v2.5.html#ares-entry-difference-114)
+  animation indices. [V3.0 limits](zh-CN/ares-3.0-differences-v3.0.html#ares-entry-difference-114)
 - Native Ares save import is outside the current compatibility scope. A saved defensive
   preferred cell would matter only if the imported field already held a coordinate.
   Earlier VERA superweapon layouts remain subject to the save version check.
-  [Defensive preferred cell](zh-CN/ares-3.0-differences-v2.5.html#ares-entry-difference-027) ·
-  [VERA save layout](zh-CN/ares-3.0-differences-v2.5.html#superweapon-legacy-save-layout)
+  [Defensive preferred cell](zh-CN/ares-3.0-differences-v3.0.html#ares-entry-difference-027) ·
+  [VERA save layout](zh-CN/ares-3.0-differences-v3.0.html#superweapon-legacy-save-layout)
 
 ## Smaller gameplay residuals
 

@@ -144,9 +144,13 @@ successful permanent capture of the first object on the selected cell layer
 skips area damage, the explosion animation and the flash. Charge-drain
 GenericWarhead remains outside this launch path.
 
-With Ares Off, ordinary damage still uses the stock spread table and receiver
-flash. Large `CellSpread` values can reach more cells for the preceding
-special effects than for the damage, and the receiver continues to flash when
+With Ares Off, GenericWarhead's ordinary area damage uses the 3.0p1 cell
+enumerator. `SW_GenericWarhead::Activate` calls `MapClass::DamageArea` at
+`0x10072800` through `0x1000AC30` to `0x00489280`. Its hooks at `0x004895B8`,
+`0x004895C7` and `0x004899BE` replace the stock ground offset table and visit
+rings through band 256. Per-receiver distance and falloff use the shared
+damage path. A stock area call with the same warhead still uses the stock
+table when Ares is Off. In that mode the stock receiver still flashes when
 an invulnerable target takes a hit.
 
 Implementation references:

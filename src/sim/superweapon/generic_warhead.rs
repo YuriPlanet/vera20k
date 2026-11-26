@@ -118,7 +118,9 @@ pub(super) fn launch(
     let crit_active = if captured {
         false
     } else {
-        let (area_death, crit_active, _) = world_receiver::apply_area_damage_in_run(
+        // P1 0x10072800 calls 0x1000AC30 -> MapClass::DamageArea 0x00489280.
+        // Its spread hooks replace the stock offset table for this launch too.
+        let (area_death, crit_active, _) = world_receiver::apply_area_damage_in_run_with_options(
             sim,
             &mut run,
             rules,
@@ -128,6 +130,10 @@ pub(super) fn launch(
             warhead,
             true,
             (source, Some(owner), warhead_ref),
+            world_receiver::AreaDamageOptions {
+                use_ares_spread: true,
+                ..world_receiver::AreaDamageOptions::default()
+            },
             &mut pings,
         );
         death.append(area_death);
