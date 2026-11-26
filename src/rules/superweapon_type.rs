@@ -701,10 +701,10 @@ pub struct AresSuperWeaponMessages {
 
 impl Default for AresSuperWeaponMessages {
     fn default() -> Self {
-        // Ctor100318D9/E5 clears the CSF labels/pointers (CannotFire's label
-        // is set after, below);100318EB/F5 writes Color=-1 and FirerColor=0.
+        // 3.0p1 SWTypeExt constructor sets MSG:CannotFire at 0x100323A3.
+        // The other common message labels start empty.
         Self {
-            cannot_fire: String::new(),
+            cannot_fire: "MSG:CannotFire".to_owned(),
             insufficient_funds: String::new(),
             firer_color: false,
             color_scheme: -1,
@@ -1058,6 +1058,13 @@ impl SuperWeaponType {
             .as_deref()
             .unwrap_or("None")
             .eq_ignore_ascii_case(action)
+    }
+
+    /// Stock GetAction (0x006CEF80) leaves SellUnit intact. Ares 3.0p1
+    /// replaces it with the custom action when a NewSWType handler is installed
+    /// (0x10033D41..0x10033D5B).
+    pub fn uses_stock_sell_unit_action(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.has_action("SellUnit") && !self.uses_ares_handler(rules)
     }
 
     pub fn ares_messages(&self) -> &AresSuperWeaponMessages {
@@ -3079,7 +3086,8 @@ mod tests {
         let clear = rules.super_weapon("Clear").unwrap().ares_messages();
         assert_eq!(clear.color_scheme(), -1, "unregistered <none> clears");
         assert!(!clear.firer_color());
-        assert!(clear.cannot_fire().is_empty() && clear.insufficient_funds().is_empty());
+        assert_eq!(clear.cannot_fire(), "MSG:CannotFire");
+        assert!(clear.insufficient_funds().is_empty());
     }
 
     use crate::rules::ini_parser::IniFile;

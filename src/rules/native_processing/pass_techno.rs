@@ -311,9 +311,11 @@ impl RulesPassProcessor {
                 if ares_way {
                     self.family_mut(family)[index].bounty.read_pass(&raw);
                 }
-                if ares_way || family != RulesTypeFamily::Building {
+                {
                     let _built_in = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
-                    // Find only: this nullable Anim reader never allocates.
+                    // P1 TechnoTypeExt loads EMP susceptibility for Buildings
+                    // as well as Foots, including built-in GenericWarhead victims.
+                    // This Find-only nullable Anim reader never allocates.
                     let sparkle = self.resolve_existing_type_from(
                         &raw,
                         "EMP.Sparkles",

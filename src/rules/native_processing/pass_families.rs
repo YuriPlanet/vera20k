@@ -457,6 +457,17 @@ impl RulesPassProcessor {
                 }
             }
             self.read_warhead_nuke_impact(pass, index, ares_way);
+            // Find-only references used by applyRipples in both the P1
+            // projectile and GenericWarhead detonation paths.
+            let [ion_blast, ion_beam, ion_warhead] = [
+                ("IonCannon.Blast", RulesTypeFamily::Animation),
+                ("IonCannon.Beam", RulesTypeFamily::Animation),
+                ("IonCannon.Warhead", RulesTypeFamily::Warhead),
+            ]
+            .map(|(key, family)| {
+                pass.section(&self.families[&RulesTypeFamily::Warhead][index].native_stored_id)
+                    .and_then(|raw| self.resolve_existing_type_from(raw, key, family))
+            });
             if ares_way {
                 let sparkle = pass
                     .section(&self.families[&RulesTypeFamily::Warhead][index].native_stored_id)
@@ -504,17 +515,6 @@ impl RulesPassProcessor {
                     .and_then(|raw| {
                         self.resolve_existing_techno_type_list_from(raw, "DeathWeapon.Suppress")
                     });
-                // IonCannon.Blast/.Beam (Nullable<Anim> 1002B4D0) and
-                // IonCannon.Warhead (Nullable<Warhead> 10008D00): Find reads.
-                let [ion_blast, ion_beam, ion_warhead] = [
-                    ("IonCannon.Blast", RulesTypeFamily::Animation),
-                    ("IonCannon.Beam", RulesTypeFamily::Animation),
-                    ("IonCannon.Warhead", RulesTypeFamily::Warhead),
-                ]
-                .map(|(key, family)| {
-                    pass.section(&self.families[&RulesTypeFamily::Warhead][index].native_stored_id)
-                        .and_then(|raw| self.resolve_existing_type_from(raw, key, family))
-                });
                 let member = &mut self
                     .families
                     .get_mut(&RulesTypeFamily::Warhead)
@@ -565,6 +565,11 @@ impl RulesPassProcessor {
                 let extension = &mut self.family_mut(RulesTypeFamily::Warhead)[index].ares_warhead;
                 let settings = extension.get_or_insert_with(Default::default);
                 settings.read_builtin_pass(section, sparkle, animation);
+                let combat = settings.combat_mut();
+                combat.read_detonation_pass(section);
+                combat
+                    .ion_cannon_mut()
+                    .read_pass(section, ion_blast, ion_beam, ion_warhead);
                 if *settings == Default::default() {
                     *extension = None;
                 }

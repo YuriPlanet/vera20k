@@ -318,7 +318,7 @@ impl Simulation {
                 let frame = self.session.binary_frame();
                 let source = super_instance(self, owner, pre_type).expect("retained paired source");
                 source.paid_selection = None;
-                source.finish_click_fire(pre_sw, frame);
+                source.finish_click_fire(pre_sw, frame, pre_sw.uses_extension_rules(rules));
             }
             // `0x004FAEA6..0x004FAEC1`.
             super_instance(self, owner, pre_type)
@@ -533,7 +533,7 @@ fn click_fire(
             instance.is_ready = false;
             return true;
         }
-        instance.finish_click_fire(sw, frame);
+        instance.finish_click_fire(sw, frame, ares);
     }
     true
 }
@@ -798,16 +798,7 @@ fn launch(
             return activated;
         }
         SuperWeaponKind::UnitDelivery => {
-            let activated = super::unit_delivery::launch(
-                sim,
-                rules,
-                owner,
-                sw_type_id,
-                sw,
-                (rx, ry),
-                overlay_registry,
-                frame_effects,
-            );
+            let activated = super::unit_delivery::launch(sim, rules, owner, sw_type_id, sw, (rx, ry));
             if activated {
                 super::finish_ares_launch(sim, rules, owner, sw_type_id, (rx, ry));
             }

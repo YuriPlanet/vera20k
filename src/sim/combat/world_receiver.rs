@@ -615,6 +615,12 @@ pub(crate) fn collect_area(
         let (spread_cell, detached_cell) = {
             let mut prelude = crate::sim::world::simulation_area_damage_cell_prelude(
                 rules,
+                crate::sim::ares_firestorm::FirestormZoneView::new(
+                    &world.ares_firestorm,
+                    &world.substrate,
+                    &world.interner,
+                    rules,
+                ),
                 warhead,
                 damage,
                 affects_tiberium,
@@ -4018,13 +4024,20 @@ fn emit_detonation_receivers<'r>(
                 &mut out.effects,
             );
             world.apply_ares_emp_detonation(
+                false,
                 coordinate,
                 Some(detonation.source_id),
                 warhead,
                 rules,
                 run.effects(),
             );
-            world.apply_ares_attach_effect_detonation(coordinate, source_house, warhead, rules);
+            world.apply_ares_attach_effect_detonation(
+                false,
+                coordinate,
+                source_house,
+                warhead,
+                rules,
+            );
             // applyOccupantDamage, snapped bullets only: a shot that passes
             // through to a garrison's occupant is neutered.
             if ares_snapped_target(world, detonation).is_some()
@@ -4069,13 +4082,14 @@ fn emit_detonation_receivers<'r>(
         // A configured EMP warhead can hit a surfaced Tunnel mover in the
         // built-in path. Keep that admission in the shared EMP receiver.
         world.apply_ares_emp_detonation(
+            false,
             coordinate,
             Some(detonation.source_id),
             warhead,
             rules,
             run.effects(),
         );
-        world.apply_ares_attach_effect_detonation(coordinate, source_house, warhead, rules);
+        world.apply_ares_attach_effect_detonation(false, coordinate, source_house, warhead, rules);
     }
 
     // `BulletClass::DetonateAtCoord @ 0x0046978e` is the chain's only

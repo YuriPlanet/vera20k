@@ -1086,15 +1086,19 @@ fn retail_chrono_warp_onto_the_iron_curtain_kills_the_warper() {
     assert!(!dead(&sim, curtained));
 }
 
-/// Ares 3.0 TeleportLocomotionClass_Unwarp_PreventSelfCrush (10037BC0, hook
+/// P1 TeleportLocomotionClass_Unwarp_PreventSelfCrush (0x10038660, hook
 /// 0x7187DA): a warper that came under the Iron Curtain during its warp is
 /// not crushed by its own curtain on the landing cell.
 #[test]
-fn ares_iron_curtained_warper_survives_its_own_landing() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let Some((rules, mut sim, americans)) = retail_world() else {
+fn builtin_iron_curtained_warper_survives_its_own_landing() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let Some(rules) = super::ares_stock_types_tests::retail_ares_rules(
+        "[ChronoSphereSpecial]\nChronosphere.AffectsIronCurtain=yes\n",
+    ) else {
         return;
     };
+    assert!(!rules.ares());
+    let (rules, mut sim, americans) = world_with(rules, 64, &[]);
     let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
     charge_chronosphere(&mut sim, americans);
     click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
@@ -1106,7 +1110,7 @@ fn ares_iron_curtained_warper_survives_its_own_landing() {
         10_000,
         crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
     );
-    for _ in 0..62 {
+    for _ in 0..80 {
         step(&mut sim, &rules);
     }
     assert!(!dead(&sim, tank));

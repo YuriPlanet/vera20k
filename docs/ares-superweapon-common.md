@@ -67,11 +67,13 @@ reader `0x10033370` and its hooks); no Ares DLL is loaded.
   replaces the stock targeting line.
 - `Message.Detected`, `.Ready`, `.Launch`, `.Activate` print at the detection,
   readiness, launch and UnitDelivery arrival hooks, in the Ares colour rules.
+- `Message.CannotFire` defaults to `MSG:CannotFire` (3.0p1 `0x100323A3`). It
+  supplies the manual refusal when `SW.UseAITargeting` is active.
 - `Text.Preparing`, `.Hold`, `.Ready`, `.Charging`, `.Active` replace the cameo
   status labels of every type (`0x100356A0`); an empty label shows none.
-- `SidebarPalette` names the palette the type's SHP cameo draws with; a file that
-  does not load keeps CAMEO.PAL (hooks `6A9948`/`6A9A2A`). The `~~~` theater
-  substitution is not applied.
+- `SidebarPalette` names the palette the type's SHP cameo draws with. The
+  first `~~~` expands to the active theater's extension, such as `SNO`
+  (3.0p1 `0x10077210`). An unavailable palette falls back to CAMEO.PAL.
 
 ## Battery, Protect and SonarPulse
 

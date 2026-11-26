@@ -146,7 +146,9 @@ ripple, `Dominator.SecondAnim`, GetDamage/GetWarhead (`SW.Damage`/`SW.Warhead`, 
 `SW.Range` (default the `DominatorCaptureRange=` spread) that the SW filters and
 `.CaptureMindControlled`, `.CapturePermaMindControlled`, `.CaptureImmuneToPsionics`
 admit joins the firer, permanently with `.PermanentCapture`, ringed by
-`.ControlAnim`. A second launch while one runs prints `Message.Abort`
+`.ControlAnim`. A positive single-value `SW.Range` is truncated to a whole-cell
+band and uses the 3.0p1 enumerator through band 256 (`0x100384D7` → `0x10036560`).
+A second launch while one runs prints `Message.Abort`
 (`Msg:DominatorActive`). Its `Light.*` tints the scenario while it runs:
 `Light.Enabled=no` keeps the normal light, `Light.Ambient` and `Light.Red`/`.Green`/
 `.Blue` replace the Dominator light's values. A nuke flash takes its type's `Light.*`
@@ -222,13 +224,13 @@ as its ready line.
 **Unit Delivery.** A `Deliver.BaseNormal=no` building reserves no base space for the
 computer's planning, and placing it does not extend the base either.
 
+A built-in ChronoSphere retains the launch path during MakeRoom and Unwarp.
+`Chronoshift.Crushable` and `[General] ChronoInfantryCrush` apply with Ares Off.
+
 ### Still not included
 
-- During a building chronoshift its light stays on, a cloak generator keeps cloaking
-  and `AboutToChronoshift` has no reader (Ares's own CanWarpTarget is not ported).
-- The Teleport locomotor's MakeRoom and Unwarp hooks still need the global Ares
-  path. A built-in ChronoSphere applies its own fields through the launch and
-  relocation handler.
+- During a building chronoshift its light stays on and a cloak generator keeps
+  cloaking. The temporal weapon's CanWarpTarget now reads the pending warp.
 - An unknown `SpyPlane.Type` sends nothing (natively it reads out of range), and an
   off-map target cell is not replaced by the shared dummy cell.
 
@@ -452,13 +454,11 @@ is the one the base-return search (House500200) uses.
 
 ### Still not included after part 5
 
-- A negative DropPod count loops about 2^32 tries natively; VERA makes none.
-- CreateWithDroppod's SetDestination runs only the Foot tail (NavCom and the
-  pod's Move_To), not the class setter's prologue; a `Teleporter=` Unit's
-  setter arm is not taken. Its See(0, 0) repeats the Unlimbo's reveal.
-- While the pod flies, Is_Moving, the layer and a mission's Move_To reach the
-  Foot's own locomotor, which natively stays suspended and unasked; a Guard
-  that finds a target mid-air can leave a Drive destination behind.
+- Negative or overflowing attempt counts produce no payload. A positive
+  launch is limited to 1,024 pods and 3,072 attempts.
+- Active pod movement reports its own destination and keeps the underlying
+  locomotor suspended. The DLL's repeated sight reveal and COM replacement
+  for custom class-driven locomotor swaps remain separate differences.
 - A landing past the end of `DropPod=` (no item 0, or no item 1 for a
   far-side entry) reads out of bounds natively; VERA shows no pod.
 

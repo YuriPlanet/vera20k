@@ -488,14 +488,13 @@ impl ObjectType {
         &mut self,
         ext: &crate::rules::ares_building_type::BuildingTypeExtRules,
         ares_way: bool,
-        builtin_firestorm: bool,
     ) {
         if ares_way {
             self.building_type_ext = ext.clone();
         } else {
             self.building_type_ext.dock_unload_cell = ext.dock_unload_cell;
             self.building_type_ext.dock_unload_facing = ext.dock_unload_facing;
-            self.building_type_ext.firestorm_wall = builtin_firestorm && ext.firestorm_wall;
+            self.building_type_ext.firestorm_wall = ext.firestorm_wall;
             self.building_type_ext.lightning_rod = ext.lightning_rod;
             self.building_type_ext.lightning_rod_modifier = ext.lightning_rod_modifier;
         }

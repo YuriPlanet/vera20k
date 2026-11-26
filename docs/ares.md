@@ -73,8 +73,9 @@ feature does not load.
 
 The save reader requires the build's snapshot layout. Animation glow ownership,
 alternate theater art, a map House's low-power override and the retained
-projectile particle-system reference change that layout. The reader refuses
-saves written with earlier layouts.
+projectile particle-system reference change that layout. Pending UnitDelivery
+and ChronoWarp also retain their firing state in the current layout. The reader
+refuses saves written with earlier layouts.
 
 Ares combines with the `phobos` and `npatch` build features, and every implemented feature
 must keep working when they are compiled in. The rule and the pattern for two extensions

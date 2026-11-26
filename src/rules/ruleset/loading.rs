@@ -17,7 +17,7 @@ use crate::rules::particle_system_type::{ParticleSystemType, ParticleSystemTypeI
 use crate::rules::projectile_type::ProjectileType;
 use crate::rules::radar_event_config::RadarEventConfig;
 use crate::rules::smudge_type::SmudgeTypeRegistry;
-use crate::rules::superweapon_type::SuperWeaponType;
+use crate::rules::superweapon_type::{SuperWeaponKind, SuperWeaponType};
 use crate::rules::terrain_object_type::TerrainObjectType;
 use crate::rules::terrain_rules::TerrainRules;
 use crate::rules::tiberium_type::TiberiumTypeRegistry;
@@ -376,11 +376,21 @@ impl RuleSet {
                 sw.kind == crate::rules::superweapon_type::SuperWeaponKind::MultiMissile
                     && sw.uses_ares_handler(&rules)
             });
+        let builtin_generic_warheads: HashSet<_> = processed
+            .generic_super_weapon_warhead_states()
+            .filter_map(|(name, warhead)| {
+                let sw = rules.super_weapon(name)?;
+                (sw.kind == SuperWeaponKind::GenericWarhead && sw.uses_ares_handler(&rules))
+                    .then(|| warhead.map(str::to_ascii_uppercase))
+                    .flatten()
+            })
+            .collect();
         for (name, retained) in processed.ares_warhead_states() {
             let builtin =
                 retained.is_some_and(|settings| settings.attach_effect().is_enabled(false));
-            let ares =
-                retained.filter(|settings| ares_warheads || builtin || settings.duration() != 0);
+            let generic = builtin_generic_warheads.contains(&name.to_ascii_uppercase());
+            let ares = retained
+                .filter(|settings| ares_warheads || builtin || settings.duration() != 0 || generic);
             if let Some(warhead) = rules.warhead_mut(name) {
                 warhead.bind_ares_rules(ares, ares_warheads);
                 if builtin_nuke && let Some(retained) = retained {
@@ -388,6 +398,10 @@ impl RuleSet {
                 }
                 rules.builtin_attach_effects |= builtin;
                 rules.builtin_tunnel_emp |= ares.is_some_and(|settings| settings.duration() != 0);
+                rules.builtin_generic_attach_effects |= generic
+                    && ares.is_some_and(|settings| settings.attach_effect().duration() != 0);
+                rules.builtin_generic_emp |=
+                    generic && ares.is_some_and(|settings| settings.duration() != 0);
             }
         }
         for (category, name, armor) in processed.object_armor_states() {
@@ -693,14 +707,13 @@ impl RuleSet {
             }
         }
         let ares_way = crate::rules::ares_switch::ares_way();
-        let builtin_firestorm = rules.has_builtin_firestorm();
         for (name, ext) in processed.building_type_ext_states() {
             if let Some(handle) = rules
                 .object_category_index
                 .get(ObjectCategory::Building, name)
             {
                 let building = &mut rules.object_list[handle.0 as usize];
-                building.bind_building_type_ext(ext, ares_way, builtin_firestorm);
+                building.bind_building_type_ext(ext, ares_way);
                 if ares_way {
                     // AIBaseNormal joins the base-reservation gate above.
                     building.base_reservation_spacing = building
@@ -2084,7 +2097,9 @@ impl RuleSet {
             // Decided by `from_processed_rules` once its readers ran.
             ares: false,
             builtin_attach_effects: false,
+            builtin_generic_attach_effects: false,
             builtin_tunnel_emp: false,
+            builtin_generic_emp: false,
             phobos: false,
             reads_ares_way: false,
             ares_global_controls: processed.ares_global_controls().clone(),

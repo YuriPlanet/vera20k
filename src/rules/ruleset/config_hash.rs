@@ -806,7 +806,8 @@ impl RuleSet {
             self.object_list
                 .iter()
                 .filter(|object| {
-                    object.locomotor == crate::rules::locomotor_type::LocomotorKind::Tunnel
+                    self.builtin_generic_emp
+                        || object.locomotor == crate::rules::locomotor_type::LocomotorKind::Tunnel
                 })
                 .map(|object| {
                     (
@@ -1231,6 +1232,21 @@ impl RuleSet {
         );
         if !generic_warheads.is_empty() {
             generic_warheads.hash(&mut hasher);
+            if !self.ares {
+                let effects = generic_warheads
+                    .iter()
+                    .filter_map(|(id, settings)| {
+                        Some((
+                            id,
+                            self.warhead(settings.warhead.as_deref()?)?.ares_rules()?,
+                        ))
+                    })
+                    .collect::<Vec<_>>();
+                if !effects.is_empty() {
+                    b"builtin-generic-warhead-effects-v1".hash(&mut hasher);
+                    effects.hash(&mut hasher);
+                }
+            }
         }
         let hunters = Self::by_upper_id(
             self.super_weapons
@@ -1283,6 +1299,15 @@ impl RuleSet {
         if !builtin_handlers.is_empty() {
             b"builtin-superweapon-handlers-v1".hash(&mut hasher);
             builtin_handlers.hash(&mut hasher);
+        }
+        if !self.ares
+            && self
+                .super_weapons
+                .values()
+                .any(|sw| sw.kind == SuperWeaponKind::ChronoWarp && sw.uses_ares_handler(self))
+        {
+            b"builtin-chrono-landing-v1".hash(&mut hasher);
+            self.ares_chrono_infantry_crush().hash(&mut hasher);
         }
         let default = crate::rules::superweapon_type::AresSuperWeaponPresentation::default();
         let presentation = Self::by_upper_id(

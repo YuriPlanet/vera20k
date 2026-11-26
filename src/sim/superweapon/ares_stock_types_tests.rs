@@ -11,7 +11,7 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// Retail rules with `patch` merged over RULESMD, the Chronosphere anims
 /// bound (the lib suite loads no SHP).
-fn retail_ares_rules(patch: &str) -> Option<RuleSet> {
+pub(super) fn retail_ares_rules(patch: &str) -> Option<RuleSet> {
     let (mut ini, art) = crate::rules::retail_ini_fixture::retail_rules_and_art()?;
     ini.merge(&IniFile::from_str(patch));
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("retail rules");
@@ -505,7 +505,7 @@ fn ares_dominator_captures_through_its_state_machine() {
     let Some(rules) = retail_ares_rules(
         "[PsychicDominatorSpecial]\nDominator.FirstAnim=none\nDominator.SecondAnim=none\n\
          Dominator.Ripple=no\nDominator.PermanentCapture=no\nSW.Damage=0\n\
-         Light.Ambient=12\nLight.Red=7\n\
+         Light.Ambient=12\nLight.Red=7\nSW.Range=20\n\
          [HTNK]\nImmuneToPsionics=yes\n",
     ) else {
         return;
@@ -518,6 +518,8 @@ fn ares_dominator_captures_through_its_state_machine() {
             .unwrap()
     };
     let tank = spawn(&mut sim, "MTNK", cell);
+    let distant = spawn(&mut sim, "MTNK", (cell.0 + 15, cell.1));
+    let outside = spawn(&mut sim, "MTNK", (cell.0 + 21, cell.1));
     let immune = spawn(&mut sim, "HTNK", (cell.0 + 1, cell.1));
     let typ = crate::sim::superweapon::chronosphere_tests::charge_super(
         &mut sim,
@@ -558,6 +560,14 @@ fn ares_dominator_captures_through_its_state_machine() {
     assert_eq!(sim.psychic_dominator.status_number(), 3);
     let captured = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(captured.owner(), americans);
+    assert_eq!(
+        sim.substrate.entities.get(distant).unwrap().owner(),
+        americans
+    );
+    assert_eq!(
+        sim.substrate.entities.get(outside).unwrap().owner(),
+        russians
+    );
     assert!(!captured.seldom.mind_control.permanent());
     assert_eq!(
         sim.substrate.entities.get(immune).unwrap().owner(),
@@ -649,12 +659,12 @@ fn chronoshift(
     click(sim, rules, owner, "ChronoWarpSpecial", target);
 }
 
-/// TeleportLocomotionClass_MakeRoom (1004B980, hook 0x718275): a Unit
+/// TeleportLocomotionClass_MakeRoom (P1 0x1004C5E0, hook 0x718275): a Unit
 /// arriving on a `Chronoshift.Crushable=no` tank dies instead of it, and
 /// with `ChronoInfantryCrush=no` arriving infantry dies on a tank.
 #[test]
-fn ares_make_room_spares_uncrushable_units_and_kills_crush_shy_infantry() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+fn builtin_chronosphere_make_room_spares_uncrushable_units_and_kills_crush_shy_infantry() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let Some(rules) = retail_ares_rules(
         "[General]\nChronoInfantryCrush=no\n[HTNK]\nChronoshift.Crushable=no\n\
          [ChronoSphereSpecial]\nChronosphere.KillOrganic=no\n",
@@ -662,6 +672,7 @@ fn ares_make_room_spares_uncrushable_units_and_kills_crush_shy_infantry() {
         return;
     };
     assert!(!rules.ares_chrono_infantry_crush());
+    assert!(!rules.ares());
     let (rules, mut sim, americans) = world_with(rules, 64, &[]);
     let spawn = |sim: &mut Simulation, kind: &str, owner: &str, (x, y): (u16, u16)| {
         sim.spawn_object_at_height(kind, owner, x, y, 0, 0, &rules)

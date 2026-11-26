@@ -419,11 +419,7 @@ impl WarheadCombatRules {
         death_weapon_suppress: Option<Vec<crate::rules::superweapon_type::TechnoTypeReference>>,
     ) {
         let _ares = crate::rules::ares_switch::ares_reads();
-        self.mind_control_permanent =
-            section.read_ares_bool("MindControl.Permanent", self.mind_control_permanent);
-        self.iron_curtain_duration =
-            section.read_ares_int("IronCurtain.Duration", self.iron_curtain_duration);
-        self.iron_curtain_cap = section.read_ares_int("IronCurtain.Cap", self.iron_curtain_cap);
+        self.read_detonation_pass(section);
         if let Some(anim) = inf_death_anim {
             self.inf_death_anim = anim;
         }
@@ -431,8 +427,6 @@ impl WarheadCombatRules {
         self.sonar_duration = section.read_ares_int("Sonar.Duration", self.sonar_duration);
         self.disable_weapons_duration =
             section.read_ares_int("DisableWeapons.Duration", self.disable_weapons_duration);
-        self.iron_curtain_flash =
-            section.read_ares_nullable_bool("IronCurtain.Flash", self.iron_curtain_flash);
         self.temporal_health_factor =
             section.read_ares_double_bits("Temporal.HealthFactor", self.temporal_health_factor);
         if temporal_warp_away.is_some() {
@@ -552,6 +546,18 @@ impl WarheadCombatRules {
 
     pub(crate) fn mind_control_permanent(&self) -> bool {
         self.mind_control_permanent
+    }
+
+    /// The P1 WarheadTypeExt INI fields used by both BulletClass and the
+    /// built-in GenericWarhead activation at 0x10072670.
+    pub(crate) fn read_detonation_pass(&mut self, section: &IniSection) {
+        self.mind_control_permanent =
+            section.read_ares_bool("MindControl.Permanent", self.mind_control_permanent);
+        self.iron_curtain_duration =
+            section.read_ares_int("IronCurtain.Duration", self.iron_curtain_duration);
+        self.iron_curtain_cap = section.read_ares_int("IronCurtain.Cap", self.iron_curtain_cap);
+        self.iron_curtain_flash =
+            section.read_ares_nullable_bool("IronCurtain.Flash", self.iron_curtain_flash);
     }
     /// `IronCurtain.Duration` and `IronCurtain.Cap`.
     pub(crate) fn iron_curtain(&self) -> (i32, i32) {

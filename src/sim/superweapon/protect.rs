@@ -141,9 +141,9 @@ pub(super) fn area_technos(sim: &Simulation, range: (f32, i32), center: (u16, u1
     area_technos_with(sim, range, center, false)
 }
 
-/// Helpers::Alex::for_each_in_rect_or_spread (the Dominator's,
-/// `10037840`): the same rectangle, else for a height of 0 or less the
-/// CellSpread of `max(int(width), 0)` when positive.
+/// Ares 3.0p1 PsyDom_Fire (0x100382E0, hook 0x0053B080): a rectangle, or
+/// the CellSpreadEnumerator at 0x10036560. The caller truncates the range
+/// at 0x100384D7, ignores nonpositive values, and enumerates through band 256.
 pub(super) fn area_technos_in_spread(
     sim: &Simulation,
     range: (f32, i32),
@@ -188,8 +188,9 @@ fn area_technos_with(
         }
     };
     if spread && !rectangle {
-        if height <= 0 && (width as i32) > 0 {
-            for &(dx, dy) in crate::sim::combat::cell_spread::sweep(width as i32 as usize) {
+        if height <= 0 && (1.0..2_147_483_648.0).contains(&width) {
+            let band = (width as u16).min(crate::sim::cell_rect::MAX_CELL_SPREAD);
+            for (dx, dy) in crate::sim::cell_rect::cell_spread_rings(0, band) {
                 visit(cx + i32::from(dx), cy + i32::from(dy));
             }
         }

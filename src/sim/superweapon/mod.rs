@@ -1205,9 +1205,11 @@ impl SuperWeaponInstance {
     /// held, for [`Self::recharge_time`] (VERA: [`Self::next_recharge`],
     /// which differs only with building charges). `CameoChargeState`, -1 on
     /// both restarts, is the sidebar's.
-    fn finish_click_fire(&mut self, sw: &SuperWeaponType, current_frame: u32) {
+    fn finish_click_fire(&mut self, sw: &SuperWeaponType, current_frame: u32, ares: bool) {
         let frame = current_frame as i32;
-        if !sw.post_click {
+        // Ares 3.0p1 0x10035D92..0x10035DA8 leaves readiness set for
+        // both click phases. The paired Fire_SW tail resets the source.
+        if !(sw.post_click || ares && sw.pre_click) {
             self.is_ready = false;
         }
         if self.one_time {
@@ -2167,7 +2169,6 @@ pub(crate) fn tick_active_superweapon_effects(
     let chrono = sim.step_chrono_screen();
     sim.publish_trigger_effects(chrono);
     let storm = lightning_storm::process(sim, rules, overlay_registry, frame_effects);
-    unit_delivery::tick(sim, rules, overlay_registry, frame_effects);
     chronosphere::ares_tick_chrono_warps(sim, rules, overlay_registry, frame_effects);
     dominator || storm
 }

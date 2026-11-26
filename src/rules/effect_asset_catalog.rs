@@ -247,6 +247,19 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
         {
             insert(animation);
         }
+        if sw.kind == SuperWeaponKind::GenericWarhead
+            && sw.uses_ares_handler(rules)
+            && let Some(animation) = sw
+                .generic_warhead
+                .as_ref()
+                .and_then(|settings| rules.warhead(settings.warhead.as_deref()?))
+                .and_then(|warhead| warhead.ares_rules())
+                .map(|warhead| warhead.attach_effect())
+                .filter(|effect| effect.duration() != 0)
+                .and_then(|effect| effect.animation())
+        {
+            insert(animation);
+        }
         if sw.kind == SuperWeaponKind::MultiMissile
             && sw.uses_ares_handler(rules)
             && let Some(metadata) = rules.super_weapon_metadata(&sw.id)
@@ -281,6 +294,19 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     for warhead in rules.warheads_iter() {
         for name in &warhead.anim_list {
             insert(name);
+        }
+        if let Some(ion) = warhead.ares_combat().map(|combat| combat.ion_cannon())
+            && ion.enabled()
+        {
+            for name in [
+                ion.blast(&rules.general.ion_blast_anim),
+                ion.beam(&rules.general.ion_beam_anim),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                insert(name);
+            }
         }
         // Ares 3.0p1 BulletClass_Update_NukeBall (0x467E59 -> 0x10037400)
         // needs the registered PreImpactAnim's frames before its wait starts.
@@ -335,6 +361,7 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     if ares_way || configured_emp || rules.temporal_attach_effects_enabled() {
         for object in rules.all_objects() {
             if (ares_way
+                || rules.builtin_generic_emp()
                 || configured_emp
                     && object.locomotor == crate::rules::locomotor_type::LocomotorKind::Tunnel)
                 && let Some(Some(name)) = object.emp_rules().and_then(|emp| emp.sparkles())

@@ -327,6 +327,7 @@ impl RulesPassProcessor {
             self.allocate_explicit_family(pass, "WeaponTypes", RulesTypeFamily::Weapon, 0x800);
             self.ares_global_controls.read_before_type_data(pass);
         }
+        self.ares_global_controls.read_chrono_infantry_crush(pass);
         // The same 1002AB60 reads the tiberium globals after CanMakeStuffUp;
         // its warhead and anim are Find-only reads against this pass's
         // registries so far.
