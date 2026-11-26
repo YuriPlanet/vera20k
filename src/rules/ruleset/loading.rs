@@ -783,6 +783,12 @@ impl RuleSet {
                 projectile.shrapnel_weapon = shrapnel.map(str::to_owned);
             }
         }
+        for (name, system) in processed.projectile_attached_system_states() {
+            let system = rules.ps_type_id_by_name(system);
+            if let Some(projectile) = rules.projectile_mut(name) {
+                projectile.attached_system = system;
+            }
+        }
         for (name, (weapon, aux_building)) in processed.super_weapon_reference_states() {
             if let Some(super_weapon) = rules
                 .super_weapons

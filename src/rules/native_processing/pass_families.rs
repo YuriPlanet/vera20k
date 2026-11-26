@@ -344,6 +344,19 @@ impl RulesPassProcessor {
                 {
                     self.family_mut(RulesTypeFamily::Projectile)[index].shrapnel_weapon = weapon;
                 }
+                // Ares 3.0p1 0x10019BC6 -> 0x10019850: find an existing
+                // ParticleSystemType by name. None clears it, a miss retains.
+                let system = crate::rules::ares_switch::not_ares_read(|| {
+                    self.resolve_existing_type_from(
+                        raw,
+                        "AttachedSystem",
+                        RulesTypeFamily::ParticleSystem,
+                    )
+                });
+                if let Some(system) = system {
+                    self.family_mut(RulesTypeFamily::Projectile)[index]
+                        .projectile_attached_system = system;
+                }
             }
             index += 1;
         }
@@ -697,13 +710,25 @@ impl RulesPassProcessor {
         }
     }
 
-    pub(super) fn process_particle_family(&mut self, pass: &IniFile, fixed_sounds: &SoundRegistry) {
+    pub(super) fn process_particle_family(
+        &mut self,
+        pass: &IniFile,
+        fixed_art: &IniFile,
+        fixed_sounds: &SoundRegistry,
+    ) {
         let mut index = 0;
         while index < self.family_len(RulesTypeFamily::Particle) {
             if let Some(raw) = self.begin_rules_member_read(RulesTypeFamily::Particle, index, pass)
             {
-                self.family_mut(RulesTypeFamily::Particle)[index]
-                    .read_object_sound(&raw, fixed_sounds);
+                let theater = self.image_theater;
+                let member = &mut self.family_mut(RulesTypeFamily::Particle)[index];
+                let art = member.object_image.read_ini(
+                    raw,
+                    fixed_art,
+                    ObjectImageKind::Ordinary,
+                    theater,
+                );
+                member.read_object_sound(raw, fixed_sounds);
                 if let Some(warhead) =
                     self.resolve_scalar_from(&raw, "Warhead", RulesTypeFamily::Warhead, 0x80)
                 {
@@ -718,7 +743,7 @@ impl RulesPassProcessor {
                 }
                 self.family_mut(RulesTypeFamily::Particle)[index]
                     .particle_read
-                    .apply_pass(&raw);
+                    .apply_pass(raw, art);
             }
             index += 1;
         }

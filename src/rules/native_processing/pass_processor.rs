@@ -1157,7 +1157,7 @@ impl RulesPassProcessor {
         self.process_plain_family(RulesTypeFamily::Terrain, pass, fixed_art, fixed_sounds);
         self.process_plain_family(RulesTypeFamily::Smudge, pass, fixed_art, fixed_sounds);
         self.process_plain_family(RulesTypeFamily::Overlay, pass, fixed_art, fixed_sounds);
-        self.process_particle_family(pass, fixed_sounds);
+        self.process_particle_family(pass, fixed_art, fixed_sounds);
         self.process_particle_system_family(pass, fixed_sounds);
         self.process_voxel_anim_family(pass, fixed_art, fixed_sounds);
         // MissionControl adds no Type references.

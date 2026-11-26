@@ -6,7 +6,7 @@ dispositions and smaller residuals are in its own `docs/ares-*.md`, and the hook
 on purpose are in [ares-skipped-hooks.md](ares-skipped-hooks.md).
 The [Ares 3.0p1 V2.5 index](zh-CN/ares-3.0-differences-v2.5.html) tracks
 the individual items on `Base-for-modders`, including 70 partially implemented
-and 24 unimplemented entries.
+and 21 unimplemented entries.
 
 ## Where it stands
 

@@ -1113,6 +1113,14 @@ impl RuleSet {
             b"airburst-weapons-v1".hash(&mut hasher);
             airburst_weapons.hash(&mut hasher);
         }
+        let attached_systems =
+            Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
+                projectile.attached_system.map(|system| (id, system))
+            }));
+        if !attached_systems.is_empty() {
+            b"projectile-attached-system-v1".hash(&mut hasher);
+            attached_systems.hash(&mut hasher);
+        }
         // A later invalid raw token retains BulletType+294. Equal flattened
         // INIs can therefore differ in the child-fan and parent-cluster gates.
         let airburst_flags = self
@@ -1335,6 +1343,9 @@ impl RuleSet {
         }
         for particle in &self.particle_types {
             (&particle.name, &particle.warhead).hash(&mut hasher);
+            if particle.use_line_trail {
+                b"particle-use-line-trail-v1".hash(&mut hasher);
+            }
         }
         for voxel_anim in &self.voxel_anim_types {
             (

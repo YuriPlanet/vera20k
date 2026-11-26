@@ -579,6 +579,9 @@ pub(super) struct ProcessedType {
     /// existing pointer on empty input, else stores the Weapon factory result.
     #[serde(default)]
     pub(super) airburst_weapon: Option<String>,
+    /// Ares 3.0p1 BulletTypeExt+0x48, an existing ParticleSystemType.
+    #[serde(default)]
+    pub(super) projectile_attached_system: Option<String>,
 }
 
 /// The ObjectType `Image` and TechnoType pointer fields each reached ReadINI
@@ -1174,6 +1177,7 @@ impl ProcessedType {
             anim_references: AnimTypeReferences::default(),
             shrapnel_weapon: None,
             airburst_weapon: None,
+            projectile_attached_system: None,
         }
     }
 }
