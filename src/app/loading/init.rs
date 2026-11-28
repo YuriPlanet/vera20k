@@ -4183,7 +4183,10 @@ fn load_map_first_step(
                                                         let (manifest, pending_atlases) = if matches!(
                                                             startup,
                                                             LoadingStartup::Network(_)
-                                                        ) && !prepared_manifest.has_picture_batches() {
+                                                        )
+                                                            && !prepared_manifest
+                                                                .has_picture_batches()
+                                                        {
                                                             (
                                                                 prepared_manifest.finish(
                                                                     services.gpu,
