@@ -514,7 +514,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 50],
+    pub(crate) vera: [(&'static str, String); 51],
 }
 
 impl RetailOptionsLoad {
@@ -2356,6 +2356,22 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 "ColorVisionMode={value} survives the profile writer"
             );
         }
+    }
+
+    #[test]
+    fn profile_writer_persists_the_npatch_setting() {
+        use crate::util::npatch_launch::NpatchSetting;
+
+        let startup = RetailStartupOptions::default();
+        let profile = RetailOptionsProfile {
+            npatch: NpatchSetting::Off,
+            ..RetailOptionsProfile::default()
+        };
+        let saved = profile.transform_settings(b"");
+        assert_eq!(
+            load_snapshot(&startup, &saved).retained_profile.npatch,
+            NpatchSetting::Off
+        );
     }
 
     /// HD art starts off (the original picture) and `HdArt=` survives the
