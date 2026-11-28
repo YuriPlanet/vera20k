@@ -713,6 +713,7 @@ mod tests {
         crate::app::rules_parts::agreed_ini(
             profile.ares,
             profile.kratos,
+            profile.npatch,
             profile.ra2_mode,
             &existing_personal_rules(&profile),
         )
@@ -729,12 +730,12 @@ mod tests {
         let guest = TestDirectory::new("agreed-ini-guest");
         host.write(
             "VERA.INI",
-            b"[VERA]\nAres=yes\nKratos=on\nTerrainDeformation=true\nSuperweaponLimit=7\nWasmBudget=5000\n",
+            b"[VERA]\nAres=yes\nKratos=on\nNPatch=On\nTerrainDeformation=true\nSuperweaponLimit=7\nWasmBudget=5000\n",
         );
         let ini = agreed_ini_of(host.path());
         assert_eq!(
             serde_json::to_string(&ini).unwrap(),
-            r#"{"VERA":{"Ares":"On","Kratos":"On","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
+            r#"{"VERA":{"Ares":"On","Kratos":"On","NPatch":"On","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
         );
         let written: String = ini["VERA"]
             .iter()

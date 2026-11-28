@@ -1024,6 +1024,7 @@ impl ProcessAssets {
             ini: crate::app::rules_parts::agreed_ini(
                 assets.ares_setting(),
                 self.kratos_setting,
+                self.npatch_setting,
                 crate::util::ra2_launch::enabled(),
                 rules.personal_rules(),
             ),
@@ -1673,23 +1674,31 @@ mod tests {
             (
                 process.multiplayer_rules_digest("").unwrap(),
                 parts["settings"].clone(),
+                parts["settings"]["ini"].clone(),
             )
         };
         let stock = game(Auto, "");
         assert!(stock.1.get("npatch").is_none());
         assert!(stock.1.get("npatch_fixes").is_none());
+        assert_eq!(stock.2["VERA"]["NPatch"], "Auto");
         let off_stock = game(Off, "");
-        assert_eq!(off_stock, stock, "Off on stock data changes nothing");
+        assert_eq!(off_stock.0, stock.0, "Off on stock data adds no digest");
+        assert!(off_stock.1.get("npatch").is_none());
+        assert!(off_stock.1.get("npatch_fixes").is_none());
+        assert_eq!(off_stock.2["VERA"]["NPatch"], "Off");
         let off_data = game(Off, "[General]\nNPatch=yes\n");
         assert_ne!(off_data.0, stock.0);
         assert!(off_data.1.get("npatch").is_none());
+        assert_eq!(off_data.2["VERA"]["NPatch"], "Off");
         let auto_data = game(Auto, "[General]\nNPatch=yes\n");
         assert_eq!(auto_data.1["npatch"], serde_json::Value::Bool(true));
         assert_eq!(auto_data.1["npatch_fixes"], serde_json::Value::Bool(true));
+        assert_eq!(auto_data.2["VERA"]["NPatch"], "Auto");
         let enabled = game(On, "");
         assert_ne!(enabled.0, stock.0);
         assert_eq!(enabled.1["npatch"], serde_json::Value::Bool(true));
         assert_eq!(enabled.1["npatch_fixes"], serde_json::Value::Bool(true));
+        assert_eq!(enabled.2["VERA"]["NPatch"], "On");
     }
 
     #[test]
