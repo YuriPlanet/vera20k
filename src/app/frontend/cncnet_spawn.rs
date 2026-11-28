@@ -286,8 +286,8 @@ impl CampaignSpawn {
                 .enumerate()
                 .find(|(_, entry)| entry.scenario().eq_ignore_ascii_case(&requested));
             anyhow::ensure!(
-                found.is_some() || !requested.contains('/'),
-                "Campaign Scenario {:?} is outside the launcher's mission list",
+                found.is_some() || !requested.contains('/') || self.scenario_directory.is_some(),
+                "Campaign Scenario {:?} has no launch directory",
                 self.scenario
             );
             found

@@ -88,8 +88,10 @@ complete mission loading or all downstream campaign extensions.
 
 When a mod supplies a launcher mission list, a matching `Scenario` starts the
 listed mission with its CD and final movie. Disabled missions are refused.
-Nested mission maps come from the selected mod folder. An unlisted flat
-filename such as a generated `spawnmap.ini` keeps the external record-0 path.
+Loose mission maps come from the files selected when the mod was opened.
+Unlisted external scenarios such as a generated `spawnmap.ini` retain record
+0 for metadata, including when its own mission is disabled. An unlisted nested
+scenario must resolve inside the launch file's directory.
 
 Supported extensions:
 

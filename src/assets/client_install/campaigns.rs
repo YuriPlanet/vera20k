@@ -12,6 +12,8 @@ pub struct ClientCampaign {
     pub group: String,
     pub description: String,
     pub scenario: String,
+    /// The scenario must come from its loose file inside the selected package.
+    pub loose_scenario: bool,
     pub cd: i32,
     pub final_movie: String,
     pub enabled: bool,
@@ -166,10 +168,10 @@ impl CampaignReader<'_> {
                 header = description;
                 continue;
             }
-            let (scenario, available) = match resolve_file(self.root, scenario) {
-                Ok(Some(path)) => (relative_file_name(self.root, &path)?, true),
-                Ok(None) if !scenario.contains(['/', '\\']) => (scenario.to_owned(), true), // MIX
-                Ok(None) => (scenario.replace('\\', "/"), false),
+            let (scenario, loose_scenario, available) = match resolve_file(self.root, scenario) {
+                Ok(Some(path)) => (relative_file_name(self.root, &path)?, true, true),
+                Ok(None) if !scenario.contains(['/', '\\']) => (scenario.to_owned(), false, true), // MIX
+                Ok(None) => (scenario.replace('\\', "/"), true, false),
                 Err(_) => continue,
             };
             let group = ini
@@ -195,6 +197,7 @@ impl CampaignReader<'_> {
                 no_difficulty: ini.enabled(id, "NoDifficulty"),
                 build_off_ally: ini.enabled(id, "BuildOffAlly"),
                 scenario,
+                loose_scenario,
             });
         }
         Ok(true)

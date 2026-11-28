@@ -479,9 +479,35 @@ fn relative_file_name(root: &Path, path: &Path) -> Result<String, String> {
         .map_err(str::to_owned)
 }
 
-/// Recheck containment when opening a declared loose scenario from a mounted mod.
-pub(crate) fn resolve_client_file(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
-    resolve_file(&canonical(root)?, name)
+/// Resolve a launcher's relative file, preserving its caller's root spelling.
+pub fn resolve_client_file(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    let base = canonical(root)?;
+    let Some(path) = resolve_file(&base, name)? else {
+        return Ok(None);
+    };
+    Ok(Some(root.join(relative_file_name(&base, &path)?)))
+}
+
+impl ClientInstall {
+    pub(crate) fn loose_campaign(&self, name: &str) -> Option<&ClientCampaign> {
+        let name = name.replace('\\', "/");
+        self.campaigns
+            .as_ref()?
+            .iter()
+            .find(|row| row.loose_scenario && row.scenario.eq_ignore_ascii_case(&name))
+    }
+}
+
+impl ClientCampaign {
+    pub(crate) fn loose_path(&self, root: &Path) -> Result<PathBuf, String> {
+        match resolve_client_file(root, &self.scenario)? {
+            Some(path) if path == root.join(&self.scenario) => Ok(path),
+            _ => Err(format!(
+                "Launcher mission map {} has moved or is missing from the mod",
+                self.scenario
+            )),
+        }
+    }
 }
 
 /// Resolve every component case-insensitively, checking symlinks before

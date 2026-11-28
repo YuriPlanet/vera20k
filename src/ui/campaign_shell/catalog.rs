@@ -187,6 +187,7 @@ mod tests {
             group: String::new(),
             description: String::new(),
             scenario: "opening.map".into(),
+            loose_scenario: false,
             cd: -1,
             final_movie: String::new(),
             enabled: true,
