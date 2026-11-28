@@ -168,6 +168,18 @@ pub(crate) fn spend_money(houses: &mut Houses, owner: InternedId, amount: i32) {
     }
 }
 
+/// `HouseClass::TransactMoney` as YRpp defines it for Kratos: a non-negative
+/// amount through [`add_credits`] (`HouseClass::Add_Credits @ 0x004F9950`), a
+/// negative one through [`spend_money`] (`Spend_Money @ 0x004F9790`) with the
+/// saturating magnitude (`TakeMoney(-amount)`).
+pub(crate) fn transact_money(houses: &mut Houses, owner: InternedId, amount: i32) {
+    if amount >= 0 {
+        add_credits(houses, owner, amount);
+    } else {
+        spend_money(houses, owner, amount.saturating_neg());
+    }
+}
+
 /// [`Economy::available_money`](crate::sim::economy::Economy::available_money)
 /// of `owner`'s wallet (the money interface's slot `+0x18`,
 /// `Available_Money @ 0x004F6990`); 0 for a house that does not exist.

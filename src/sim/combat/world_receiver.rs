@@ -7,6 +7,7 @@
 use super::world_fire::{object_get_coords, retaliation_reaches};
 use super::*;
 use crate::rules::ruleset::SoundName;
+use crate::sim::credit_income;
 use crate::sim::ext_modules::modifiers::Immunity::Radiation;
 use crate::sim::movement::{DamageRetaliation, ScatterFlags};
 use crate::sim::world::techno_ai_cloak::emit_configured_cloak_sound;
@@ -911,25 +912,12 @@ fn collect_area_at<'r>(
     origin: (u64, Option<InternedId>, InternedId),
     effects: &mut FrameEffects<'_>,
 ) -> AreaAtImpact<'r> {
-    // Kratos `MapClass_DamageArea` (`0x489280`, arm `0x489286`): the attacking
-    // house gains the warhead's `ShowMeTheMoney` at every entry, before the
-    // receivers are collected. This shared entry sees a bullet's detonation
-    // too; a negative value charges through `HouseClass::Spend_Money`
-    // (`0x004F9790`), which zeroes a balance the charge does not cover.
+    // Kratos `MapClass_DamageArea` (hook `0x489280`): one `TransactMoney` per entry.
     if rules.kratos()
         && warhead.show_me_the_money != 0
         && let Some(house) = origin.1
     {
-        let amount = warhead.show_me_the_money;
-        if amount > 0 {
-            crate::sim::credit_income::add_credits(&mut world.houses, house, amount);
-        } else {
-            crate::sim::credit_income::spend_money(
-                &mut world.houses,
-                house,
-                amount.saturating_neg(),
-            );
-        }
+        credit_income::transact_money(&mut world.houses, house, warhead.show_me_the_money);
     }
     // Observe the shared entry, including Bullet and nested receiver calls;
     // an external-only wrapper misses those paths and must not double-count.
