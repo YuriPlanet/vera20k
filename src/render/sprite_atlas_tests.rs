@@ -72,7 +72,9 @@ fn loading_job_publishes_the_same_index_pages_after_gpu_retirement() {
         .unwrap();
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     let actual = loop {
-        if let std::task::Poll::Ready(atlas) = pending.poll(&gpu.device, &gpu.queue).unwrap() {
+        if let std::task::Poll::Ready(atlas) =
+            pending.poll(&gpu.device, &gpu.queue, &batch).unwrap()
+        {
             break atlas.unwrap();
         }
         assert!(Instant::now() < deadline, "loading band did not retire");
@@ -106,6 +108,7 @@ fn empty_upload(initial: bool) -> ShpAtlasUpload {
         new_remaps: HashSet::new(),
         load_harvest_overlay: false,
         pictures: Default::default(),
+        picture_batches: Default::default(),
         picture_unrenderable: Vec::new(),
     }
 }
@@ -203,6 +206,58 @@ impl StoredFrameTestDirectory {
 impl Drop for StoredFrameTestDirectory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn browser_picture_batches_bound_decoded_canvases_and_keep_frame_aliases() {
+    use crate::render::picture_atlas::PictureFrameId;
+    use crate::rules::art_data::PictureDecl;
+
+    let directory = StoredFrameTestDirectory::new();
+    let png =
+        crate::assets::picture_file::encode_frames(2, 2, &[vec![255; 16], vec![0; 16]]).unwrap();
+    let mut sources = Vec::new();
+    for file in ["A.png", "B.png"] {
+        std::fs::write(directory.0.join(file), &png).unwrap();
+        sources.push(PictureSource {
+            decl: PictureDecl {
+                file: file.into(),
+                size: Some([1, 1]),
+            },
+            section: file.into(),
+        });
+    }
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let mut requests = Vec::new();
+    for source in &sources {
+        for (frame, deferred) in [(0, false), (0, true), (1, false)] {
+            requests.push((
+                PictureFrameId {
+                    file: source.decl.file.clone(),
+                    size: source.decl.size,
+                    frame,
+                    deferred,
+                },
+                source,
+            ));
+        }
+    }
+    // Each file costs two 1x1 game frames and four 2x2 RGBA canvases.
+    // Multiple render keys for one file must share that estimate.
+    let batches = PictureBatch::plan(requests, &assets, 74);
+    assert_eq!(batches.len(), 2);
+    drop(assets);
+    for group in batches {
+        let result = group.draw();
+        assert_eq!(result.frames.len(), 2);
+        assert_eq!(result.empty.len(), 1);
+        assert_eq!(result.empty[0].frame, 1);
+        assert_eq!(result.hd_sources.len(), 1);
+        for (id, frame) in result.frames {
+            assert_eq!(frame.sprite.rgba, [255; 4]);
+            assert_eq!(frame.sprite.house.is_some(), id.deferred);
+        }
     }
 }
 

@@ -31,6 +31,10 @@ use crate::assets::mix_archive::SharedBytes;
 use crate::assets::pal_file::Color;
 use crate::assets::picture_file::{FrameStream, PictureError, check_picture_storage};
 
+#[path = "picture_batches.rs"]
+mod batches;
+pub(crate) use batches::PictureBatch;
+
 /// A house colour ramp's entries, palette indices 16–31
 /// (`HouseColorRamps::ramp`).
 pub(crate) const RAMP_SIZE: usize = 16;
@@ -1049,22 +1053,21 @@ fn stream_picture(
     decl: &crate::rules::art_data::PictureDecl,
     asset_manager: &crate::assets::asset_manager::AssetManager,
 ) -> Result<GamePictureFrames, PictureArtError> {
-    let mask_name = format!(
-        "{}.mask.png",
-        file.rsplit_once('.').map_or(file, |(stem, _)| stem)
-    );
-    let canvas = decl.size.map(|size| size.map(|side| side.unsigned_abs()));
-    let mask = crate::assets::picture_file::find_picture(&mask_name, |name| {
+    let canvas = decl.size.map(|size| size.map(i32::unsigned_abs));
+    GamePictureFrames::stream(picture_bytes(file, bytes, asset_manager), canvas)
+}
+
+fn picture_bytes(
+    file: &str,
+    picture: SharedBytes,
+    asset_manager: &crate::assets::asset_manager::AssetManager,
+) -> PictureBytes {
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let mask = crate::assets::picture_file::find_picture(&format!("{stem}.mask.png"), |name| {
         asset_manager.get_shared(name)
     })
     .map(|(_, mask)| mask);
-    GamePictureFrames::stream(
-        PictureBytes {
-            picture: bytes,
-            mask,
-        },
-        canvas,
-    )
+    PictureBytes { picture, mask }
 }
 
 /// Log `source`'s picture `file` as decoded, or why it cannot be drawn, as
@@ -1348,6 +1351,26 @@ pub(crate) fn pack_picture_pages(
     frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
 ) -> Vec<PackedPicturePage> {
+    // A browser adapter can advertise 16384. A page that size needs over a
+    // GiB of upload buffers. Normally use at most 2048, but preserve a
+    // larger single sprite when the actual adapter supports it.
+    let max_side = if cfg!(all(
+        feature = "wasm",
+        target_arch = "wasm32",
+        target_os = "unknown"
+    )) {
+        let largest = frames
+            .iter()
+            .map(|(_, frame)| {
+                let sprite = &frame.sprite;
+                (sprite.size[0].max(sprite.size[1]) + 2 * PAGE_GAP) * sprite.scale
+            })
+            .max()
+            .unwrap_or(0);
+        max_side.min(2048.max(largest.next_multiple_of(1 << ZOOM_OUT_LEVELS)))
+    } else {
+        max_side
+    };
     let mut by_scale: std::collections::BTreeMap<u32, Vec<(PictureFrameId, PictureFrame)>> =
         Default::default();
     for frame in frames {

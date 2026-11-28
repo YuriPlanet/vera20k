@@ -4179,11 +4179,11 @@ fn load_map_first_step(
         overlay_iso_palette.as_ref(),
     );
                                                         // Display-only workers do not own the native Rules/process lease or
-                                                        // advance the staged world. Keep the existing network timing path intact.
+                                                        // advance the staged world. Browser picture uploads must yield to the network event loop.
                                                         let (manifest, pending_atlases) = if matches!(
                                                             startup,
                                                             LoadingStartup::Network(_)
-                                                        ) {
+                                                        ) && !prepared_manifest.has_picture_batches() {
                                                             (
                                                                 prepared_manifest.finish(
                                                                     services.gpu,
