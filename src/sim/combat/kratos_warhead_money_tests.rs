@@ -59,6 +59,10 @@ fn credits(sim: &Simulation, owner: InternedId) -> i32 {
     sim.houses[&owner].economy().available_money()
 }
 
+fn spent(sim: &Simulation, owner: InternedId) -> i32 {
+    sim.houses[&owner].economy().spent_credits()
+}
+
 /// A positive value pays the attacking house on every area damage, and the key
 /// is also what turns the Kratos switch on.
 #[test]
@@ -72,15 +76,51 @@ fn a_positive_value_pays_the_attacking_house() {
     assert_eq!(credits(&sim, owner), before + 250);
 }
 
-/// A negative value takes credits away.
+/// A negative value charges through `HouseClass::Spend_Money` (`0x004F9790`):
+/// a charge the balance does not cover takes the whole balance and leaves
+/// zero, and what it took joins the spending statistic.
 #[test]
-fn a_negative_value_charges_the_attacking_house() {
-    let (mut sim, rules, firer, target, owner) = scene("ShowMeTheMoney=-100\n");
-    let before = credits(&sim, owner);
+fn a_charge_larger_than_the_balance_zeroes_it() {
+    let (mut sim, rules, firer, target, owner) = scene("ShowMeTheMoney=-250\n");
+    sim.houses
+        .get_mut(&owner)
+        .expect("owner house")
+        .economy_mut_for_test()
+        .set_credits_for_test(100);
+    let spent_before = spent(&sim, owner);
 
     detonate(&mut sim, &rules, firer, target, "WH");
 
-    assert_eq!(credits(&sim, owner), before - 100);
+    assert_eq!(credits(&sim, owner), 0);
+    assert_eq!(spent(&sim, owner), spent_before + 100);
+}
+
+/// A bullet's detonation calls `Apply_area_damage` directly
+/// (`0x00469A69..0x00469A75`), not through the direct-caller wrapper, so it
+/// pays at the shared entry too.
+#[test]
+fn a_projectile_detonation_pays_the_attacking_house() {
+    use crate::sim::projectile::{
+        ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload, ProjectileTarget,
+    };
+    let (mut sim, rules, firer, target, owner) = scene("ShowMeTheMoney=250\n");
+    let before = credits(&sim, owner);
+    let position = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).expect("target").position,
+    );
+    let detonation = ProjectileDetonation {
+        projectile_id: 1,
+        source_id: firer,
+        target: ProjectileTarget::Entity(target),
+        impact: ProjectileCoord::new(position.x, position.y, position.z),
+        payload: ProjectilePayload::new(1, sim.intern("WH"), None, false),
+        reason: ProjectileDetonationReason::ReachedTarget,
+    };
+    let mut run = super::world_receiver::ReceiverRun::default();
+    super::world_receiver::commit_projectiles(&mut sim, &mut run, &[detonation], &rules, None);
+    run.finish();
+
+    assert_eq!(credits(&sim, owner), before + 250);
 }
 
 /// Without the key nothing is paid, and the switch stays off.
