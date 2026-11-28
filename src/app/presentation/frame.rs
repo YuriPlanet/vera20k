@@ -1119,8 +1119,14 @@ impl Mission {
 /// `GameEntity::miner` as drawing reads it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Miner {
+    harvesting_at_rest: bool,
+}
+
+impl Miner {
     /// The ore-gathering overlay reads Is_Moving_Now at the display frame (0x0073D114).
-    pub(crate) harvesting_at_rest: bool,
+    pub(crate) fn is_harvesting_at_rest(self) -> bool {
+        self.harvesting_at_rest
+    }
 }
 
 /// `GameEntity::cloak` as drawing reads it.
