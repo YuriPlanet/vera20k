@@ -32,7 +32,9 @@ use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::render::atlas_growth::{self, GrowthShelf, SPRITE_PADDING};
 use crate::render::batch::{BatchRenderer, BatchTexture};
-use crate::render::picture_atlas::{PictureBatch, PictureSource, PictureSources};
+use crate::render::picture_atlas::{
+    BufferedPictureFrames, PictureBatch, PictureSource, PictureSources,
+};
 use crate::rules::art_data::{self, ArtRegistry};
 use crate::rules::effect_asset_catalog::available_effect_anim_frame_count;
 use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps};
@@ -4396,8 +4398,11 @@ impl ShpAtlasUpload {
             }
             None => atlas.insert(pack_sprites(device, queue, batch, rendered, rows)),
         };
-        for group in upload.picture_batches.drain(..) {
-            atlas.append_pictures(device, queue, batch, group.draw());
+        let mut buffered = BufferedPictureFrames::default();
+        while let Some(group) = upload.picture_batches.pop_front() {
+            let mut drawn = group.draw();
+            buffered.coalesce(&mut drawn, upload.picture_batches.is_empty());
+            atlas.append_pictures(device, queue, batch, drawn);
         }
         atlas.append_pictures(device, queue, batch, pictures);
         upload.publish(atlas, previous_count, unrenderable);

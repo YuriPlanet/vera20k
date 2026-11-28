@@ -14,6 +14,35 @@ struct FileWork {
 
 pub(crate) struct PictureBatch(Vec<FileWork>);
 
+pub(crate) const BROWSER_PAGE_SIDE: u32 = 2048;
+
+/// Big source canvases can crop to a handful of texels. Keep their small
+/// frames together until there is roughly a page to upload, so the number
+/// of decode batches does not consume the atlas's page IDs.
+#[derive(Default)]
+pub(crate) struct BufferedPictureFrames {
+    frames: Vec<(PictureFrameId, PictureFrame)>,
+    texels: u64,
+}
+
+impl BufferedPictureFrames {
+    pub(crate) fn coalesce(&mut self, drawn: &mut PreparedPictures, last: bool) {
+        for (_, frame) in &drawn.frames {
+            // Base atlas frames have one texel per game pixel.
+            let [w, h] = frame
+                .sprite
+                .size
+                .map(|side| u64::from(side) + u64::from(2 * PAGE_GAP));
+            self.texels = self.texels.saturating_add(w * h);
+        }
+        self.frames.append(&mut drawn.frames);
+        if last || self.texels >= u64::from(BROWSER_PAGE_SIDE).pow(2) {
+            std::mem::swap(&mut self.frames, &mut drawn.frames);
+            self.texels = 0;
+        }
+    }
+}
+
 impl PictureBatch {
     /// Target working set for decoded frames and their compositing canvases.
     /// A single larger animation runs alone.

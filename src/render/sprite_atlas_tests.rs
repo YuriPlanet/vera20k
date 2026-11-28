@@ -248,15 +248,26 @@ fn browser_picture_batches_bound_decoded_canvases_and_keep_frame_aliases() {
     let batches = PictureBatch::plan(requests, &assets, 74);
     assert_eq!(batches.len(), 2);
     drop(assets);
-    for group in batches {
-        let result = group.draw();
+    let mut buffered = BufferedPictureFrames::default();
+    let count = batches.len();
+    for (index, group) in batches.into_iter().enumerate() {
+        let mut result = group.draw();
         assert_eq!(result.frames.len(), 2);
         assert_eq!(result.empty.len(), 1);
         assert_eq!(result.empty[0].frame, 1);
         assert_eq!(result.hd_sources.len(), 1);
-        for (id, frame) in result.frames {
+        for (id, frame) in &result.frames {
             assert_eq!(frame.sprite.rgba, [255; 4]);
             assert_eq!(frame.sprite.house.is_some(), id.deferred);
+        }
+        let last = index + 1 == count;
+        buffered.coalesce(&mut result, last);
+        if last {
+            let pages = crate::render::picture_atlas::pack_picture_pages(result.frames, 64);
+            assert_eq!(pages.len(), 1);
+            assert_eq!(pages[0].frames.len(), 4);
+        } else {
+            assert!(result.frames.is_empty());
         }
     }
 }

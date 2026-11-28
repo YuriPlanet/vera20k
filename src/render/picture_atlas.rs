@@ -33,7 +33,7 @@ use crate::assets::picture_file::{FrameStream, PictureError, check_picture_stora
 
 #[path = "picture_batches.rs"]
 mod batches;
-pub(crate) use batches::PictureBatch;
+pub(crate) use batches::{BufferedPictureFrames, PictureBatch};
 
 /// A house colour ramp's entries, palette indices 16–31
 /// (`HouseColorRamps::ramp`).
@@ -1367,7 +1367,7 @@ pub(crate) fn pack_picture_pages(
             })
             .max()
             .unwrap_or(0);
-        max_side.min(2048.max(largest.next_multiple_of(1 << ZOOM_OUT_LEVELS)))
+        max_side.min(batches::BROWSER_PAGE_SIDE.max(largest.next_multiple_of(1 << ZOOM_OUT_LEVELS)))
     } else {
         max_side
     };

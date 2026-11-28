@@ -45,6 +45,7 @@ struct LoadingUpload {
 // are installed after all their frames have placements.
 struct BrowserPictureUpload {
     batches: VecDeque<PictureBatch>,
+    buffered: BufferedPictureFrames,
     keys: PreparedPictures,
     worker: Option<(mpsc::Receiver<PreparedPictures>, Instant)>,
     submitted: Option<InFlightBand>,
@@ -68,7 +69,7 @@ impl BrowserPictureUpload {
             }
             self.submitted = None;
         }
-        let drawn = if let Some((worker, started)) = &self.worker {
+        let mut drawn = if let Some((worker, started)) = &self.worker {
             match worker.try_recv() {
                 Ok(result) => {
                     self.worker = None;
@@ -113,7 +114,12 @@ impl BrowserPictureUpload {
             atlas.append_pictures(device, queue, batch, std::mem::take(&mut self.keys));
             return Ok(true);
         };
+        self.buffered.coalesce(&mut drawn, self.batches.is_empty());
+        let submits_textures = !drawn.frames.is_empty();
         atlas.append_pictures(device, queue, batch, drawn);
+        if !submits_textures {
+            return Ok(false);
+        }
         queue.submit(std::iter::empty());
         let complete = Arc::new(AtomicBool::new(false));
         let callback = complete.clone();
@@ -166,6 +172,7 @@ impl PreparedSpriteAtlas {
         } else {
             Some(BrowserPictureUpload {
                 batches: std::mem::take(&mut completion.picture_batches),
+                buffered: BufferedPictureFrames::default(),
                 keys: pictures,
                 worker: None,
                 submitted: None,
