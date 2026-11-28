@@ -37,6 +37,8 @@ fn world(rules: &RuleSet) -> Simulation {
     }
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    // The pod force has no base while its units are landing.
+    sim.session.game_options_mut_for_test().short_game = false;
     sim.session.game_options_mut_for_test().super_weapons = true;
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
     sim

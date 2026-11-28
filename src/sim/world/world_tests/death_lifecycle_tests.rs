@@ -601,8 +601,7 @@ fn sale_death_is_ignored_before_ordinary_tail_drain() {
             .type_facts
             .set_foundation_for_test("2x2".to_string().into());
         bld.health = Health::new(750);
-        sim.substrate.entities.insert(bld);
-        sim.reveal(id);
+        sim.unlimbo(bld);
     }
 
     // Tick 1: power registers both plants.
