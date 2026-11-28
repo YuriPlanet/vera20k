@@ -112,6 +112,8 @@ pub(super) struct SiegeCharge {
     pub(super) until: u64,
     pub(super) members: BTreeSet<u64>,
     cell: (u16,u16),
+    origin: (u16,u16),
+    mode: assault::Mode,
     lane: u64,
     initial_hp: i64,
     // Original owned cohort stays in the ledger even if subsequently detached,
@@ -176,6 +178,16 @@ fn cohort_feedback(original: &BTreeMap<u64,(i32,i32)>, owned: &BTreeMap<u64,i32>
 pub(super) fn siege_member(brain: &AssistBrain, tick: u64, actor: u64) -> bool {
     brain.siege_charge.as_ref().is_some_and(|wave|
         tick < wave.until && wave.members.contains(&actor))
+}
+
+pub(super) fn decisive_member(brain:&AssistBrain,tick:u64,actor:u64)->bool {
+    brain.siege_charge.as_ref().is_some_and(|wave|wave.mode.decisive()
+        && tick<wave.until && wave.members.contains(&actor))
+}
+
+pub(super) fn committed_controller_until(brain:&AssistBrain,tick:u64,target:u64)->Option<u64> {
+    brain.siege_charge.as_ref().filter(|wave|wave.mode==assault::Mode::DecisiveController
+        && tick<wave.until && wave.target==target).map(|wave|wave.until)
 }
 
 fn sidestep_limit(members:usize)->usize {members.saturating_sub(2).min(2)}
@@ -269,10 +281,14 @@ fn end_charge(brain: &mut AssistBrain, obs: &Observation<'_>, reason: &str) {
     let (hp,missing,removed_value,damage_value)=cohort_feedback(&wave.original,&owned);
     log::info!("auto play: assault_end tick={tick} target={} reason={reason} start_hp={} remaining_hp={} best_target_hp={}",
         wave.target,wave.initial_hp,hp,wave.best_target_hp);
-    let failed=matches!(reason,"loss-limit"|"forecast-changed"|"no-damage-progress"|"deadline"|"cohort-detached");
+    let failed=matches!(reason,"loss-limit"|"forecast-changed"|"no-damage-progress"|"deadline"|"cohort-detached"|"controller-escaped");
     let old=brain.charge_retry.get(&wave.target).copied().filter(|r| tick<r.forget_at);
     let failures=old.map_or(0,|r|r.failures).saturating_add(u8::from(failed));
-    let delay=if failed {retry_delay(failures)} else {180};
+    let delay=if failed {retry_delay(failures)}
+        else if wave.mode==assault::Mode::DecisiveController && reason=="target-not-visible" {
+            // Loss of vision is not proof of death or of a safe new chase.
+            900
+        }else{180};
     // Preserve existing stronger backoff across a strategic interrupt. A
     // target leaving sight is not a confirmed kill or a failed assault.
     let until=old.map_or(tick,|r|r.until).max(tick.saturating_add(delay));
@@ -350,9 +366,12 @@ fn focused_withdrawals(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,wa
                 }
             }
         }
-        if rotation_due(u.health_permille,drop,focused,lethal,exposed) {
-            result.push((id,u.health_permille,focused,drop));
-        }
+        let withdraw=if wave.mode.decisive() {
+            // Do not rotate a healthy front gun merely because it received
+            // the first hit. Genuine lethal focus/critical loss still wins.
+            (focused && lethal) || (exposed && (u.health_permille<600 || drop>=250))
+        }else{rotation_due(u.health_permille,drop,focused,lethal,exposed)};
+        if withdraw {result.push((id,u.health_permille,focused,drop));}
     }
     result
 }
@@ -398,7 +417,7 @@ fn review_rotation_returns(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observatio
         if !obs.forces_enabled() || brain.director.under_attack_now() || brain.director.recovering_under_fire()
             || brain.mobilization.active() || brain.campaign.holding_fist() || brain.campaign.economy_resting()
             || brain.blackout.is_some() {continue;}
-        let Some(wave)=brain.siege_charge.as_ref().filter(|w|w.target==target
+        let Some(wave)=brain.siege_charge.as_ref().filter(|w|!w.mode.decisive() && w.target==target
             && w.original.contains_key(&id) && !w.members.contains(&id) && tick<w.until) else {continue;};
         let Some(enemy)=visible.iter().copied().find(|e|e.entity_id==target) else {continue;};
         let Some(unit)=brain.census.units.iter().find(|u|u.entity_id==id
@@ -448,6 +467,16 @@ pub(super) fn prepare_siege_charge(
         && !brain.director.under_attack_now();
     if let Some(wave) = &brain.siege_charge {
         let target = wave.target;
+        if wave.mode==assault::Mode::DecisiveController {
+            if let Some(at)=obs.visible_enemy_entities().find(|e|e.entity_id==target).map(|e|e.cell) {
+                if cell_distance(at,wave.origin)>10 {
+                    end_charge(brain,obs,"controller-escaped");
+                    return;
+                }
+                brain.siege_charge.as_mut().expect("active wave").cell=at;
+            }
+        }
+        let wave=brain.siege_charge.as_ref().expect("active wave");
         // Even if this wave is about to be cancelled, protect its individually
         // threatened members through the existing final safety review.
         let mut extracted=false;
@@ -475,7 +504,8 @@ pub(super) fn prepare_siege_charge(
         let visible = obs.visible_enemy_entities().any(|e| e.entity_id == target);
         let remaining: BTreeSet<_> = brain.census.units.iter().filter(|u|
             wave.members.contains(&u.entity_id) && brain.census.main_available(u)
-                && u.health_permille >= 500).map(|u| u.entity_id).collect();
+                && u.health_permille >= (if wave.mode.decisive(){600}else{500}))
+            .map(|u| u.entity_id).collect();
         // A detached/servicing unit is not necessarily dead. Use original
         // owned identities for loss; remaining still measures cohesion.
         let hp: i64 = obs.own_entities().filter(|e|wave.original.contains_key(&e.entity_id))
@@ -483,9 +513,16 @@ pub(super) fn prepare_siege_charge(
         let mut reason = if !permit { Some("strategic-interrupt") }
             else if !visible { Some("target-not-visible") }
             else if obs.visible_enemy_invulnerable(target) { Some("invulnerable") }
-            else if !obs.visible_enemy_building_operational(rules,target) { Some("offline") }
+            else if super::orders::protected_neutral(rules,obs,target) {Some("protected-prize")}
+            else if wave.mode==assault::Mode::Normal
+                && !obs.visible_enemy_building_operational(rules,target) { Some("offline") }
             else if tick >= wave.until { Some("deadline") }
-            else if remaining.len() < assault::MIN_CONTINUATION || hp * 100 < wave.initial_hp * 70 {
+            else if wave.mode==assault::Mode::DecisiveController
+                && wave.original.keys().filter(|id|!obs.owns_object(**id)
+                    && obs.visible_liberation_target(**id)==Some(target)).take(2).count()>1
+            {Some("loss-limit")}
+            else if remaining.len()<wave.mode.minimum()
+                || hp*100<wave.initial_hp*(if wave.mode.decisive(){60}else{70}) {
                 Some("loss-limit")
             } else { None };
         if reason.is_none() && (extracted || remaining.len()!=wave.members.len()
@@ -496,7 +533,7 @@ pub(super) fn prepare_siege_charge(
             let cohort: Vec<_> = brain.census.units.iter().filter(|u|
                 remaining.contains(&u.entity_id)).collect();
             let enemy = obs.visible_enemy_entities().find(|e| e.entity_id == target);
-            if enemy.and_then(|e| assault::estimate_remaining(rules,obs,e,&cohort))
+            if enemy.and_then(|e| assault::estimate_mode(rules,obs,e,&cohort,wave.mode,true))
                 .is_none_or(|forecast| !forecast.allowed) { reason = Some("forecast-changed"); }
         }
         if let Some(reason) = reason {
@@ -517,7 +554,8 @@ pub(super) fn prepare_siege_charge(
                 }
             }
             if tick >= wave.approach_until
-                && tick.saturating_sub(wave.last_progress.max(wave.approach_until)) >= 150 {
+                && tick.saturating_sub(wave.last_progress.max(wave.approach_until))
+                    >= (if wave.mode==assault::Mode::DecisiveController {60}else{150}) {
                 end_charge(brain,obs,"no-damage-progress");
             }
         }
@@ -528,6 +566,45 @@ pub(super) fn prepare_siege_charge(
     let Some(squad) = brain.squads.squad(super::squads::Role::Attack) else { return; };
     let main: Vec<_> = brain.census.units.iter().filter(|u|
         squad.members.contains(&u.entity_id) && brain.census.main_available(u)).collect();
+    if main.len()>=8 {
+        let mut controllers:Vec<_>=obs.visible_enemy_entities().filter_map(|e|{
+            assault::single_controller_rof(rules,obs,e.entity_id)?;
+            if obs.visible_enemy_invulnerable(e.entity_id) {return None;}
+            let reach=super::tactics::actor_control_reach(rules,obs,e.entity_id)?;
+            let near=main.iter().filter(|u|cell_distance(u.cell,e.cell)<=reach+5
+                && u.health_permille>=700).count();
+            let contact=main.iter().any(|u|cell_distance(u.cell,e.cell)<=reach+2);
+            (near>=8 && contact).then_some((std::cmp::Reverse(near),e.entity_id,e,reach))
+        }).collect();
+        controllers.sort_by_key(|(n,id,_,_)|(*n,*id));
+        for (_,_,enemy,reach) in controllers.into_iter().take(3) {
+            let mode=assault::Mode::DecisiveController;
+            let mut candidates:Vec<_>=main.iter().copied().filter(|u|
+                cell_distance(u.cell,enemy.cell)<=reach+5
+                    && assault::decisive_eligible(rules,obs,u,enemy,mode)).collect();
+            candidates.sort_by_key(|u|(obs.engage(rules,u.entity_id,enemy.entity_id)
+                !=crate::sim::control::observation::Engage::Ready,
+                !obs.own_control_immune(rules,u.entity_id),
+                cell_distance(u.cell,enemy.cell),u.entity_id));
+            candidates.truncate(assault::MAX_COHORT_SEARCH);
+            let cells:Vec<_>=candidates.iter().map(|u|u.cell).collect();
+            let Some(leader)=assault::cohesive_leader(&cells) else{continue;};
+            let ready:Vec<_>=candidates.into_iter().filter(|u|cell_distance(u.cell,leader)<=8)
+                .take(assault::MAX_COLUMN).collect();
+            let choice=[ready.len(),ready.len().min(16),ready.len().min(8)]
+                .into_iter().filter(|n|*n>=8).find_map(|n|{
+                    let f=assault::estimate_mode(rules,obs,enemy,&ready[..n],mode,false)?;
+                    (f.allowed && retry_allowed(brain.charge_retry.get(&enemy.entity_id).copied(),
+                        enemy.entity_id,tick,f.hp,f.target_hp)).then_some((n,f))
+                });
+            let Some((n,forecast))=choice else{continue;};
+            // Build the same finite operation the battery planner uses.
+            let ids:Vec<_>=ready[..n].iter().map(|u|u.entity_id).collect();
+            let lane=brain.push_target.map_or(enemy.entity_id,|(id,_,_)|id);
+            start_charge(brain,rules,obs,enemy,lane,mode,forecast,&ids);
+            return;
+        }
+    }
     if main.iter().filter(|u|u.slot==super::census::Slot::Vehicle
         && u.health_permille>=700).take(assault::MIN_COLUMN).count()<assault::MIN_COLUMN {return;}
     // A live local battery can interrupt a deep objective's preparation.
@@ -580,7 +657,10 @@ pub(super) fn prepare_siege_charge(
     let mut picked=None;
     let mut evaluated=BTreeSet::new();
     for (battery,tower_reach) in contact.into_iter().chain(local_contact.into_iter()).chain(heavy) {
-        if !evaluated.insert(battery.entity_id){continue;}
+        if !evaluated.insert(battery.entity_id)
+            || super::orders::protected_neutral(rules,obs,battery.entity_id)
+            || super::orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,battery)
+        {continue;}
         let threatened=main.iter().any(|u|u.slot==super::census::Slot::Vehicle
             && u.health_permille>=700 && {
                 let reach=super::tactics::effective_reach_against(rules,obs,battery.entity_id,u.entity_id);
@@ -606,6 +686,15 @@ pub(super) fn prepare_siege_charge(
         let Some(leader)=assault::cohesive_leader(&cells) else{continue;};
         let ready:Vec<_>=candidates.into_iter().filter(|u|cell_distance(u.cell,leader)<=8)
             .take(assault::MAX_COLUMN).collect();
+        let mode=assault::Mode::DecisiveBattery;
+        let decisive:Vec<_>=ready.iter().copied().filter(|u|
+            assault::decisive_eligible(rules,obs,u,battery,mode)).collect();
+        if let Some(forecast)=assault::estimate_mode(rules,obs,battery,&decisive,mode,false) {
+            if forecast.allowed && retry_allowed(brain.charge_retry.get(&battery.entity_id).copied(),
+                battery.entity_id,tick,forecast.hp,forecast.target_hp) {
+                picked=Some((battery,decisive,forecast,mode));break;
+            }
+        }
         let Some(forecast)=assault::estimate(rules,obs,battery,&ready) else{
             if threatened && tick%450==0 {
                 log::info!("auto play: v90_battery_forecast_unavailable tick={tick} target={} cohort={}",
@@ -621,24 +710,41 @@ pub(super) fn prepare_siege_charge(
             }
             continue;
         }
-        picked=Some((battery,ready,forecast));break;
+        picked=Some((battery,ready,forecast,assault::Mode::Normal));break;
     }
-    let Some((battery,ready,forecast))=picked else{return;};
-    let members: BTreeSet<_> = ready.iter().map(|u| u.entity_id).collect();
+    let Some((battery,ready,forecast,mode))=picked else{return;};
+    let ids:Vec<_>=ready.iter().map(|u|u.entity_id).collect();
+    start_charge(brain,rules,obs,battery,lane,mode,forecast,&ids);
+}
+
+fn start_charge(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    battery:EnemyEntity,lane:u64,mode:assault::Mode,forecast:assault::Forecast,ids:&[u64]) {
+    let tick=obs.tick();
+    let members:BTreeSet<_>=ids.iter().copied().collect();
     let count = members.len();
     for &id in &members {
         brain.charge_released.remove(&id);
         brain.tracked.cancel_for_safety(id);
     }
-    let original:BTreeMap<_,_>=ready.iter().filter_map(|u| Some((u.entity_id,
-        (obs.health(u.entity_id)?,obs.cost_of(rules,obs.object_type(rules,u.type_id)?).max(0)))))
+    let original:BTreeMap<_,_>=ids.iter().filter_map(|&id|Some((id,
+        (obs.health(id)?,obs.cost_of(rules,obs.entity_type(rules,id)?).max(0)))))
         .collect();
     let last_health=original.iter().map(|(&id,&(hp,_))|(id,hp)).collect();
-    brain.siege_charge = Some(SiegeCharge {target:battery.entity_id,cell:battery.cell,lane,
-        until:tick.saturating_add((forecast.frames+120).clamp(240,660)),members,
+    let term=if mode==assault::Mode::DecisiveController {
+        // Do not promise an entire battery-length pursuit. An already
+        // spent/escaped controller must be reconsidered as a new contact.
+        let rof=assault::single_controller_rof(rules,obs,battery.entity_id).unwrap_or(1).max(1) as u64;
+        (forecast.frames+15).min(rof).min(180)
+    }else{(forecast.frames+120).clamp(240,660)};
+    brain.siege_charge = Some(SiegeCharge {target:battery.entity_id,cell:battery.cell,
+        origin:battery.cell,mode,lane,until:tick.saturating_add(term),members,
         initial_hp:forecast.hp,original,initial_target_hp:forecast.target_hp,best_target_hp:forecast.target_hp,last_progress:tick,
         approach_until:tick.saturating_add(forecast.approach+45),last_health,
         sidesteps:BTreeMap::new()});
+    if mode.decisive() {
+        log::info!("auto play: v93_decisive_commit tick={tick} mode={mode:?} target={} count={count} hp={} target_hp={} forecast_loss={} deadline={}",
+            battery.entity_id,forecast.hp,forecast.target_hp,forecast.loss_hp,tick.saturating_add(term));
+    }
     log::info!("auto play: assault_commit tick={tick} target={} count={} hp={} target_hp={} forecast_ticks={} forecast_loss_hp={} forecast_loss_credits={}",
         battery.entity_id,count,forecast.hp,forecast.target_hp,forecast.frames,
         forecast.loss_hp,forecast.loss_credits);
@@ -650,13 +756,16 @@ fn forecast_fits_deadline(now:u64,until:u64,frames:u64)->bool {
 
 fn forecast_for_members(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,target:u64,
     active:&BTreeSet<u64>)->Option<assault::Forecast> {
+    let mode=brain.siege_charge.as_ref().filter(|wave|wave.target==target)
+        .map_or(assault::Mode::Normal,|wave|wave.mode);
+    let floor=if mode.decisive(){600}else{500};
     let cohort:Vec<_>=brain.census.units.iter().filter(|u|active.contains(&u.entity_id)
-        && brain.census.main_available(u) && u.health_permille>=500
+        && brain.census.main_available(u) && u.health_permille>=floor
         && obs.can_hurt(rules,u.entity_id,target)).collect();
     // A missing, wounded or newly detached actor is not usable firepower.
     if cohort.len()!=active.len() {return None;}
     obs.visible_enemy_entities().find(|e|e.entity_id==target)
-        .and_then(|e|assault::estimate_remaining(rules,obs,e,&cohort))
+        .and_then(|e|assault::estimate_mode(rules,obs,e,&cohort,mode,true))
 }
 
 fn remaining_forecast(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,target:u64,
@@ -674,9 +783,10 @@ fn execute_siege_charge(
     // Tasks can be claimed after the early review. Do not send a replacement
     // tank alone just because the rest of its cohort has been detached.
     let active: BTreeSet<_> = brain.census.units.iter().filter(|u| wave.members.contains(&u.entity_id)
-        && brain.census.main_available(u) && u.health_permille>=500)
+        && brain.census.main_available(u)
+        && u.health_permille>=(if wave.mode.decisive(){600}else{500}))
         .map(|u|u.entity_id).collect();
-    if active.len() < assault::MIN_CONTINUATION || (active.len()!=wave.members.len()
+    if active.len() < wave.mode.minimum() || (active.len()!=wave.members.len()
         && !remaining_forecast(brain,rules,obs,target,&active)) {
         end_charge(brain,obs,"cohort-detached");
         return false;
@@ -717,9 +827,10 @@ pub(super) fn finish_charge(brain: &mut AssistBrain, rules: &RuleSet,
     let Some(wave) = brain.siege_charge.as_ref() else { return; };
     let active: BTreeSet<_> = brain.census.units.iter().filter(|u|
         wave.members.contains(&u.entity_id) && brain.census.main_available(u)
-        && u.health_permille >= 500 && obs.can_hurt(rules,u.entity_id,wave.target))
+        && u.health_permille >= (if wave.mode.decisive(){600}else{500})
+        && obs.can_hurt(rules,u.entity_id,wave.target))
         .map(|u| u.entity_id).collect();
-    if active.len()<assault::MIN_CONTINUATION || (active.len()!=wave.members.len()
+    if active.len()<wave.mode.minimum() || (active.len()!=wave.members.len()
         && !remaining_forecast(brain,rules,obs,wave.target,&active)) {
         // A cancelled charge must not leave its winning proposal in the
         // outbox. Safety still reviews the native old mission and other jobs.

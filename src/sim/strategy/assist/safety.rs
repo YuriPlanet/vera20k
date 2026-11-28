@@ -632,6 +632,9 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
         let parasite = obs.has_parasite(id);
         let already = brain.safety.wounded.contains(&id);
         let servicing = obs.own_repair_service(rules,id);
+        if !already && !parasite && !servicing && unit.health_permille>=600
+            && !brain.safety.repair_visits.contains_key(&id)
+            && super::advance::decisive_member(brain,tick,id) {continue;}
         let enemies=visible.get_or_insert_with(||obs.visible_enemy_entities().collect::<Vec<_>>());
         let guns=envelopes(rules,obs,id,enemies,true);
         let mut depot=repair_depot(brain,rules,obs,unit,&guns,&bay_claims);

@@ -323,6 +323,15 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
         if obs.visible_enemy_invulnerable(target){continue;}
         let victims:Vec<_>=pairs.iter().filter_map(|(victim,controller)|
             (*controller==target).then_some(*victim)).collect();
+        if let Some(until)=super::advance::committed_controller_until(brain,now,target) {
+            // The same committed column is already responding. Do not
+            // feed a second, unrelated rescue detachment into its contact.
+            for victim in victims {
+                brain.liberation_window.entry(victim)
+                    .or_insert((target,until.min(now.saturating_add(LIBERATION_WINDOW))));
+            }
+            continue;
+        }
         if !victims.is_empty() && victims.iter().all(|victim|brain.liberation_retry.contains_key(victim)){continue;}
         let mut candidates=Vec::new();
         for u in brain.census.units.iter().filter(|u|brain.census.available(u)

@@ -14,6 +14,21 @@ pub(super) const MIN_COLUMN: usize = 3;
 pub(super) const MIN_CONTINUATION: usize = 2;
 pub(super) const MAX_COLUMN: usize = 24;
 pub(super) const MAX_COHORT_SEARCH: usize = 48;
+const DECISIVE_START:usize=8;
+const DECISIVE_REMAIN:usize=4;
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) enum Mode { Normal, DecisiveBattery, DecisiveController }
+impl Mode {
+    pub(super) fn decisive(self)->bool {self!=Self::Normal}
+    pub(super) fn minimum(self)->usize {
+        if self.decisive(){DECISIVE_REMAIN}else{MIN_CONTINUATION}
+    }
+    fn start(self)->usize {
+        if self.decisive(){DECISIVE_START}else{MIN_COLUMN}
+    }
+}
+
 
 /// Candidates are already ordered by distance to the visible battery and ID.
 /// Prefer the densest actual local group; proximity breaks ties. Never use
@@ -70,6 +85,88 @@ pub(super) fn eligible(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
         || orders::building_approachable(obs,ty.movement_zone,unit.cell,battery.cell)
 }
 
+fn decisive_fire(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
+    victim:&ObjectType)->Option<Fire> {
+    direct_weapon(rules,obs.observed_actor_weapon(rules,actor,0)?,victim)
+}
+
+/// Only the selected visible single-slot infantry controller is a
+/// risk-budgetable contact. Infinite/multi-slot controllers and towers
+/// keep the ordinary strict control exclusion.
+pub(super) fn single_controller_rof(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->Option<i32> {
+    let ty=obs.entity_type(rules,actor)?;
+    if ty.category!=ObjectCategory::Infantry || !obs.is_hostile(actor)
+        || obs.observed_object_cell(actor).is_none() {return None;}
+    let w=obs.observed_actor_weapon(rules,actor,0)?;
+    let h=rules.warhead(w.warhead.as_deref()?)?;
+    if !h.mind_control || w.never_use || w.infinite_mind_control
+        || (!rules.ra2() && w.damage!=1) || w.rof<=0 || w.burst>1
+    {return None;}
+    // An additional actual controller weapon could shorten the shot cycle.
+    if (1..ty.weapon_record_count()).filter_map(|slot|obs.observed_actor_weapon(rules,actor,slot))
+        .any(|other|!other.never_use && other.warhead.as_deref().and_then(|id|rules.warhead(id))
+            .is_some_and(|wh|wh.mind_control)) {return None;}
+    Some((w.rof*4/5).max(1))
+}
+
+pub(super) fn decisive_eligible(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,
+    target:EnemyEntity,mode:Mode)->bool {
+    if mode==Mode::Normal {return eligible(rules,obs,u,target);}
+    if !u.controllable() || u.in_service() || !u.traits.combat
+        || !matches!(u.slot,Slot::Vehicle|Slot::Infantry)
+        || u.traits.irreplaceable || u.traits.yard_maker || u.traits.harvester
+        || u.traits.carries || u.traits.suicide || u.traits.spawned
+        || u.traits.engineer || u.traits.spy || u.health_permille<700
+        || obs.is_deployed(u.entity_id) || obs.has_parasite(u.entity_id)
+        || obs.out_of_ammo(u.entity_id) {return false;}
+    let Some(ty)=obs.entity_type(rules,u.entity_id) else{return false;};
+    let Some(victim)=obs.entity_type(rules,target.entity_id) else{return false;};
+    if ty.naval || ty.jumpjet || ty.balloon_hover || ty.speed<=0
+        || !orders::admits(rules,obs,u.entity_id,&Goal::Attack{target:target.entity_id})
+        || !obs.can_hurt(rules,u.entity_id,target.entity_id)
+        || decisive_fire(rules,obs,u.entity_id,victim).is_none()
+    {return false;}
+    if mode==Mode::DecisiveBattery {
+        // Keep the normal armoured cohort for batteries, not infantry
+        // thrown into anti-infantry towers just to increase the head count.
+        return eligible(rules,obs,u,target);
+    }
+    let Some(gun)=decisive_fire(rules,obs,u.entity_id,victim) else{return false;};
+    if !controller_secondary_safe(rules,obs,target,u,gun) {return false;}
+    let ready=obs.engage(rules,u.entity_id,target.entity_id)==Engage::Ready;
+    ready || orders::reachable(rules,obs,u.entity_id,target.cell)
+}
+
+/// An area pulse is not nominal direct DPS. Never approve a rush that
+/// assumes the pulse cannot harm susceptible close-range infantry.
+/// Ready guns outside its radius can continue; vehicles with zero Verses
+/// do not have to fear an anti-infantry-only pulse.
+fn controller_secondary_safe(rules:&RuleSet,obs:&Observation<'_>,
+    controller:EnemyEntity,u:&Unit,gun:Fire)->bool {
+    let Some(ty)=obs.entity_type(rules,controller.entity_id) else{return false;};
+    let Some(victim)=obs.entity_type(rules,u.entity_id) else{return false;};
+    (1..ty.weapon_record_count()).filter_map(|slot|
+        obs.observed_actor_weapon(rules,controller.entity_id,slot)).all(|w|{
+        if w.never_use || w.damage<=0 {return true;}
+        let Some(wh)=w.warhead.as_deref().and_then(|id|rules.warhead(id)) else{return false;};
+        let verses=wh.interaction(victim.armor_id());
+        let mult=f64::from_bits(verses.multiplier().bits());
+        if !verses.can_fire() || mult<=0.0 {return true;}
+        if !mult.is_finite() || !w.area_fire {return false;}
+        let radius=siege_counter::max_range_cells(w).max(wh.cell_spread_f64.ceil() as i32);
+        let at=cell_distance(u.cell,controller.cell);
+        at>radius && (gun.reach>radius+1
+            || obs.engage(rules,u.entity_id,controller.entity_id)==Engage::Ready)
+    })
+}
+
+/// Decisive entry tolerates a larger monetary exchange only if the actual
+/// local force has a short, survivable fight. No count of remote troops.
+fn decisive_budget(n:usize,minimum:usize,hp:i64,frames:i64,loss:i64,mode:Mode)->bool {
+    n>=minimum && hp>0 && frames<=(if mode==Mode::DecisiveController {180}else{420})
+        && loss.saturating_mul(100)<=hp.saturating_mul(35)
+}
+
 /// A rough upper allowance for travel before the last tank can fire. Retail
 /// Speed= is percentage of a cell/frame (see dodge.rs). Include turn/traffic
 /// slack and use one cell less than the rounded-up nominal firing range.
@@ -99,16 +196,26 @@ fn acceptable_with_min(n: usize, minimum:usize, hp: i64, cost: i64, target_cost:
 /// no credit for unobserved powers, friendly repairs or future purchases.
 pub(super) fn estimate(rules: &RuleSet, obs: &Observation<'_>, battery: EnemyEntity,
     ready: &[&Unit]) -> Option<Forecast> {
-    estimate_with_min(rules,obs,battery,ready,MIN_COLUMN)
+    estimate_with_min(rules,obs,battery,ready,MIN_COLUMN,Mode::Normal)
 }
 
 pub(super) fn estimate_remaining(rules:&RuleSet,obs:&Observation<'_>,battery:EnemyEntity,
     ready:&[&Unit])->Option<Forecast> {
-    estimate_with_min(rules,obs,battery,ready,MIN_CONTINUATION)
+    estimate_with_min(rules,obs,battery,ready,MIN_CONTINUATION,Mode::Normal)
+}
+
+pub(super) fn estimate_mode(rules:&RuleSet,obs:&Observation<'_>,target:EnemyEntity,
+    ready:&[&Unit],mode:Mode,continuing:bool)->Option<Forecast> {
+    if mode==Mode::Normal {
+        return if continuing {estimate_remaining(rules,obs,target,ready)}
+            else{estimate(rules,obs,target,ready)};
+    }
+    let minimum=if continuing {mode.minimum()}else{mode.start()};
+    estimate_with_min(rules,obs,target,ready,minimum,mode)
 }
 
 fn estimate_with_min(rules:&RuleSet,obs:&Observation<'_>,battery:EnemyEntity,
-    ready:&[&Unit],minimum:usize)->Option<Forecast> {
+    ready:&[&Unit],minimum:usize,mode:Mode)->Option<Forecast> {
     if ready.len() < minimum || ready.len() > MAX_COLUMN
         || !obs.visible_enemy_entities().any(|e| e.entity_id == battery.entity_id)
         || obs.visible_enemy_invulnerable(battery.entity_id) { return None; }
@@ -118,10 +225,39 @@ fn estimate_with_min(rules:&RuleSet,obs:&Observation<'_>,battery:EnemyEntity,
     let mut cost = 0i64;
     let mut dps = 0i64;
     let mut travel = 0i64;
+    let controller_rof=if mode==Mode::DecisiveController {
+        Some(single_controller_rof(rules,obs,battery.entity_id)?)
+    }else{None};
+    let mut susceptible_hp=0i64;
+    let mut susceptible_dps=0i64;
     for &u in ready {
         let ty = obs.entity_type(rules,u.entity_id)?;
-        let gun = fire(rules,obs,u.entity_id,ty,target)?;
-        hp += i64::from(obs.health(u.entity_id)?);
+        if mode.decisive() && (obs.out_of_ammo(u.entity_id) || obs.has_parasite(u.entity_id)
+            || obs.is_deployed(u.entity_id) || !obs.can_hurt(rules,u.entity_id,battery.entity_id)
+            || !orders::admits(rules,obs,u.entity_id,&Goal::Attack{target:battery.entity_id}))
+        {return None;}
+        let gun = if mode.decisive(){decisive_fire(rules,obs,u.entity_id,target)?}
+            else{fire(rules,obs,u.entity_id,ty,target)?};
+        if mode.decisive() {
+            let ready_now=obs.engage(rules,u.entity_id,battery.entity_id)==Engage::Ready;
+            let reachable=if mode==Mode::DecisiveController {
+                orders::reachable(rules,obs,u.entity_id,battery.cell)
+            }else{
+                orders::building_approachable(obs,ty.movement_zone,u.cell,battery.cell)
+            };
+            if !ready_now && (!reachable || cell_distance(u.cell,battery.cell)>gun.reach+10) {
+                return None;
+            }
+        }
+        let health=i64::from(obs.health(u.entity_id)?);
+        if controller_rof.is_some() {
+            if !controller_secondary_safe(rules,obs,battery,u,gun) {return None;}
+            if !obs.own_control_immune(rules,u.entity_id) {
+                susceptible_hp=susceptible_hp.max(health);
+                susceptible_dps=susceptible_dps.max(gun.dps_milli);
+            }
+        }
+        hp += health;
         cost += i64::from(obs.cost_of(rules,ty).max(1));
         dps += gun.dps_milli;
         let t = if obs.engage(rules,u.entity_id,battery.entity_id) == Engage::Ready {20}
@@ -129,9 +265,15 @@ fn estimate_with_min(rules:&RuleSet,obs:&Observation<'_>,battery:EnemyEntity,
         travel = travel.max(t);
     }
     if hp <= 0 || dps <= 0 { return None; }
-    let effective_dps = (dps*65/100).max(1);
+    // Reserve the strongest susceptible gun *before* predicting time.
+    // The short engagement must fit within one full native control ROF;
+    // allow one immediate capture, not ten sequential probe victims.
+    let effective_dps = ((dps-susceptible_dps)*65/100).max(1);
     let frames = travel + (i64::from(target_hp)*1000 + effective_dps-1)/effective_dps + 30;
     if frames > 540 { return None; }
+    if controller_rof.is_some_and(|rof|susceptible_hp>0 && frames>=i64::from(rof)) {
+        return None;
+    }
     let mut incoming = 0i64;
     let mut volley = 0i64;
     let mut threats = 0usize;
@@ -148,9 +290,16 @@ fn estimate_with_min(rules:&RuleSet,obs:&Observation<'_>,battery:EnemyEntity,
         for &u in ready {
             let victim = obs.entity_type(rules,u.entity_id)?;
             if let Some(control) = tactics::actor_control_reach(rules,obs,enemy.entity_id) {
-                if !victim.immune_to_psionics
+                let immune=if mode.decisive(){obs.own_control_immune(rules,u.entity_id)}
+                    else{victim.immune_to_psionics};
+                let selected=controller_rof.is_some() && enemy.entity_id==battery.entity_id;
+                if !selected && !immune
                     && tactics::path_enters_control_box(u.cell,battery.cell,enemy.cell,
                         control + if fixed {1} else {7}) { return None; }
+                // The selected controller's primary and area secondary
+                // were budgeted/checked above. Other controllers never
+                // inherit this permission.
+                if selected {continue;}
             }
             let effective = tactics::effective_reach_against(rules,obs,enemy.entity_id,u.entity_id);
             if effective <= 0 || !tactics::path_enters_control_box(u.cell,battery.cell,
@@ -172,9 +321,13 @@ fn estimate_with_min(rules:&RuleSet,obs:&Observation<'_>,battery:EnemyEntity,
     // An extra overlap allowance accounts for focus/support beams and
     // imperfect spacing, without assuming every tower fires at every tank.
     let loss = (incoming*frames/1000 + volley) * (if threats > 1 {125} else {100}) /100;
+    // A capture is an ownership loss, not merely the controller's Damage=1.
+    // Add a further half-hull buffer for the captured gun's possible return fire.
+    let loss=loss.saturating_add(susceptible_hp.saturating_mul(3)/2);
     Some(Forecast {hp,target_hp,frames:frames as u64,approach:travel as u64,
         loss_hp:loss,loss_credits:loss.saturating_mul(cost)/hp,
-        allowed:acceptable_with_min(ready.len(),minimum,hp,cost,i64::from(obs.cost_of(rules,target)),frames,loss)})
+        allowed:if mode.decisive(){decisive_budget(ready.len(),minimum,hp,frames,loss,mode)}
+            else{acceptable_with_min(ready.len(),minimum,hp,cost,i64::from(obs.cost_of(rules,target)),frames,loss)}})
 }
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -183,6 +336,15 @@ mod tests {
     fn acceptable(n:usize,hp:i64,cost:i64,target_cost:i64,frames:i64,loss:i64)->bool {
         acceptable_with_min(n,MIN_COLUMN,hp,cost,target_cost,frames,loss)
     }
+    #[test]
+    fn v93_decisive_budget_is_local_bounded_and_not_a_single_tank_exception() {
+        assert!(decisive_budget(8,DECISIVE_START,2400,160,600,Mode::DecisiveBattery));
+        assert!(!decisive_budget(7,DECISIVE_START,2400,160,600,Mode::DecisiveBattery));
+        assert!(!decisive_budget(8,DECISIVE_START,2400,160,841,Mode::DecisiveBattery));
+        assert!(!decisive_budget(8,DECISIVE_START,2400,181,100,Mode::DecisiveController));
+        assert!(decisive_budget(4,DECISIVE_REMAIN,1200,80,400,Mode::DecisiveBattery));
+    }
+
     #[test]
     fn two_remaining_may_finish_but_never_launch_a_wave() {
         assert!(!acceptable(2,600,1400,1200,90,90));

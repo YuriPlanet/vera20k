@@ -82,7 +82,7 @@ pub(super) fn choose(
 }
 
 /// In multi-house games, concentrate on a single opponent's known buildings,
-/// proceeding far to near when selecting a new one. Defence of our own nearby
+/// clearing reachable shallower territory before a deeper one. Defence of our own nearby
 /// refineries still takes precedence; the grouping uses *visible* ownership,
 /// never an omniscient scan of the enemy's starting positions.
 pub(super) fn choose_focused(
@@ -238,18 +238,25 @@ pub(super) fn choose_focused(
     // the fist to one structure for a term was measured on the pinned 1v1 and
     // turned its win into a timeout — a structure the army cannot reach held
     // it for the whole term while the nearest one moved with the army.
+    // Keep a stable territorial reference as the fist walks. Its
+    // moving centre alone must not turn a deeper structure into the
+    // next objective while a reachable shallower base is still standing.
+    // Field operations/cleanup keep the original local ordering.
+    let territory=if !mopping_up && !structures.is_empty() && !census.yard_cells.is_empty() {
+        census.base_cell
+    }else{None};
     let alternative = if deferred.is_some() {
         let alternatives: Vec<_> = targets.iter().copied().filter(|e|
             super::super::convergence::outside_deferred(e,deferred)).collect();
-        reachable_target(&alternatives,anchor,fighters,rules,obs)
+        reachable_target(&alternatives,anchor,fighters,rules,obs,territory)
     } else { None };
     let rotated = alternative.is_some();
-    let Some(nearest) = alternative.or_else(|| reachable_target(&targets, anchor, fighters, rules, obs))
+    let Some(nearest) = alternative.or_else(|| reachable_target(&targets, anchor, fighters, rules, obs,territory))
         .or_else(|| {
             let mobile:Vec<_>=census.enemies.iter().copied().filter(|e|
                 visible_ids.contains(&e.entity_id) && obs.object_type(rules,e.type_id)
                     .is_some_and(|ty|ty.category!=ObjectCategory::Building)).collect();
-            reachable_target(&mobile,anchor,fighters,rules,obs)
+            reachable_target(&mobile,anchor,fighters,rules,obs,None)
         }) else {
         // Visible enemies on another island are not a reason to ignore
         // unexplored reachable ground on this one.
@@ -317,14 +324,14 @@ pub(super) fn choose_focused(
         }
         if owners.len() > 1 {
             let focus = preferred.filter(|id| owners.contains_key(id)).or_else(|| {
-                owners.iter().max_by_key(|(owner, distance)| (**distance, **owner))
+                owners.iter().min_by_key(|(owner, distance)| (**distance, **owner))
                     .map(|(owner, _)| *owner)
             });
             focus.and_then(|house| {
                 let group: Vec<_> = targets.iter().copied()
                     .filter(|enemy| obs.visible_enemy_house(enemy.entity_id) == Some(house))
                     .collect();
-                reachable_target(&group, anchor, fighters, rules, obs)
+                reachable_target(&group, anchor, fighters, rules, obs,territory)
             })
         } else { None }
     } else { None };
@@ -346,7 +353,10 @@ pub(super) fn choose_focused(
                 if reach<=0 || !super::super::siege_counter::dangerous_battery(rules,ty)
                     || !obs.visible_enemy_building_operational(rules,e.entity_id)
                     || obs.visible_enemy_invulnerable(e.entity_id)
-                    || cell_distance(anchor,e.cell)>30 {return None;}
+                    || cell_distance(anchor,e.cell)>30
+                    || territory.is_some_and(|home|
+                        cell_distance(home,e.cell)>cell_distance(home,nearest.cell)+8)
+                {return None;}
                 let d=prizes.iter().filter(|p|p.entity_id!=e.entity_id
                     && cell_distance(p.cell,e.cell)<=reach+4)
                     .map(|p|cell_distance(anchor,p.cell)).min()?;
@@ -392,6 +402,8 @@ pub(super) fn choose_focused(
                 && obs.visible_enemy_house(power.entity_id) == Some(owner)
                 && cell_distance(power.cell, tower.cell) <= 28
                 && cell_distance(power.cell, anchor) <= 36
+                && territory.is_none_or(|home|
+                    cell_distance(home,power.cell)<=cell_distance(home,nearest.cell)+12)
                 && target_reachable(power,fighters,rules,obs)
         }).min_by_key(|(ty, power)| {
             (power_target_rank(cell_distance(anchor, power.cell), ty.power),
@@ -534,7 +546,6 @@ fn covering_defense(
     structures: &[(&ObjectType, EnemyEntity)],
     target: EnemyEntity, rules: &RuleSet, obs: &Observation<'_>,
 ) -> Option<EnemyEntity> {
-    let clear = DEFENSE_CLEAR_CELLS * DEFENSE_CLEAR_CELLS;
     structures
         .iter()
         .filter(|(ty, enemy)| {
@@ -542,10 +553,12 @@ fn covering_defense(
                 && obs.visible_enemy_building_operational(rules, enemy.entity_id)
                 && (0..8).any(|slot| ty.weapon_at(slot).is_some())
         })
-        .filter(|(_, enemy)| {
-            let dx = i32::from(enemy.cell.0) - i32::from(target.cell.0);
-            let dy = i32::from(enemy.cell.1) - i32::from(target.cell.1);
-            dx * dx + dy * dy <= clear
+        .filter(|(ty, enemy)| {
+            let reach=super::super::siege_counter::battery_reach(rules,ty);
+            let dx=i32::from(enemy.cell.0)-i32::from(target.cell.0);
+            let dy=i32::from(enemy.cell.1)-i32::from(target.cell.1);
+            reach>0 && dx*dx+dy*dy<=reach.min(DEFENSE_CLEAR_CELLS).pow(2)
+                && !obs.visible_enemy_invulnerable(enemy.entity_id)
         })
         .min_by_key(|(_, enemy)| {
             let dx = i32::from(enemy.cell.0) - i32::from(target.cell.0);
@@ -674,7 +687,19 @@ fn local_objective_rank(distance: i32, refinery: bool) -> i32 {
 
 #[cfg(all(test, tests_sim_p_s))]
 mod local_objective_tests {
-    use super::local_objective_rank;
+    use super::{local_objective_rank,regional_objective_rank};
+
+    #[test]
+    fn v93_a_moving_fist_does_not_make_a_deeper_base_shallower() {
+        let home=Some((20,20));
+        let fist=(60,20);
+        let flank=(42,38);
+        let deep=(68,20);
+        assert!(regional_objective_rank(home,fist,flank,false)
+            <regional_objective_rank(home,fist,deep,true));
+        assert!(regional_objective_rank(None,fist,deep,true)
+            <regional_objective_rank(None,fist,flank,false));
+    }
 
     #[test]
     fn a_nearby_enemy_outpost_outranks_an_unrelated_distant_refinery() {
@@ -710,18 +735,25 @@ pub(super) fn pick_reachable(
 ///
 /// If nobody can harm and reach a candidate, review the remaining bounded
 /// rotating window rather than repeatedly selecting an impossible target.
+fn regional_objective_rank(home:Option<(u16,u16)>,from:(u16,u16),
+    at:(u16,u16),refinery:bool)->(i32,i32,i32) {
+    let depth=home.map_or(0,|home|cell_distance(home,at));
+    (depth/12,local_objective_rank(cell_distance(at,from),refinery),depth)
+}
+
 fn reachable_target(
     targets: &[EnemyEntity],
     from: (u16, u16),
     fighters: &[&Unit],
     rules: &RuleSet,
     obs: &Observation<'_>,
+    territory:Option<(u16,u16)>,
 ) -> Option<EnemyEntity> {
     let mut nearest_first: Vec<EnemyEntity> = targets.to_vec();
     nearest_first.sort_by_key(|target| {
         let income = obs.object_type(rules, target.type_id)
             .is_some_and(|ty| ty.resource_destination);
-        (local_objective_rank(cell_distance(target.cell, from), income), target.entity_id)
+        (regional_objective_rank(territory,from,target.cell,income),target.entity_id)
     });
     if obs.is_campaign() {
         return nearest_first.iter().find(|target|
@@ -733,7 +765,8 @@ fn reachable_target(
     nearest_first[..head].iter().chain(tail.iter().cycle()
         .skip((obs.tick()/120) as usize % tail.len().max(1))
         .take(tail.len().min(REACHABLE_CANDIDATES)))
-        .find(|target| target_reachable(target,fighters,rules,obs)).copied()
+        .find(|target| (target.entity_id==0 || !obs.visible_enemy_invulnerable(target.entity_id))
+            && target_reachable(target,fighters,rules,obs)).copied()
 }
 
 /// Native damage admission plus reachable approach. The cell of a building

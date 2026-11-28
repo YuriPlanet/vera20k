@@ -2959,7 +2959,8 @@ pub(super) fn deploy(brain: &mut AssistBrain, rules: &RuleSet,
         .census
         .units
         .iter()
-        .filter(|unit| unit.traits.deployer && !unit.hand && unit.orderable)
+        .filter(|unit| unit.traits.deployer && !unit.hand && unit.orderable
+            && !super::advance::decisive_member(brain,tick,unit.entity_id))
         .map(|unit| {
             (
                 unit.entity_id,

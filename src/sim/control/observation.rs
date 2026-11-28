@@ -704,6 +704,14 @@ impl<'a> Observation<'a> {
         Some(controller_id)
     }
 
+    /// Native instance immunity for an owned actor. No enemy private state.
+    pub(crate) fn own_control_immune(&self,rules:&RuleSet,actor:u64)->bool {
+        let Some(e)=self.sim.entities().get(actor) else{return false;};
+        e.owner()==self.house && self.sim.object_type(e.type_ref(),rules).is_some_and(|ty|
+            e.module_immune(crate::sim::ext_modules::modifiers::Immunity::MindControl,
+                ty.immune_to_psionics))
+    }
+
     /// Actual own rank, not a type-level estimate or an enemy fog query.
     pub(crate) fn own_combat_experience(&self,actor:u64)->Option<i32> {
         let e=self.sim.entities().get(actor)?;
