@@ -306,6 +306,7 @@ pub enum ShellCaptureCheckpoint {
     /// The same route's first rendered InGame frame, with simulation frozen
     /// at tick zero. Authored opening triggers (#1308) are not certified.
     CampaignFirstLive(crate::ui::campaign_shell::CampaignSide),
+    CampaignCatalogFirstLive(usize),
     CampaignInitialSaved(crate::ui::campaign_shell::CampaignSide),
     CampaignExplicitFirstLive(&'static str),
     /// First installed campaign, then physical Escape/B5 Abort/B6 Leave and
@@ -444,6 +445,12 @@ pub enum ShellCaptureCheckpoint {
 
 impl ShellCaptureCheckpoint {
     fn parse(value: &str) -> Result<Self> {
+        if let Some(row) = value.strip_prefix("campaign-client-row-") {
+            return Ok(Self::CampaignCatalogFirstLive(
+                row.parse()
+                    .context("campaign client row is a zero-based index")?,
+            ));
+        }
         if let Some((_, target)) = movies::LAN_CHECKPOINTS
             .iter()
             .find(|(name, _)| *name == value)
@@ -886,6 +893,7 @@ impl ShellCaptureCheckpoint {
             Self::ModsCheckFiles => CHECKPOINT_MODS_CHECK_FILES,
             Self::ModsNewMod => CHECKPOINT_MODS_NEW_MOD,
             Self::Campaign0x94Steady => CHECKPOINT_CAMPAIGN_0X94_STEADY,
+            Self::CampaignCatalogFirstLive(_) => "campaign-client-row",
             Self::Campaign0x94SliderLeft => CHECKPOINT_CAMPAIGN_0X94_SLIDER_LEFT,
             Self::Campaign0x94SliderRight => CHECKPOINT_CAMPAIGN_0X94_SLIDER_RIGHT,
             Self::Campaign0x94SliderHeld => CHECKPOINT_CAMPAIGN_0X94_SLIDER_HELD,
@@ -1171,6 +1179,7 @@ impl ShellCaptureCheckpoint {
                 side,
                 target: movies::CampaignStartTarget::LoadingFirst,
             },
+            Self::CampaignCatalogFirstLive(row) => movies::MoviesTarget::CatalogFirstLive(row),
             Self::CampaignFirstLive(side) => movies::MoviesTarget::CampaignStart {
                 side,
                 target: movies::CampaignStartTarget::FirstLive,
@@ -2201,6 +2210,16 @@ fn steady_main_menu_capture_ready_for(
     snapshot: MainMenuCaptureSnapshot,
     latency: bool,
 ) -> Result<bool> {
+    main_menu_capture_ready(snapshot, latency, false)
+}
+
+// The launcher-catalog interaction capture may enter with the normal window
+// cursor. Retail reference captures always require the game's composited cursor.
+fn main_menu_capture_ready(
+    snapshot: MainMenuCaptureSnapshot,
+    latency: bool,
+    window_cursor_visible: bool,
+) -> Result<bool> {
     ensure!(
         (snapshot.width == EXPECTED_WIDTH && snapshot.height == EXPECTED_HEIGHT)
             || (latency && (snapshot.width, snapshot.height) == (640, 480)),
@@ -2252,7 +2271,7 @@ fn steady_main_menu_capture_ready_for(
         "main-menu shell chrome is unavailable"
     );
     ensure!(
-        snapshot.software_cursor_active,
+        snapshot.software_cursor_active || window_cursor_visible,
         "retail software cursor is unavailable"
     );
     if !snapshot.title_terminal_persistent {
@@ -4915,6 +4934,16 @@ mod tests {
     #[test]
     fn first_ordinary_steady_frame_is_capture_ready() {
         assert!(steady_main_menu_capture_ready(ready_snapshot()).expect("ready"));
+    }
+
+    #[test]
+    fn a_campaign_catalog_can_use_the_window_cursor_at_the_neutral_point() {
+        let mut snapshot = ready_snapshot();
+        snapshot.software_cursor_active = false;
+        assert!(steady_main_menu_capture_ready(snapshot).is_err());
+        assert!(main_menu_capture_ready(snapshot, false, true).unwrap());
+        snapshot.cursor_x += 1.0;
+        assert!(main_menu_capture_ready(snapshot, false, true).is_err());
     }
 
     #[test]

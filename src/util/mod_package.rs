@@ -91,11 +91,12 @@ impl Eq for ModFolder {}
 mod native {
     use std::collections::{HashMap, HashSet, hash_map::Entry};
     use std::ffi::OsString;
-    use std::fs::{self, File, Metadata, OpenOptions};
+    use std::fs::{self, File, OpenOptions};
     use std::io::{self, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use crate::util::file_system::{is_link, regular_file};
     use tempfile::TempDir;
     use zip::ZipReadOptions;
     use zip::read::Config;
@@ -560,43 +561,6 @@ mod native {
             }
             Ok((destination, new_leaf))
         }
-    }
-
-    fn is_link(metadata: &Metadata) -> bool {
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            // FILE_ATTRIBUTE_REPARSE_POINT also rejects junctions.
-            metadata.file_attributes() & 0x400 != 0
-        }
-        #[cfg(not(windows))]
-        metadata.file_type().is_symlink()
-    }
-
-    fn regular_file(path: &Path) -> io::Result<File> {
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.is_file() || is_link(&metadata) {
-            return Err(invalid(format!("{} is not a regular file", path.display())));
-        }
-        let mut options = OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            // FILE_FLAG_OPEN_REPARSE_POINT leaves the final link unopened.
-            options.custom_flags(0x0020_0000);
-        }
-        let file = options.open(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || is_link(&metadata) {
-            return Err(invalid(format!("{} is not a regular file", path.display())));
-        }
-        Ok(file)
     }
 
     fn zip_relative(name: &str) -> io::Result<Option<PathBuf>> {

@@ -40,7 +40,8 @@ pub(crate) struct ProbeReport {
     pub version: String,
     pub build_identity: BuildIdentity,
     /// The multiplayer rules agreement for the loaded default Skirmish mode:
-    /// eligible id 1, else the first eligible row. `ExpectedRulesDigest`.
+    /// eligible id 1, else the first eligible row. A campaign-only client
+    /// folder reports the base rules with no mode override. `ExpectedRulesDigest`.
     pub rules_digest: String,
     /// `rules_digest` in parts, which say what differs when two games'
     /// digests do (docs/spawn.md, "Rules parts"). An older build's report
@@ -255,6 +256,7 @@ pub(crate) fn load_process_sources(
     let (resources, ares_setting, kratos_setting) = crate::app::mods::resources_for(
         active_mod.as_ref(),
         &config.ini,
+        media_archive_mode,
         ares_setting,
         kratos_setting,
     )
@@ -314,14 +316,23 @@ pub(crate) fn probe(
     )?;
     let assets = process.manager().context("retail sources missing")?;
     assets.open_for_play();
-    let modes = crate::skirmish_modes::skirmish_modes_from_assets(assets)?;
-    let default_mode = crate::skirmish_modes::default_skirmish_mode(&modes)
-        .context("the selected mode catalog has no Skirmish game mode")?;
+    let modes = match crate::skirmish_modes::skirmish_modes_from_assets(assets) {
+        Ok(modes) => modes,
+        Err(error) if assets.client_install().is_some() => {
+            log::warn!("No Skirmish modes for this campaign probe: {error}");
+            Vec::new()
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let default_mode = match crate::skirmish_modes::default_skirmish_mode(&modes) {
+        Some(mode) => mode.override_file.as_str(),
+        None if assets.client_install().is_some() => "",
+        None => anyhow::bail!("the selected mode catalog has no Skirmish game mode"),
+    };
     // The default mode first, then each mode; the parts read each source
     // once for all of them.
     let files: Vec<&str> = std::iter::once(default_mode)
-        .chain(&modes)
-        .map(|mode| mode.override_file.as_str())
+        .chain(modes.iter().map(|mode| mode.override_file.as_str()))
         .collect();
     let digests = files
         .iter()
@@ -456,6 +467,31 @@ fn campaign_catalog(
     sides: &[String],
     csf: &CsfFile,
 ) -> Result<Vec<ProbeCampaign>> {
+    // These are individual launcher choices; following an unrelated retail
+    // MAPSEL chain would advertise missions the author did not list here.
+    if let Some(rows) = process.client_campaigns() {
+        return Ok(rows
+            .iter()
+            .filter(|row| row.enabled)
+            .map(|row| {
+                let title = csf
+                    .get(&row.description)
+                    .unwrap_or(&row.description)
+                    .to_owned();
+                ProbeCampaign {
+                    id: row.id.clone(),
+                    scenario: row.scenario.clone(),
+                    description: title.clone(),
+                    name: title.clone(),
+                    debug_only: false,
+                    missions: vec![ProbeMission {
+                        scenario: row.scenario.clone(),
+                        name: title,
+                    }],
+                }
+            })
+            .collect());
+    }
     let Some(registry) = process.campaigns() else {
         return Ok(Vec::new());
     };
@@ -1020,6 +1056,54 @@ mod tests {
         );
         assert_eq!(identity.map.effective_digest.len(), 64);
         assert_eq!(identity.start_waypoints, 3);
+    }
+
+    #[test]
+    fn campaign_probe_lists_the_authored_missions_without_a_multiplayer_catalog() {
+        let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let root = crate::map::source::test_support::TestDirectory::new("probe-campaign-client");
+        let folder = root.path().join("Mods/Story");
+        std::fs::create_dir_all(folder.join("Resources")).unwrap();
+        std::fs::create_dir_all(folder.join("INI")).unwrap();
+        std::fs::write(
+            folder.join("Resources/ClientDefinitions.ini"),
+            "[Settings]\nMPMapsPath=INI/missing.ini\nBattleFSFileName=stories.ini\n",
+        )
+        .unwrap();
+        std::fs::write(folder.join("INI/stories.ini"),
+            "[Battles]\n1=NIGHT\n2=LOCKED\n[NIGHT]\nDescription=Night watch\nScenario=NIGHT.MAP\n[LOCKED]\nScenario=LATER.MAP\nEnabled=no\n").unwrap();
+        root.write(
+            "config.toml",
+            format!(
+                "[paths]\nra2_dir='{}'\nsettings_dir='{}'\nmod='Story'\n",
+                retail.display(),
+                root.path().display()
+            )
+            .as_bytes(),
+        );
+        let config =
+            crate::util::config::GameConfig::load_from(root.path(), &root.path().join("vera20k"))
+                .unwrap();
+        let report = probe(
+            &config,
+            Default::default(),
+            MediaArchiveMode::STOCK_DIGITAL,
+            None,
+            crate::app::mods::launch_mod(&config.paths, None).unwrap(),
+            crate::util::ares_launch::AresSetting::Auto,
+            crate::util::kratos_launch::KratosSetting::Auto,
+        )
+        .unwrap();
+        assert!(report.game_modes.is_empty());
+        let [mission] = report.campaigns.as_slice() else {
+            panic!("expected one enabled mission")
+        };
+        assert_eq!(
+            (&*mission.id, &*mission.scenario, &*mission.description),
+            ("NIGHT", "NIGHT.MAP", "Night watch")
+        );
     }
 
     #[test]

@@ -97,6 +97,7 @@ pub(crate) fn commit_prepared_load(
                 .as_ref()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir,
+            state.process_assets.manager(),
         )
     });
     // The client modules look for the saved map's file there too.

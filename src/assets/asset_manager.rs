@@ -591,43 +591,56 @@ pub fn holds_master_archives(dir: &Path) -> bool {
 
 /// Use the selected folder's authored loader settings when it has them.
 /// Otherwise recognize a classic RA2 folder by its files, or a launcher
-/// folder by its client catalog. Other file names are declared, never guessed.
+/// folder by its client catalog, then apply its static YR filename declarations.
 pub fn mod_resources(
     dir: &crate::util::mod_package::ModFolder,
     definition: &ModDefinition,
     base: &IniRootConfig,
+) -> Result<ResourceConfig, String> {
+    mod_resources_for_media(dir, definition, base, MediaArchiveMode::STOCK_DIGITAL)
+}
+
+/// Resolve the selected mod for the same numbered or CD media branch that
+/// will mount its map and movie archives.
+pub fn mod_resources_for_media(
+    dir: &crate::util::mod_package::ModFolder,
+    definition: &ModDefinition,
+    base: &IniRootConfig,
+    media_mode: MediaArchiveMode,
 ) -> Result<ResourceConfig, String> {
     let mut resources = definition.resources(base);
     resources.mod_folder = Some(dir.clone());
     if definition.declares_loading() {
         return Ok(resources);
     }
-    let Some(client) = ClientInstall::read(dir)? else {
-        if base.profile != IniProfile::Custom
-            && super::numbered_mod_resources::uses_classic_ra2(dir)?
-        {
-            // This mod uses the original game's file family. Missing members
-            // come from the same RA2 family in the normal installation VFS.
-            let ini = &mut resources.ini;
-            ini.profile = IniProfile::Custom;
-            ini.rules = Some("rules.ini".into());
-            ini.art = Some("art.ini".into());
-            ini.ai = Some("ai.ini".into());
-            ini.modes.get_or_insert_with(|| "mpmodes.ini".into());
-            ini.map_catalog.get_or_insert_with(|| "missions.pkt".into());
-            resources.archives.expansion_prefix = "expand".into();
-            resources.archives.multiplayer = "multi.mix".into();
-        }
-        return Ok(resources);
-    };
-    let has_file = |name| {
-        crate::util::case_insensitive_path::find(dir, name)
-            .is_some_and(crate::util::file_system::is_file)
-    };
-    // The Windows launcher uses this pair to inject the extension. Its
-    // presence selects VERA's own Ares reader, with no executable load.
-    resources.requires_ares = has_file("ares.dll") && has_file("ares.dll.inj");
-    resources.client_install = Some(Arc::new(client));
+    let (client, dlls) = ClientInstall::read_with_resource_dlls(dir)?;
+    if let Some(client) = client {
+        let has_file = |name| {
+            crate::util::case_insensitive_path::find(dir, name)
+                .is_some_and(crate::util::file_system::is_file)
+        };
+        // The Windows launcher uses this pair to inject the extension. Its
+        // presence selects VERA's own Ares reader, with no executable load.
+        resources.requires_ares = has_file("ares.dll") && has_file("ares.dll.inj");
+        resources.client_install = Some(Arc::new(client));
+    } else if base.profile != IniProfile::Custom
+        && super::numbered_mod_resources::uses_classic_ra2(dir)?
+    {
+        // This mod uses the original game's file family. Missing members
+        // come from the same RA2 family in the normal installation VFS.
+        let ini = &mut resources.ini;
+        ini.profile = IniProfile::Custom;
+        ini.rules = Some("rules.ini".into());
+        ini.art = Some("art.ini".into());
+        ini.ai = Some("ai.ini".into());
+        ini.modes.get_or_insert_with(|| "mpmodes.ini".into());
+        ini.map_catalog.get_or_insert_with(|| "missions.pkt".into());
+        resources.archives.expansion_prefix = "expand".into();
+        resources.archives.multiplayer = "multi.mix".into();
+    }
+    if base.profile != IniProfile::Ra2 && !crate::util::ra2_launch::enabled() {
+        super::mod_filenames::apply(dir, &dlls, &mut resources, media_mode)?;
+    }
     Ok(resources)
 }
 
@@ -3101,8 +3114,7 @@ mod tests {
         assert_eq!(original.get_ref("new.vxl"), None);
     }
 
-    /// A client folder loads with stock names even beside a complete renamed
-    /// family: other names are declared in `mod.ini`, never guessed.
+    /// Loose names alone do not declare a resource family.
     #[test]
     fn a_client_folder_keeps_stock_names_beside_a_renamed_family() {
         use crate::map::source::test_support::make_new_format_mix_bytes;
@@ -3137,6 +3149,194 @@ mod tests {
         assert_eq!(stock.archives, ArchiveNames::default());
         let declared = select("[Archives]\nExpansionPrefix=expandalt\n");
         assert_eq!(declared.archives.expansion_prefix, "expandalt");
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn a_layered_mod_reads_the_declared_rules_from_its_renamed_archive() {
+        use super::super::resource_filename_patch::fixture;
+        use crate::util::mod_package::ModFolder;
+        use std::io::Write;
+
+        let install = audio_test_install("patch-base");
+        std::fs::write(install.path().join("artmd.ini"), b"retail art").unwrap();
+        std::fs::write(install.path().join("aimd.ini"), b"retail ai").unwrap();
+        let package = TestDirectory::new("patch-package");
+        let mut zip =
+            zip::ZipWriter::new(std::fs::File::create(package.path().join("a.zip")).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("settings.DLL", options).unwrap();
+        zip.write_all(&fixture(&[(0x826260, b"before.ini\0")]))
+            .unwrap();
+        zip.start_file("settings.dll.inj", options).unwrap();
+        zip.start_file("addon99.mix", options).unwrap();
+        zip.write_all(&make_new_format_mix_bytes("config.ini", b"patched rules"))
+            .unwrap();
+        zip.finish().unwrap();
+        let update = package.path().join("b");
+        std::fs::create_dir(&update).unwrap();
+        std::fs::write(
+            update.join("SETTINGS.dll"),
+            fixture(&[(0x826260, b"config.ini\0"), (0x82668c, b"addon%02d.mix\0")]),
+        )
+        .unwrap();
+
+        let folder = ModFolder::open(package.path(), None).unwrap();
+        let request = mod_resources(
+            &folder,
+            &ModDefinition::read(&folder).unwrap(),
+            &IniRootConfig::default(),
+        )
+        .unwrap();
+        let assets = AssetManager::with_mod_and_ares(
+            install.path(),
+            Some(&folder),
+            MediaArchiveMode::STOCK_DIGITAL,
+            Default::default(),
+            &request.archives,
+        )
+        .unwrap()
+        .with_resource_config(&request)
+        .unwrap();
+        assert_eq!(
+            assets.ini_roots().names(),
+            ["config.ini", "artmd.ini", "aimd.ini"]
+        );
+        assert_eq!(
+            assets.get_ref(assets.ini_roots().rules()),
+            Some(&b"patched rules"[..])
+        );
+    }
+
+    #[test]
+    fn each_media_mode_mounts_the_map_family_its_filename_record_names() {
+        use crate::assets::resource_filename_patch::fixture;
+        use crate::util::mod_package::ModFolder;
+
+        let install = audio_test_install("patch-media-base");
+        let files = TestDirectory::new("patch-media-mod");
+        files.write_mix("land03.mix", "selected.map", b"numbered");
+        files.write_mix("disc02.mix", "selected.map", b"CD");
+        std::fs::write(
+            files.path().join("media.dll"),
+            fixture(&[(0x81c2ec, b"land%02d.mix\0"), (0x82679c, b"disc*.mix\0")]),
+        )
+        .unwrap();
+        let folder = ModFolder::loose(files.path().to_owned());
+        for (mode, expected) in [
+            (MediaArchiveMode::STOCK_DIGITAL, b"numbered".as_slice()),
+            (MediaArchiveMode::CdWildcard, b"CD".as_slice()),
+        ] {
+            let selected =
+                mod_resources_for_media(&folder, &Default::default(), &Default::default(), mode)
+                    .unwrap();
+            let assets = AssetManager::with_mod_and_ares(
+                install.path(),
+                Some(&folder),
+                mode,
+                Default::default(),
+                &selected.archives,
+            )
+            .unwrap();
+            assert_eq!(assets.get_ref("selected.map"), Some(expected));
+        }
+    }
+
+    #[test]
+    fn only_unambiguous_module_names_override_the_selected_files() {
+        use super::super::resource_filename_patch::fixture;
+        use crate::util::mod_package::ModFolder;
+
+        let files = TestDirectory::new("patch-precedence");
+        let folder = ModFolder::loose(files.path().to_owned());
+        let host = IniRootConfig {
+            profile: IniProfile::Custom,
+            rules: Some("host.ini".into()),
+            art: Some("host-art.ini".into()),
+            ai: Some("host-ai.ini".into()),
+            ..Default::default()
+        };
+        std::fs::write(folder.join("mod.ini"), b"[Mod]\nName=Sample\n").unwrap();
+        let rules = |name: &[u8]| fixture(&[(0x826260, name)]);
+        let select = |base: &IniRootConfig| {
+            mod_resources(&folder, &ModDefinition::read(&folder).unwrap(), base)
+        };
+        std::fs::write(folder.join("first.dll"), rules(b"RULESMD.INI\0")).unwrap();
+        assert_eq!(select(&host).unwrap().ini, host);
+        std::fs::write(folder.join("second.dll"), rules(b"unit.ini\0")).unwrap();
+        std::fs::write(folder.join("first.dll"), rules(b"UNIT.INI\0")).unwrap();
+        assert_eq!(
+            select(&host).unwrap().ini,
+            IniRootConfig {
+                rules: Some("unit.ini".into()),
+                ..host.clone()
+            }
+        );
+
+        std::fs::write(folder.join("first.dll"), rules(b"other.ini\0")).unwrap();
+        let error = select(&host).unwrap_err();
+        assert!(
+            error.contains("Rules") && error.contains("mod.ini"),
+            "{error}"
+        );
+        let ra2 = IniRootConfig {
+            profile: IniProfile::Ra2,
+            ..Default::default()
+        };
+        assert_eq!(select(&ra2).unwrap().ini, ra2);
+        std::fs::write(
+            folder.join("mod.ini"),
+            b"[Archives]\nExpansionPrefix=chosen\n",
+        )
+        .unwrap();
+        assert_eq!(select(&host).unwrap().ini, host);
+        assert_eq!(select(&host).unwrap().archives.expansion_prefix, "chosen");
+    }
+
+    #[test]
+    fn a_sidecar_selects_only_its_root_dll_when_it_declares_a_hook() {
+        use super::super::resource_filename_patch::fixture;
+        use crate::util::mod_package::ModFolder;
+
+        let files = TestDirectory::new("patch-sidecar");
+        let folder = ModFolder::loose(files.path().to_owned());
+        let image = fixture(&[(0x826260, b"changed.ini\0")]);
+        std::fs::create_dir(folder.join("backup")).unwrap();
+        std::fs::write(folder.join("backup/library.dll"), &image).unwrap();
+        let mut runtime = image.clone();
+        let data = runtime.windows(8).position(|s| s == b".patch\0\0").unwrap();
+        runtime[data..data + 8].copy_from_slice(b".rsrc\0\0\0");
+        let unrelated = folder.join("runtime.dll");
+        std::fs::write(&unrelated, runtime).unwrap();
+        // Ordinary runtime DLLs take no space from the filename metadata budget.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(unrelated)
+            .unwrap()
+            .set_len(257 * 1024 * 1024)
+            .unwrap();
+        let mut external = image;
+        // This fixture has no embedded hook table. Its companion must select it.
+        let marker = external.windows(8).position(|s| s == b".syhks00").unwrap();
+        external[marker..marker + 8].copy_from_slice(b".data\0\0\0");
+        std::fs::write(folder.join("Library.DLL"), external).unwrap();
+        let sidecar = folder.join("library.dll.INJ");
+        let select = || {
+            mod_resources(
+                &folder,
+                &ModDefinition::default(),
+                &IniRootConfig::default(),
+            )
+        };
+        std::fs::write(&sidecar, b"; old hook\n[General]\n1234=; disabled\n").unwrap();
+        assert_eq!(select().unwrap().ini, IniRootConfig::default());
+        std::fs::write(&sidecar, b"1234 = SampleHook, 0\r\n").unwrap();
+        assert_eq!(select().unwrap().ini.rules.as_deref(), Some("changed.ini"));
+        std::fs::File::create(&sidecar)
+            .unwrap()
+            .set_len(256 * 1024 + 1)
+            .unwrap();
+        assert!(select().unwrap_err().contains("scan limits"));
     }
 
     #[test]
