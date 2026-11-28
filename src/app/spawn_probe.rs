@@ -255,6 +255,7 @@ pub(crate) fn load_process_sources(
     let (resources, ares_setting, kratos_setting) = crate::app::mods::resources_for(
         active_mod.as_ref(),
         &config.ini,
+        media_archive_mode,
         ares_setting,
         kratos_setting,
     )

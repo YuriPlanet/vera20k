@@ -35,9 +35,6 @@ impl ResourceDlls {
         let game = ini.value("Settings", "GameExecutableNames");
         let wrapper = ini.value("Settings", "GameLauncherExecutableName");
         let extra = ini.value("Settings", "ExtraCommandLineParams");
-        if game.is_none() && wrapper.is_none() && extra.is_none() {
-            return Self::All; // Selected loose folder with no authored launch.
-        }
         let game = game
             .unwrap_or("Game.exe")
             .split(',')
@@ -611,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_other_launcher_does_not_select_the_loose_folders_dlls() {
+    fn a_direct_or_unrelated_launcher_skips_the_loose_folders_dlls() {
         let dir = TestDirectory::new("resource-dll-unrelated-launcher");
         let read = || {
             ClientInstall::read_with_resource_dlls(dir.path())
@@ -621,14 +618,17 @@ mod tests {
         assert_eq!(read().host_for("part.dll"), Some("gamemd.exe"));
         let resources = dir.path().join("Resources");
         std::fs::create_dir(&resources).unwrap();
+        let definitions = resources.join("ClientDefinitions.ini");
+        std::fs::write(&definitions, "[Settings]\nMapFileExtension=map\n").unwrap();
+        assert_eq!(read().host_for("part.dll"), None);
         std::fs::write(
-            resources.join("ClientDefinitions.ini"),
+            &definitions,
             "[Settings]\nGameLauncherExecutableName=other.exe\nGameExecutableNames=gamemd.exe\n",
         )
         .unwrap();
         assert_eq!(read().host_for("part.dll"), None);
         std::fs::write(
-            resources.join("ClientDefinitions.ini"),
+            &definitions,
             "[Settings]\nGameLauncherExecutableName=Syringe.exe\nGameExecutableNames=other.exe\n",
         )
         .unwrap();

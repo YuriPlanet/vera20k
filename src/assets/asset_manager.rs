@@ -597,6 +597,17 @@ pub fn mod_resources(
     definition: &ModDefinition,
     base: &IniRootConfig,
 ) -> Result<ResourceConfig, String> {
+    mod_resources_for_media(dir, definition, base, MediaArchiveMode::STOCK_DIGITAL)
+}
+
+/// Resolve the selected mod for the same numbered or CD media branch that
+/// will mount its map and movie archives.
+pub fn mod_resources_for_media(
+    dir: &crate::util::mod_package::ModFolder,
+    definition: &ModDefinition,
+    base: &IniRootConfig,
+    media_mode: MediaArchiveMode,
+) -> Result<ResourceConfig, String> {
     let mut resources = definition.resources(base);
     resources.mod_folder = Some(dir.clone());
     if definition.declares_loading() {
@@ -628,7 +639,7 @@ pub fn mod_resources(
         resources.archives.multiplayer = "multi.mix".into();
     }
     if base.profile != IniProfile::Ra2 && !crate::util::ra2_launch::enabled() {
-        super::mod_filenames::apply(dir, &dlls, &mut resources)?;
+        super::mod_filenames::apply(dir, &dlls, &mut resources, media_mode)?;
     }
     Ok(resources)
 }
@@ -3195,6 +3206,40 @@ mod tests {
             assets.get_ref(assets.ini_roots().rules()),
             Some(&b"patched rules"[..])
         );
+    }
+
+    #[test]
+    fn each_media_mode_mounts_the_map_family_its_filename_record_names() {
+        use crate::assets::resource_filename_patch::fixture;
+        use crate::util::mod_package::ModFolder;
+
+        let install = audio_test_install("patch-media-base");
+        let files = TestDirectory::new("patch-media-mod");
+        files.write_mix("land03.mix", "selected.map", b"numbered");
+        files.write_mix("disc02.mix", "selected.map", b"CD");
+        std::fs::write(
+            files.path().join("media.dll"),
+            fixture(&[(0x81c2ec, b"land%02d.mix\0"), (0x82679c, b"disc*.mix\0")]),
+        )
+        .unwrap();
+        let folder = ModFolder::loose(files.path().to_owned());
+        for (mode, expected) in [
+            (MediaArchiveMode::STOCK_DIGITAL, b"numbered".as_slice()),
+            (MediaArchiveMode::CdWildcard, b"CD".as_slice()),
+        ] {
+            let selected =
+                mod_resources_for_media(&folder, &Default::default(), &Default::default(), mode)
+                    .unwrap();
+            let assets = AssetManager::with_mod_and_ares(
+                install.path(),
+                Some(&folder),
+                mode,
+                Default::default(),
+                &selected.archives,
+            )
+            .unwrap();
+            assert_eq!(assets.get_ref("selected.map"), Some(expected));
+        }
     }
 
     #[test]

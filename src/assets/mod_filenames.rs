@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use super::asset_manager::MediaArchiveMode;
 use super::client_install::ResourceDlls;
 use super::resource_filename_patch::{self, ResourceSlot};
 use crate::util::file_system;
@@ -109,6 +110,7 @@ fn declares_hook(bytes: &[u8]) -> bool {
 fn filenames(
     dir: &Path,
     candidates: &ResourceDlls,
+    media_mode: MediaArchiveMode,
 ) -> Result<BTreeMap<ResourceSlot, Option<String>>, String> {
     let mut modules = Vec::new();
     let mut sidecars = BTreeMap::<String, BTreeSet<PathBuf>>::new();
@@ -167,7 +169,7 @@ fn filenames(
     if remaining.is_none() {
         return Err("The mod exceeds the filename scan limits (64 MiB per DLL, 256 KiB per hook list, 256 MiB total). Set the filenames in mod.ini.".into());
     }
-    resource_filename_patch::finish_names(&mut names);
+    resource_filename_patch::finish_names(&mut names, media_mode)?;
     Ok(names)
 }
 
@@ -175,8 +177,9 @@ pub(super) fn apply(
     dir: &Path,
     candidates: &ResourceDlls,
     resources: &mut ResourceConfig,
+    media_mode: MediaArchiveMode,
 ) -> Result<(), String> {
-    let names = filenames(dir, candidates)?;
+    let names = filenames(dir, candidates, media_mode)?;
     if names.is_empty() {
         return Ok(());
     }
@@ -213,7 +216,7 @@ pub(super) fn apply(
             ResourceSlot::MultiplayerMix => archives.multiplayer = name,
             ResourceSlot::ThemeMix => archives.theme = name,
             ResourceSlot::MoviePrefix => archives.movie_prefix = name,
-            ResourceSlot::MapPrefixProbe | ResourceSlot::MoviePrefixProbe => {}
+            ResourceSlot::CdMapWildcard | ResourceSlot::CdMovie(_) => {}
         }
     }
     ini.validate()

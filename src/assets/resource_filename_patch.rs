@@ -1,6 +1,7 @@
 //! Import complete filename declarations from a PE32 DLL's PETool data records.
 //! https://github.com/CnCNet/petool#patch-section
 
+use super::asset_manager::MediaArchiveMode;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -22,8 +23,18 @@ pub(crate) enum ResourceSlot {
     MultiplayerMix,
     ThemeMix,
     MoviePrefix,
-    MapPrefixProbe,
-    MoviePrefixProbe,
+    CdMapWildcard,
+    CdMovie(CdMovieLiteral),
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum CdMovieLiteral {
+    RootWildcard,
+    SubdirWildcard,
+    Root01,
+    Subdir01,
+    Root03,
+    Subdir03,
 }
 
 use crate::util::archive_names::{plain_stem, reserved_device};
@@ -53,15 +64,31 @@ const SITES: &[(u32, &str, ResourceSlot)] = &[
     (0x00826260, "RULESMD.INI", Rules),
     // Init_Base_Mix_Files (0x005301A0) formats the expansion series.
     (0x0082668c, "EXPANDMD%02d.MIX", ExpansionPrefix),
-    // Init_Mix_Files (0x00530460): CD media probes constrain a declared
-    // numbered family. A single replaced probe cannot establish that family.
-    (0x008266a0, "MIXFILES\\MOVMD03.MIX", MoviePrefixProbe),
-    (0x008266b8, "MOVMD03.MIX", MoviePrefixProbe),
-    (0x008266c4, "MIXFILES\\MOVMD*.MIX", MoviePrefixProbe),
-    (0x008266d8, "MIXFILES\\MOVMD01.MIX", MoviePrefixProbe),
-    (0x008266f0, "MOVMD01.MIX", MoviePrefixProbe),
-    (0x00826748, "MOVMD*.MIX", MoviePrefixProbe),
-    (0x0082679c, "MAPSMD*.MIX", MapPrefixProbe),
+    // Init_Mix_Files (0x00530460): -CD uses independent literals for
+    // raw file probes and the selected wildcard in each directory.
+    (
+        0x008266a0,
+        "MIXFILES\\MOVMD03.MIX",
+        CdMovie(CdMovieLiteral::Subdir03),
+    ),
+    (0x008266b8, "MOVMD03.MIX", CdMovie(CdMovieLiteral::Root03)),
+    (
+        0x008266c4,
+        "MIXFILES\\MOVMD*.MIX",
+        CdMovie(CdMovieLiteral::SubdirWildcard),
+    ),
+    (
+        0x008266d8,
+        "MIXFILES\\MOVMD01.MIX",
+        CdMovie(CdMovieLiteral::Subdir01),
+    ),
+    (0x008266f0, "MOVMD01.MIX", CdMovie(CdMovieLiteral::Root01)),
+    (
+        0x00826748,
+        "MOVMD*.MIX",
+        CdMovie(CdMovieLiteral::RootWildcard),
+    ),
+    (0x0082679c, "MAPSMD*.MIX", CdMapWildcard),
     // Read_Theater_TileSets_INI (0x00545150), MapSelect__LoadStagesFromINI
     // (0x005CEF62), skirmish mode loader (0x005D7590), mission reader
     // (0x00686D46), and multiplayer packet reader (0x006999D9).
@@ -91,7 +118,7 @@ fn resource_name<'a>(slot: ResourceSlot, stock: &str, name: &'a str) -> Option<&
             let prefix = stem.strip_suffix("%02d")?;
             plain_stem(prefix).then_some(prefix)?
         }
-        MapPrefixProbe | MoviePrefixProbe => {
+        CdMapWildcard | CdMovie(_) => {
             let stem = if stock_stem.starts_with("MIXFILES\\") {
                 let (dir, base) = stem.split_once('\\')?;
                 dir.eq_ignore_ascii_case("MIXFILES").then_some(base)?
@@ -163,18 +190,36 @@ pub(crate) fn merge_name(names: &mut Names, slot: ResourceSlot, value: Option<St
     }
 }
 
-pub(crate) fn finish_names(names: &mut Names) {
-    for (probe, primary) in [(MapPrefixProbe, MapPrefix), (MoviePrefixProbe, MoviePrefix)] {
-        if let Some(constraint) = names.remove(&probe)
-            && let Some(value) = names.get_mut(&primary)
-            && *value != constraint
-        {
-            *value = None;
+pub(crate) fn finish_names(names: &mut Names, mode: MediaArchiveMode) -> Result<(), String> {
+    if mode == MediaArchiveMode::CdWildcard {
+        names.remove(&MapPrefix);
+        if let Some(cd_maps) = names.remove(&CdMapWildcard) {
+            names.insert(MapPrefix, cd_maps);
+        }
+        names.remove(&MoviePrefix);
+        if names.keys().any(|slot| matches!(slot, CdMovie(_))) {
+            // One VERA prefix supplies both wildcards and all four raw-file
+            // probes in mount_startup_movie_media. An untouched literal still
+            // selects its retail family when that probe wins.
+            for &(_, original, slot) in SITES {
+                if matches!(slot, CdMovie(_)) {
+                    let value = names.remove(&slot).unwrap_or_else(|| {
+                        resource_name(slot, original, original).map(str::to_ascii_lowercase)
+                    });
+                    merge_name(names, MoviePrefix, value);
+                }
+            }
+            if names.get(&MoviePrefix) == Some(&None) {
+                return Err("The mod's CD movie filenames do not form one archive family. Set [Archives] MoviePrefix in mod.ini to the family to mount.".into());
+            }
         }
     }
     // An explicit stock rewrite can disagree with another DLL's declaration.
     // After merging all files a stock-only result leaves host defaults alone.
     names.retain(|&slot, name| {
+        if matches!(slot, CdMapWildcard | CdMovie(_)) {
+            return false;
+        }
         let Some(name) = name else {
             return true;
         };
@@ -184,6 +229,7 @@ pub(crate) fn finish_names(names: &mut Names) {
             .and_then(|(_, original, _)| resource_name(slot, original, original));
         !stock.is_some_and(|stock| stock.eq_ignore_ascii_case(name))
     });
+    Ok(())
 }
 
 // Microsoft PE/COFF section headers distinguish bytes on disk from virtual
@@ -456,7 +502,7 @@ mod tests {
             (0x00826260, b"after.ini\0"),
         ]);
         let mut names = read(&image, || false, "gamemd.exe").expect("eligible PE32 fixture");
-        finish_names(&mut names);
+        finish_names(&mut names, MediaArchiveMode::STOCK_DIGITAL).unwrap();
         assert_eq!(
             names,
             BTreeMap::from([
@@ -478,10 +524,10 @@ mod tests {
             (0x0081c284, b"mod.mix\0"),
             (0x0081c284, b"MOD.MIX\0"),
             (0x0081c2ec, b"map%02d.mix\0"),
-            (0x0082679c, b"other*.MIX\0"),
+            (0x0081c2ec, b"other%02d.MIX\0"),
         ]);
         let mut names = read(&image, || false, "gamemd.exe").expect("eligible PE32 fixture");
-        finish_names(&mut names);
+        finish_names(&mut names, MediaArchiveMode::STOCK_DIGITAL).unwrap();
         for slot in [
             ResourceSlot::Rules,
             ResourceSlot::Art,
@@ -493,6 +539,78 @@ mod tests {
         assert_eq!(
             names.get(&ResourceSlot::MultiplayerMix),
             Some(&Some("mod.mix".into()))
+        );
+    }
+
+    fn media_names(records: &[(u32, &[u8])], mode: MediaArchiveMode) -> Result<Names, String> {
+        let mut names = read(&fixture(records), || false, "gamemd.exe").expect("synthetic DLL");
+        finish_names(&mut names, mode)?;
+        Ok(names)
+    }
+
+    #[test]
+    fn numbered_filenames_do_not_change_cd_media() {
+        let records: &[(u32, &[u8])] = &[
+            (0x0081c2ec, b"mapsalt%02d.MIX\0"),
+            (0x0081c210, b"clips%02d.MIX\0"),
+        ];
+        assert_eq!(
+            media_names(records, MediaArchiveMode::STOCK_DIGITAL).unwrap(),
+            BTreeMap::from([
+                (MapPrefix, Some("mapsalt".into())),
+                (MoviePrefix, Some("clips".into()))
+            ])
+        );
+        assert!(
+            media_names(records, MediaArchiveMode::CdWildcard)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn cd_filenames_use_the_map_wildcard_and_cd_movie_literals() {
+        let records: &[(u32, &[u8])] = &[
+            (0x0082679c, b"disc*.MIX\0"),
+            (0x00826748, b"clips*.MIX\0"),
+            (0x008266c4, b"MIXFILES\\clips*.MIX\0"),
+            (0x008266f0, b"clips01.MIX\0"),
+            (0x008266d8, b"MIXFILES\\clips01.MIX\0"),
+            (0x008266b8, b"clips03.MIX\0"),
+            (0x008266a0, b"MIXFILES\\clips03.MIX\0"),
+        ];
+        assert_eq!(
+            media_names(records, MediaArchiveMode::CdWildcard).unwrap(),
+            BTreeMap::from([
+                (MapPrefix, Some("disc".into())),
+                (MoviePrefix, Some("clips".into()))
+            ])
+        );
+        assert!(
+            media_names(records, MediaArchiveMode::STOCK_DIGITAL)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn cd_movie_rename_disagreeing_with_an_untouched_probe_names_the_manifest_setting() {
+        let unchanged: &[(u32, &[u8])] = &[(0x00826748, b"movmd*.mix\0")];
+        assert!(
+            media_names(unchanged, MediaArchiveMode::CdWildcard)
+                .unwrap()
+                .is_empty()
+        );
+        let records: &[(u32, &[u8])] = &[(0x00826748, b"clips*.MIX\0")];
+        let error = media_names(records, MediaArchiveMode::CdWildcard).unwrap_err();
+        assert!(
+            error.contains("MoviePrefix") && error.contains("mod.ini"),
+            "{error}"
+        );
+        assert!(
+            media_names(records, MediaArchiveMode::STOCK_DIGITAL)
+                .unwrap()
+                .is_empty()
         );
     }
 

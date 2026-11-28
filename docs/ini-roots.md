@@ -10,17 +10,22 @@ Select the mod as usual. VERA can read literal filename replacements from a
 32-bit DLL in the mod’s top-level folder. For example, replacing
 `EXPANDMD%02d.MIX` with `ORCH%02d.MIX` and `RULESMD.INI` with `ORCHARD.INI`
 makes VERA look for `orchard.ini` in the usual loose-file and archive order,
-including `orch99.mix` down to `orch00.mix`. VERA reads these records without executing the DLL.
+including `orch99.mix` down to `orch00.mix`. VERA reads the records without
+executing the DLL.
 [PETool patch format](https://github.com/CnCNet/petool#patch-section)
 
 The DLL must have a readable patch table and declare hooks, either in the DLL
-or in a matching `.dll.inj` file. When client settings specify a launcher,
-VERA recognizes a Syringe launch targeting `gamemd.exe` and honors its DLL
-include patterns. In a folder without launcher settings, it considers eligible
-DLLs in that folder. A loading declaration in `mod.ini` takes precedence.
+or in a matching `.dll.inj` file. In a loose folder VERA considers eligible
+DLLs at the top level. When `Resources/ClientDefinitions.ini` is present,
+its launch settings must select Syringe and `gamemd.exe`. VERA honors the
+launcher’s DLL include patterns and reads static host declarations. If a DLL
+decides at runtime whether to load, set its resource filenames in `mod.ini`
+to specify the intended result. A loading declaration there takes precedence.
 
 If two declarations disagree about a filename, VERA reports the affected
-resource. Set the name in `mod.ini` to resolve the conflict. Use `mod.ini`
+resource. Numbered and CD-wildcard media use the filenames for the selected
+launch mode. A CD movie layout that needs several different prefixes requires
+an explicit archive selection. Set names in `mod.ini` to resolve a conflict. Use `mod.ini`
 also for filenames computed at runtime or supplied by an unsupported launcher.
 
 ## A mod's files

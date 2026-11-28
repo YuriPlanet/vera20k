@@ -471,8 +471,12 @@ impl App {
             .as_ref()
             .map(|config| config.ini.clone())
             .unwrap_or_default();
-        let (resources, ares_setting, kratos_setting) =
-            mods.select_resources(&base_ini, ares_setting, kratos_setting);
+        let (resources, ares_setting, kratos_setting) = mods.select_resources(
+            &base_ini,
+            startup_options.media_archive_mode,
+            ares_setting,
+            kratos_setting,
+        );
         // VERARULES.INI is no longer read: a file that still holds settings
         // is named once the main menu is up, in the language just chosen.
         if capture_dimensions.is_none()
