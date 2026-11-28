@@ -45,6 +45,35 @@ fn a_turn_finds_its_own_object_without_the_id_index() {
     );
 }
 
+/// Walk and Mech have no Drive/Ship slope state, so their Process must not
+/// take the sampler's second entity lookup.
+#[test]
+fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, test_grid};
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::movement::locomotor::LocomotorState;
+
+    for kind in [LocomotorKind::Walk, LocomotorKind::Mech] {
+        let mut sim = Simulation::new();
+        let mut entity = GameEntity::test_default(1, "WALK", "Americans", 0, 0);
+        entity.locomotor = Some(LocomotorState::for_test_kind(kind));
+        sim.substrate.entities.insert(entity);
+        *sim.resolved_terrain = Some(test_grid(1, 1, |rx, ry| {
+            ResolvedTerrainCell::clear_for_test(rx, ry)
+        }));
+        sim.substrate.entities.focus(1);
+
+        let before = sim.substrate.entities.lookups();
+        sim.sample_ground_locomotor_slope(1);
+        assert_eq!(
+            sim.substrate.entities.lookups().0 - before.0,
+            1,
+            "{kind:?} took the Drive/Ship slope sampler"
+        );
+    }
+}
+
 /// A tank's turn writes none of the state only a Building holds, so its
 /// record keeps no building part, art or damage fires, before a save and
 /// after a load. The power plant stores its part and its art, which load
