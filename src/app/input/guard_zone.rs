@@ -1,19 +1,23 @@
 //! VERA guard zone order (inspired by Command & Conquer: Generals / Zero Hour):
-//! assign selected ground or air units to guard a circular area until given
-//! another order.
+//! assign selected ground units, aircraft, or production buildings to guard a
+//! circular area until given another order.
 //!
-//! The player selects one or more armed mobile units, presses the **Guard Zone**
-//! key (`Alt+G` by default) and left clicks the area to guard:
+//! The player selects one or more armed mobile units and/or production
+//! buildings, presses the **Guard Zone** key (`Ctrl+G` by default) and left
+//! clicks the area to guard:
 //!
-//! - **Ground units** (infantry and vehicles) move to the guarded area, enter
-//!   area guard, and actively engage enemies that enter the guard radius. When
-//!   enemies are destroyed or retreat beyond the leash, the units return to the
-//!   guarded area.
+//! - **Ground units** (infantry and vehicles) attack-move toward the guarded
+//!   area (fighting enemies encountered along the way), hold position at a
+//!   range-appropriate standoff distance, and engage enemies that enter the
+//!   guard radius with threat prioritization and overkill prevention.
 //! - **Air units** (aircraft) take off and continuously orbit over the guarded
-//!   area while they have ammo, attacking enemies that enter the area. Once an
-//!   aircraft runs out of finite ammo, it returns to its airfield to reload, and
-//!   automatically flies back to resume patrolling the guarded area once fully
-//!   rearmed.
+//!   area while they have ammo, prioritizing anti-air threats and distributing
+//!   fire across targets to avoid overkill. Once an aircraft runs out of finite
+//!   ammo, it returns to its airfield to reload, and automatically flies back
+//!   to resume patrolling the guarded area once fully rearmed.
+//! - **Production buildings** (barracks, war factories, naval yards, airfields)
+//!   automatically enroll every newly produced combat unit exiting that
+//!   building into the building's guard zone.
 //!
 //! Like Ferry (`input::ferry`) and Auto Repair (`input::auto_repair`), this is
 //! local input policy. It emits only ordinary synchronized engine orders
@@ -26,6 +30,8 @@
 //! destroyed, changes owner, boards a transport, is stopped or manually ordered
 //! elsewhere, gets a new guard zone, or another match starts.
 
+use std::collections::{BTreeMap, HashSet};
+
 use crate::app::input::commands::{
     ordinary_cell_move_goal_with, preferred_local_owner_name, try_schedule_command,
 };
@@ -34,8 +40,9 @@ use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::ObjectType;
+use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
+use crate::rules::weapon_type::WeaponType;
 use crate::sim::cloak_disguise::cloak_rejects_candidate;
 use crate::sim::combat::{TargetKind, combat_weapon};
 use crate::sim::command::Command;
@@ -45,6 +52,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::{air_movement, motion_query};
 use crate::sim::world::{ControlProjection, Simulation};
+use crate::util::lepton::LEPTONS_PER_CELL_I32;
 
 /// A map cell `(rx, ry)`.
 type Cell = (u16, u16);
@@ -55,12 +63,16 @@ type Cell = (u16, u16);
 pub(crate) const CHECK_INTERVAL: u64 = 4;
 /// Radius of the guarded area in cells, measured between cell centres.
 pub(crate) const GUARD_RADIUS_CELLS: i64 = 8;
-/// Ground units inside this radius of their guard post hold position rather
-/// than moving back.
+/// Short-range ground units inside this radius of their guard post hold
+/// position rather than moving back.
 pub(crate) const GROUND_HOLD_RADIUS_CELLS: i64 = 4;
-/// Ground units break off pursuit when a target moves farther than this from
-/// the guard center.
-pub(crate) const GROUND_LEASH_RADIUS_CELLS: i64 = GUARD_RADIUS_CELLS + 3;
+/// Short-range ground units break off pursuit when a target moves farther than
+/// this from the guard center. Long-range/siege units tighten their leash to
+/// [`GUARD_RADIUS_CELLS`] so they do not walk past the perimeter into defenses.
+pub(crate) const GROUND_LEASH_RADIUS_CELLS: i64 = GUARD_RADIUS_CELLS + 2;
+/// Minimum weapon range in cells to treat a ground unit as a ranged/siege unit
+/// that prefers holding standoff distance over diving into the zone center.
+pub(crate) const RANGED_STANDOFF_THRESHOLD_CELLS: i64 = 6;
 /// Radius of an aircraft's hexagonal patrol orbit around the guard center.
 pub(crate) const AIR_ORBIT_RADIUS_CELLS: i32 = 5;
 /// An orbiting aircraft advances to the next waypoint once within this many
@@ -69,13 +81,24 @@ pub(crate) const AIR_WAYPOINT_ADVANCE_CELLS: i64 = 3;
 /// Aircraft break off pursuit when a target moves farther than this from the
 /// guard center.
 pub(crate) const AIR_LEASH_RADIUS_CELLS: i64 = GUARD_RADIUS_CELLS + 4;
+/// Maximum distance from a production building's cell within which a newly
+/// appeared mobile unit is attributed to that factory.
+pub(crate) const FACTORY_EXIT_RADIUS_CELLS: i64 = 10;
 /// Logic frames a newly sent order is given to show on the unit before the
 /// state machine re-evaluates whether it failed to take effect.
 pub(crate) const ORDER_GRACE_TICKS: u64 = 20;
 /// Logic frames before re-sending an apparently stalled Move or Enter order.
 pub(crate) const RESEND_TICKS: u64 = 45;
-/// Upper bounds on active assignments and orders emitted in one check pass.
+/// Overkill soft cap percentage of target HP: targets under this committed
+/// damage are preferred over already-saturated targets.
+const OVERKILL_SOFT_CAP_PCT: i64 = 125;
+/// Overkill hard cap percentage of target HP for finite-ammo aircraft: extra
+/// planes keep orbiting with full ammo instead of dumping bombs on an already
+/// doomed target.
+const AIR_OVERKILL_HARD_CAP_PCT: i64 = 150;
+/// Upper bounds on active assignments, factories, and orders emitted in one pass.
 const MAX_ASSIGNMENTS: usize = 256;
+const MAX_FACTORIES: usize = 64;
 const MAX_ORDERS_PER_CHECK: usize = 64;
 
 /// Six evenly spaced offsets around the guard center at radius ~5 cells.
@@ -130,11 +153,18 @@ pub(crate) struct GroundFacts {
     pub current_target: Option<u64>,
     pub is_moving: bool,
     pub can_attack_move: bool,
+    /// Standoff hold radius around `post`. Larger for ranged/siege units so
+    /// they stop near the outer perimeter instead of diving into defenses.
+    pub hold_radius: i64,
+    /// True while the unit is still marching from far away toward the guard
+    /// zone; units that support `AttackMove` keep advancing with `AttackMove`
+    /// so they automatically fight enemies encountered along the road.
+    pub far_from_zone: bool,
     /// `Some(id)` when the currently engaged target is still alive, visible,
-    /// attackable, and inside `GROUND_LEASH_RADIUS_CELLS` of the guard center.
+    /// attackable, and inside the unit's leash around the guard center (and
+    /// not superseded by a better in-range threat or overkill redistribution).
     pub target_in_leash: Option<u64>,
-    /// Best visible, hostile, attackable enemy inside `GUARD_RADIUS_CELLS` of
-    /// the guard center.
+    /// Best visible, hostile, attackable enemy to engage now.
     pub nearest_enemy: Option<u64>,
 }
 
@@ -151,10 +181,10 @@ pub(crate) struct AirFacts {
     pub ammo_max: i32,
     pub in_radio_contact: bool,
     /// `Some(id)` when the currently engaged target is still alive, visible,
-    /// attackable, and inside `AIR_LEASH_RADIUS_CELLS` of the guard center.
+    /// attackable, inside `AIR_LEASH_RADIUS_CELLS`, and not over-committed.
     pub target_in_leash: Option<u64>,
     /// Best visible, hostile, attackable enemy inside `GUARD_RADIUS_CELLS` of
-    /// the guard center.
+    /// the guard center after threat priority and overkill filtering.
     pub nearest_enemy: Option<u64>,
     /// Friendly `UnitReload` dock building matching the aircraft's `Dock=` list.
     pub preferred_dock: Option<u64>,
@@ -199,6 +229,29 @@ impl GroundGuard {
         let waited = now.saturating_sub(self.ordered_at);
         let in_grace = self.initial_dispatched && waited < ORDER_GRACE_TICKS;
 
+        // While marching from far away to a distant guard zone (e.g. a factory
+        // rally guard zone placed near the enemy base), keep AttackMove active
+        // so the unit fights every enemy encountered along the road instead of
+        // driving past them toward a distant target.
+        if facts.far_from_zone && facts.can_attack_move {
+            let active_attack_move =
+                matches!(
+                    facts.mission,
+                    Some(MissionType::AttackMove | MissionType::Attack | MissionType::Move)
+                ) && (facts.is_moving || facts.has_nav_com || facts.current_target.is_some());
+            let needs_order = !self.initial_dispatched
+                || self.phase != GroundPhase::MovingToZone
+                || (!in_grace && !active_attack_move)
+                || (waited >= RESEND_TICKS && !facts.is_moving && facts.current_target.is_none());
+            if needs_order {
+                self.phase = GroundPhase::MovingToZone;
+                self.ordered_at = now;
+                self.initial_dispatched = true;
+                return GuardAction::AttackMove(self.post);
+            }
+            return GuardAction::None;
+        }
+
         // Keep fighting a valid enemy already engaged within the leash before
         // switching targets.
         if let GroundPhase::Engaging { target } = self.phase {
@@ -215,7 +268,8 @@ impl GroundGuard {
             }
         }
 
-        // Engage any visible enemy that entered the guard zone.
+        // Engage the highest-priority visible enemy that entered the guard zone
+        // (or an immediate en-route enemy for units without AttackMove).
         if let Some(enemy) = facts.nearest_enemy {
             self.phase = GroundPhase::Engaging { target: enemy };
             self.ordered_at = now;
@@ -223,15 +277,19 @@ impl GroundGuard {
             return GuardAction::Attack(enemy);
         }
 
-        // No enemy in the zone (and prior target gone or out of leash):
-        // return to the guard post or hold AreaGuard there.
-        if !within(facts.cell, self.post, GROUND_HOLD_RADIUS_CELLS) {
+        // No enemy to engage right now: move toward the guard post until within
+        // our range-appropriate hold radius, then enter AreaGuard.
+        let hold_radius = facts.hold_radius.max(GROUND_HOLD_RADIUS_CELLS);
+        if !within(facts.cell, self.post, hold_radius) {
             let needs_move = !self.initial_dispatched
                 || self.phase != GroundPhase::MovingToZone
                 || (!in_grace && !facts.is_moving && !facts.has_nav_com)
                 || (waited >= RESEND_TICKS
                     && !facts.is_moving
-                    && facts.mission != Some(MissionType::Move));
+                    && !matches!(
+                        facts.mission,
+                        Some(MissionType::Move | MissionType::AttackMove)
+                    ));
             if needs_move {
                 self.phase = GroundPhase::MovingToZone;
                 self.ordered_at = now;
@@ -360,7 +418,7 @@ impl AirGuard {
             }
         }
 
-        // 4. Engage any visible enemy inside the guard radius.
+        // 4. Engage the highest-priority uncovered visible enemy inside the guard radius.
         if let Some(enemy) = facts.nearest_enemy {
             self.phase = AirPhase::Engaging { target: enemy };
             self.ordered_at = now;
@@ -368,7 +426,8 @@ impl AirGuard {
             return GuardAction::Attack(enemy);
         }
 
-        // 5. No enemy: continuously orbit over the guarded zone.
+        // 5. No enemy (or all present targets already saturated by allied
+        //    finite-ammo aircraft): continuously orbit over the guarded zone.
         self.phase = AirPhase::Patrolling;
         let current_wp = self.orbit[self.waypoint_idx];
 
@@ -426,15 +485,77 @@ impl GuardAssignment {
     }
 }
 
-/// The local player's active guard zones and armed Guard Zone click state.
+/// A production building whose newly produced armed mobile units automatically
+/// join the specified guard zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FactoryGuard {
+    pub building_id: u64,
+    pub center: Cell,
+    pub kind: GuardKind,
+}
+
+/// Selected entity eligible for a Guard Zone click (either an armed mobile unit
+/// or a production building).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GuardCandidate {
+    entity_id: u64,
+    kind: GuardKind,
+    is_factory: bool,
+}
+
+/// Range profile of a ground unit's weapon, used for standoff positioning and
+/// en-route engagement.
+#[derive(Debug, Clone, Copy)]
+struct WeaponProfile {
+    range_cells: i64,
+    min_range_cells: i64,
+}
+
+impl WeaponProfile {
+    fn is_ranged_standoff(self) -> bool {
+        self.range_cells >= RANGED_STANDOFF_THRESHOLD_CELLS
+    }
+
+    fn hold_radius(self) -> i64 {
+        if self.is_ranged_standoff() {
+            (self.range_cells - 1).clamp(GROUND_HOLD_RADIUS_CELLS, GUARD_RADIUS_CELLS)
+        } else {
+            GROUND_HOLD_RADIUS_CELLS
+        }
+    }
+
+    fn leash_radius(self) -> i64 {
+        if self.is_ranged_standoff() {
+            GUARD_RADIUS_CELLS
+        } else {
+            GROUND_LEASH_RADIUS_CELLS
+        }
+    }
+}
+
+/// Overkill saturation thresholds for a candidate target with current health `hp`.
+fn overkill_caps(hp: i32) -> (i64, i64) {
+    let hp = i64::from(hp.max(1));
+    let soft = ((hp * OVERKILL_SOFT_CAP_PCT) / 100).max(hp + 1);
+    let hard = ((hp * AIR_OVERKILL_HARD_CAP_PCT) / 100).max(hp + 1);
+    (soft, hard)
+}
+
+/// The local player's active guard zones, factory guard bindings, and armed
+/// Guard Zone click state.
 #[derive(Debug, Default)]
 pub(crate) struct GuardZoneState {
     /// The Guard Zone key was pressed: the next left click names the area to
     /// guard.
     armed: bool,
     assignments: Vec<GuardAssignment>,
+    factories: Vec<FactoryGuard>,
+    /// Owned mobile unit IDs already observed, so `factories` only enrolls
+    /// genuinely newly produced units exiting a guarded factory.
+    seen_owned_units: HashSet<u64>,
+    seen_initialized: bool,
     /// Cached answers for draw reads while a simulation tick may be lent.
-    candidates_seen: std::cell::RefCell<Vec<(u64, GuardKind)>>,
+    candidates_seen: std::cell::RefCell<Vec<GuardCandidate>>,
     preview_seen: std::cell::RefCell<Option<(Cell, bool, bool)>>,
 }
 
@@ -448,14 +569,20 @@ impl GuardZoneState {
         std::mem::take(&mut self.armed)
     }
 
-    /// End guard assignments for the given entities (e.g. on Stop or manual
-    /// player order).
+    /// End guard assignments and factory guard bindings for the given entities
+    /// (e.g. on Stop, manual player order, or manual SetRally).
     pub(crate) fn end_for(&mut self, entities: &[u64]) {
         if entities.is_empty() {
             return;
         }
         self.assignments
             .retain(|assignment| !entities.contains(&assignment.entity_id()));
+        self.factories
+            .retain(|factory| !entities.contains(&factory.building_id));
+        if self.factories.is_empty() {
+            self.seen_owned_units.clear();
+            self.seen_initialized = false;
+        }
     }
 
     /// Add or replace an entity's guard assignment.
@@ -466,14 +593,125 @@ impl GuardZoneState {
         }
     }
 
+    /// Add or replace a production building's guard binding, snapshotting
+    /// already-existing owned mobile units on first activation so only newly
+    /// produced units are enrolled.
+    pub(crate) fn add_factory(
+        &mut self,
+        factory: FactoryGuard,
+        sim: &Simulation,
+        control: &ControlProjection<'_>,
+        rules: &RuleSet,
+        owner: InternedId,
+    ) {
+        self.factories
+            .retain(|existing| existing.building_id != factory.building_id);
+        if self.factories.len() < MAX_FACTORIES {
+            if !self.seen_initialized {
+                self.snapshot_owned_units(sim, control, rules, owner);
+            }
+            self.factories.push(factory);
+        }
+    }
+
+    fn snapshot_owned_units(
+        &mut self,
+        sim: &Simulation,
+        control: &ControlProjection<'_>,
+        rules: &RuleSet,
+        owner: InternedId,
+    ) {
+        self.seen_owned_units.clear();
+        for entity in sim.entities().values() {
+            let id = entity.stable_id();
+            if guard_unit_alive(sim, control, rules, id, owner).is_some() {
+                self.seen_owned_units.insert(id);
+            }
+        }
+        self.seen_initialized = true;
+    }
+
     #[cfg(test)]
     pub(crate) fn assignment_count(&self) -> usize {
         self.assignments.len()
     }
 
-    /// Evaluate all active assignments and return the synchronized commands to
-    /// schedule. Assignments whose units are no longer alive or controllable
-    /// are dropped.
+    #[cfg(test)]
+    pub(crate) fn factory_count(&self) -> usize {
+        self.factories.len()
+    }
+
+    /// Enroll newly produced armed mobile units exiting any guarded production
+    /// building into that building's guard zone.
+    fn enroll_factory_outputs(
+        &mut self,
+        sim: &Simulation,
+        control: &ControlProjection<'_>,
+        rules: &RuleSet,
+        owner: InternedId,
+        now: u64,
+    ) {
+        self.factories.retain(|factory| {
+            guard_factory_alive(sim, control, rules, factory.building_id, owner).is_some()
+        });
+        if self.factories.is_empty() {
+            self.seen_owned_units.clear();
+            self.seen_initialized = false;
+            return;
+        }
+        if !self.seen_initialized {
+            self.snapshot_owned_units(sim, control, rules, owner);
+            return;
+        }
+
+        // Keep `seen_owned_units` bounded to live entities.
+        self.seen_owned_units
+            .retain(|&id| sim.entities().get(id).is_some_and(|e| e.is_alive()));
+
+        let mut newly_enrolled: Vec<GuardAssignment> = Vec::new();
+        for entity in sim.entities().values() {
+            let id = entity.stable_id();
+            if self.seen_owned_units.contains(&id) {
+                continue;
+            }
+            let Some((entity, _)) = guard_unit_alive(sim, control, rules, id, owner) else {
+                continue;
+            };
+            self.seen_owned_units.insert(id);
+            if self.assignments.iter().any(|a| a.entity_id() == id) {
+                continue;
+            }
+            let Some(producer_id) =
+                find_nearest_compatible_factory(sim, control, rules, owner, id, entity)
+            else {
+                continue;
+            };
+            let Some(factory) = self
+                .factories
+                .iter()
+                .find(|factory| factory.building_id == producer_id)
+                .copied()
+            else {
+                continue;
+            };
+            if let Some(assignment) =
+                assignment_for(sim, control, rules, owner, id, factory.center, now)
+            {
+                newly_enrolled.push(assignment);
+            }
+        }
+
+        for assignment in newly_enrolled {
+            if self.assignments.len() < MAX_ASSIGNMENTS {
+                self.assignments.push(assignment);
+            }
+        }
+    }
+
+    /// Evaluate all active assignments and factory bindings, returning the
+    /// synchronized commands to schedule. Permanently lost units are dropped;
+    /// temporarily uncontrollable units (e.g. missile spawners mid-launch, EMP,
+    /// chrono warp) keep their guard zone and simply wait.
     pub(crate) fn check(
         &mut self,
         sim: &Simulation,
@@ -483,20 +721,123 @@ impl GuardZoneState {
     ) -> Vec<Command> {
         let control = sim.control_projection();
         let viewer = sim.session().current_house().unwrap_or(owner);
-        let mut orders = Vec::new();
-        self.assignments.retain_mut(|assignment| {
+
+        // 0. Enroll newly built units exiting guarded production buildings.
+        self.enroll_factory_outputs(sim, &control, rules, owner, now);
+
+        // 1. Drop permanently lost assignments (dead, dying, limbo, owner
+        //    changed, boarded transport, or no longer an armed mobile unit).
+        //    Do NOT drop units that are merely temporarily uncontrollable
+        //    (e.g. launching spawned missiles, EMP'd, immobilized, warping).
+        self.assignments.retain(|assignment| {
+            guard_unit_alive(sim, &control, rules, assignment.entity_id(), owner).is_some()
+        });
+
+        // 2. Pass 1: seed per-target committed salvo damage from units already
+        //    actively engaging a valid in-leash target. If a target is already
+        //    oversaturated by earlier units, extra units are released to pick
+        //    uncovered targets in Pass 2.
+        let mut assigned_damage: BTreeMap<u64, i64> = BTreeMap::new();
+        let mut kept_targets: Vec<Option<u64>> = vec![None; self.assignments.len()];
+
+        for (index, assignment) in self.assignments.iter().enumerate() {
             let id = assignment.entity_id();
-            let Some((entity, object)) = guard_unit(sim, &control, rules, id, owner) else {
-                return false;
+            let Some((entity, object)) = guard_unit_alive(sim, &control, rules, id, owner) else {
+                continue;
             };
-            if orders.len() >= MAX_ORDERS_PER_CHECK {
-                return true;
-            }
-            let action = match assignment {
+            let orderable = guard_unit_orderable_now(sim, &control, rules, id, entity);
+
+            let (current_target, center, leash, is_air_finite_ammo) = match assignment {
                 GuardAssignment::Ground(guard) => {
-                    let target_in_leash = match guard.phase {
-                        GroundPhase::Engaging { target }
-                            if enemy_valid_in_radius(
+                    let GroundPhase::Engaging { target } = guard.phase else {
+                        continue;
+                    };
+                    let profile = unit_weapon_profile(sim, rules, entity, object);
+                    let actor_cell = (entity.position.rx(), entity.position.ry());
+                    // Far-away AttackMove units do not lock onto a distant target.
+                    if !within(
+                        actor_cell,
+                        guard.center,
+                        GUARD_RADIUS_CELLS + profile.range_cells,
+                    ) && sim.techno_can_attack_move(id, rules)
+                    {
+                        continue;
+                    }
+                    (target, guard.center, profile.leash_radius(), false)
+                }
+                GuardAssignment::Air(guard) => {
+                    let AirPhase::Engaging { target } = guard.phase else {
+                        continue;
+                    };
+                    let finite_ammo = object.ammo > 0;
+                    let ammo_current = entity.ammo().map_or(object.ammo, |ammo| ammo.current());
+                    if finite_ammo && ammo_current <= 0 {
+                        continue;
+                    }
+                    (target, guard.center, AIR_LEASH_RADIUS_CELLS, finite_ammo)
+                }
+            };
+
+            if !enemy_valid_in_radius(
+                sim,
+                &control,
+                rules,
+                viewer,
+                id,
+                entity,
+                object,
+                current_target,
+                center,
+                leash,
+            ) {
+                continue;
+            }
+
+            let Some(target_entity) = sim.entities().get(current_target) else {
+                continue;
+            };
+            let Some(target_obj) = sim.interner().object_type(target_entity.type_ref(), rules)
+            else {
+                continue;
+            };
+
+            let (salvo, _) = expected_salvo_and_effectiveness(
+                sim,
+                rules,
+                entity,
+                object,
+                target_entity,
+                target_obj,
+            );
+            let (soft_cap, hard_cap) = overkill_caps(target_entity.health.current());
+            let already = assigned_damage.get(&current_target).copied().unwrap_or(0);
+
+            // If this unit cannot be re-ordered right now (e.g. mid-launch),
+            // still count its committed fire so teammates spread out.
+            if !orderable {
+                *assigned_damage.entry(current_target).or_insert(0) += salvo;
+                kept_targets[index] = Some(current_target);
+                continue;
+            }
+
+            let overcommitted = if is_air_finite_ammo {
+                already >= hard_cap
+            } else {
+                already >= soft_cap
+            };
+
+            // Ranged/siege ground units whose current target retreated out of
+            // weapon range should check if another enemy is already in range
+            // rather than marching blindly into enemy defenses.
+            let siege_target_out_of_range = match assignment {
+                GuardAssignment::Ground(guard) => {
+                    let profile = unit_weapon_profile(sim, rules, entity, object);
+                    if profile.is_ranged_standoff() {
+                        let actor_cell = (entity.position.rx(), entity.position.ry());
+                        let target_cell =
+                            (target_entity.position.rx(), target_entity.position.ry());
+                        !within(actor_cell, target_cell, profile.range_cells)
+                            && has_any_in_range_enemy(
                                 sim,
                                 &control,
                                 rules,
@@ -504,32 +845,104 @@ impl GuardZoneState {
                                 id,
                                 entity,
                                 object,
-                                target,
                                 guard.center,
-                                GROUND_LEASH_RADIUS_CELLS,
-                            ) =>
-                        {
-                            Some(target)
-                        }
-                        _ => None,
-                    };
-                    let nearest_enemy = if target_in_leash.is_some() {
-                        None
+                                GUARD_RADIUS_CELLS,
+                                profile,
+                            )
                     } else {
-                        find_guard_enemy(
+                        false
+                    }
+                }
+                GuardAssignment::Air(_) => false,
+            };
+
+            if !overcommitted && !siege_target_out_of_range {
+                *assigned_damage.entry(current_target).or_insert(0) += salvo;
+                kept_targets[index] = Some(current_target);
+            }
+        }
+
+        // 3. Pass 2: step every orderable assignment, dynamically assigning
+        //    uncovered high-priority threats and updating `assigned_damage`.
+        let mut orders = Vec::new();
+        for (index, assignment) in self.assignments.iter_mut().enumerate() {
+            if orders.len() >= MAX_ORDERS_PER_CHECK {
+                break;
+            }
+            let id = assignment.entity_id();
+            let Some((entity, object)) = guard_unit_alive(sim, &control, rules, id, owner) else {
+                continue;
+            };
+            if !guard_unit_orderable_now(sim, &control, rules, id, entity) {
+                continue;
+            }
+
+            let action = match assignment {
+                GuardAssignment::Ground(guard) => {
+                    let actor_cell = (entity.position.rx(), entity.position.ry());
+                    let profile = unit_weapon_profile(sim, rules, entity, object);
+                    let can_attack_move = sim.techno_can_attack_move(id, rules);
+                    let far_from_zone = !within(
+                        actor_cell,
+                        guard.center,
+                        GUARD_RADIUS_CELLS + profile.range_cells,
+                    );
+                    let target_in_leash = kept_targets[index];
+                    let nearest_enemy =
+                        if target_in_leash.is_some() || (far_from_zone && can_attack_move) {
+                            None
+                        } else if far_from_zone {
+                            // Units without AttackMove still engage enemies
+                            // encountered within weapon range along the road.
+                            find_guard_enemy(
+                                sim,
+                                &control,
+                                rules,
+                                viewer,
+                                id,
+                                entity,
+                                object,
+                                actor_cell,
+                                profile.range_cells + 2,
+                                GuardKind::Ground,
+                                profile,
+                                false,
+                                &assigned_damage,
+                            )
+                        } else {
+                            find_guard_enemy(
+                                sim,
+                                &control,
+                                rules,
+                                viewer,
+                                id,
+                                entity,
+                                object,
+                                guard.center,
+                                GUARD_RADIUS_CELLS,
+                                GuardKind::Ground,
+                                profile,
+                                false,
+                                &assigned_damage,
+                            )
+                        };
+                    if let Some(chosen) = nearest_enemy
+                        && let Some(target_entity) = sim.entities().get(chosen)
+                        && let Some(target_obj) =
+                            sim.interner().object_type(target_entity.type_ref(), rules)
+                    {
+                        let (salvo, _) = expected_salvo_and_effectiveness(
                             sim,
-                            &control,
                             rules,
-                            viewer,
-                            id,
                             entity,
                             object,
-                            guard.center,
-                            GUARD_RADIUS_CELLS,
-                        )
-                    };
+                            target_entity,
+                            target_obj,
+                        );
+                        *assigned_damage.entry(chosen).or_insert(0) += salvo;
+                    }
                     let facts = GroundFacts {
-                        cell: (entity.position.rx(), entity.position.ry()),
+                        cell: actor_cell,
                         mission: entity.mission.current().known(),
                         has_nav_com: entity.navigation.nav_com().is_some(),
                         current_target: entity.attack_target.target().and_then(
@@ -539,7 +952,9 @@ impl GuardZoneState {
                             },
                         ),
                         is_moving: motion_query::is_moving(entity) == Some(true),
-                        can_attack_move: sim.techno_can_attack_move(id, rules),
+                        can_attack_move,
+                        hold_radius: profile.hold_radius(),
+                        far_from_zone,
                         target_in_leash,
                         nearest_enemy,
                     };
@@ -551,30 +966,9 @@ impl GuardZoneState {
                         .ammo()
                         .map_or((-1, object.ammo), |ammo| (ammo.current(), ammo.max()));
                     let has_ammo = !finite_ammo || ammo_current > 0;
-                    let target_in_leash = if has_ammo {
-                        match guard.phase {
-                            AirPhase::Engaging { target }
-                                if enemy_valid_in_radius(
-                                    sim,
-                                    &control,
-                                    rules,
-                                    viewer,
-                                    id,
-                                    entity,
-                                    object,
-                                    target,
-                                    guard.center,
-                                    AIR_LEASH_RADIUS_CELLS,
-                                ) =>
-                            {
-                                Some(target)
-                            }
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    };
+                    let target_in_leash = if has_ammo { kept_targets[index] } else { None };
                     let nearest_enemy = if has_ammo && target_in_leash.is_none() {
+                        let profile = unit_weapon_profile(sim, rules, entity, object);
                         find_guard_enemy(
                             sim,
                             &control,
@@ -585,10 +979,29 @@ impl GuardZoneState {
                             object,
                             guard.center,
                             GUARD_RADIUS_CELLS,
+                            GuardKind::Air,
+                            profile,
+                            finite_ammo,
+                            &assigned_damage,
                         )
                     } else {
                         None
                     };
+                    if let Some(chosen) = nearest_enemy
+                        && let Some(target_entity) = sim.entities().get(chosen)
+                        && let Some(target_obj) =
+                            sim.interner().object_type(target_entity.type_ref(), rules)
+                    {
+                        let (salvo, _) = expected_salvo_and_effectiveness(
+                            sim,
+                            rules,
+                            entity,
+                            object,
+                            target_entity,
+                            target_obj,
+                        );
+                        *assigned_damage.entry(chosen).or_insert(0) += salvo;
+                    }
                     let preferred_dock = if finite_ammo && ammo_current < ammo_max {
                         find_friendly_dock(sim, rules, id, entity, object)
                     } else {
@@ -613,8 +1026,7 @@ impl GuardZoneState {
             if let Some(cmd) = action_to_command(id, action) {
                 orders.push(cmd);
             }
-            true
-        });
+        }
         orders
     }
 }
@@ -653,9 +1065,10 @@ fn action_to_command(entity_id: u64, action: GuardAction) -> Option<Command> {
     }
 }
 
-/// Whether `id` is an armed, controllable mobile unit belonging to `owner`
-/// that can guard a zone.
-fn guard_unit<'a>(
+/// Permanent validity check for a guarding mobile unit: dead, dying, limbo,
+/// captured/mind-controlled, inside a transport, or non-armed/healer units
+/// cannot hold a guard assignment.
+fn guard_unit_alive<'a>(
     sim: &'a Simulation,
     control: &ControlProjection<'_>,
     rules: &'a RuleSet,
@@ -666,22 +1079,18 @@ fn guard_unit<'a>(
     if !entity.is_alive()
         || entity.death.is_dying()
         || entity.lifecycle.in_limbo()
-        || entity.berserk.is_active()
-        || entity.is_warped_out()
-        || entity.is_mission_only()
         || !control.can_order_from(entity.owner(), owner)
         || entity.passenger_role().is_inside_transport()
         || !matches!(
             entity.category(),
             EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
         )
-        || !sim.local_techno_controllable_with(control, id, rules)
-        || !sim.local_techno_is_active_with(control, id, rules)
     {
         return None;
     }
     let object = sim.interner().object_type(entity.type_ref(), rules)?;
-    let armed = combat_weapon::is_armed(entity, object, sim.entities(), rules, sim.interner());
+    let armed = object.primary().is_some()
+        || combat_weapon::is_armed(entity, object, sim.entities(), rules, sim.interner());
     if !armed {
         return None;
     }
@@ -696,12 +1105,259 @@ fn guard_unit<'a>(
     Some((entity, object))
 }
 
+/// Temporary controllability check: missile spawners mid-launch
+/// (`0 < count < SpawnsNumber`), EMP'd/immobilized units, and warping chrono
+/// units fail this temporarily without losing their guard zone assignment.
+fn guard_unit_orderable_now(
+    sim: &Simulation,
+    control: &ControlProjection<'_>,
+    rules: &RuleSet,
+    id: u64,
+    entity: &GameEntity,
+) -> bool {
+    !entity.berserk.is_active()
+        && !entity.is_warped_out()
+        && !entity.is_mission_only()
+        && sim.local_techno_controllable_with(control, id, rules)
+        && sim.local_techno_is_active_with(control, id, rules)
+}
+
+/// Whether `id` is a friendly production building (barracks, war factory, naval
+/// yard, or airfield) that can auto-enroll newly produced units into a guard
+/// zone.
+fn guard_factory_alive<'a>(
+    sim: &'a Simulation,
+    control: &ControlProjection<'_>,
+    rules: &'a RuleSet,
+    id: u64,
+    owner: InternedId,
+) -> Option<(&'a GameEntity, &'a ObjectType, GuardKind)> {
+    let entity = sim.entities().get(id)?;
+    if entity.category() != EntityCategory::Structure
+        || !entity.is_alive()
+        || entity.death.is_dying()
+        || entity.lifecycle.in_limbo()
+        || !control.can_order_from(entity.owner(), owner)
+    {
+        return None;
+    }
+    let object = sim.interner().object_type(entity.type_ref(), rules)?;
+    let kind = factory_guard_kind(object)?;
+    Some((entity, object, kind))
+}
+
+fn factory_guard_kind(object: &ObjectType) -> Option<GuardKind> {
+    match object.factory_type() {
+        Some(FactoryType::AircraftType) => Some(GuardKind::Air),
+        Some(FactoryType::InfantryType | FactoryType::UnitType) => Some(GuardKind::Ground),
+        _ if object.unit_reload => Some(GuardKind::Air),
+        _ => None,
+    }
+}
+
+fn factory_produces_category(building_obj: &ObjectType, category: EntityCategory) -> bool {
+    match category {
+        EntityCategory::Infantry => building_obj.factory_type() == Some(FactoryType::InfantryType),
+        EntityCategory::Unit => building_obj.factory_type() == Some(FactoryType::UnitType),
+        EntityCategory::Aircraft => {
+            building_obj.factory_type() == Some(FactoryType::AircraftType)
+                || building_obj.unit_reload
+        }
+        _ => false,
+    }
+}
+
+/// Find the closest friendly production building capable of producing `unit`
+/// within [`FACTORY_EXIT_RADIUS_CELLS`] (or already in radio contact, e.g. an
+/// airfield pad).
+fn find_nearest_compatible_factory(
+    sim: &Simulation,
+    control: &ControlProjection<'_>,
+    rules: &RuleSet,
+    owner: InternedId,
+    unit_id: u64,
+    unit: &GameEntity,
+) -> Option<u64> {
+    let unit_cell = (unit.position.rx(), unit.position.ry());
+    let category = unit.category();
+    let mut best: Option<((bool, i64, u64), u64)> = None;
+    for candidate in sim.entities().values() {
+        let candidate_id = candidate.stable_id();
+        let Some((building, building_obj, _)) =
+            guard_factory_alive(sim, control, rules, candidate_id, owner)
+        else {
+            continue;
+        };
+        if !factory_produces_category(building_obj, category) {
+            continue;
+        }
+        let radio_linked = building.seldom.radio_contacts.contains(unit_id)
+            || unit.seldom.radio_contacts.contains(candidate_id);
+        let bcell = (building.position.rx(), building.position.ry());
+        let dist_sq = cell_dist_sq(unit_cell, bcell);
+        if !radio_linked && dist_sq > FACTORY_EXIT_RADIUS_CELLS * FACTORY_EXIT_RADIUS_CELLS {
+            continue;
+        }
+        let key = (!radio_linked, dist_sq, candidate_id);
+        if best.is_none_or(|(best_key, _)| key < best_key) {
+            best = Some((key, candidate_id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
 fn guard_kind_for(entity: &GameEntity) -> GuardKind {
     if entity.category() == EntityCategory::Aircraft {
         GuardKind::Air
     } else {
         GuardKind::Ground
     }
+}
+
+fn unit_weapon_profile(
+    sim: &Simulation,
+    rules: &RuleSet,
+    entity: &GameEntity,
+    object: &ObjectType,
+) -> WeaponProfile {
+    let weapon =
+        combat_weapon::current_weapon(entity, object, sim.entities(), rules, sim.interner())
+            .or_else(|| {
+                combat_weapon::get_weapon(entity, object, 0, sim.entities(), rules, sim.interner())
+            });
+    let Some(weapon) = weapon else {
+        return WeaponProfile {
+            range_cells: 5,
+            min_range_cells: 0,
+        };
+    };
+    let range_cells = if weapon.range_leptons > 0 {
+        i64::from(weapon.range_leptons / LEPTONS_PER_CELL_I32).max(1)
+    } else {
+        5
+    };
+    let min_range_cells = i64::from(weapon.minimum_range_leptons.max(0) / LEPTONS_PER_CELL_I32);
+    WeaponProfile {
+        range_cells,
+        min_range_cells,
+    }
+}
+
+/// Inspect a candidate enemy's armed weapon slots to determine whether it can
+/// fire back at aircraft (`aa`) or ground units (`ag`).
+fn candidate_threat_capabilities(
+    sim: &Simulation,
+    rules: &RuleSet,
+    candidate: &GameEntity,
+    candidate_obj: &ObjectType,
+) -> (bool, bool) {
+    if candidate.deactivated.is_offline() {
+        return (false, false);
+    }
+    let mut can_hit_air = false;
+    let mut can_hit_ground = false;
+    for slot in [0_i32, 1_i32] {
+        let Some(weapon) = combat_weapon::get_weapon(
+            candidate,
+            candidate_obj,
+            slot,
+            sim.entities(),
+            rules,
+            sim.interner(),
+        ) else {
+            continue;
+        };
+        if weapon.damage <= 0 {
+            continue;
+        }
+        if let Some(projectile) = rules.weapon_projectile(weapon) {
+            if projectile.aa {
+                can_hit_air = true;
+            }
+            if projectile.ag && !projectile.aa_only {
+                can_hit_ground = true;
+            }
+        } else {
+            can_hit_ground = true;
+        }
+    }
+    (can_hit_air, can_hit_ground)
+}
+
+/// Select the weapon `actor` would use against `target` for damage and warhead
+/// effectiveness estimation.
+fn actor_weapon_against<'r>(
+    sim: &Simulation,
+    rules: &'r RuleSet,
+    actor: &GameEntity,
+    actor_obj: &'r ObjectType,
+    target_id: u64,
+) -> Option<&'r WeaponType> {
+    let facts = combat_weapon::attacker_facts(actor, actor_obj);
+    let target_kind = TargetKind::Entity(target_id);
+    if let Some((_, Some(selected))) = combat_weapon::select_weapon_against_in_query(
+        rules,
+        actor,
+        actor_obj,
+        &facts,
+        Some(&target_kind),
+        sim,
+        sim.interner(),
+        None,
+        Some(sim.house_alliances()),
+    ) && let Some(weapon) = rules.weapon(selected.weapon_id)
+    {
+        return Some(weapon);
+    }
+    combat_weapon::current_weapon(actor, actor_obj, sim.entities(), rules, sim.interner()).or_else(
+        || combat_weapon::get_weapon(actor, actor_obj, 0, sim.entities(), rules, sim.interner()),
+    )
+}
+
+/// Estimate `actor`'s expected salvo damage against `target` and warhead
+/// effectiveness percentage (0..400).
+fn expected_salvo_and_effectiveness(
+    sim: &Simulation,
+    rules: &RuleSet,
+    actor: &GameEntity,
+    actor_obj: &ObjectType,
+    target: &GameEntity,
+    target_obj: &ObjectType,
+) -> (i64, i32) {
+    let Some(weapon) = actor_weapon_against(sim, rules, actor, actor_obj, target.stable_id())
+    else {
+        return (1, 100);
+    };
+    let base_damage = weapon.damage.max(1);
+    let burst = i64::from(weapon.burst.max(1));
+    let versus_mult = rules.weapon_warhead(weapon).map_or(1.0, |warhead| {
+        let bits = warhead
+            .interaction(target_obj.armor_id())
+            .multiplier()
+            .bits();
+        let mult = f64::from_bits(bits);
+        if mult.is_finite() {
+            mult.clamp(0.0, 4.0)
+        } else {
+            1.0
+        }
+    });
+    let effectiveness_pct = (versus_mult * 100.0).round() as i32;
+    let per_shot = ((f64::from(base_damage) * versus_mult).round() as i64).max(1);
+    let shots = if actor.category() == EntityCategory::Aircraft && actor_obj.ammo > 0 {
+        let ammo_cur = i64::from(
+            actor
+                .ammo()
+                .map_or(actor_obj.ammo, |ammo| ammo.current())
+                .max(1),
+        );
+        burst * ammo_cur.min(4)
+    } else {
+        // Two volleys per engagement window spreads ground fire naturally
+        // across squads without under-committing against heavy armor.
+        burst * 2
+    };
+    ((per_shot * shots).max(1), effectiveness_pct)
 }
 
 /// Check whether `candidate_id` is a live, visible, hostile, attackable enemy
@@ -807,10 +1463,118 @@ fn enemy_valid_in_radius(
     ) == AttackAction::Attack
 }
 
+/// Whether there is any valid enemy inside `radius_cells` of `center` already
+/// within `profile.range_cells` (and outside `min_range_cells`) of `actor`.
+#[allow(clippy::too_many_arguments)]
+fn has_any_in_range_enemy(
+    sim: &Simulation,
+    control: &ControlProjection<'_>,
+    rules: &RuleSet,
+    viewer: InternedId,
+    actor_id: u64,
+    actor: &GameEntity,
+    actor_obj: &ObjectType,
+    center: Cell,
+    radius_cells: i64,
+    profile: WeaponProfile,
+) -> bool {
+    let actor_cell = (actor.position.rx(), actor.position.ry());
+    sim.entities().values().any(|candidate| {
+        let candidate_id = candidate.stable_id();
+        let cell = (candidate.position.rx(), candidate.position.ry());
+        if !within(actor_cell, cell, profile.range_cells) {
+            return false;
+        }
+        if profile.min_range_cells > 0 && within(actor_cell, cell, profile.min_range_cells) {
+            return false;
+        }
+        enemy_valid_in_radius(
+            sim,
+            control,
+            rules,
+            viewer,
+            actor_id,
+            actor,
+            actor_obj,
+            candidate_id,
+            center,
+            radius_cells,
+        )
+    })
+}
+
+/// Compute threat priority tier (lower is higher priority) for `candidate`
+/// given whether the guard unit is `Air` or `Ground`.
+fn threat_priority_tier(
+    guard_kind: GuardKind,
+    candidate: &GameEntity,
+    candidate_obj: &ObjectType,
+    can_hit_air: bool,
+    can_hit_ground: bool,
+    effectiveness_pct: i32,
+) -> (u8, i32) {
+    let value_weight = candidate_obj
+        .cost
+        .max(candidate_obj.threat_posed.saturating_mul(20))
+        .max(0);
+    match guard_kind {
+        GuardKind::Air => {
+            if can_hit_air {
+                // Tier 0: Anti-air defenses and AA units that can shoot down
+                // our aircraft. Prefer high-value AA defenses/vehicles first.
+                let sub_tier = if candidate.category() == EntityCategory::Structure
+                    || candidate.category() == EntityCategory::Unit
+                {
+                    0
+                } else {
+                    1
+                };
+                (sub_tier, -(value_weight + effectiveness_pct * 4))
+            } else if can_hit_ground && effectiveness_pct >= 35 {
+                // Tier 2: Armed combat threats (tanks, base defenses, siege)
+                // that our aircraft damages effectively.
+                (2, -(value_weight + effectiveness_pct * 4))
+            } else if candidate_obj.cost >= 500
+                || candidate_obj.factory_type().is_some()
+                || candidate_obj.construction_yard
+                || candidate_obj.harvester
+                || can_hit_ground
+            {
+                // Tier 3: High-value economic/production targets or low-versus
+                // armed targets (e.g. infantry vs anti-armor missiles).
+                (3, -(value_weight + effectiveness_pct * 2))
+            } else {
+                // Tier 4: Cheap/low-effectiveness targets.
+                (4, -(value_weight + effectiveness_pct))
+            }
+        }
+        GuardKind::Ground => {
+            if can_hit_ground {
+                // Tier 0: Armed threats capable of hitting ground units (both
+                // mobile combatants AND armed base defenses such as Prism
+                // Towers, Tesla Coils, Pillboxes, Gattling Cannons).
+                let tier = if effectiveness_pct >= 25 { 0 } else { 1 };
+                (tier, -(value_weight / 4 + effectiveness_pct * 3))
+            } else if can_hit_air {
+                (2, -(value_weight / 4 + effectiveness_pct * 2))
+            } else if candidate.category() != EntityCategory::Structure {
+                (3, -(value_weight / 4))
+            } else {
+                (4, -(value_weight / 4))
+            }
+        }
+    }
+}
+
 /// Find the best visible, hostile, attackable enemy within `radius_cells` of
-/// `center`. Active mobile threats take priority over enemy structures, then
-/// nearest to the guard unit, then nearest to the zone center, then lowest
-/// stable ID for deterministic ordering.
+/// `center`, combining:
+/// 1. Overkill prevention (uncovered targets always beat saturated ones; extra
+///    finite-ammo aircraft skip heavily oversaturated targets).
+/// 2. Ranged/siege standoff (for long-range ground units, prefer enemies already
+///    inside weapon range over enemies that force diving into defenses).
+/// 3. Threat priority & warhead effectiveness (aircraft prioritize AA first;
+///    ground units prioritize armed ground threats including defense turrets).
+/// 4. Distance & deterministic stable-ID tie-breaking.
 #[allow(clippy::too_many_arguments)]
 fn find_guard_enemy(
     sim: &Simulation,
@@ -822,9 +1586,15 @@ fn find_guard_enemy(
     actor_obj: &ObjectType,
     center: Cell,
     radius_cells: i64,
+    guard_kind: GuardKind,
+    profile: WeaponProfile,
+    finite_ammo_air: bool,
+    assigned_damage: &BTreeMap<u64, i64>,
 ) -> Option<u64> {
     let actor_cell = (actor.position.rx(), actor.position.ry());
-    let mut best: Option<((bool, i64, i64, u64), u64)> = None;
+    let ranged_ground = guard_kind == GuardKind::Ground && profile.is_ranged_standoff();
+    let mut best: Option<((bool, i64, bool, u8, i32, i64, i64, u64), u64)> = None;
+
     for candidate in sim.entities().values() {
         let candidate_id = candidate.stable_id();
         if !enemy_valid_in_radius(
@@ -841,11 +1611,67 @@ fn find_guard_enemy(
         ) {
             continue;
         }
+        let Some(candidate_obj) = sim.interner().object_type(candidate.type_ref(), rules) else {
+            continue;
+        };
+
+        let hp = candidate.health.current().max(1);
+        let (soft_cap, hard_cap) = overkill_caps(hp);
+        let already = assigned_damage.get(&candidate_id).copied().unwrap_or(0);
+
+        // Finite-ammo aircraft hold their payload in orbit rather than piling
+        // onto a target already heavily oversaturated by allied aircraft.
+        if finite_ammo_air && already >= hard_cap {
+            continue;
+        }
+        let saturated = already >= soft_cap;
+        let saturation_pct = if saturated {
+            (already * 100) / i64::from(hp)
+        } else {
+            0
+        };
+
         let cell = (candidate.position.rx(), candidate.position.ry());
+        let dist_actor_sq = cell_dist_sq(actor_cell, cell);
+        let dist_center_sq = cell_dist_sq(center, cell);
+
+        // Long-range ground units prefer targets already inside their weapon
+        // envelope (and outside minimum range) so they hold standoff distance.
+        let needs_advance = if ranged_ground {
+            !within(actor_cell, cell, profile.range_cells)
+                || (profile.min_range_cells > 0
+                    && within(actor_cell, cell, profile.min_range_cells))
+        } else {
+            false
+        };
+
+        let (can_hit_air, can_hit_ground) =
+            candidate_threat_capabilities(sim, rules, candidate, candidate_obj);
+        let (_, effectiveness_pct) = expected_salvo_and_effectiveness(
+            sim,
+            rules,
+            actor,
+            actor_obj,
+            candidate,
+            candidate_obj,
+        );
+        let (tier, neg_priority_score) = threat_priority_tier(
+            guard_kind,
+            candidate,
+            candidate_obj,
+            can_hit_air,
+            can_hit_ground,
+            effectiveness_pct,
+        );
+
         let key = (
-            candidate.category() == EntityCategory::Structure,
-            cell_dist_sq(actor_cell, cell),
-            cell_dist_sq(center, cell),
+            saturated,
+            saturation_pct,
+            needs_advance,
+            tier,
+            neg_priority_score,
+            dist_actor_sq,
+            dist_center_sq,
             candidate_id,
         );
         if best.is_none_or(|(best_key, _)| key < best_key) {
@@ -934,7 +1760,7 @@ pub(crate) fn assignment_for(
     clicked: Cell,
     now: u64,
 ) -> Option<GuardAssignment> {
-    let (entity, object) = guard_unit(sim, control, rules, entity_id, owner)?;
+    let (entity, object) = guard_unit_alive(sim, control, rules, entity_id, owner)?;
     let center = if sim.playfield_bounds().is_some() {
         sim.clamped_click_cell(clicked)
     } else {
@@ -968,16 +1794,39 @@ pub(crate) fn assignment_for(
     }
 }
 
-/// The selected armed mobile units that can accept a Guard Zone order.
-fn selected_guard_units(match_state: &MatchState) -> Vec<(u64, GuardKind)> {
+/// Build one factory guard binding for `building_id` at `clicked`.
+pub(crate) fn factory_guard_for(
+    sim: &Simulation,
+    control: &ControlProjection<'_>,
+    rules: &RuleSet,
+    owner: InternedId,
+    building_id: u64,
+    clicked: Cell,
+) -> Option<FactoryGuard> {
+    let (_, _, kind) = guard_factory_alive(sim, control, rules, building_id, owner)?;
+    let center = if sim.playfield_bounds().is_some() {
+        sim.clamped_click_cell(clicked)
+    } else {
+        clicked
+    };
+    Some(FactoryGuard {
+        building_id,
+        center,
+        kind,
+    })
+}
+
+/// The selected armed mobile units and production buildings that can accept a
+/// Guard Zone order.
+fn selected_guard_candidates(match_state: &MatchState) -> Vec<GuardCandidate> {
     crate::app::match_runtime::sim_host::home_answer(
         &match_state.sim_runtime,
         &match_state.input.guard_zone.candidates_seen,
-        || find_selected_guard_units(match_state),
+        || find_selected_guard_candidates(match_state),
     )
 }
 
-fn find_selected_guard_units(match_state: &MatchState) -> Vec<(u64, GuardKind)> {
+fn find_selected_guard_candidates(match_state: &MatchState) -> Vec<GuardCandidate> {
     let Some(runtime) = match_state.sim_runtime.runtime() else {
         return Vec::new();
     };
@@ -997,30 +1846,45 @@ fn find_selected_guard_units(match_state: &MatchState) -> Vec<(u64, GuardKind)> 
     )
     .into_iter()
     .filter_map(|id| {
-        let (entity, _) = guard_unit(sim, &control, rules, id, owner)?;
-        Some((id, guard_kind_for(entity)))
+        if let Some((entity, _)) = guard_unit_alive(sim, &control, rules, id, owner)
+            && guard_unit_orderable_now(sim, &control, rules, id, entity)
+        {
+            return Some(GuardCandidate {
+                entity_id: id,
+                kind: guard_kind_for(entity),
+                is_factory: false,
+            });
+        }
+        if let Some((_, _, kind)) = guard_factory_alive(sim, &control, rules, id, owner) {
+            return Some(GuardCandidate {
+                entity_id: id,
+                kind,
+                is_factory: true,
+            });
+        }
+        None
     })
     .collect()
 }
 
 /// The Guard Zone key: arm the guard-area click when at least one eligible
-/// armed unit is selected; a second press disarms it.
+/// armed unit or production building is selected; a second press disarms it.
 pub(crate) fn hotkey_pressed(match_state: &mut MatchState) {
     if match_state.input.guard_zone.disarm() {
         return;
     }
     match_state.input.ferry.disarm();
-    match_state.input.guard_zone.armed = !selected_guard_units(match_state).is_empty();
+    match_state.input.guard_zone.armed = !selected_guard_candidates(match_state).is_empty();
 }
 
-/// The armed left click: assign every selected eligible unit to guard the
-/// clicked area. Returns whether the click was consumed.
+/// The armed left click: assign every selected eligible unit and production
+/// building to guard the clicked area. Returns whether the click was consumed.
 pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
     if !match_state.input.guard_zone.disarm() {
         return false;
     }
-    let units = selected_guard_units(match_state);
-    if units.is_empty() {
+    let candidates = selected_guard_candidates(match_state);
+    if candidates.is_empty() {
         return false;
     }
     let clicked = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
@@ -1031,7 +1895,7 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
     let Some(owner_name) = preferred_local_owner_name(match_state) else {
         return true;
     };
-    let (assignments, guard_sound) = {
+    let (assignments, factories, guard_sound) = {
         let Some(runtime) = match_state.sim_runtime.runtime() else {
             return true;
         };
@@ -1042,40 +1906,77 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
         };
         let now = sim.session().tick();
         let control = sim.control_projection();
-        let assignments: Vec<GuardAssignment> = units
-            .iter()
-            .filter_map(|&(id, _)| assignment_for(sim, &control, rules, owner, id, clicked, now))
-            .collect();
+        let mut assignments = Vec::new();
+        let mut factories = Vec::new();
+        for candidate in &candidates {
+            if candidate.is_factory {
+                if let Some(fg) =
+                    factory_guard_for(sim, &control, rules, owner, candidate.entity_id, clicked)
+                {
+                    factories.push(fg);
+                }
+            } else if let Some(assignment) = assignment_for(
+                sim,
+                &control,
+                rules,
+                owner,
+                candidate.entity_id,
+                clicked,
+                now,
+            ) {
+                assignments.push(assignment);
+            }
+        }
         let sound = rules.general.guard_sound.as_deref().map(|sound_id| {
             crate::audio::events::GameSoundEvent::UiSound {
                 sound_id: rules.sound_name(sound_id),
             }
         });
-        (assignments, sound)
+        (assignments, factories, sound)
     };
-    if assignments.is_empty() {
+    if assignments.is_empty() && factories.is_empty() {
         return true;
     }
-    let first_id = assignments[0].entity_id();
-    let voice_event = match_state
-        .sim_runtime
-        .write_sim(crate::app::match_runtime::sim_host::SimWrite::Command)
-        .and_then(|runtime| {
-            crate::app::match_runtime::sound_dispatch::default_order_voice_event(
-                &mut runtime.simulation,
-                &runtime.resources.rules,
-                first_id,
-                match_state.input.selection_voice_enabled,
-            )
-        });
-    let ids: Vec<u64> = assignments.iter().map(GuardAssignment::entity_id).collect();
+    let voice_event = assignments.first().and_then(|first| {
+        let first_id = first.entity_id();
+        match_state
+            .sim_runtime
+            .write_sim(crate::app::match_runtime::sim_host::SimWrite::Command)
+            .and_then(|runtime| {
+                crate::app::match_runtime::sound_dispatch::default_order_voice_event(
+                    &mut runtime.simulation,
+                    &runtime.resources.rules,
+                    first_id,
+                    match_state.input.selection_voice_enabled,
+                )
+            })
+    });
+    let unit_ids: Vec<u64> = assignments.iter().map(GuardAssignment::entity_id).collect();
     // Guarding overrides any active ferry route on those units.
-    match_state.input.ferry.end_for(&ids);
+    match_state.input.ferry.end_for(&unit_ids);
     for assignment in assignments {
         match_state.input.guard_zone.add(assignment);
     }
+    if !factories.is_empty() {
+        let mut guard_zone = std::mem::take(&mut match_state.input.guard_zone);
+        if let Some(runtime) = match_state.sim_runtime.runtime()
+            && let Some(owner) = runtime.simulation.interner().get(&owner_name)
+        {
+            let sim = &runtime.simulation;
+            let control = sim.control_projection();
+            for fg in factories {
+                guard_zone.add_factory(fg, sim, &control, &runtime.resources.rules, owner);
+            }
+        }
+        match_state.input.guard_zone = guard_zone;
+    }
     if let Some(voice) = voice_event {
         match_state.match_audio.sound_events.push(voice);
+    } else {
+        crate::app::input::dispatch::push_local_eva(
+            &mut match_state.match_audio,
+            crate::app::match_runtime::eva_producers::EVA_NEW_RALLY_POINT_ESTABLISHED,
+        );
     }
     if let Some(sound) = guard_sound {
         match_state.match_audio.sound_events.push(sound);
@@ -1086,14 +1987,16 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
     true
 }
 
-/// Cancel guard assignments for the given entities (Stop, manual orders, etc.).
+/// Cancel guard assignments and factory bindings for the given entities
+/// (Stop, manual orders, manual SetRally, etc.).
 pub(crate) fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
     input.guard_zone.end_for(selected);
 }
 
-/// Extract the actor entity ID from a synchronized or semantic command so
-/// manual player orders end any active guard assignment on that unit.
-pub(crate) fn command_actor_id(cmd: &Command) -> Option<u64> {
+/// Collect every actor or producer entity ID affected by a synchronized command
+/// so manual player orders end any active guard assignment or factory guard
+/// binding on those entities.
+pub(crate) fn collect_command_actor_ids(cmd: &Command, out: &mut Vec<u64>) {
     match cmd {
         Command::Move { entity_id, .. }
         | Command::MoveToObject { entity_id, .. }
@@ -1103,20 +2006,24 @@ pub(crate) fn command_actor_id(cmd: &Command) -> Option<u64> {
         | Command::Scatter { entity_id }
         | Command::DeployMcv { entity_id }
         | Command::ToggleInfantryDeploy { entity_id }
-        | Command::MegaMission { entity_id, .. } => Some(*entity_id),
+        | Command::MegaMission { entity_id, .. }
+        | Command::SellBuilding { entity_id } => out.push(*entity_id),
         Command::Attack { attacker_id, .. }
         | Command::ForceAttackCell { attacker_id, .. }
-        | Command::PlantC4 { attacker_id, .. } => Some(*attacker_id),
-        Command::UnloadPassengers { transport_id } => Some(*transport_id),
-        Command::CaptureBuilding { engineer_id, .. } => Some(*engineer_id),
-        _ => None,
+        | Command::PlantC4 { attacker_id, .. } => out.push(*attacker_id),
+        Command::UnloadPassengers { transport_id } => out.push(*transport_id),
+        Command::CaptureBuilding { engineer_id, .. } => out.push(*engineer_id),
+        Command::SetRally { producer_ids, .. } => out.extend(producer_ids.iter().copied()),
+        _ => {}
     }
 }
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames evaluate active guard
-/// assignments and emit ordinary synchronized orders.
+/// assignments and factory bindings, emitting ordinary synchronized orders.
 pub(crate) fn frame_pass(match_state: &mut MatchState) {
-    if match_state.input.guard_zone.assignments.is_empty() {
+    if match_state.input.guard_zone.assignments.is_empty()
+        && match_state.input.guard_zone.factories.is_empty()
+    {
         return;
     }
     let Some(owner_name) = preferred_local_owner_name(match_state) else {
@@ -1159,8 +2066,8 @@ fn armed_preview(match_state: &MatchState) -> Option<(Cell, bool, bool)> {
 }
 
 fn find_armed_preview(match_state: &MatchState) -> Option<(Cell, bool, bool)> {
-    let units = selected_guard_units(match_state);
-    if units.is_empty() {
+    let candidates = selected_guard_candidates(match_state);
+    if candidates.is_empty() {
         return None;
     }
     let runtime = match_state.sim_runtime.runtime()?;
@@ -1170,7 +2077,7 @@ fn find_armed_preview(match_state: &MatchState) -> Option<(Cell, bool, bool)> {
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
-    let air_only = units.iter().all(|&(_, kind)| kind == GuardKind::Air);
+    let air_only = candidates.iter().all(|c| c.kind == GuardKind::Air);
     let accepted = sim.playfield_bounds().is_none_or(|bounds| {
         crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (i32::from(clicked.0), i32::from(clicked.1)),
@@ -1199,9 +2106,10 @@ pub(crate) struct GuardZoneRing {
 }
 
 /// Guard zone circles to draw: one for each distinct guarded area of currently
-/// selected guarding units, plus the preview ring under the cursor when armed.
+/// selected guarding units or guarded production buildings, plus the preview
+/// ring under the cursor when armed.
 pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
-    use crate::util::lepton::{GROUND_LEVEL_HEIGHT_LEPTONS, LEPTONS_PER_CELL_I32};
+    use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
     let frame = match_state.sim_runtime.frame();
     let mut shown: Vec<(Cell, bool)> = Vec::new();
@@ -1213,6 +2121,18 @@ pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
             continue;
         }
         let key = (assignment.center(), assignment.kind() == GuardKind::Air);
+        if !shown.contains(&key) {
+            shown.push(key);
+        }
+    }
+    for factory in &match_state.input.guard_zone.factories {
+        let selected = frame
+            .and_then(|frame| frame.object(factory.building_id))
+            .is_some_and(|entity| entity.selection.is_selected());
+        if !selected {
+            continue;
+        }
+        let key = (factory.center, factory.kind == GuardKind::Air);
         if !shown.contains(&key) {
             shown.push(key);
         }

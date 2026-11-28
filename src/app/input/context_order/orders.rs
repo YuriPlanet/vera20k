@@ -688,12 +688,15 @@ pub(super) fn finish_order(
                 accepted = sim.issue_local_commands(encoded);
             }
             if accepted {
-                // VERA guard zone: any manual context order on a guarding unit
-                // replaces its automated guard assignment.
-                let ordered_actors: Vec<u64> = feedback
-                    .iter()
-                    .filter_map(|env| crate::app::input::guard_zone::command_actor_id(&env.payload))
-                    .collect();
+                // VERA guard zone: any manual context order (including SetRally
+                // on a guarded factory) replaces its automated guard assignment.
+                let mut ordered_actors = Vec::new();
+                for env in &feedback {
+                    crate::app::input::guard_zone::collect_command_actor_ids(
+                        &env.payload,
+                        &mut ordered_actors,
+                    );
+                }
                 crate::app::input::guard_zone::stop_selected(
                     &mut match_state.input,
                     &ordered_actors,

@@ -1,10 +1,14 @@
-//! Guard zone tests: ground area defense, continuous air patrol, air rearm and
-//! automatic return to patrol, visibility/hostility filtering, and world reset.
+//! Guard zone tests: ground area defense, en-route attack-move and ranged
+//! standoff, continuous air patrol, air rearm and automatic return to patrol,
+//! threat priority (AA first for aircraft), overkill prevention / fire
+//! distribution, production building guard auto-enrollment, temporary
+//! uncontrollability resilience, visibility/hostility filtering, and world reset.
 
 use super::{
-    AIR_WAYPOINT_ADVANCE_CELLS, AirFacts, AirGuard, AirPhase, CHECK_INTERVAL, GroundFacts,
-    GroundGuard, GroundPhase, GuardAction, GuardZoneState, ORDER_GRACE_TICKS, assignment_for,
-    within,
+    AIR_WAYPOINT_ADVANCE_CELLS, AirFacts, AirGuard, AirPhase, CHECK_INTERVAL,
+    GROUND_HOLD_RADIUS_CELLS, GUARD_RADIUS_CELLS, GroundFacts, GroundGuard, GroundPhase,
+    GuardAction, GuardZoneState, ORDER_GRACE_TICKS, assignment_for, collect_command_actor_ids,
+    factory_guard_for, within,
 };
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
@@ -37,15 +41,19 @@ Amphibious=100%
 [VehicleTypes]
 0=MTNK
 1=VICTIM
+2=SIEGE
 
 [AircraftTypes]
 0=ORCA
 
 [BuildingTypes]
 0=GAAIRC
+1=GAWEAP
+2=PATRIOT
 
 [MTNK]
 Strength=400
+Cost=700
 Speed=7
 Primary=TankGun
 Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}
@@ -54,21 +62,35 @@ GuardRange=6
 CanAttackMove=yes
 LegalTarget=yes
 
+[SIEGE]
+Strength=200
+Cost=1200
+Speed=5
+Primary=SiegeGun
+Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}
+Sight=10
+GuardRange=10
+CanAttackMove=yes
+LegalTarget=yes
+
 [VICTIM]
 Strength=1000
+Cost=500
 Speed=4
 Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}
 Sight=5
 LegalTarget=yes
 
 [E1]
-Strength=125
+Strength=60
+Cost=200
 Speed=4
 Primary=TankGun
 LegalTarget=yes
 
 [ORCA]
 Strength=150
+Cost=1200
 Speed=14
 Ammo=1
 Landable=yes
@@ -83,6 +105,7 @@ Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}
 [GAAIRC]
 Strength=1000
 Foundation=2x2
+Factory=AircraftType
 Helipad=yes
 UnitReload=yes
 NumberOfDocks=4
@@ -90,28 +113,65 @@ HasStupidGuardMode=no
 Sight=6
 LegalTarget=yes
 
+[GAWEAP]
+Strength=1000
+Foundation=2x2
+Factory=UnitType
+Sight=6
+LegalTarget=yes
+
+[PATRIOT]
+Strength=120
+Cost=1000
+Foundation=1x1
+Primary=AAMissile
+Sight=8
+LegalTarget=yes
+
 [TankGun]
 Damage=40
-Range=6
+Range=5
 ROF=30
 Speed=40
 Projectile=Shell
 Warhead=StdWH
 
+[SiegeGun]
+Damage=100
+Range=10
+ROF=45
+Speed=40
+Projectile=Shell
+Warhead=StdWH
+
 [AirMissile]
-Damage=80
+Damage=120
 Range=6
 ROF=30
 Speed=40
 Projectile=AirShot
 Warhead=StdWH
 
+[AAMissile]
+Damage=60
+Range=9
+ROF=25
+Speed=50
+Projectile=AAShot
+Warhead=StdWH
+
 [Shell]
 Inviso=yes
+AG=yes
 
 [AirShot]
 Inviso=yes
 AG=yes
+
+[AAShot]
+Inviso=yes
+AA=yes
+AG=no
 
 [StdWH]
 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
@@ -125,6 +185,8 @@ fn ground_facts(cell: (u16, u16), mission: Option<MissionType>) -> GroundFacts {
         current_target: None,
         is_moving: false,
         can_attack_move: true,
+        hold_radius: GROUND_HOLD_RADIUS_CELLS,
+        far_from_zone: false,
         target_in_leash: None,
         nearest_enemy: None,
     }
@@ -161,11 +223,12 @@ fn sample_orbit(center: (u16, u16)) -> [(u16, u16); 6] {
 fn ground_guard_moves_to_zone_engages_intruders_and_returns_when_cleared() {
     let mut guard = GroundGuard::new(10, CENTER, CENTER, 0);
 
-    // Far from the guard zone: attack-move to the guard post.
-    assert_eq!(
-        guard.step(&ground_facts((10, 10), Some(MissionType::Guard)), 4),
-        GuardAction::AttackMove(CENTER)
-    );
+    // Far from the guard zone: attack-move to the guard post (even if a far
+    // enemy exists, AttackMove fights enemies encountered along the road).
+    let mut far = ground_facts((10, 10), Some(MissionType::Guard));
+    far.far_from_zone = true;
+    far.nearest_enemy = Some(99);
+    assert_eq!(guard.step(&far, 4), GuardAction::AttackMove(CENTER));
     assert_eq!(guard.phase, GroundPhase::MovingToZone);
 
     // Arrives near the guard post: switches to native AreaGuard.
@@ -192,6 +255,17 @@ fn ground_guard_moves_to_zone_engages_intruders_and_returns_when_cleared() {
     let cleared = ground_facts((38, 30), Some(MissionType::Guard));
     assert_eq!(guard.step(&cleared, 40), GuardAction::AttackMove(CENTER));
     assert_eq!(guard.phase, GroundPhase::MovingToZone);
+}
+
+#[test]
+fn ranged_ground_guard_holds_standoff_distance_at_zone_perimeter() {
+    let mut guard = GroundGuard::new(11, CENTER, CENTER, 0);
+    // Ranged siege unit (hold_radius = GUARD_RADIUS_CELLS = 8) standing 7 cells
+    // from CENTER should hold AreaGuard rather than diving into the zone center.
+    let mut standoff = ground_facts((CENTER.0 - 7, CENTER.1), Some(MissionType::Guard));
+    standoff.hold_radius = GUARD_RADIUS_CELLS;
+    assert_eq!(guard.step(&standoff, 4), GuardAction::AreaGuard(CENTER));
+    assert_eq!(guard.phase, GroundPhase::Guarding);
 }
 
 #[test]
@@ -326,7 +400,7 @@ fn sim_ground_guard_engages_entering_enemy_and_ignores_passive_or_allied() {
         .expect("friendly tank");
     // Passive neutral vehicle inside the zone must NOT be attacked.
     let _civilian = sim
-        .spawn_object("VICTIM", "Neutral", 31, 30, 0, &rules)
+        .spawn_object("VICTIM", "Neutral", 30, 32, 0, &rules)
         .expect("neutral victim");
     sim.resolve_type_handles(&rules);
 
@@ -362,7 +436,7 @@ fn sim_ground_guard_engages_entering_enemy_and_ignores_passive_or_allied() {
     sim.resolve_type_handles(&rules);
 
     let mut saw_attack_order = false;
-    for _ in 1..=90 {
+    for _ in 1..=150 {
         let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
         let now = sim.session().tick();
         if now % CHECK_INTERVAL == 0 {
@@ -391,6 +465,299 @@ fn sim_ground_guard_engages_entering_enemy_and_ignores_passive_or_allied() {
         enemy_hp < 1000,
         "ground guard unit should have damaged the intruding enemy (hp={enemy_hp})"
     );
+}
+
+#[test]
+fn sim_air_guard_prioritizes_anti_air_over_closer_infantry() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    let orca = sim
+        .spawn_object("ORCA", "Americans", 28, 30, 0, &rules)
+        .expect("orca");
+    // Closer infantry inside the guard zone.
+    let _infantry = sim
+        .spawn_object("E1", "Soviets", 29, 30, 0, &rules)
+        .expect("enemy infantry");
+    // Slightly farther Anti-Air Patriot turret inside the guard zone.
+    let patriot = sim
+        .spawn_object("PATRIOT", "Soviets", 34, 30, 0, &rules)
+        .expect("enemy patriot");
+    sim.resolve_type_handles(&rules);
+
+    let mut state = GuardZoneState::default();
+    let assignment = assignment_for(
+        &sim,
+        &sim.control_projection(),
+        &rules,
+        owner,
+        orca,
+        CENTER,
+        0,
+    )
+    .expect("orca accepts air guard");
+    state.add(assignment);
+
+    let orders = state.check(&sim, &rules, owner, 4);
+    assert!(
+        orders.iter().any(|cmd| matches!(
+            cmd,
+            Command::Attack {
+                attacker_id,
+                target_id
+            } if *attacker_id == orca && *target_id == patriot
+        )),
+        "aircraft should prioritize Anti-Air PATRIOT over closer infantry: {orders:?}"
+    );
+}
+
+#[test]
+fn sim_air_guard_distributes_fire_and_prevents_overkill() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    let orca1 = sim
+        .spawn_object("ORCA", "Americans", 26, 28, 0, &rules)
+        .expect("orca1");
+    let orca2 = sim
+        .spawn_object("ORCA", "Americans", 26, 30, 0, &rules)
+        .expect("orca2");
+    let orca3 = sim
+        .spawn_object("ORCA", "Americans", 26, 32, 0, &rules)
+        .expect("orca3");
+    // Two 60-HP enemies; each ORCA deals 120 dmg (200% of 60 HP >= 150% hard cap).
+    // Expect orca1 -> enemy1, orca2 -> enemy2, and orca3 holds fire (Move/orbit)!
+    let enemy1 = sim
+        .spawn_object("E1", "Soviets", 31, 29, 0, &rules)
+        .expect("enemy1");
+    let enemy2 = sim
+        .spawn_object("E1", "Soviets", 31, 31, 0, &rules)
+        .expect("enemy2");
+    sim.resolve_type_handles(&rules);
+
+    let mut state = GuardZoneState::default();
+    for orca in [orca1, orca2, orca3] {
+        let assignment = assignment_for(
+            &sim,
+            &sim.control_projection(),
+            &rules,
+            owner,
+            orca,
+            CENTER,
+            0,
+        )
+        .expect("orca accepts air guard");
+        state.add(assignment);
+    }
+
+    let orders = state.check(&sim, &rules, owner, 4);
+    let mut attacked_targets: Vec<u64> = orders
+        .iter()
+        .filter_map(|cmd| match cmd {
+            Command::Attack { target_id, .. } => Some(*target_id),
+            _ => None,
+        })
+        .collect();
+    attacked_targets.sort_unstable();
+
+    assert_eq!(
+        attacked_targets,
+        vec![enemy1.min(enemy2), enemy1.max(enemy2)],
+        "two aircraft should split across the two targets without duplicating fire: {orders:?}"
+    );
+    assert!(
+        orders
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Move { entity_id, .. } if *entity_id == orca3)),
+        "third finite-ammo aircraft should stay patrolling instead of overkilling: {orders:?}"
+    );
+}
+
+#[test]
+fn sim_ranged_siege_prefers_in_range_target_over_deeper_enemy() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    // Siege unit (Range=10) positioned outside the western edge of CENTER=(30,30).
+    let siege = sim
+        .spawn_object("SIEGE", "Americans", 22, 30, 0, &rules)
+        .expect("siege");
+    // Enemy #1 inside weapon range (distance 8 <= 10) at western edge of guard zone.
+    let in_range_enemy = sim
+        .spawn_object("MTNK", "Soviets", 30, 30, 0, &rules)
+        .expect("in-range enemy");
+    // Enemy #2 deeper inside the guard zone (distance 14 > 10), even higher value.
+    let _deep_enemy = sim
+        .spawn_object("SIEGE", "Soviets", 36, 30, 0, &rules)
+        .expect("deep enemy");
+    sim.resolve_type_handles(&rules);
+
+    let mut state = GuardZoneState::default();
+    let assignment = assignment_for(
+        &sim,
+        &sim.control_projection(),
+        &rules,
+        owner,
+        siege,
+        CENTER,
+        0,
+    )
+    .expect("siege accepts guard");
+    state.add(assignment);
+
+    let orders = state.check(&sim, &rules, owner, 4);
+    assert!(
+        orders.iter().any(|cmd| matches!(
+            cmd,
+            Command::Attack {
+                attacker_id,
+                target_id
+            } if *attacker_id == siege && *target_id == in_range_enemy
+        )),
+        "ranged siege unit should engage the in-range enemy instead of marching deeper: {orders:?}"
+    );
+}
+
+#[test]
+fn sim_temporary_uncontrollability_does_not_cancel_guard_zone() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    let siege = sim
+        .spawn_object("SIEGE", "Americans", 28, 30, 0, &rules)
+        .expect("siege");
+    sim.resolve_type_handles(&rules);
+
+    let mut state = GuardZoneState::default();
+    let assignment = assignment_for(
+        &sim,
+        &sim.control_projection(),
+        &rules,
+        owner,
+        siege,
+        CENTER,
+        0,
+    )
+    .expect("siege accepts guard");
+    state.add(assignment);
+    assert_eq!(state.assignment_count(), 1);
+
+    // Simulate temporary uncontrollability / offline (same class as mid-launch
+    // missile spawner or EMP immobilization): assignment must be retained.
+    sim.entities_mut_for_test()
+        .get_mut_for_test(siege)
+        .unwrap()
+        .deactivated
+        .set_for_test(true);
+    let orders_while_blocked = state.check(&sim, &rules, owner, 4);
+    assert!(orders_while_blocked.is_empty());
+    assert_eq!(
+        state.assignment_count(),
+        1,
+        "temporarily uncontrollable unit must NOT lose its guard assignment"
+    );
+
+    // Once controllable again, it resumes guarding normally.
+    sim.entities_mut_for_test()
+        .get_mut_for_test(siege)
+        .unwrap()
+        .deactivated
+        .set_for_test(false);
+    let enemy = sim
+        .spawn_object("VICTIM", "Soviets", 31, 30, 0, &rules)
+        .expect("enemy");
+    sim.resolve_type_handles(&rules);
+    let orders_after = state.check(&sim, &rules, owner, 8);
+    assert!(
+        orders_after.iter().any(|cmd| matches!(
+            cmd,
+            Command::Attack {
+                attacker_id,
+                target_id
+            } if *attacker_id == siege && *target_id == enemy
+        )),
+        "unit should resume guarding after temporary uncontrollability clears: {orders_after:?}"
+    );
+}
+
+#[test]
+fn sim_factory_guard_auto_enrolls_newly_built_units_and_clears_on_set_rally() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    let airfield = sim
+        .spawn_object("GAAIRC", "Americans", 22, 22, 0, &rules)
+        .expect("airfield");
+    let war_factory = sim
+        .spawn_object("GAWEAP", "Americans", 22, 34, 0, &rules)
+        .expect("war factory");
+    // Pre-existing tank near war factory must NOT be hijacked when FactoryGuard starts.
+    let pre_existing = sim
+        .spawn_object("MTNK", "Americans", 24, 34, 0, &rules)
+        .expect("pre-existing tank");
+    sim.resolve_type_handles(&rules);
+
+    let patrol_center = (38, 28);
+    let ground_center = (40, 34);
+    let mut state = GuardZoneState::default();
+    let air_fg = factory_guard_for(
+        &sim,
+        &sim.control_projection(),
+        &rules,
+        owner,
+        airfield,
+        patrol_center,
+    )
+    .expect("airfield accepts factory guard");
+    let weap_fg = factory_guard_for(
+        &sim,
+        &sim.control_projection(),
+        &rules,
+        owner,
+        war_factory,
+        ground_center,
+    )
+    .expect("war factory accepts factory guard");
+    state.add_factory(air_fg, &sim, &sim.control_projection(), &rules, owner);
+    state.add_factory(weap_fg, &sim, &sim.control_projection(), &rules, owner);
+    assert_eq!(state.factory_count(), 2);
+
+    // Check before any new production: pre-existing tank is NOT enrolled.
+    let _ = state.check(&sim, &rules, owner, 4);
+    assert_eq!(state.assignment_count(), 0);
+    let _ = pre_existing;
+
+    // Newly produced aircraft at airfield and newly produced tank at war factory.
+    let new_orca = sim
+        .spawn_object("ORCA", "Americans", 23, 22, 0, &rules)
+        .expect("new orca");
+    let new_tank = sim
+        .spawn_object("MTNK", "Americans", 25, 34, 0, &rules)
+        .expect("new tank");
+    sim.resolve_type_handles(&rules);
+
+    let orders = state.check(&sim, &rules, owner, 8);
+    assert_eq!(
+        state.assignment_count(),
+        2,
+        "both newly produced units should be auto-enrolled into their factory guard zones"
+    );
+    assert!(
+        orders
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Move { entity_id, .. } if *entity_id == new_orca)),
+        "newly built aircraft should immediately take off toward patrol zone: {orders:?}"
+    );
+    assert!(
+        orders.iter().any(|cmd| matches!(
+            cmd,
+            Command::AttackMove { entity_id, .. } if *entity_id == new_tank
+        )),
+        "newly built tank should immediately attack-move toward guard zone: {orders:?}"
+    );
+
+    // Manual SetRally on the war factory clears its FactoryGuard binding.
+    let mut actors = Vec::new();
+    collect_command_actor_ids(
+        &Command::SetRally {
+            rx: 30,
+            ry: 30,
+            producer_ids: vec![war_factory],
+        },
+        &mut actors,
+    );
+    state.end_for(&actors);
+    assert_eq!(state.factory_count(), 1);
 }
 
 #[test]
@@ -559,7 +926,7 @@ fn world_reset_and_stop_clear_guard_zone_assignments() {
 }
 
 #[test]
-fn guard_zone_hotkey_is_registered_with_alt_g_default() {
+fn guard_zone_hotkey_is_registered_with_ctrl_g_default() {
     use crate::app::input::hotkeys::{HotkeyBindings, HotkeyCommand, catalog};
 
     assert!(catalog::registered_commands().iter().any(|row| {
@@ -571,7 +938,7 @@ fn guard_zone_hotkey_is_registered_with_alt_g_default() {
     let bindings = HotkeyBindings::from_ini_bytes(None);
     assert_eq!(
         bindings.first_key(HotkeyCommand::GuardZone),
-        Some(0x400 | 0x47),
-        "GuardZone should default to Alt+G"
+        Some(0x200 | 0x47),
+        "GuardZone should default to Ctrl+G"
     );
 }
