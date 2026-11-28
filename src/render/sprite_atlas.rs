@@ -32,7 +32,9 @@ use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::render::atlas_growth::{self, GrowthShelf, SPRITE_PADDING};
 use crate::render::batch::{BatchRenderer, BatchTexture};
-use crate::render::picture_atlas::{PictureSource, PictureSources};
+use crate::render::picture_atlas::{
+    BufferedPictureFrames, PictureBatch, PictureSource, PictureSources,
+};
 use crate::rules::art_data::{self, ArtRegistry};
 use crate::rules::effect_asset_catalog::available_effect_anim_frame_count;
 use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps};
@@ -951,6 +953,7 @@ impl SpriteAtlas {
         }
         for key in keys {
             let Some(Some(place)) = self.picture_frames.get(&key.frame) else {
+                self.unrenderable.insert(key.key);
                 continue;
             };
             let (offset, canvas_rect) = key.placement(place.canvas, place.origin);
@@ -2923,6 +2926,11 @@ pub(crate) fn prepare_sprite_atlas(
     // VERA-only, experimental (docs/picture-model-art.md): None unless some
     // art section declares Picture=.
     let mut picture_routes = PictureRoutes::new(art, rules, asset_manager, theater_name);
+    let browser_pictures = cfg!(all(
+        feature = "wasm",
+        target_arch = "wasm32",
+        target_os = "unknown"
+    ));
     let mut pictures = PictureSources::default();
     let mut object_sources = insert_new_object_keys(
         &mut needed,
@@ -3199,7 +3207,7 @@ pub(crate) fn prepare_sprite_atlas(
         .unwrap_or_default();
     // VERA-only, experimental (docs/picture-model-art.md): the body, Buildup
     // and bib pictures the bounds below fold, decoded side by side.
-    if let Some(routes) = picture_routes.as_ref() {
+    if !browser_pictures && let Some(routes) = picture_routes.as_ref() {
         let sources: Vec<PictureSource> = new_objects
             .iter()
             .filter(|(type_id, _)| !building_type_bounds.contains_key(type_id))
@@ -3241,6 +3249,11 @@ pub(crate) fn prepare_sprite_atlas(
                 .get(&body.section)
                 .and_then(|entry| entry.bib_shape.as_deref())
                 .and_then(|bib| routes.bibs.get(&bib.to_ascii_uppercase()));
+            // The browser keeps only this building's bounds inputs. Its atlas
+            // decodes the compressed files later in bounded batches.
+            if browser_pictures {
+                pictures = PictureSources::default();
+            }
             let bounds = pictures.building_bounds(
                 routes.art,
                 asset_manager,
@@ -3829,6 +3842,7 @@ pub(crate) fn prepare_sprite_atlas(
         usize,
     > = HashMap::new();
     let mut prepared_pictures = crate::render::picture_atlas::PreparedPictures::default();
+    let mut picture_batches = std::collections::VecDeque::new();
     let mut picture_unrenderable = Vec::new();
     // VERA-only, experimental (docs/picture-model-art.md): each picture key's
     // frame, one the atlas holds or one drawn here, once for every key that
@@ -3898,51 +3912,56 @@ pub(crate) fn prepare_sprite_atlas(
                 house,
             });
         }
-        // The new frames' pictures, decoded side by side, then the frames
-        // drawn side by side.
-        pictures.prefetch(
-            new_frames.iter().map(|(_, source)| *source),
-            art,
-            asset_manager,
-            theater_name,
-        );
-        let drawn = crate::sim::parallel::map(&new_frames, |(frame, source)| {
-            let house = if frame.deferred {
-                HouseColor::Deferred
-            } else {
-                HouseColor::Own
-            };
-            pictures.frame(source, frame.frame, house)
-        });
-        // VERA-only, experimental (docs/zoom-one-pass.md): what streams each
-        // new frame's file at its own resolution, for a camera zoomed in.
-        let mut hd_files = HashSet::new();
-        for (frame, source) in &new_frames {
-            let file = (frame.file.clone(), frame.size);
-            if hd_files.insert(file.clone())
-                && let Some(hd) = pictures.hd_source(source)
-            {
-                prepared_pictures.hd_sources.push((file, hd));
-            }
-        }
-        let mut empty = HashSet::new();
-        for ((id, _), drawn) in new_frames.into_iter().zip(drawn) {
-            match drawn {
-                Some(drawn) => prepared_pictures.frames.push((id, drawn)),
-                None => {
-                    empty.insert(id);
+        if browser_pictures {
+            picture_batches =
+                PictureBatch::plan(new_frames, asset_manager, PictureBatch::DECODE_BUDGET);
+        } else {
+            // The new frames' pictures, decoded side by side, then the frames
+            // drawn side by side.
+            pictures.prefetch(
+                new_frames.iter().map(|(_, source)| *source),
+                art,
+                asset_manager,
+                theater_name,
+            );
+            let drawn = crate::sim::parallel::map(&new_frames, |(frame, source)| {
+                let house = if frame.deferred {
+                    HouseColor::Deferred
+                } else {
+                    HouseColor::Own
+                };
+                pictures.frame(source, frame.frame, house)
+            });
+            // VERA-only, experimental (docs/zoom-one-pass.md): what streams each
+            // new frame's file at its own resolution, for a camera zoomed in.
+            let mut hd_files = HashSet::new();
+            for (frame, source) in &new_frames {
+                let file = (frame.file.clone(), frame.size);
+                if hd_files.insert(file.clone())
+                    && let Some(hd) = pictures.hd_source(source)
+                {
+                    prepared_pictures.hd_sources.push((file, hd));
                 }
             }
-        }
-        prepared_pictures.keys.retain(|key| {
-            let drawn = !empty.contains(&key.frame);
-            if !drawn {
-                picture_unrenderable.push(key.key.clone());
+            let mut empty = HashSet::new();
+            for ((id, _), drawn) in new_frames.into_iter().zip(drawn) {
+                match drawn {
+                    Some(drawn) => prepared_pictures.frames.push((id, drawn)),
+                    None => {
+                        empty.insert(id);
+                    }
+                }
             }
-            drawn
-        });
-        prepared_pictures.empty = empty.into_iter().collect();
-        if !prepared_pictures.frames.is_empty() {
+            prepared_pictures.keys.retain(|key| {
+                let drawn = !empty.contains(&key.frame);
+                if !drawn {
+                    picture_unrenderable.push(key.key.clone());
+                }
+                drawn
+            });
+            prepared_pictures.empty = empty.into_iter().collect();
+        }
+        if !prepared_pictures.frames.is_empty() || !picture_batches.is_empty() {
             prepared_pictures.ramps = crate::render::picture_atlas::ramp_strip(
                 rules.map_or(&HouseColorRamps::default(), |rules| {
                     &rules.house_color_ramps
@@ -4078,6 +4097,7 @@ pub(crate) fn prepare_sprite_atlas(
             new_remaps,
             load_harvest_overlay,
             pictures: prepared_pictures,
+            picture_batches,
             picture_unrenderable,
         },
     )
@@ -4123,6 +4143,10 @@ pub(crate) enum PreparedSpriteAtlas {
 }
 
 impl PreparedSpriteAtlas {
+    pub(crate) fn has_picture_batches(&self) -> bool {
+        matches!(self, Self::Raster(_, upload) if !upload.picture_batches.is_empty())
+    }
+
     /// Draw the frames on this thread and complete a map-load build. An
     /// abandoned build is the load's error.
     pub(crate) fn finish(
@@ -4323,6 +4347,7 @@ pub(crate) struct ShpAtlasUpload {
     /// ([`SpriteAtlas::append_pictures`]), and their keys with nothing to draw.
     pictures: crate::render::picture_atlas::PreparedPictures,
     picture_unrenderable: Vec<ShpSpriteKey>,
+    picture_batches: std::collections::VecDeque<PictureBatch>,
 }
 
 impl ShpAtlasUpload {
@@ -4359,7 +4384,7 @@ impl ShpAtlasUpload {
     ) -> bool {
         let mut upload = self;
         let pictures = upload.take_pictures();
-        let added = rendered.len() + pictures.keys.len();
+        let previous_count = atlas.as_ref().map_or(0, SpriteAtlas::sprite_count);
         let atlas = match atlas {
             Some(atlas) => {
                 atlas.append_sprites(device, queue, batch, rendered, rows);
@@ -4373,8 +4398,14 @@ impl ShpAtlasUpload {
             }
             None => atlas.insert(pack_sprites(device, queue, batch, rendered, rows)),
         };
+        let mut buffered = BufferedPictureFrames::default();
+        while let Some(group) = upload.picture_batches.pop_front() {
+            let mut drawn = group.draw();
+            buffered.coalesce(&mut drawn, upload.picture_batches.is_empty());
+            atlas.append_pictures(device, queue, batch, drawn);
+        }
         atlas.append_pictures(device, queue, batch, pictures);
-        upload.publish(atlas, added, unrenderable);
+        upload.publish(atlas, previous_count, unrenderable);
         true
     }
 
@@ -4399,7 +4430,12 @@ impl ShpAtlasUpload {
 
     /// Publish only a complete incoming atlas; synchronous growth and loading
     /// jobs share all coverage, source identities and failure bookkeeping.
-    fn publish(self, atlas: &mut SpriteAtlas, added: usize, unrenderable: Vec<ShpSpriteKey>) {
+    fn publish(
+        self,
+        atlas: &mut SpriteAtlas,
+        previous_count: usize,
+        unrenderable: Vec<ShpSpriteKey>,
+    ) {
         let Self {
             started,
             initial,
@@ -4414,6 +4450,7 @@ impl ShpAtlasUpload {
             new_remaps,
             load_harvest_overlay,
             pictures: _,
+            picture_batches: _,
             picture_unrenderable,
         } = self;
         if initial {
@@ -4438,7 +4475,7 @@ impl ShpAtlasUpload {
         atlas.harvest_overlay_loaded |= load_harvest_overlay;
         log::info!(
             "SHP sprite atlas: {} sprites added in {:.1} ms; {} sprites on {} pages, {} unrenderable keys",
-            added,
+            atlas.sprite_count().saturating_sub(previous_count),
             started.elapsed().as_secs_f64() * 1000.0,
             atlas.sprite_count(),
             atlas.page_count(),
