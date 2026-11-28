@@ -8,7 +8,7 @@ use super::{
     AIR_WAYPOINT_ADVANCE_CELLS, AirFacts, AirGuard, AirPhase, CHECK_INTERVAL,
     GROUND_HOLD_RADIUS_CELLS, GUARD_RADIUS_CELLS, GroundFacts, GroundGuard, GroundPhase,
     GuardAction, GuardZoneState, ORDER_GRACE_TICKS, assignment_for, collect_command_actor_ids,
-    factory_guard_for, support_guard_for, within,
+    factory_guard_for, support_guards_for, within,
 };
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
@@ -52,6 +52,7 @@ Amphibious=100%
 2=PATRIOT
 3=NAMISL
 4=CAAIRP
+5=NAMISL_MULTI
 
 [SuperWeaponTypes]
 0=NukeSpecial
@@ -59,12 +60,12 @@ Amphibious=100%
 
 [NukeSpecial]
 Type=MultiMissile
-RechargeTime=1
+RechargeTime=0.05
 IsPowered=no
 
 [ParaDropSpecial]
 Type=ParaDrop
-RechargeTime=1
+RechargeTime=0.05
 IsPowered=no
 
 [MTNK]
@@ -148,6 +149,15 @@ LegalTarget=yes
 Strength=1000
 Foundation=2x2
 SuperWeapon=NukeSpecial
+Sight=6
+LegalTarget=yes
+
+[NAMISL_MULTI]
+Strength=1000
+Foundation=2x2
+SuperWeapon=NukeSpecial
+SuperWeaponPerBuilding=yes
+BuildLimit=4
 Sight=6
 LegalTarget=yes
 
@@ -864,9 +874,11 @@ fn sim_support_guard_nuke_holds_when_empty_or_friendly_near_and_fires_when_safe(
     sim.resolve_type_handles(&rules);
 
     let mut state = GuardZoneState::default();
-    let sg = support_guard_for(&sim, &sim.control_projection(), &rules, owner, silo, CENTER)
-        .expect("nuke silo accepts support guard");
-    state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+    let sgs = support_guards_for(&sim, &sim.control_projection(), &rules, owner, silo, CENTER);
+    assert_eq!(sgs.len(), 1, "nuke silo accepts support guard");
+    for sg in sgs {
+        state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+    }
     assert_eq!(state.support_count(), 1);
 
     // 1. Empty zone: must NOT waste the nuke.
@@ -932,16 +944,18 @@ fn sim_support_guard_paradrop_launches_and_auto_enrolls_landed_paratroopers() {
     sim.resolve_type_handles(&rules);
 
     let mut state = GuardZoneState::default();
-    let sg = support_guard_for(
+    let sgs = support_guards_for(
         &sim,
         &sim.control_projection(),
         &rules,
         owner,
         airport,
         CENTER,
-    )
-    .expect("tech airport accepts support guard");
-    state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+    );
+    assert_eq!(sgs.len(), 1, "tech airport accepts support guard");
+    for sg in sgs {
+        state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+    }
 
     // Launches ParaDrop onto CENTER when ready.
     let launch_orders = state.check(&sim, &rules, owner, 4);
@@ -974,6 +988,177 @@ fn sim_support_guard_paradrop_launches_and_auto_enrolls_landed_paratroopers() {
             .iter()
             .any(|cmd| matches!(cmd, Command::Guard { entity_id, .. } if *entity_id == trooper)),
         "enrolled paratrooper should enter AreaGuard at guard center: {enroll_orders:?}"
+    );
+}
+
+#[test]
+fn sim_shared_support_building_replaces_globally_last_set_wins() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    let airport1 = sim
+        .spawn_object("CAAIRP", "Americans", 20, 20, 0, &rules)
+        .expect("airport1");
+    let airport2 = sim
+        .spawn_object("CAAIRP", "Americans", 20, 24, 0, &rules)
+        .expect("airport2");
+    let para_id = sim.intern("ParaDropSpecial");
+    let mut sw = crate::sim::superweapon::SuperWeaponInstance::new(para_id, owner, 0);
+    sw.set_is_active_for_test(true);
+    sw.set_is_ready_for_test(true);
+    sim.super_weapons_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(para_id, sw);
+    sim.resolve_type_handles(&rules);
+
+    let zone1 = (30, 30);
+    let zone2 = (42, 30);
+    let mut state = GuardZoneState::default();
+
+    for sg in support_guards_for(
+        &sim,
+        &sim.control_projection(),
+        &rules,
+        owner,
+        airport1,
+        zone1,
+    ) {
+        state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+    }
+    assert_eq!(state.support_centers(), vec![(airport1, zone1)]);
+
+    // Assigning airport2 (sharing the same non-per-building ParaDropSpecial)
+    // replaces airport1's binding globally: last-set wins.
+    for sg in support_guards_for(
+        &sim,
+        &sim.control_projection(),
+        &rules,
+        owner,
+        airport2,
+        zone2,
+    ) {
+        state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+    }
+    assert_eq!(state.support_count(), 1);
+    assert_eq!(state.support_centers(), vec![(airport2, zone2)]);
+
+    let orders = state.check(&sim, &rules, owner, 4);
+    assert!(
+        orders.iter().any(|cmd| matches!(
+            cmd,
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx,
+                target_ry,
+            } if *sw_type_id == para_id && (*target_rx, *target_ry) == zone2
+        )),
+        "shared support superweapon should launch at the last-set zone2: {orders:?}"
+    );
+}
+
+#[test]
+fn sim_per_building_superweapon_keeps_independent_zones_and_fires_each_owner() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .super_weapons = true;
+    let nuke_id = sim.intern("NukeSpecial");
+    sim.super_weapons_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(
+            nuke_id,
+            crate::sim::superweapon::SuperWeaponInstance::new(nuke_id, owner, 0),
+        );
+    let silo1 = sim
+        .spawn_object("NAMISL_MULTI", "Americans", 18, 20, 0, &rules)
+        .expect("silo1");
+    let silo2 = sim
+        .spawn_object("NAMISL_MULTI", "Americans", 18, 24, 0, &rules)
+        .expect("silo2");
+    let zone1 = (30, 30);
+    let zone2 = (44, 30);
+    let _enemy1 = sim
+        .spawn_object("VICTIM", "Soviets", zone1.0, zone1.1, 0, &rules)
+        .expect("enemy1");
+    let _enemy2 = sim
+        .spawn_object("VICTIM", "Soviets", zone2.0, zone2.1, 0, &rules)
+        .expect("enemy2");
+    sim.resolve_type_handles(&rules);
+
+    // Advance enough ticks for SuperWeaponPerBuilding=yes to register both
+    // silos and finish charging both independent shots (RechargeTime=0.05 -> 45 frames).
+    for _ in 0..80 {
+        let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+    }
+    let sw = sim
+        .super_weapons()
+        .get(&owner)
+        .and_then(|map| map.get(&nuke_id))
+        .expect("NukeSpecial registered");
+    assert!(sw.is_ready(), "first silo shot should be ready");
+    assert_eq!(
+        sw.charge_owner(),
+        Some(silo1),
+        "silo1 owns the first ready shot"
+    );
+
+    let mut state = GuardZoneState::default();
+    for sg in support_guards_for(&sim, &sim.control_projection(), &rules, owner, silo1, zone1) {
+        state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+    }
+    for sg in support_guards_for(&sim, &sim.control_projection(), &rules, owner, silo2, zone2) {
+        state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+    }
+    assert_eq!(
+        state.support_count(),
+        2,
+        "SuperWeaponPerBuilding silos must keep independent support zones"
+    );
+
+    // First launch fires silo1's shot at zone1.
+    let now1 = sim.session().tick();
+    let orders1 = state.check(&sim, &rules, owner, now1);
+    assert!(
+        orders1.iter().any(|cmd| matches!(
+            cmd,
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx,
+                target_ry,
+            } if *sw_type_id == nuke_id && (*target_rx, *target_ry) == zone1
+        )),
+        "silo1 should fire at zone1: {orders1:?}"
+    );
+    for cmd in orders1 {
+        let _ = sim.apply_command("Americans", &cmd, Some(&rules));
+    }
+    let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+
+    // After silo1 fires, silo2 becomes charge_owner and fires at zone2!
+    let sw_after = sim
+        .super_weapons()
+        .get(&owner)
+        .and_then(|map| map.get(&nuke_id))
+        .expect("NukeSpecial still registered");
+    assert_eq!(
+        sw_after.charge_owner(),
+        Some(silo2),
+        "silo2 should now own the next ready shot"
+    );
+    assert!(sw_after.is_ready(), "silo2's shot should be ready");
+
+    let now2 = sim.session().tick();
+    let orders2 = state.check(&sim, &rules, owner, now2);
+    assert!(
+        orders2.iter().any(|cmd| matches!(
+            cmd,
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx,
+                target_ry,
+            } if *sw_type_id == nuke_id && (*target_rx, *target_ry) == zone2
+        )),
+        "silo2 should fire at zone2: {orders2:?}"
     );
 }
 

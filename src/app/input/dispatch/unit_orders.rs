@@ -173,6 +173,12 @@ pub(super) fn queue_guard_for_selected(
         );
         return;
     }
+    // VERA support deploy zone: pressing G with only support/superweapon
+    // building(s) selected (no retail-guardable units) arms support-deploy zone
+    // selection without interfering with Ctrl+G factory guard bindings.
+    if crate::app::input::guard_zone::try_support_hotkey_pressed(match_state) {
+        return;
+    }
     let selected = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
         crate::app::state::active_rules(frontend, match_state),

@@ -3,10 +3,18 @@
 A VERA feature inspired by *Command & Conquer: Generals* and *Zero Hour*; the
 original Red Alert 2 / Yuri's Revenge has no continuous air-patrol guard order.
 
-Select one or more armed ground units, aircraft, production buildings, or
-support/superweapon buildings, press the **Guard Zone** key (**Ctrl+G** by
-default), and left click the area to guard. A second press of the key, changing
-selection, or a right click disarms the click again.
+- **Combat units & production buildings**: select armed ground units, aircraft,
+  or production buildings (Barracks, War Factory, Naval Yard, Airfield), press
+  the **Guard Zone** key (**Ctrl+G** by default), and left click the area to
+  guard.
+- **Support / superweapon buildings**: select one or more support buildings
+  (with no mobile units selected), press the **Guard** key (**G** by default —
+  retail buildings do not use `G`), and left click the support deployment area.
+  This keeps dual-role buildings such as the American Air Force HQ unambiguous:
+  `Ctrl+G` sets its aircraft patrol rally zone (blue ring), while `G` sets its
+  paratrooper drop zone (amber gold ring).
+- A second press of the arming key, changing selection, or a right click disarms
+  the click again.
 
 While armed, a circle under the cursor shows the guarded area (green for ground
 or mixed forces, sky blue for aircraft and airfields, amber gold for support
@@ -18,10 +26,10 @@ ground.
 
 - Infantry and vehicles advance toward the guarded area with attack-move (when
   supported), automatically engaging enemies encountered along the way.
-- Long-range artillery / siege units (weapon range >= 8 cells) stop at a
-  standoff hold radius near the outer perimeter instead of diving into the
-  center, prefer targets already within weapon range, and tighten their pursuit
-  leash to the guard perimeter.
+- Ranged / siege units (weapon range >= 6 cells) stop at a standoff hold radius
+  near the outer perimeter instead of diving into the center, prefer targets
+  already within weapon range, and tighten their pursuit leash to the guard
+  perimeter.
 - Units stay committed to a valid target for at least 3 seconds (`45` ticks) so
   units that need to orient or turn (such as Siege Choppers and tanks) never
   oscillate or spin in place.
@@ -47,13 +55,20 @@ ground.
 
 ## Production & support buildings
 
-- **Production buildings** (Barracks, War Factories, Naval Yards, Airfields)
-  automatically enroll every newly produced armed unit exiting that building
-  into its guard zone.
-- **Support / superweapon buildings** (such as Tech Airports, American Air Force
-  HQ, Nuclear Missile Silos, Weather Control Devices, Psychic Dominators, and
-  Genetic Mutators) automatically activate their ready support power onto the
-  guard zone:
+- **Production buildings (`Ctrl+G`)** (Barracks, War Factories, Naval Yards,
+  Airfields) automatically enroll every newly produced armed unit exiting that
+  building into its guard zone.
+- **Support / superweapon buildings (`G`)** (such as Tech Airports, American Air
+  Force HQ, Nuclear Missile Silos, Weather Control Devices, Psychic Dominators,
+  and Genetic Mutators) automatically activate their ready support power onto
+  the deployment zone:
+  - **Shared house-unique powers** (`SuperWeaponPerBuilding=no`, such as
+    multiple captured Tech Airports sharing one `ParaDropSpecial`): only one
+    global deployment zone is kept per power, and the most recently assigned
+    zone replaces the previous one.
+  - **Per-building powers** (`SuperWeaponPerBuilding=yes`, VERA20k's Superweapon
+    Limit): each building keeps its own independent deployment zone and fires
+    when its own shot (`SuperWeaponInstance::charge_owner()`) is ready.
   - **Reinforcements** (`ParaDrop`, `AmerParaDrop`, `UnitDelivery`, `DropPod`)
     launch onto the guard center when ready and automatically enroll the landed
     units into the guard zone.
