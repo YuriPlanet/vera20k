@@ -704,16 +704,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
         };
-        if !matches!(
-            entity
-                .locomotor
-                .as_ref()
-                .map(|locomotor| locomotor.active_kind()),
-            Some(
-                crate::rules::locomotor_type::LocomotorKind::Drive
-                    | crate::rules::locomotor_type::LocomotorKind::Ship
-            )
-        ) {
+        if movement::slope_transition::state_for_entity(entity).is_none() {
             return;
         }
         let Some(slope) = self
