@@ -122,6 +122,8 @@ agree.
   map prefixes, multiplayer and theme archives, movie prefix); otherwise it is left out. The
   sound, EVA, theme, campaign, mission and map-selection roots are in no part: the digest does
   not compare their names.
+  A filename read from a mod’s static patch table contributes the same resource
+  name and digest input as the equivalent declaration in `mod.ini`.
   When the host enables automation, the rules parts include
   `settings.automation_allowed: true`. The player-facing label is “Allow automation”.
   While the switch is off, the field is omitted.

@@ -19,6 +19,53 @@ pub fn try_exists(path: impl AsRef<std::path::Path>) -> std::io::Result<bool> {
     path.as_ref().try_exists()
 }
 
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT also rejects junctions.
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}
+
+/// Open a regular file from its directory entry and recheck the opened handle.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::{fs::OpenOptions, io};
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a regular file", path.display()),
+        )
+    };
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(invalid());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT leaves the final link unopened.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(invalid());
+    }
+    Ok(file)
+}
+
 /// Writes `bytes` to a new hidden file in `dir`, syncs it, and hands its path
 /// to `publish` to move it into place. The staged file is removed when the
 /// write or `publish` fails, so no partial file is published or left behind.

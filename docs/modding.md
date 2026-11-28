@@ -263,8 +263,9 @@ The folder name is only the choice saved by the menu. Its loading rules come fro
 
 An extracted CnCNet client folder can go straight into `Mods`. Put the folder
 containing `Resources/ClientDefinitions.ini` and the game archives there, then
-choose it as above. VERA uses its `MPMapsPath` catalog. A client whose files
-use other names declares them in `mod.ini`; VERA doesn't guess them. A folder
+choose it as above. VERA uses its `MPMapsPath` catalog. It can read static
+filename changes from a DLL’s patch table, or use the names supplied in
+`mod.ini`. See [INI roots and archive names](ini-roots.md). A folder
 that ships the Ares DLL and its injection list uses VERA's own Ares reader.
 VERA also uses the client theme's `splashScreen.png` and skirmish lobby
 background when present. It reads the configured `BackgroundTexture` from

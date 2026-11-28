@@ -1,9 +1,27 @@
 # INI roots and archive names
 
-A mod can name its Rules, Art, AI and catalogs in `mod.ini`. The game reads
-those names through the existing loose-file and MIX loaders. Archive names
-are separate: changing an INI name does not change which archives mount.
-There are no built-in named-mod profiles or guesses based on a folder's name.
+A selected mod can supply replacement filenames in a patch table or declare them
+in `mod.ini`. The same loose-file and MIX loaders read the selected resources.
+Changing an INI name and changing which archives mount are separate choices.
+
+### Filename replacements without a manifest
+
+Select the mod as usual. VERA can read literal filename replacements from a
+32-bit DLL in the mod’s top-level folder. For example, replacing
+`EXPANDMD%02d.MIX` with `ORCH%02d.MIX` and `RULESMD.INI` with `ORCHARD.INI`
+makes VERA look for `orchard.ini` in the usual loose-file and archive order,
+including `orch99.mix` down to `orch00.mix`. VERA reads these records without executing the DLL.
+[PETool patch format](https://github.com/CnCNet/petool#patch-section)
+
+The DLL must have a readable patch table and declare hooks, either in the DLL
+or in a matching `.dll.inj` file. When client settings specify a launcher,
+VERA recognizes a Syringe launch targeting `gamemd.exe` and honors its DLL
+include patterns. In a folder without launcher settings, it considers eligible
+DLLs in that folder. A loading declaration in `mod.ini` takes precedence.
+
+If two declarations disagree about a filename, VERA reports the affected
+resource. Set the name in `mod.ini` to resolve the conflict. Use `mod.ini`
+also for filenames computed at runtime or supplied by an unsupported launcher.
 
 ## A mod's files
 
@@ -120,7 +138,7 @@ from newly available files. Restart after changing a mod's definition.
 
 ## Host configuration
 
-Without a mod's `[Files]` declaration, `config.toml` can select INI roots:
+The host can supply default INI roots in `config.toml`. A selected mod can override them with the declarations above.
 
 ```toml
 [ini]
@@ -153,8 +171,8 @@ asset ini-roots --ra2-dir <game directory> --mod-dir <mod directory>
 asset ini-get TEST Voxel --domain art --reader bool --default false --ra2-dir <game directory> --mod-dir <mod directory>
 ```
 
-`--mod-dir` reads that folder's `mod.ini`, overlays its files and applies its
-extension requirement. It does not use the desktop's selected mod.
+`--mod-dir` uses the same filename selection as the game, overlays the selected
+folder’s files and applies its extension requirement. It does not use the desktop's selected mod.
 Without it, INI commands use the host's `[ini]` settings unless
 `--ini-profile yr|auto|custom` replaces them as a unit. A CLI custom profile
 must supply `--rules-ini`, `--art-ini` and `--ai-ini` together.

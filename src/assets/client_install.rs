@@ -15,6 +15,107 @@ const MAX_INI_BYTES: usize = 4 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 4096;
 const MAX_ENTRIES: usize = 65_536;
 
+/// Which top-level DLL names the client's Windows launcher asks Syringe to
+/// consider, and the game executable named in that launch.
+#[derive(Debug)]
+pub(crate) enum ResourceDlls {
+    None,
+    All,
+    Include(Vec<String>),
+}
+
+impl ResourceDlls {
+    // ClientConfiguration.GetGameExecutableName and GameProcessLogic.StartGameProcess:
+    // https://github.com/CnCNet/xna-cncnet-client/blob/6bc55d45/ClientGUI/GameProcessLogic.cs#L74-L89
+    // With a separate launcher, the quoted game name comes before any extra
+    // arguments. Syringe reads include flags only before that first quote:
+    // https://github.com/CnCNet/Syringe/blob/9559f7df/Support.h#L24-L46
+    // https://github.com/CnCNet/Syringe/blob/9559f7df/SyringeDebugger.h#L28-L50
+    fn from_launch(ini: &ClientIni) -> Self {
+        let game = ini.value("Settings", "GameExecutableNames");
+        let wrapper = ini.value("Settings", "GameLauncherExecutableName");
+        let extra = ini.value("Settings", "ExtraCommandLineParams");
+        if game.is_none() && wrapper.is_none() && extra.is_none() {
+            return Self::All; // Selected loose folder with no authored launch.
+        }
+        let game = game
+            .unwrap_or("Game.exe")
+            .split(',')
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .unwrap_or_default();
+        let wrapper = wrapper.unwrap_or_default();
+        let (target, flags) = if wrapper.eq_ignore_ascii_case("Syringe.exe") {
+            (game, "")
+        } else if wrapper.is_empty() && game.eq_ignore_ascii_case("Syringe.exe") {
+            let mut arguments = extra.unwrap_or_default().splitn(3, '"');
+            match (arguments.next(), arguments.next(), arguments.next()) {
+                (Some(flags), Some(target), Some(_)) => (target.trim_matches(' '), flags),
+                _ => return Self::None,
+            }
+        } else {
+            return Self::None;
+        };
+        // The stock filename slots are established for this host.
+        if !target.eq_ignore_ascii_case("gamemd.exe") {
+            return Self::None;
+        }
+        let filters: Vec<_> = flags
+            .split(' ')
+            .filter_map(|flag| {
+                let (_, pattern) = flag.split_once("-i=")?;
+                Some(pattern.to_owned())
+            })
+            .collect();
+        if filters.is_empty() {
+            Self::All
+        } else {
+            Self::Include(filters)
+        }
+    }
+
+    pub(crate) fn host_for(&self, dll_basename: &str) -> Option<&'static str> {
+        let allowed = match self {
+            Self::None => false,
+            Self::All => true,
+            Self::Include(patterns) => patterns
+                .iter()
+                .any(|pattern| matches_dll_name(pattern, dll_basename)),
+        };
+        allowed.then_some("gamemd.exe")
+    }
+}
+
+/// Match the ordinary long-filename `*` and `?` patterns used by FindFirstFile.
+/// Comparisons use only the long basename from the selected directory. At
+/// a period or end of name, Win32 advances past any remaining question marks.
+/// https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/IO/Enumeration/FileSystemName.cs
+fn matches_dll_name(pattern: &str, name: &str) -> bool {
+    let mut tokens = pattern.chars();
+    let mut letters = name.chars();
+    let mut star = None;
+    while let Some(letter) = letters.clone().next() {
+        match tokens.next() {
+            Some('*') => star = Some((tokens.clone(), letters.clone())),
+            Some('?') if letter == '.' => (),
+            Some(token) if token == '?' || token.eq_ignore_ascii_case(&letter) => {
+                letters.next();
+            }
+            _ => {
+                let Some((after, skipped)) = star.as_mut() else {
+                    return false;
+                };
+                if skipped.next().is_none() {
+                    return false;
+                }
+                tokens = after.clone();
+                letters = skipped.clone();
+            }
+        }
+    }
+    tokens.all(|token| matches!(token, '*' | '?'))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientInstall {
     pub maps: Vec<ClientMap>,
@@ -49,18 +150,25 @@ impl ClientInstall {
     /// None means this is not a portable client folder. An invalid catalog or
     /// escaping path is an error; unsupported option-bearing rows are omitted.
     pub fn read(root: &Path) -> Result<Option<Self>, String> {
+        Ok(Self::read_with_resource_dlls(root)?.0)
+    }
+
+    pub(crate) fn read_with_resource_dlls(
+        root: &Path,
+    ) -> Result<(Option<Self>, ResourceDlls), String> {
         let root = canonical(root)?;
         let Some(definitions) = resolve_file(&root, "Resources/ClientDefinitions.ini")? else {
-            return Ok(None);
+            return Ok((None, ResourceDlls::All));
         };
         let definitions = ClientIni::read(&definitions)?;
+        let resource_dlls = ResourceDlls::from_launch(&definitions);
         let catalog_name = definitions
             .value("Settings", "MPMapsPath")
             .filter(|name| !name.is_empty());
         let Some(catalog) = resolve_file(&root, catalog_name.unwrap_or("INI/MPMaps.ini"))? else {
             return match catalog_name {
                 Some(name) => Err(format!("Client map catalog is unavailable: {name}")),
-                None => Ok(None),
+                None => Ok((None, resource_dlls)),
             };
         };
         let catalog = ClientIni::read(&catalog)?;
@@ -157,11 +265,14 @@ impl ClientInstall {
                 max_players,
             });
         }
-        Ok(Some(Self {
-            maps,
-            modes,
-            theme: read_theme(&root, &definitions),
-        }))
+        Ok((
+            Some(Self {
+                maps,
+                modes,
+                theme: read_theme(&root, &definitions),
+            }),
+            resource_dlls,
+        ))
     }
 }
 
@@ -474,6 +585,55 @@ impl ClientIni {
 mod tests {
     use super::*;
     use crate::assets::asset_manager::test_support::TestDirectory;
+
+    #[test]
+    fn resource_dlls_follow_the_selected_launcher_arguments_without_a_map_catalog() {
+        let dir = TestDirectory::new("resource-dll-launcher");
+        let resources = dir.path().join("Resources");
+        std::fs::create_dir(&resources).unwrap();
+        let selected = |settings| {
+            std::fs::write(resources.join("ClientDefinitions.ini"), settings).unwrap();
+            ClientInstall::read_with_resource_dlls(dir.path())
+                .unwrap()
+                .1
+        };
+        let direct = selected(
+            "[Settings]\nGameExecutableNames=Syringe.exe\nExtraCommandLineParams=-i=pl*y?.dll -i=second.dll \"gamemd.exe\" -i=unused.dll\n",
+        );
+        assert_eq!(direct.host_for("PLAY1.DLL"), Some("gamemd.exe"));
+        assert_eq!(direct.host_for("play.dll"), Some("gamemd.exe"));
+        assert_eq!(direct.host_for("second.dll"), Some("gamemd.exe"));
+        assert_eq!(direct.host_for("unused.dll"), None);
+        let wrapped = selected(
+            "[Settings]\nGameLauncherExecutableName=Syringe.exe\nGameExecutableNames=gamemd.exe\nExtraCommandLineParams=-i=unused.dll\n",
+        );
+        assert_eq!(wrapped.host_for("other.dll"), Some("gamemd.exe"));
+    }
+
+    #[test]
+    fn explicit_other_launcher_does_not_select_the_loose_folders_dlls() {
+        let dir = TestDirectory::new("resource-dll-unrelated-launcher");
+        let read = || {
+            ClientInstall::read_with_resource_dlls(dir.path())
+                .unwrap()
+                .1
+        };
+        assert_eq!(read().host_for("part.dll"), Some("gamemd.exe"));
+        let resources = dir.path().join("Resources");
+        std::fs::create_dir(&resources).unwrap();
+        std::fs::write(
+            resources.join("ClientDefinitions.ini"),
+            "[Settings]\nGameLauncherExecutableName=other.exe\nGameExecutableNames=gamemd.exe\n",
+        )
+        .unwrap();
+        assert_eq!(read().host_for("part.dll"), None);
+        std::fs::write(
+            resources.join("ClientDefinitions.ini"),
+            "[Settings]\nGameLauncherExecutableName=Syringe.exe\nGameExecutableNames=other.exe\n",
+        )
+        .unwrap();
+        assert_eq!(read().host_for("part.dll"), None);
+    }
 
     #[test]
     fn client_theme_uses_selected_lobby_art_and_base_splash() {
