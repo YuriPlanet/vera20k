@@ -3,24 +3,28 @@
 A VERA feature inspired by *Command & Conquer: Generals* and *Zero Hour*; the
 original Red Alert 2 / Yuri's Revenge has no continuous air-patrol guard order.
 
-Select one or more armed ground units, aircraft, or production buildings, press
-the **Guard Zone** key (**Ctrl+G** by default), and left click the area to
-guard. A second press of the key, changing selection, or a right click disarms
-the click again.
+Select one or more armed ground units, aircraft, production buildings, or
+support/superweapon buildings, press the **Guard Zone** key (**Ctrl+G** by
+default), and left click the area to guard. A second press of the key, changing
+selection, or a right click disarms the click again.
 
 While armed, a circle under the cursor shows the guarded area (green for ground
-or mixed forces, sky blue for aircraft and airfields, red where the click is
-outside the playfield). While guarding units or guarded production buildings are
-selected, their guard circles remain visible on the ground.
+or mixed forces, sky blue for aircraft and airfields, amber gold for support
+buildings, red where the click is outside the playfield). While guarding units
+or guarded buildings are selected, their guard circles remain visible on the
+ground.
 
 ## Ground units
 
 - Infantry and vehicles advance toward the guarded area with attack-move (when
   supported), automatically engaging enemies encountered along the way.
-- Long-range / siege units (weapon range >= 6 cells) stop at a standoff hold
-  radius near the outer perimeter instead of diving into the center, prefer
-  targets already within weapon range, and tighten their pursuit leash to the
-  guard perimeter.
+- Long-range artillery / siege units (weapon range >= 8 cells) stop at a
+  standoff hold radius near the outer perimeter instead of diving into the
+  center, prefer targets already within weapon range, and tighten their pursuit
+  leash to the guard perimeter.
+- Units stay committed to a valid target for at least 3 seconds (`45` ticks) so
+  units that need to orient or turn (such as Siege Choppers and tanks) never
+  oscillate or spin in place.
 - Any visible, hostile unit or structure entering the guard radius (8 cells) is
   engaged automatically with threat prioritization (armed combatants and base
   defenses first) and overkill fire distribution, respecting shroud, fog of war,
@@ -35,21 +39,33 @@ selected, their guard circles remain visible on the ground.
 - Targets are prioritized by threat (anti-air defenses and AA units first, then
   armed combat threats weighted by warhead effectiveness) and fire is
   distributed across targets to avoid overkill. Extra finite-ammo aircraft hold
-  their payload in orbit when all present targets are already saturated.
+  their payload in orbit when all present targets are already heavily saturated.
 - When a finite-ammo aircraft runs out of ammo, it automatically returns to a
   friendly airfield (`UnitReload=yes`) to reload.
 - Once fully rearmed, it automatically takes off again, flies back to the
   guarded area, and resumes patrolling.
 
-## Production buildings
+## Production & support buildings
 
-- Barracks, War Factories, Naval Yards, and Airfields can also be assigned a
-  Guard Zone.
-- Every newly produced armed unit exiting a guarded production building is
-  automatically enrolled into that building's guard zone (for example, newly
-  built aircraft automatically take off and join the airfield's air patrol).
+- **Production buildings** (Barracks, War Factories, Naval Yards, Airfields)
+  automatically enroll every newly produced armed unit exiting that building
+  into its guard zone.
+- **Support / superweapon buildings** (such as Tech Airports, American Air Force
+  HQ, Nuclear Missile Silos, Weather Control Devices, Psychic Dominators, and
+  Genetic Mutators) automatically activate their ready support power onto the
+  guard zone:
+  - **Reinforcements** (`ParaDrop`, `AmerParaDrop`, `UnitDelivery`, `DropPod`)
+    launch onto the guard center when ready and automatically enroll the landed
+    units into the guard zone.
+  - **Offensive strikes** (`MultiMissile`, `LightningStorm`, `PsychicDominator`,
+    `GeneticConverter`, `IonCannon`, `EMPulse`, `GenericWarhead`,
+    `HunterSeeker`) fire at the densest visible enemy cluster inside the guard
+    zone, holding fire when the zone is empty or when friendly/allied forces are
+    inside the blast safety radius (4 cells).
+  - **Recon powers** (`SpyPlane`, `PsychicReveal`, `SonarPulse`) launch at the
+    guard center when ready.
 - Setting a manual rally point (`SetRally`), stopping, selling, or losing the
-  building cancels its factory guard binding.
+  building cancels its binding.
 
 ## What ends a guard assignment
 

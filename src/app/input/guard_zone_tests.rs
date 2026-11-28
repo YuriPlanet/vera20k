@@ -8,7 +8,7 @@ use super::{
     AIR_WAYPOINT_ADVANCE_CELLS, AirFacts, AirGuard, AirPhase, CHECK_INTERVAL,
     GROUND_HOLD_RADIUS_CELLS, GUARD_RADIUS_CELLS, GroundFacts, GroundGuard, GroundPhase,
     GuardAction, GuardZoneState, ORDER_GRACE_TICKS, assignment_for, collect_command_actor_ids,
-    factory_guard_for, within,
+    factory_guard_for, support_guard_for, within,
 };
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
@@ -50,6 +50,22 @@ Amphibious=100%
 0=GAAIRC
 1=GAWEAP
 2=PATRIOT
+3=NAMISL
+4=CAAIRP
+
+[SuperWeaponTypes]
+0=NukeSpecial
+1=ParaDropSpecial
+
+[NukeSpecial]
+Type=MultiMissile
+RechargeTime=1
+IsPowered=no
+
+[ParaDropSpecial]
+Type=ParaDrop
+RechargeTime=1
+IsPowered=no
 
 [MTNK]
 Strength=400
@@ -126,6 +142,20 @@ Cost=1000
 Foundation=1x1
 Primary=AAMissile
 Sight=8
+LegalTarget=yes
+
+[NAMISL]
+Strength=1000
+Foundation=2x2
+SuperWeapon=NukeSpecial
+Sight=6
+LegalTarget=yes
+
+[CAAIRP]
+Strength=1000
+Foundation=2x2
+SuperWeapon=ParaDropSpecial
+Sight=6
 LegalTarget=yes
 
 [TankGun]
@@ -758,6 +788,193 @@ fn sim_factory_guard_auto_enrolls_newly_built_units_and_clears_on_set_rally() {
     );
     state.end_for(&actors);
     assert_eq!(state.factory_count(), 1);
+}
+
+#[test]
+fn sim_engaging_units_do_not_spam_duplicate_attack_orders_on_same_target() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    let t1 = sim
+        .spawn_object("MTNK", "Americans", 26, 29, 0, &rules)
+        .expect("t1");
+    let t2 = sim
+        .spawn_object("MTNK", "Americans", 26, 30, 0, &rules)
+        .expect("t2");
+    let t3 = sim
+        .spawn_object("MTNK", "Americans", 26, 31, 0, &rules)
+        .expect("t3");
+    let enemy = sim
+        .spawn_object("E1", "Soviets", 30, 30, 0, &rules)
+        .expect("enemy");
+    sim.resolve_type_handles(&rules);
+
+    let mut state = GuardZoneState::default();
+    for unit in [t1, t2, t3] {
+        let assignment = assignment_for(
+            &sim,
+            &sim.control_projection(),
+            &rules,
+            owner,
+            unit,
+            CENTER,
+            0,
+        )
+        .expect("tank accepts guard");
+        state.add(assignment);
+    }
+
+    // First check assigns Attack to enemy.
+    let first_orders = state.check(&sim, &rules, owner, 4);
+    assert!(
+        first_orders
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Attack { target_id, .. } if *target_id == enemy)),
+        "initial check should attack the enemy: {first_orders:?}"
+    );
+    for cmd in first_orders {
+        let _ = sim.apply_command("Americans", &cmd, Some(&rules));
+    }
+
+    // Subsequent checks while all 3 units are already attacking the same target
+    // must NOT re-spam duplicate Attack orders (prevents turn/orientation oscillation).
+    for tick in [8_u64, 12, 16, 20, 24] {
+        let repeat_orders = state.check(&sim, &rules, owner, tick);
+        assert!(
+            !repeat_orders
+                .iter()
+                .any(|cmd| matches!(cmd, Command::Attack { .. })),
+            "must not re-issue duplicate Attack orders at tick {tick}: {repeat_orders:?}"
+        );
+    }
+}
+
+#[test]
+fn sim_support_guard_nuke_holds_when_empty_or_friendly_near_and_fires_when_safe() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    let silo = sim
+        .spawn_object("NAMISL", "Americans", 20, 20, 0, &rules)
+        .expect("nuke silo");
+    let nuke_id = sim.intern("NukeSpecial");
+    let mut sw = crate::sim::superweapon::SuperWeaponInstance::new(nuke_id, owner, 0);
+    sw.set_is_active_for_test(true);
+    sw.set_is_ready_for_test(true);
+    sim.super_weapons_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(nuke_id, sw);
+    sim.resolve_type_handles(&rules);
+
+    let mut state = GuardZoneState::default();
+    let sg = support_guard_for(&sim, &sim.control_projection(), &rules, owner, silo, CENTER)
+        .expect("nuke silo accepts support guard");
+    state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+    assert_eq!(state.support_count(), 1);
+
+    // 1. Empty zone: must NOT waste the nuke.
+    let empty_orders = state.check(&sim, &rules, owner, 4);
+    assert!(
+        !empty_orders
+            .iter()
+            .any(|cmd| matches!(cmd, Command::LaunchSuperWeapon { .. })),
+        "nuke support guard must not fire on an empty guard zone: {empty_orders:?}"
+    );
+
+    // 2. Enemy present, but a friendly tank is standing 2 cells away (within
+    //    friendly-fire safety radius): must hold fire.
+    let _enemy_unsafe = sim
+        .spawn_object("VICTIM", "Soviets", 30, 30, 0, &rules)
+        .expect("unsafe enemy");
+    let _friendly_near = sim
+        .spawn_object("MTNK", "Americans", 28, 30, 0, &rules)
+        .expect("friendly near blast");
+    sim.resolve_type_handles(&rules);
+    let held_orders = state.check(&sim, &rules, owner, 8);
+    assert!(
+        !held_orders
+            .iter()
+            .any(|cmd| matches!(cmd, Command::LaunchSuperWeapon { .. })),
+        "nuke support guard must hold fire when friendly troops are near blast center: {held_orders:?}"
+    );
+
+    // 3. Another enemy enters the eastern edge of the zone (distance 8 from
+    //    friendly tank > 4 cell safety radius): fires cleanly at that enemy!
+    let _enemy_safe = sim
+        .spawn_object("VICTIM", "Soviets", 36, 30, 0, &rules)
+        .expect("safe enemy");
+    sim.resolve_type_handles(&rules);
+    let fired_orders = state.check(&sim, &rules, owner, 12);
+    assert!(
+        fired_orders.iter().any(|cmd| matches!(
+            cmd,
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx: 36,
+                target_ry: 30,
+            } if *sw_type_id == nuke_id
+        )),
+        "nuke support guard should fire at the safe enemy cluster: {fired_orders:?}"
+    );
+}
+
+#[test]
+fn sim_support_guard_paradrop_launches_and_auto_enrolls_landed_paratroopers() {
+    let (mut sim, rules, owner) = setup_two_house_sim();
+    let airport = sim
+        .spawn_object("CAAIRP", "Americans", 20, 20, 0, &rules)
+        .expect("tech airport");
+    let para_id = sim.intern("ParaDropSpecial");
+    let mut sw = crate::sim::superweapon::SuperWeaponInstance::new(para_id, owner, 0);
+    sw.set_is_active_for_test(true);
+    sw.set_is_ready_for_test(true);
+    sim.super_weapons_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(para_id, sw);
+    sim.resolve_type_handles(&rules);
+
+    let mut state = GuardZoneState::default();
+    let sg = support_guard_for(
+        &sim,
+        &sim.control_projection(),
+        &rules,
+        owner,
+        airport,
+        CENTER,
+    )
+    .expect("tech airport accepts support guard");
+    state.add_support(sg, &sim, &sim.control_projection(), &rules, owner);
+
+    // Launches ParaDrop onto CENTER when ready.
+    let launch_orders = state.check(&sim, &rules, owner, 4);
+    assert!(
+        launch_orders.iter().any(|cmd| matches!(
+            cmd,
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx,
+                target_ry,
+            } if *sw_type_id == para_id && (*target_rx, *target_ry) == CENTER
+        )),
+        "paradrop support guard should launch onto guard center when ready: {launch_orders:?}"
+    );
+
+    // Simulate paratrooper landing near CENTER during the drop enrollment window.
+    let trooper = sim
+        .spawn_object("E1", "Americans", CENTER.0 + 1, CENTER.1, 0, &rules)
+        .expect("landed paratrooper");
+    sim.resolve_type_handles(&rules);
+
+    let enroll_orders = state.check(&sim, &rules, owner, 40);
+    assert_eq!(
+        state.assignment_count(),
+        1,
+        "landed paratrooper should be auto-enrolled into GroundGuard"
+    );
+    assert!(
+        enroll_orders
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Guard { entity_id, .. } if *entity_id == trooper)),
+        "enrolled paratrooper should enter AreaGuard at guard center: {enroll_orders:?}"
+    );
 }
 
 #[test]

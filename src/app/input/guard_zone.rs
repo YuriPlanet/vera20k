@@ -42,6 +42,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
+use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::cloak_disguise::cloak_rejects_candidate;
 use crate::sim::combat::{TargetKind, combat_weapon};
@@ -70,9 +71,11 @@ pub(crate) const GROUND_HOLD_RADIUS_CELLS: i64 = 4;
 /// this from the guard center. Long-range/siege units tighten their leash to
 /// [`GUARD_RADIUS_CELLS`] so they do not walk past the perimeter into defenses.
 pub(crate) const GROUND_LEASH_RADIUS_CELLS: i64 = GUARD_RADIUS_CELLS + 2;
-/// Minimum weapon range in cells to treat a ground unit as a ranged/siege unit
-/// that prefers holding standoff distance over diving into the zone center.
-pub(crate) const RANGED_STANDOFF_THRESHOLD_CELLS: i64 = 6;
+/// Minimum weapon range in cells to treat a ground unit as a true artillery /
+/// siege unit (e.g. Prism Tank, V3, Deployed Siege Chopper, Dreadnought) that
+/// holds standoff distance at the perimeter. Mid-range assault units and flying
+/// Siege Choppers (Range 5-6) stay aggressive without standoff flipping.
+pub(crate) const RANGED_STANDOFF_THRESHOLD_CELLS: i64 = 8;
 /// Radius of an aircraft's hexagonal patrol orbit around the guard center.
 pub(crate) const AIR_ORBIT_RADIUS_CELLS: i32 = 5;
 /// An orbiting aircraft advances to the next waypoint once within this many
@@ -87,18 +90,39 @@ pub(crate) const FACTORY_EXIT_RADIUS_CELLS: i64 = 10;
 /// Logic frames a newly sent order is given to show on the unit before the
 /// state machine re-evaluates whether it failed to take effect.
 pub(crate) const ORDER_GRACE_TICKS: u64 = 20;
+/// Minimum commitment frames once a unit locks onto a valid target before any
+/// optional target switch (overkill redistribution or siege range-switch) is
+/// considered. Prevents units that need to turn/orient (such as Siege Choppers
+/// or tanks) from hesitating or spinning in place.
+pub(crate) const TARGET_LOCK_TICKS: u64 = 45;
 /// Logic frames before re-sending an apparently stalled Move or Enter order.
 pub(crate) const RESEND_TICKS: u64 = 45;
-/// Overkill soft cap percentage of target HP: targets under this committed
-/// damage are preferred over already-saturated targets.
-const OVERKILL_SOFT_CAP_PCT: i64 = 125;
-/// Overkill hard cap percentage of target HP for finite-ammo aircraft: extra
-/// planes keep orbiting with full ammo instead of dumping bombs on an already
-/// doomed target.
-const AIR_OVERKILL_HARD_CAP_PCT: i64 = 150;
-/// Upper bounds on active assignments, factories, and orders emitted in one pass.
+/// Cooldown between automatic support superweapon launches so a refused or
+/// in-flight launch is never spammed.
+pub(crate) const SUPPORT_LAUNCH_COOLDOWN_TICKS: u64 = 60;
+/// Window (in logic frames, ~30 s at 15 FPS) after launching a reinforcement
+/// superweapon (e.g. ParaDrop) during which newly landed friendly combat units
+/// near the guard zone are automatically enrolled into GroundGuard.
+pub(crate) const SUPPORT_DROP_ENROLL_TICKS: u64 = 450;
+/// Safety radius in cells around an offensive superweapon aim point: if any
+/// friendly/allied unit or building is inside this radius, avoid firing there
+/// to prevent friendly fire.
+pub(crate) const SUPPORT_FRIENDLY_SAFE_RADIUS_CELLS: i64 = 4;
+/// Overkill soft cap percentage of target HP for ground units and infinite-ammo
+/// aircraft: allows generous overkill (180%) so targets die decisively while
+/// still spreading fire on initial target acquisition.
+const OVERKILL_SOFT_CAP_PCT: i64 = 180;
+/// Overkill soft cap percentage of target HP for finite-ammo strike aircraft.
+const AIR_OVERKILL_SOFT_CAP_PCT: i64 = 150;
+/// Overkill hard cap percentage of target HP for finite-ammo strike aircraft:
+/// extra planes keep orbiting with full ammo instead of dumping bombs on an
+/// already heavily oversaturated target.
+const AIR_OVERKILL_HARD_CAP_PCT: i64 = 200;
+/// Upper bounds on active assignments, factories, support buildings, and orders
+/// emitted in one pass.
 const MAX_ASSIGNMENTS: usize = 256;
 const MAX_FACTORIES: usize = 64;
+const MAX_SUPPORTS: usize = 64;
 const MAX_ORDERS_PER_CHECK: usize = 64;
 
 /// Six evenly spaced offsets around the guard center at radius ~5 cells.
@@ -269,8 +293,16 @@ impl GroundGuard {
         }
 
         // Engage the highest-priority visible enemy that entered the guard zone
-        // (or an immediate en-route enemy for units without AttackMove).
+        // (or an immediate en-route enemy for units without AttackMove). Never
+        // re-issue Attack for the exact same target if already attacking it.
         if let Some(enemy) = facts.nearest_enemy {
+            if self.phase == (GroundPhase::Engaging { target: enemy })
+                && (facts.mission == Some(MissionType::Attack)
+                    || facts.current_target == Some(enemy)
+                    || in_grace)
+            {
+                return GuardAction::None;
+            }
             self.phase = GroundPhase::Engaging { target: enemy };
             self.ordered_at = now;
             self.initial_dispatched = true;
@@ -418,8 +450,15 @@ impl AirGuard {
             }
         }
 
-        // 4. Engage the highest-priority uncovered visible enemy inside the guard radius.
+        // 4. Engage the highest-priority uncovered visible enemy inside the guard
+        //    radius. Never re-issue Attack for the same target while already
+        //    executing an attack pass against it.
         if let Some(enemy) = facts.nearest_enemy {
+            if self.phase == (AirPhase::Engaging { target: enemy })
+                && (facts.mission == Some(MissionType::Attack) || waited < ORDER_GRACE_TICKS)
+            {
+                return GuardAction::None;
+            }
             self.phase = AirPhase::Engaging { target: enemy };
             self.ordered_at = now;
             self.ordered_waypoint = None;
@@ -485,6 +524,41 @@ impl GuardAssignment {
     }
 }
 
+/// Visual ring category rendered on the ground pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GuardRingKind {
+    Ground,
+    Air,
+    Support,
+}
+
+/// Behavioral mode for a support/superweapon building bound to a guard zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SupportMode {
+    /// Drops friendly combat units (e.g. ParaDrop, AmerParaDrop, UnitDelivery,
+    /// DropPod) onto the guard zone and auto-enrolls them into GroundGuard.
+    Reinforcement,
+    /// Offensive/destructive superweapon (e.g. Nuke, Lightning Storm, Psychic
+    /// Dominator, Genetic Mutator, Ion Cannon, EMPulse) fired when visible
+    /// enemies are in the guard zone without friendly units in the blast center.
+    OffensiveStrike,
+    /// Recon/reveal superweapon (SpyPlane, PsychicReveal, SonarPulse) fired at
+    /// the guard center when ready.
+    Recon,
+}
+
+/// A support building (e.g. Tech Airport, Nuclear Silo, Weather Control,
+/// American Air Force HQ) bound to a guard zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SupportGuard {
+    pub building_id: u64,
+    pub center: Cell,
+    pub last_fired_at: Option<u64>,
+    /// When a Reinforcement superweapon is launched, newly landed owned combat
+    /// units near `center` before this tick automatically join `GroundGuard`.
+    pub enroll_until: Option<u64>,
+}
+
 /// A production building whose newly produced armed mobile units automatically
 /// join the specified guard zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -494,13 +568,15 @@ pub(crate) struct FactoryGuard {
     pub kind: GuardKind,
 }
 
-/// Selected entity eligible for a Guard Zone click (either an armed mobile unit
-/// or a production building).
+/// Selected entity eligible for a Guard Zone click (armed mobile unit,
+/// production building, and/or support building).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct GuardCandidate {
     entity_id: u64,
-    kind: GuardKind,
+    ring_kind: GuardRingKind,
+    is_unit: bool,
     is_factory: bool,
+    is_support: bool,
 }
 
 /// Range profile of a ground unit's weapon, used for standoff positioning and
@@ -533,16 +609,22 @@ impl WeaponProfile {
     }
 }
 
-/// Overkill saturation thresholds for a candidate target with current health `hp`.
-fn overkill_caps(hp: i32) -> (i64, i64) {
+/// Overkill saturation thresholds `(soft_cap, hard_cap)` for a candidate target
+/// with current health `hp`.
+fn overkill_caps(hp: i32, finite_ammo_air: bool) -> (i64, i64) {
     let hp = i64::from(hp.max(1));
-    let soft = ((hp * OVERKILL_SOFT_CAP_PCT) / 100).max(hp + 1);
+    let soft_pct = if finite_ammo_air {
+        AIR_OVERKILL_SOFT_CAP_PCT
+    } else {
+        OVERKILL_SOFT_CAP_PCT
+    };
+    let soft = ((hp * soft_pct) / 100).max(hp + 1);
     let hard = ((hp * AIR_OVERKILL_HARD_CAP_PCT) / 100).max(hp + 1);
     (soft, hard)
 }
 
-/// The local player's active guard zones, factory guard bindings, and armed
-/// Guard Zone click state.
+/// The local player's active guard zones, factory guard bindings, support
+/// building bindings, and armed Guard Zone click state.
 #[derive(Debug, Default)]
 pub(crate) struct GuardZoneState {
     /// The Guard Zone key was pressed: the next left click names the area to
@@ -550,13 +632,14 @@ pub(crate) struct GuardZoneState {
     armed: bool,
     assignments: Vec<GuardAssignment>,
     factories: Vec<FactoryGuard>,
-    /// Owned mobile unit IDs already observed, so `factories` only enrolls
-    /// genuinely newly produced units exiting a guarded factory.
+    supports: Vec<SupportGuard>,
+    /// Owned mobile unit IDs already observed, so `factories` and `supports`
+    /// only enroll genuinely newly produced or air-dropped units.
     seen_owned_units: HashSet<u64>,
     seen_initialized: bool,
     /// Cached answers for draw reads while a simulation tick may be lent.
     candidates_seen: std::cell::RefCell<Vec<GuardCandidate>>,
-    preview_seen: std::cell::RefCell<Option<(Cell, bool, bool)>>,
+    preview_seen: std::cell::RefCell<Option<(Cell, GuardRingKind, bool)>>,
 }
 
 impl GuardZoneState {
@@ -569,8 +652,8 @@ impl GuardZoneState {
         std::mem::take(&mut self.armed)
     }
 
-    /// End guard assignments and factory guard bindings for the given entities
-    /// (e.g. on Stop, manual player order, or manual SetRally).
+    /// End guard assignments, factory bindings, and support bindings for the
+    /// given entities (e.g. on Stop, manual player order, or manual SetRally).
     pub(crate) fn end_for(&mut self, entities: &[u64]) {
         if entities.is_empty() {
             return;
@@ -579,7 +662,9 @@ impl GuardZoneState {
             .retain(|assignment| !entities.contains(&assignment.entity_id()));
         self.factories
             .retain(|factory| !entities.contains(&factory.building_id));
-        if self.factories.is_empty() {
+        self.supports
+            .retain(|support| !entities.contains(&support.building_id));
+        if self.factories.is_empty() && self.supports.is_empty() {
             self.seen_owned_units.clear();
             self.seen_initialized = false;
         }
@@ -614,6 +699,25 @@ impl GuardZoneState {
         }
     }
 
+    /// Add or replace a support/superweapon building's guard binding.
+    pub(crate) fn add_support(
+        &mut self,
+        support: SupportGuard,
+        sim: &Simulation,
+        control: &ControlProjection<'_>,
+        rules: &RuleSet,
+        owner: InternedId,
+    ) {
+        self.supports
+            .retain(|existing| existing.building_id != support.building_id);
+        if self.supports.len() < MAX_SUPPORTS {
+            if !self.seen_initialized {
+                self.snapshot_owned_units(sim, control, rules, owner);
+            }
+            self.supports.push(support);
+        }
+    }
+
     fn snapshot_owned_units(
         &mut self,
         sim: &Simulation,
@@ -641,9 +745,15 @@ impl GuardZoneState {
         self.factories.len()
     }
 
-    /// Enroll newly produced armed mobile units exiting any guarded production
-    /// building into that building's guard zone.
-    fn enroll_factory_outputs(
+    #[cfg(test)]
+    pub(crate) fn support_count(&self) -> usize {
+        self.supports.len()
+    }
+
+    /// Enroll newly produced armed mobile units exiting guarded production
+    /// buildings, and newly landed reinforcement units (e.g. ParaDrop) from
+    /// guarded support buildings.
+    fn enroll_new_units(
         &mut self,
         sim: &Simulation,
         control: &ControlProjection<'_>,
@@ -654,7 +764,10 @@ impl GuardZoneState {
         self.factories.retain(|factory| {
             guard_factory_alive(sim, control, rules, factory.building_id, owner).is_some()
         });
-        if self.factories.is_empty() {
+        self.supports.retain(|support| {
+            guard_support_building_alive(sim, control, rules, support.building_id, owner).is_some()
+        });
+        if self.factories.is_empty() && self.supports.is_empty() {
             self.seen_owned_units.clear();
             self.seen_initialized = false;
             return;
@@ -681,21 +794,32 @@ impl GuardZoneState {
             if self.assignments.iter().any(|a| a.entity_id() == id) {
                 continue;
             }
-            let Some(producer_id) =
-                find_nearest_compatible_factory(sim, control, rules, owner, id, entity)
-            else {
-                continue;
+
+            // 1. Check whether the unit exited a guarded production building.
+            let target_center = if !self.factories.is_empty()
+                && let Some(producer_id) =
+                    find_nearest_compatible_factory(sim, control, rules, owner, id, entity)
+                && let Some(factory) = self
+                    .factories
+                    .iter()
+                    .find(|factory| factory.building_id == producer_id)
+            {
+                Some(factory.center)
+            } else {
+                // 2. Otherwise check whether it landed inside an active
+                //    reinforcement drop window (e.g. ParaDrop / DropPod).
+                let unit_cell = (entity.position.rx(), entity.position.ry());
+                self.supports
+                    .iter()
+                    .filter(|s| s.enroll_until.is_some_and(|until| now <= until))
+                    .filter(|s| within(unit_cell, s.center, GUARD_RADIUS_CELLS + 4))
+                    .min_by_key(|s| (cell_dist_sq(unit_cell, s.center), s.building_id))
+                    .map(|s| s.center)
             };
-            let Some(factory) = self
-                .factories
-                .iter()
-                .find(|factory| factory.building_id == producer_id)
-                .copied()
-            else {
-                continue;
-            };
-            if let Some(assignment) =
-                assignment_for(sim, control, rules, owner, id, factory.center, now)
+
+            if let Some(center) = target_center
+                && let Some(assignment) =
+                    assignment_for(sim, control, rules, owner, id, center, now)
             {
                 newly_enrolled.push(assignment);
             }
@@ -708,10 +832,83 @@ impl GuardZoneState {
         }
     }
 
-    /// Evaluate all active assignments and factory bindings, returning the
-    /// synchronized commands to schedule. Permanently lost units are dropped;
-    /// temporarily uncontrollable units (e.g. missile spawners mid-launch, EMP,
-    /// chrono warp) keep their guard zone and simply wait.
+    /// Evaluate all guarded support/superweapon buildings and emit ready
+    /// `Command::LaunchSuperWeapon` orders when their trigger and safety rules
+    /// are satisfied.
+    fn step_supports(
+        &mut self,
+        sim: &Simulation,
+        control: &ControlProjection<'_>,
+        rules: &RuleSet,
+        owner: InternedId,
+        viewer: InternedId,
+        now: u64,
+        orders: &mut Vec<Command>,
+    ) {
+        if self.supports.is_empty() {
+            return;
+        }
+        let Some(house_sws) = sim.super_weapons().get(&owner) else {
+            return;
+        };
+        let mut fired_sw_types: Vec<InternedId> = Vec::new();
+        for support in &mut self.supports {
+            if orders.len() >= MAX_ORDERS_PER_CHECK {
+                break;
+            }
+            if support
+                .last_fired_at
+                .is_some_and(|last| now.saturating_sub(last) < SUPPORT_LAUNCH_COOLDOWN_TICKS)
+            {
+                continue;
+            }
+            let Some((_, _, sw_list)) =
+                guard_support_building_alive(sim, control, rules, support.building_id, owner)
+            else {
+                continue;
+            };
+            for (sw_name, sw_kind, mode) in sw_list {
+                let Some((&sw_type_id, sw_inst)) = house_sws
+                    .iter()
+                    .find(|(id, _)| sim.interner().resolve(**id).eq_ignore_ascii_case(&sw_name))
+                else {
+                    continue;
+                };
+                if fired_sw_types.contains(&sw_type_id)
+                    || !sw_inst.is_active()
+                    || !sw_inst.is_ready()
+                    || sw_inst.is_suspended()
+                {
+                    continue;
+                }
+                let target_cell = match mode {
+                    SupportMode::Reinforcement => {
+                        support.enroll_until = Some(now + SUPPORT_DROP_ENROLL_TICKS);
+                        Some(support.center)
+                    }
+                    SupportMode::Recon => Some(support.center),
+                    SupportMode::OffensiveStrike => {
+                        find_support_strike_cell(sim, rules, owner, viewer, support.center, sw_kind)
+                    }
+                };
+                if let Some((target_rx, target_ry)) = target_cell {
+                    support.last_fired_at = Some(now);
+                    fired_sw_types.push(sw_type_id);
+                    orders.push(Command::LaunchSuperWeapon {
+                        sw_type_id,
+                        target_rx,
+                        target_ry,
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Evaluate all active assignments, factory bindings, and support building
+    /// bindings, returning the synchronized commands to schedule. Permanently
+    /// lost units are dropped; temporarily uncontrollable units keep their
+    /// guard zone and simply wait.
     pub(crate) fn check(
         &mut self,
         sim: &Simulation,
@@ -722,8 +919,9 @@ impl GuardZoneState {
         let control = sim.control_projection();
         let viewer = sim.session().current_house().unwrap_or(owner);
 
-        // 0. Enroll newly built units exiting guarded production buildings.
-        self.enroll_factory_outputs(sim, &control, rules, owner, now);
+        // 0. Enroll newly built units exiting guarded factories and landed
+        //    reinforcements from guarded support buildings.
+        self.enroll_new_units(sim, &control, rules, owner, now);
 
         // 1. Drop permanently lost assignments (dead, dying, limbo, owner
         //    changed, boarded transport, or no longer an armed mobile unit).
@@ -733,10 +931,11 @@ impl GuardZoneState {
             guard_unit_alive(sim, &control, rules, assignment.entity_id(), owner).is_some()
         });
 
-        // 2. Pass 1: seed per-target committed salvo damage from units already
-        //    actively engaging a valid in-leash target. If a target is already
-        //    oversaturated by earlier units, extra units are released to pick
-        //    uncovered targets in Pass 2.
+        // 2. Pass 1: keep units committed to their current valid target while
+        //    recording committed salvo damage for Pass 2 target distribution.
+        //    Units stay locked onto a valid target (avoiding orientation
+        //    oscillation / spinning in place) until the target dies, leaves
+        //    leash, or optional post-lock redistribution triggers.
         let mut assigned_damage: BTreeMap<u64, i64> = BTreeMap::new();
         let mut kept_targets: Vec<Option<u64>> = vec![None; self.assignments.len()];
 
@@ -747,7 +946,8 @@ impl GuardZoneState {
             };
             let orderable = guard_unit_orderable_now(sim, &control, rules, id, entity);
 
-            let (current_target, center, leash, is_air_finite_ammo) = match assignment {
+            let (current_target, center, leash, is_air_finite_ammo, engaged_for) = match assignment
+            {
                 GuardAssignment::Ground(guard) => {
                     let GroundPhase::Engaging { target } = guard.phase else {
                         continue;
@@ -763,7 +963,13 @@ impl GuardZoneState {
                     {
                         continue;
                     }
-                    (target, guard.center, profile.leash_radius(), false)
+                    (
+                        target,
+                        guard.center,
+                        profile.leash_radius(),
+                        false,
+                        now.saturating_sub(guard.ordered_at),
+                    )
                 }
                 GuardAssignment::Air(guard) => {
                     let AirPhase::Engaging { target } = guard.phase else {
@@ -774,7 +980,13 @@ impl GuardZoneState {
                     if finite_ammo && ammo_current <= 0 {
                         continue;
                     }
-                    (target, guard.center, AIR_LEASH_RADIUS_CELLS, finite_ammo)
+                    (
+                        target,
+                        guard.center,
+                        AIR_LEASH_RADIUS_CELLS,
+                        finite_ammo,
+                        now.saturating_sub(guard.ordered_at),
+                    )
                 }
             };
 
@@ -809,7 +1021,7 @@ impl GuardZoneState {
                 target_entity,
                 target_obj,
             );
-            let (soft_cap, hard_cap) = overkill_caps(target_entity.health.current());
+            let (_, hard_cap) = overkill_caps(target_entity.health.current(), is_air_finite_ammo);
             let already = assigned_damage.get(&current_target).copied().unwrap_or(0);
 
             // If this unit cannot be re-ordered right now (e.g. mid-launch),
@@ -820,17 +1032,19 @@ impl GuardZoneState {
                 continue;
             }
 
-            let overcommitted = if is_air_finite_ammo {
-                already >= hard_cap
-            } else {
-                already >= soft_cap
-            };
+            // Stay committed during TARGET_LOCK_TICKS so gunships, choppers,
+            // and tanks finish turning and firing instead of oscillating.
+            // Ground units and infinite-ammo aircraft are never forcibly pulled
+            // off an active valid target purely for overkill; overkill
+            // distribution runs naturally when acquiring targets.
+            let release_for_air_overkill =
+                is_air_finite_ammo && engaged_for >= TARGET_LOCK_TICKS && already >= hard_cap;
 
-            // Ranged/siege ground units whose current target retreated out of
-            // weapon range should check if another enemy is already in range
-            // rather than marching blindly into enemy defenses.
+            // Long-range artillery/siege units (Range >= 8) whose target moved
+            // out of weapon range after TARGET_LOCK_TICKS switch to an enemy
+            // already inside weapon range instead of marching into defenses.
             let siege_target_out_of_range = match assignment {
-                GuardAssignment::Ground(guard) => {
+                GuardAssignment::Ground(guard) if engaged_for >= TARGET_LOCK_TICKS => {
                     let profile = unit_weapon_profile(sim, rules, entity, object);
                     if profile.is_ranged_standoff() {
                         let actor_cell = (entity.position.rx(), entity.position.ry());
@@ -853,10 +1067,10 @@ impl GuardZoneState {
                         false
                     }
                 }
-                GuardAssignment::Air(_) => false,
+                _ => false,
             };
 
-            if !overcommitted && !siege_target_out_of_range {
+            if !release_for_air_overkill && !siege_target_out_of_range {
                 *assigned_damage.entry(current_target).or_insert(0) += salvo;
                 kept_targets[index] = Some(current_target);
             }
@@ -865,6 +1079,8 @@ impl GuardZoneState {
         // 3. Pass 2: step every orderable assignment, dynamically assigning
         //    uncovered high-priority threats and updating `assigned_damage`.
         let mut orders = Vec::new();
+        self.step_supports(sim, &control, rules, owner, viewer, now, &mut orders);
+
         for (index, assignment) in self.assignments.iter_mut().enumerate() {
             if orders.len() >= MAX_ORDERS_PER_CHECK {
                 break;
@@ -1616,7 +1832,7 @@ fn find_guard_enemy(
         };
 
         let hp = candidate.health.current().max(1);
-        let (soft_cap, hard_cap) = overkill_caps(hp);
+        let (soft_cap, hard_cap) = overkill_caps(hp, finite_ammo_air);
         let already = assigned_damage.get(&candidate_id).copied().unwrap_or(0);
 
         // Finite-ammo aircraft hold their payload in orbit rather than piling
@@ -1794,6 +2010,208 @@ pub(crate) fn assignment_for(
     }
 }
 
+/// Classify a [`SuperWeaponKind`] into its support-guard automation mode.
+/// Defensive/two-click/toggle powers return `None`.
+fn support_mode_for_kind(kind: SuperWeaponKind) -> Option<SupportMode> {
+    match kind {
+        SuperWeaponKind::ParaDrop
+        | SuperWeaponKind::AmerParaDrop
+        | SuperWeaponKind::UnitDelivery
+        | SuperWeaponKind::DropPod => Some(SupportMode::Reinforcement),
+        SuperWeaponKind::MultiMissile
+        | SuperWeaponKind::LightningStorm
+        | SuperWeaponKind::PsychicDominator
+        | SuperWeaponKind::GeneticConverter
+        | SuperWeaponKind::GenericWarhead
+        | SuperWeaponKind::IonCannon
+        | SuperWeaponKind::EMPulse
+        | SuperWeaponKind::HunterSeeker => Some(SupportMode::OffensiveStrike),
+        SuperWeaponKind::SpyPlane
+        | SuperWeaponKind::PsychicReveal
+        | SuperWeaponKind::SonarPulse => Some(SupportMode::Recon),
+        _ => None,
+    }
+}
+
+/// Whether an offensive superweapon can cause significant friendly fire around
+/// its detonation point and must avoid cells near friendly/allied forces.
+fn support_needs_friendly_clearance(kind: SuperWeaponKind) -> bool {
+    matches!(
+        kind,
+        SuperWeaponKind::MultiMissile
+            | SuperWeaponKind::LightningStorm
+            | SuperWeaponKind::PsychicDominator
+            | SuperWeaponKind::GeneticConverter
+            | SuperWeaponKind::GenericWarhead
+            | SuperWeaponKind::IonCannon
+    )
+}
+
+/// Whether `id` is a friendly support/superweapon building whose attached
+/// superweapon(s) can automatically operate on a guard zone.
+fn guard_support_building_alive<'a>(
+    sim: &'a Simulation,
+    control: &ControlProjection<'_>,
+    rules: &'a RuleSet,
+    id: u64,
+    owner: InternedId,
+) -> Option<(
+    &'a GameEntity,
+    &'a ObjectType,
+    Vec<(String, SuperWeaponKind, SupportMode)>,
+)> {
+    let entity = sim.entities().get(id)?;
+    if entity.category() != EntityCategory::Structure
+        || !entity.is_alive()
+        || entity.death.is_dying()
+        || entity.lifecycle.in_limbo()
+        || !control.can_order_from(entity.owner(), owner)
+    {
+        return None;
+    }
+    let object = sim.interner().object_type(entity.type_ref(), rules)?;
+    let mut supported = Vec::new();
+    for sw_name in [
+        object.super_weapon.as_deref(),
+        object.super_weapon2.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let Some(sw_type) = rules.super_weapon(sw_name) else {
+            continue;
+        };
+        let Some(mode) = support_mode_for_kind(sw_type.kind) else {
+            continue;
+        };
+        if !supported
+            .iter()
+            .any(|(name, _, _): &(String, SuperWeaponKind, SupportMode)| {
+                name.eq_ignore_ascii_case(sw_name)
+            })
+        {
+            supported.push((sw_name.to_string(), sw_type.kind, mode));
+        }
+    }
+    if supported.is_empty() {
+        return None;
+    }
+    Some((entity, object, supported))
+}
+
+/// Choose the highest-value visible enemy cluster inside `GUARD_RADIUS_CELLS`
+/// of `center` for an offensive superweapon, skipping aim cells with friendly
+/// or allied units/buildings within [`SUPPORT_FRIENDLY_SAFE_RADIUS_CELLS`].
+fn find_support_strike_cell(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    viewer: InternedId,
+    center: Cell,
+    kind: SuperWeaponKind,
+) -> Option<Cell> {
+    let infantry_only = kind == SuperWeaponKind::GeneticConverter;
+    let check_friendly_fire = support_needs_friendly_clearance(kind);
+
+    let mut enemies: Vec<(u64, Cell, i64)> = Vec::new();
+    let mut friendlies: Vec<Cell> = Vec::new();
+
+    for entity in sim.entities().values() {
+        if !entity.is_alive()
+            || entity.death.is_dying()
+            || entity.lifecycle.in_limbo()
+            || entity.passenger_role().is_inside_transport()
+            || entity.is_warped_out()
+        {
+            continue;
+        }
+        let cell = (entity.position.rx(), entity.position.ry());
+        if combat_weapon::is_ally_by_object(
+            Some(sim.house_alliances()),
+            sim.interner(),
+            owner,
+            entity.owner(),
+        ) {
+            if check_friendly_fire
+                && within(
+                    cell,
+                    center,
+                    GUARD_RADIUS_CELLS + SUPPORT_FRIENDLY_SAFE_RADIUS_CELLS,
+                )
+            {
+                friendlies.push(cell);
+            }
+            continue;
+        }
+        if sim
+            .houses()
+            .get(&entity.owner())
+            .is_some_and(|house| house.multiplay_passive())
+        {
+            continue;
+        }
+        if !within(cell, center, GUARD_RADIUS_CELLS) {
+            continue;
+        }
+        if infantry_only && entity.category() != EntityCategory::Infantry {
+            continue;
+        }
+        let Some(obj) = sim.interner().object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        if !obj.legal_target
+            || (entity.category() == EntityCategory::Structure && obj.invisible_in_game)
+            || (obj.insignificant && !entity.seldom.mind_control.is_mind_controlled())
+        {
+            continue;
+        }
+        if sim.clicked_cell_is_shrouded(viewer, cell) == Ok(true)
+            || sim.fog().is_object_fogged(viewer, entity.stable_id())
+        {
+            continue;
+        }
+        let fully_cloaked = entity
+            .cloak
+            .as_ref()
+            .is_some_and(|cloak| cloak.is_fully_cloaked());
+        let sensed = sim
+            .houses()
+            .index_of(viewer)
+            .and_then(|idx| u8::try_from(idx).ok())
+            .is_some_and(|idx| sim.fog().is_cloaked_by_house(idx, cell.0, cell.1));
+        if cloak_rejects_candidate(fully_cloaked, sensed, false) {
+            continue;
+        }
+        let weight = i64::from(obj.cost.max(obj.strength).max(100));
+        enemies.push((entity.stable_id(), cell, weight));
+    }
+
+    if enemies.is_empty() {
+        return None;
+    }
+
+    let mut best: Option<((i64, i64, u64), Cell)> = None;
+    for &(id, cell, _) in &enemies {
+        if check_friendly_fire
+            && friendlies
+                .iter()
+                .any(|&fcell| within(cell, fcell, SUPPORT_FRIENDLY_SAFE_RADIUS_CELLS))
+        {
+            continue;
+        }
+        let cluster_score: i64 = enemies
+            .iter()
+            .filter(|&&(_, other_cell, _)| within(cell, other_cell, 3))
+            .map(|&(_, _, weight)| weight)
+            .sum();
+        let key = (-cluster_score, cell_dist_sq(center, cell), id);
+        if best.is_none_or(|(best_key, _)| key < best_key) {
+            best = Some((key, cell));
+        }
+    }
+    best.map(|(_, cell)| cell)
+}
+
 /// Build one factory guard binding for `building_id` at `clicked`.
 pub(crate) fn factory_guard_for(
     sim: &Simulation,
@@ -1816,8 +2234,32 @@ pub(crate) fn factory_guard_for(
     })
 }
 
-/// The selected armed mobile units and production buildings that can accept a
-/// Guard Zone order.
+/// Build one support/superweapon building guard binding for `building_id` at
+/// `clicked`.
+pub(crate) fn support_guard_for(
+    sim: &Simulation,
+    control: &ControlProjection<'_>,
+    rules: &RuleSet,
+    owner: InternedId,
+    building_id: u64,
+    clicked: Cell,
+) -> Option<SupportGuard> {
+    let _ = guard_support_building_alive(sim, control, rules, building_id, owner)?;
+    let center = if sim.playfield_bounds().is_some() {
+        sim.clamped_click_cell(clicked)
+    } else {
+        clicked
+    };
+    Some(SupportGuard {
+        building_id,
+        center,
+        last_fired_at: None,
+        enroll_until: None,
+    })
+}
+
+/// The selected armed mobile units, production buildings, and support
+/// buildings that can accept a Guard Zone order.
 fn selected_guard_candidates(match_state: &MatchState) -> Vec<GuardCandidate> {
     crate::app::match_runtime::sim_host::home_answer(
         &match_state.sim_runtime,
@@ -1849,17 +2291,32 @@ fn find_selected_guard_candidates(match_state: &MatchState) -> Vec<GuardCandidat
         if let Some((entity, _)) = guard_unit_alive(sim, &control, rules, id, owner)
             && guard_unit_orderable_now(sim, &control, rules, id, entity)
         {
+            let ring_kind = match guard_kind_for(entity) {
+                GuardKind::Ground => GuardRingKind::Ground,
+                GuardKind::Air => GuardRingKind::Air,
+            };
             return Some(GuardCandidate {
                 entity_id: id,
-                kind: guard_kind_for(entity),
+                ring_kind,
+                is_unit: true,
                 is_factory: false,
+                is_support: false,
             });
         }
-        if let Some((_, _, kind)) = guard_factory_alive(sim, &control, rules, id, owner) {
+        let factory = guard_factory_alive(sim, &control, rules, id, owner);
+        let support = guard_support_building_alive(sim, &control, rules, id, owner);
+        if factory.is_some() || support.is_some() {
+            let ring_kind = match factory {
+                Some((_, _, GuardKind::Air)) => GuardRingKind::Air,
+                Some((_, _, GuardKind::Ground)) => GuardRingKind::Ground,
+                None => GuardRingKind::Support,
+            };
             return Some(GuardCandidate {
                 entity_id: id,
-                kind,
-                is_factory: true,
+                ring_kind,
+                is_unit: false,
+                is_factory: factory.is_some(),
+                is_support: support.is_some(),
             });
         }
         None
@@ -1868,7 +2325,8 @@ fn find_selected_guard_candidates(match_state: &MatchState) -> Vec<GuardCandidat
 }
 
 /// The Guard Zone key: arm the guard-area click when at least one eligible
-/// armed unit or production building is selected; a second press disarms it.
+/// armed unit, production building, or support building is selected; a second
+/// press disarms it.
 pub(crate) fn hotkey_pressed(match_state: &mut MatchState) {
     if match_state.input.guard_zone.disarm() {
         return;
@@ -1877,8 +2335,9 @@ pub(crate) fn hotkey_pressed(match_state: &mut MatchState) {
     match_state.input.guard_zone.armed = !selected_guard_candidates(match_state).is_empty();
 }
 
-/// The armed left click: assign every selected eligible unit and production
-/// building to guard the clicked area. Returns whether the click was consumed.
+/// The armed left click: assign every selected eligible unit, production
+/// building, and support building to guard the clicked area. Returns whether
+/// the click was consumed.
 pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
     if !match_state.input.guard_zone.disarm() {
         return false;
@@ -1895,7 +2354,7 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
     let Some(owner_name) = preferred_local_owner_name(match_state) else {
         return true;
     };
-    let (assignments, factories, guard_sound) = {
+    let (assignments, factories, supports, guard_sound) = {
         let Some(runtime) = match_state.sim_runtime.runtime() else {
             return true;
         };
@@ -1908,23 +2367,32 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
         let control = sim.control_projection();
         let mut assignments = Vec::new();
         let mut factories = Vec::new();
+        let mut supports = Vec::new();
         for candidate in &candidates {
-            if candidate.is_factory {
-                if let Some(fg) =
-                    factory_guard_for(sim, &control, rules, owner, candidate.entity_id, clicked)
-                {
-                    factories.push(fg);
-                }
-            } else if let Some(assignment) = assignment_for(
-                sim,
-                &control,
-                rules,
-                owner,
-                candidate.entity_id,
-                clicked,
-                now,
-            ) {
+            if candidate.is_unit
+                && let Some(assignment) = assignment_for(
+                    sim,
+                    &control,
+                    rules,
+                    owner,
+                    candidate.entity_id,
+                    clicked,
+                    now,
+                )
+            {
                 assignments.push(assignment);
+            }
+            if candidate.is_factory
+                && let Some(fg) =
+                    factory_guard_for(sim, &control, rules, owner, candidate.entity_id, clicked)
+            {
+                factories.push(fg);
+            }
+            if candidate.is_support
+                && let Some(sg) =
+                    support_guard_for(sim, &control, rules, owner, candidate.entity_id, clicked)
+            {
+                supports.push(sg);
             }
         }
         let sound = rules.general.guard_sound.as_deref().map(|sound_id| {
@@ -1932,9 +2400,9 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
                 sound_id: rules.sound_name(sound_id),
             }
         });
-        (assignments, factories, sound)
+        (assignments, factories, supports, sound)
     };
-    if assignments.is_empty() && factories.is_empty() {
+    if assignments.is_empty() && factories.is_empty() && supports.is_empty() {
         return true;
     }
     let voice_event = assignments.first().and_then(|first| {
@@ -1957,7 +2425,7 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
     for assignment in assignments {
         match_state.input.guard_zone.add(assignment);
     }
-    if !factories.is_empty() {
+    if !factories.is_empty() || !supports.is_empty() {
         let mut guard_zone = std::mem::take(&mut match_state.input.guard_zone);
         if let Some(runtime) = match_state.sim_runtime.runtime()
             && let Some(owner) = runtime.simulation.interner().get(&owner_name)
@@ -1966,6 +2434,9 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
             let control = sim.control_projection();
             for fg in factories {
                 guard_zone.add_factory(fg, sim, &control, &runtime.resources.rules, owner);
+            }
+            for sg in supports {
+                guard_zone.add_support(sg, sim, &control, &runtime.resources.rules, owner);
             }
         }
         match_state.input.guard_zone = guard_zone;
@@ -1987,15 +2458,15 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
     true
 }
 
-/// Cancel guard assignments and factory bindings for the given entities
-/// (Stop, manual orders, manual SetRally, etc.).
+/// Cancel guard assignments, factory bindings, and support bindings for the
+/// given entities (Stop, manual orders, manual SetRally, etc.).
 pub(crate) fn stop_selected(input: &mut MatchInputState, selected: &[u64]) {
     input.guard_zone.end_for(selected);
 }
 
 /// Collect every actor or producer entity ID affected by a synchronized command
-/// so manual player orders end any active guard assignment or factory guard
-/// binding on those entities.
+/// so manual player orders end any active guard assignment, factory binding, or
+/// support binding on those entities.
 pub(crate) fn collect_command_actor_ids(cmd: &Command, out: &mut Vec<u64>) {
     match cmd {
         Command::Move { entity_id, .. }
@@ -2019,10 +2490,12 @@ pub(crate) fn collect_command_actor_ids(cmd: &Command, out: &mut Vec<u64>) {
 }
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames evaluate active guard
-/// assignments and factory bindings, emitting ordinary synchronized orders.
+/// assignments, factory bindings, and support bindings, emitting ordinary
+/// synchronized orders.
 pub(crate) fn frame_pass(match_state: &mut MatchState) {
     if match_state.input.guard_zone.assignments.is_empty()
         && match_state.input.guard_zone.factories.is_empty()
+        && match_state.input.guard_zone.supports.is_empty()
     {
         return;
     }
@@ -2053,8 +2526,9 @@ fn dispatch_check(match_state: &mut MatchState, owner_name: &str, immediate: boo
     }
 }
 
-/// Preview of the armed Guard Zone click under the cursor: `(cell, air_only, accepted)`.
-fn armed_preview(match_state: &MatchState) -> Option<(Cell, bool, bool)> {
+/// Preview of the armed Guard Zone click under the cursor:
+/// `(cell, ring_kind, accepted)`.
+fn armed_preview(match_state: &MatchState) -> Option<(Cell, GuardRingKind, bool)> {
     if !match_state.input.guard_zone.armed() {
         return None;
     }
@@ -2065,7 +2539,7 @@ fn armed_preview(match_state: &MatchState) -> Option<(Cell, bool, bool)> {
     )
 }
 
-fn find_armed_preview(match_state: &MatchState) -> Option<(Cell, bool, bool)> {
+fn find_armed_preview(match_state: &MatchState) -> Option<(Cell, GuardRingKind, bool)> {
     let candidates = selected_guard_candidates(match_state);
     if candidates.is_empty() {
         return None;
@@ -2077,7 +2551,16 @@ fn find_armed_preview(match_state: &MatchState) -> Option<(Cell, bool, bool)> {
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
-    let air_only = candidates.iter().all(|c| c.kind == GuardKind::Air);
+    let ring_kind = if candidates.iter().all(|c| c.ring_kind == GuardRingKind::Air) {
+        GuardRingKind::Air
+    } else if candidates
+        .iter()
+        .all(|c| c.ring_kind == GuardRingKind::Support)
+    {
+        GuardRingKind::Support
+    } else {
+        GuardRingKind::Ground
+    };
     let accepted = sim.playfield_bounds().is_none_or(|bounds| {
         crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (i32::from(clicked.0), i32::from(clicked.1)),
@@ -2085,7 +2568,7 @@ fn find_armed_preview(match_state: &MatchState) -> Option<(Cell, bool, bool)> {
             sim.resolved_terrain(),
         )
     });
-    Some((clicked, air_only, accepted))
+    Some((clicked, ring_kind, accepted))
 }
 
 /// Whether the armed Guard Zone click would be accepted under the cursor;
@@ -2099,20 +2582,20 @@ pub(crate) fn armed_click_accepted(match_state: &MatchState) -> Option<bool> {
 #[derive(Debug, Clone)]
 pub(crate) struct GuardZoneRing {
     pub points: Vec<DriveCoord>,
-    /// True for air patrol zones; false for ground guard zones.
-    pub air: bool,
+    /// Visual ring style: ground (green), air (sky blue), or support (amber).
+    pub kind: GuardRingKind,
     /// True when previewing an armed click over a refused cell.
     pub refused: bool,
 }
 
 /// Guard zone circles to draw: one for each distinct guarded area of currently
-/// selected guarding units or guarded production buildings, plus the preview
-/// ring under the cursor when armed.
+/// selected guarding units, production buildings, or support buildings, plus
+/// the preview ring under the cursor when armed.
 pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
     use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
     let frame = match_state.sim_runtime.frame();
-    let mut shown: Vec<(Cell, bool)> = Vec::new();
+    let mut shown: Vec<(Cell, GuardRingKind)> = Vec::new();
     for assignment in &match_state.input.guard_zone.assignments {
         let selected = frame
             .and_then(|frame| frame.object(assignment.entity_id()))
@@ -2120,7 +2603,11 @@ pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
         if !selected {
             continue;
         }
-        let key = (assignment.center(), assignment.kind() == GuardKind::Air);
+        let kind = match assignment.kind() {
+            GuardKind::Ground => GuardRingKind::Ground,
+            GuardKind::Air => GuardRingKind::Air,
+        };
+        let key = (assignment.center(), kind);
         if !shown.contains(&key) {
             shown.push(key);
         }
@@ -2132,7 +2619,23 @@ pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
         if !selected {
             continue;
         }
-        let key = (factory.center, factory.kind == GuardKind::Air);
+        let kind = match factory.kind {
+            GuardKind::Ground => GuardRingKind::Ground,
+            GuardKind::Air => GuardRingKind::Air,
+        };
+        let key = (factory.center, kind);
+        if !shown.contains(&key) {
+            shown.push(key);
+        }
+    }
+    for support in &match_state.input.guard_zone.supports {
+        let selected = frame
+            .and_then(|frame| frame.object(support.building_id))
+            .is_some_and(|entity| entity.selection.is_selected());
+        if !selected {
+            continue;
+        }
+        let key = (support.center, GuardRingKind::Support);
         if !shown.contains(&key) {
             shown.push(key);
         }
@@ -2145,7 +2648,7 @@ pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
         .sim_view()
         .and_then(|view| crate::app::match_runtime::sim_tick::tactical_cells(view.simulation()));
     let radius = (GUARD_RADIUS_CELLS as f32 + 0.5) * LEPTONS_PER_CELL_I32 as f32;
-    let ring = |at: Cell, air: bool, refused: bool| {
+    let ring = |at: Cell, kind: GuardRingKind, refused: bool| {
         let level = cells
             .and_then(|cells| cells.cell_level(at.0, at.1))
             .unwrap_or(0);
@@ -2163,17 +2666,17 @@ pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
                     }
                 })
                 .collect(),
-            air,
+            kind,
             refused,
         }
     };
 
     let mut rings = Vec::new();
-    for (center, air) in shown {
-        rings.push(ring(center, air, false));
+    for (center, kind) in shown {
+        rings.push(ring(center, kind, false));
     }
-    if let Some((clicked, air_only, accepted)) = preview {
-        rings.push(ring(clicked, air_only, !accepted));
+    if let Some((clicked, kind, accepted)) = preview {
+        rings.push(ring(clicked, kind, !accepted));
     }
     rings
 }

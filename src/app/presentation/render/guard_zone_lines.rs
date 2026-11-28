@@ -1,15 +1,18 @@
-//! VERA guard zone (`app::input::guard_zone`): ground guard and air patrol
-//! zone circles lowered to world-surface strokes on the ground pass.
+//! VERA guard zone (`app::input::guard_zone`): ground guard, air patrol, and
+//! support building zone circles lowered to world-surface strokes on the ground
+//! pass.
 
 use super::planning_lines::{emit_solid_segment, project};
+use crate::app::input::guard_zone::GuardRingKind;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::target_lines::TacticalViewport;
 use crate::render::surface_line::SurfaceStroke;
 
-/// Ground guard zone (green), air patrol zone (sky blue), and a refused click
-/// preview (red).
+/// Ground guard zone (green), air patrol zone (sky blue), support building
+/// zone (amber gold), and a refused click preview (red).
 const GROUND_GUARD_RGB: [u8; 3] = [76, 224, 130];
 const AIR_PATROL_RGB: [u8; 3] = [82, 196, 255];
+const SUPPORT_GUARD_RGB: [u8; 3] = [255, 196, 56];
 const REFUSED_RGB: [u8; 3] = [255, 64, 51];
 
 /// Guard zone circles as closed one-pixel solid strokes on the ground pass
@@ -19,10 +22,12 @@ pub(super) fn build_rings(match_state: &MatchState, view: TacticalViewport) -> V
     for ring in crate::app::input::guard_zone::marks(match_state) {
         let rgb = if ring.refused {
             REFUSED_RGB
-        } else if ring.air {
-            AIR_PATROL_RGB
         } else {
-            GROUND_GUARD_RGB
+            match ring.kind {
+                GuardRingKind::Ground => GROUND_GUARD_RGB,
+                GuardRingKind::Air => AIR_PATROL_RGB,
+                GuardRingKind::Support => SUPPORT_GUARD_RGB,
+            }
         };
         let points: Vec<[i32; 2]> = ring
             .points
