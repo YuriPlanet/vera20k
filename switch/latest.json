@@ -1,10 +1,10 @@
 {
-  "version": "0.0.13",
-  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.13/ver20k-Yuris-Revenge-v0.0.13.nsp",
-  "sha256": "92e4dbc6d520d7e24b30c563a4d8d58ce95cffaba770872e832b85703f41df59",
-  "size": 51882200,
+  "version": "0.0.14",
+  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.14/ver20k-Yuris-Revenge-v0.0.14.nsp",
+  "sha256": "33da6fb9cdb5629e66ec3d6968d5a53bdcc1668e8c2d0145bcd4fb721ddef222",
+  "size": 51879128,
   "notes": [
-    "Switch update: check Gitee, download the NSP to sdmc:/nsp/, verify SHA-256, then exit and install with DBI.",
-    "Multi-language update prompts."
+    "软键盘改为 Switch 专用的点击状态管理：点击编辑框时才打开系统键盘，修复点击与状态同步问题。",
+    "Soft keyboard now uses Switch-specific click-state management."
   ]
 }
