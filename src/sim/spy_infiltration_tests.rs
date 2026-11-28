@@ -356,6 +356,8 @@ fn arena(rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::PathGrid) {
     sim.set_input_delay_ticks(0);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    // The infiltrating house starts with its infantry alone.
+    sim.session.game_options_mut_for_test().short_game = false;
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
     let grid = sim
