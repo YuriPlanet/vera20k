@@ -85,6 +85,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "detached: each threat contribution runs inside `detached_stamps`, and the \
          census walks one by one when any stamped",
     ),
+    (
+        "sim/houses.rs",
+        1,
+        "each worker clones one house for the presentation copy without looking up a cell",
+    ),
     ("sim/mod.rs", 1, "declares the `parallel` module"),
     (
         "sim/movement/path_batch.rs",
@@ -151,9 +156,9 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/sim_construction.rs",
-        3,
-        "never looks a cell up: the presentation copy's syncs, fog copy, clone and \
-         the old copy's drop; the copy's Dummy is then forked",
+        4,
+        "the workers sync and clone the presentation stores and drop the old copy without \
+         looking up a cell. The new copy then forks its Dummy",
     ),
     (
         "sim/world/techno_ai/scan_batch.rs",
@@ -310,6 +315,12 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         2,
         "a process-unique serial per AnimType config layout, never hashed or saved, so a \
          handle is never read against another layout",
+    ),
+    (
+        "rules/art_problems.rs",
+        3,
+        "the loading and rendering threads collect art diagnostics for the in-game message \
+         list, which the UI drains after load",
     ),
     (
         "rules/ruleset.rs",

@@ -916,7 +916,7 @@ mod tests {
     /// libwebp file; `image-webp` 0.2.4's compositing leaves part of it).
     #[test]
     fn a_disposed_webp_frame_clears_before_an_opaque_lossy_frame() {
-        let bytes = include_bytes!("../../tests/fixtures/pictures/dispose_then_opaque.webp");
+        let bytes = crate::test_fixture::bytes("tests/fixtures/pictures/dispose_then_opaque.webp");
         let picture = PictureFrames::decode(bytes).unwrap();
         assert_eq!(
             (picture.width, picture.height, picture.frames.len()),

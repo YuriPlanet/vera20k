@@ -111,7 +111,7 @@ fn production_scenario_mode_reads_stay_behind_admission() {
         "sim/world/shroud_refresh.rs",
         "sim/world/world_spawn.rs",
     ];
-    const LEGACY_READ_COUNT: usize = 16;
+    const LEGACY_READ_COUNT: usize = 15;
 
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut forbidden = Vec::new();
@@ -474,6 +474,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "util/logging_telemetry.rs",
                 // The browser file system's modification times.
                 "util/file_system.rs",
+                // A mod append checks directory modification times to detect
+                // an edit while it stages the new files.
+                "util/mod_package.rs",
                 // Opt-in frame timing that no hash reads; path budgets count
                 // search steps, not time.
                 "sim/frame_profile.rs",
@@ -509,6 +512,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "util/file_system.rs",
                 "assets/asset_manager.rs",
                 "util/case_insensitive_path.rs",
+                // DLL filenames merge by resource slot in any order. Conflicts
+                // cancel the slot and exceeding the read budget rejects the scan.
+                "assets/mod_filenames.rs",
                 // Menu lists and map cache eviction.
                 "map/rmg/saved_seeds.rs",
                 "map/scenario_sources.rs",
