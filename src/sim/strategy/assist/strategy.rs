@@ -266,8 +266,7 @@ impl Director {
                 | Item::IndustrialPlant | Item::Purifier),
             // The build plan's StrategicStrike gate, not the name of the
             // stage, determines when an affordable strike can be mounted.
-            Objective::ExpandOre => !matches!(item,
-                Item::SpySatellite | Item::RobotControl),
+            Objective::ExpandOre => item!=Item::RobotControl,
             Objective::RebuildArmy | Objective::Muster | Objective::PressAttack => true,
         }
     }

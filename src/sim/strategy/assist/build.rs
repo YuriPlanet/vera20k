@@ -292,8 +292,13 @@ fn v89_development(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         || super::composition::local_air_emergency(brain,rules,obs,budget.free)
     {return false;}
     let quality=brain.quality_reserve;
+    // Unlike the existing tech appointment, a satellite is a surplus
+    // intelligence investment. Check the actual quality reserve before
+    // the development pass temporarily releases that wallet.
+    let vision=proactive_vision_step(brain,rules,obs,budget);
     brain.quality_reserve=0;
     let choice=proactive_tech_step(brain,rules,obs,budget)
+        .or(vision)
         .or_else(||proactive_strike_step(brain,rules,obs,budget)
             .filter(|p|p.item==Item::Superweapon));
     let Some(chosen)=choice else {
@@ -353,6 +358,41 @@ fn core_plot(home:Option<(u16,u16)>,cell:(u16,u16))->bool {
     home.is_none_or(|h|super::advance::cell_distance(h,cell)<=24)
 }
 
+/// Ordinary production, unloading and repair facilities are vulnerable
+/// infrastructure too. A captured hospital/oil well is not a new base.
+fn service_structure(ty:&ObjectType)->bool {
+    ty.category==ObjectCategory::Building && !ty.is_base_defense && !ty.wall
+        && (ty.unit_repair || ty.resource_destination || ty.refinery
+            || ty.factory_type().is_some() || ty.weapons_factory || ty.radar)
+}
+
+fn service_plot(census:&Census,cell:(u16,u16),safe_yards:&[(u16,u16)])->bool {
+    if census.yard_cells.is_empty(){return core_plot(census.base_cell,cell);}
+    census.base_cell.is_some_and(|home|super::advance::cell_distance(home,cell)<=24)
+        || safe_yards.iter().any(|at|super::advance::cell_distance(*at,cell)<=15)
+}
+
+/// A secondary service anchor is a real standing, secured yard, not simply
+/// a legally buildable location adjacent to one captured technology building.
+fn safe_service_yards(brain:&AssistBrain,risk:&super::site_risk::YardSurvey)
+    ->Vec<(u16,u16)> {
+    brain.census.yard_cells.iter().copied().filter(|at|
+        !super::orders::hostile_mining_ground(brain,*at)
+            && risk.settled_site(&brain.census,None,*at,8)).collect()
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+#[test]
+fn v91_service_infrastructure_needs_a_real_safe_yard() {
+    let mut census=Census::default();
+    census.base_cell=Some((20,20));
+    census.yard_cells=vec![(20,20),(80,80)];
+    assert!(service_plot(&census,(25,24),&[]));
+    assert!(!service_plot(&census,(70,70),&[]));
+    assert!(service_plot(&census,(70,70),&[(80,80)]));
+    assert!(!service_plot(&census,(55,55),&[(80,80)]));
+}
+
 /// A ready building has one long-lived site job, not 64 unrelated guesses.
 /// Candidate advancement is only after a previously submitted placement has
 /// had a whole board deduplication term to execute, or a blocked site became
@@ -408,12 +448,21 @@ fn place_finished(
         }
         let core=obs.object_type(rules,type_id).filter(|ty|protected_core_structure(rules,ty))
             .map(|ty|super::site_risk::YardSurvey::read(rules,obs,ty,None));
+        let service=obs.object_type(rules,type_id).filter(|ty|service_structure(ty))
+            .map(|ty|super::site_risk::YardSurvey::read(rules,obs,ty,None));
+        let safe_yards=service.as_ref().map_or_else(Vec::new,|risk|safe_service_yards(brain,risk));
         let allowed = |cell, census: &Census| space.as_ref().is_none_or(|space| space.ground_at(cell).buildable())
-            && (core.is_some() || asset_anchor.is_none_or(|at|super::advance::cell_distance(at,cell)<=8))
+            && (core.is_some() || service.is_some()
+                || asset_anchor.is_none_or(|at|super::advance::cell_distance(at,cell)<=8))
             && core.as_ref().is_none_or(|risk|core_plot(census.base_cell,cell)
+                && risk.settled_site(census,None,cell,4))
+            && service.as_ref().is_none_or(|risk|service_plot(census,cell,&safe_yards)
                 && risk.settled_site(census,None,cell,4));
         let mut placement = Placement::new(obs, rules).reserving(reserved.clone());
-        let outpost = if core.is_some(){None}else{brain.outpost_builds.get(&type_id).copied()};
+        let outpost=if core.is_some(){None}else{
+            brain.outpost_builds.get(&type_id).copied().filter(|anchor|
+                service.is_none() || (job.attempt<4 && safe_yards.contains(anchor)))
+        };
         if let Some(anchor) = outpost {
             placement = placement.preferring(anchor);
         }
@@ -928,7 +977,7 @@ fn build_next<'r>(
         }?;
         Some((plan::Chosen { step: None, item, ty: chosen.0, type_id: chosen.1 }, anchor))
     });
-    let focused = frontier.as_ref().map(|(_,anchor)| *anchor);
+    let mut focused = frontier.as_ref().map(|(_,anchor)| *anchor);
     let Some(mut chosen) = income.or_else(||frontier.map(|(chosen, _)| chosen)).or_else(|| {
         let regular = next_building_for(
         rules,
@@ -990,6 +1039,7 @@ fn build_next<'r>(
                 .filter(&viable))
                 .or_else(|| proactive_tech_step(brain,rules,obs,budget).filter(&viable))
                 .or_else(|| proactive_strike_step(brain,rules,obs,budget))
+                .or_else(|| foreign_strategic_choice(brain,rules,obs,budget))
                 .or(regular)
         }
     }) else {
@@ -1184,6 +1234,12 @@ fn build_next<'r>(
         );
         let mut placement = Placement::new(obs, rules)
             .reserving(wall_ring(rules, obs));
+        let service=service_structure(ty).then(||
+            super::site_risk::YardSurvey::read(rules,obs,ty,None));
+        let safe_yards=service.as_ref().map_or_else(Vec::new,|risk|safe_service_yards(brain,risk));
+        focused=if protected_core_structure(rules,ty){None}else{
+            focused.filter(|anchor|service.is_none() || safe_yards.contains(anchor))
+        };
         if let Some(anchor) = focused {
             placement = placement.preferring(anchor);
         }
@@ -1209,6 +1265,8 @@ fn build_next<'r>(
         let site=placement.cell_for_where(type_id,0,|cell|
             space.ground_at(cell).buildable()
                 && core.as_ref().is_none_or(|risk|core_plot(brain.census.base_cell,cell)
+                    && risk.settled_site(&brain.census,None,cell,4))
+                && service.as_ref().is_none_or(|risk|service_plot(&brain.census,cell,&safe_yards)
                     && risk.settled_site(&brain.census,None,cell,4)));
         if site.is_none() {
             brain.site_preflight_after.insert(
@@ -1685,6 +1743,60 @@ fn proactive_tech_step<'r>(brain: &AssistBrain,rules: &'r RuleSet,
 /// afterwards. The native option, real prerequisite, producer and funding
 /// checks remain authoritative. A permanently unaffordable luxury must
 /// not hold all production.
+/// A satellite is legal, unique and immediately affordable from genuine
+/// surplus. This uses the existing development safety gate at the caller;
+/// it must never start a new expensive research/expansion savings loop.
+fn proactive_vision_step<'r>(brain:&AssistBrain,rules:&'r RuleSet,
+    obs:&Observation<'_>,budget:&Budget)->Option<plan::Chosen<'r>> {
+    if !brain.director.permits_build(Item::SpySatellite)
+        || count_spy_satellites(rules,obs)>0
+        || brain.research_bank.active(obs.tick()).is_some()
+    {return None;}
+    let (ty,type_id)=spy_satellite_building(rules,obs)?;
+    let price=obs.cost_of(rules,ty);
+    if price<=0 || obs.in_production(rules,type_id)
+        || obs.can_build(rules,ty,true)!=CanBuild::Yes || !obs.has_producer(rules,ty)
+        || budget.free.saturating_sub(brain.quality_reserve)<price.saturating_add(700)
+        || plan::power_deficit(rules,obs,&brain.census,ty.power.min(0))>0
+        || brain.site_preflight_after.get(&type_id).is_some_and(|end|obs.tick()<*end)
+    {return None;}
+    Some(plan::Chosen{step:None,item:Item::SpySatellite,ty,type_id})
+}
+
+/// Count limits for the starting tree are not limits on a legally acquired
+/// foreign tree. This is a surplus purchase, not a new technology bank.
+/// In stock rules all three sides' strategic structures list all Owners;
+/// their direct yard prerequisite, not Owner= alone, identifies the tree.
+fn foreign_strategic_choice<'r>(brain:&AssistBrain,rules:&'r RuleSet,
+    obs:&Observation<'_>,budget:&Budget)->Option<plan::Chosen<'r>> {
+    if !obs.super_weapons() || brain.director.under_attack_now()
+        || brain.director.recovering_income() || brain.director.recovering_under_fire()
+        || brain.director.rebuilding_force() || brain.mobilization.active()
+        || brain.campaign.economy_resting() || obs.power_blackout_active()
+        || brain.census.refineries<2 || brain.census.harvesters<2
+        || !brain.census.harvesters_served()
+        || super::composition::healthy_ground_hulls(brain,rules,obs)<3
+        || brain.census.available_ground_fighters(rules,obs)<12
+        || brain.research_bank.active(obs.tick()).is_some()
+        || !obs.own_entities().any(|e|obs.object_type(rules,e.type_id)
+            .is_some_and(|ty|foreign_yard(rules,obs,ty))) {return None;}
+    let free=budget.free.saturating_sub(brain.quality_reserve);
+    all_class_types(rules,obs,ObjectCategory::Building).filter_map(|(ty,id)|{
+        let item=if damages_a_base(rules,ty){Item::Superweapon}else{Item::SupportSuperweapon};
+        let price=obs.cost_of(rules,ty);
+        if !strategic_facility(rules,ty) || !foreign_tech_for_yard(rules,ty,obs)
+            || !brain.director.permits_build(item)
+            || count_building_type(rules,obs,|own|own.id==ty.id)>0
+            || obs.in_production(rules,id) || obs.can_build(rules,ty,true)!=CanBuild::Yes
+            || !obs.has_producer(rules,ty) || price<=0 || free<price.saturating_add(700)
+            || plan::power_deficit(rules,obs,&brain.census,ty.power.min(0))>0
+            || brain.site_preflight_after.get(&id).is_some_and(|end|obs.tick()<*end)
+        {return None;}
+        Some((ty,id,item,price))
+    }).min_by_key(|(ty,id,_,price)|(!damages_a_base(rules,ty),*price,*id))
+        .map(|(ty,type_id,item,_)|plan::Chosen{step:None,item,ty,type_id})
+}
+
 fn proactive_strike_step<'r>(brain:&AssistBrain,rules:&'r RuleSet,
     obs:&Observation<'_>,budget:&Budget)->Option<plan::Chosen<'r>> {
     if !obs.super_weapons() || brain.director.under_attack_now()
@@ -2521,8 +2633,9 @@ pub(super) fn spy_satellite_building<'r>(
     rules: &'r RuleSet,
     obs: &Observation<'_>,
 ) -> Option<(&'r ObjectType, InternedId)> {
-    class_types(rules, obs, ObjectCategory::Building)
-        .filter(|(ty, _)| ty.spy_sat)
+    all_class_types(rules, obs, ObjectCategory::Building)
+        .filter(|(ty, _)| ty.spy_sat
+            && obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty))
         .min_by_key(|(ty, _)| (obs.cost_of(rules, ty), ty.id.clone()))
 }
 

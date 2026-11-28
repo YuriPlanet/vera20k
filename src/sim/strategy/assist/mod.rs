@@ -486,6 +486,10 @@ pub struct AssistBrain {
     /// Agent -> (uniform specimen id, next legal attempt frame). An L3 request
     /// does not prove the native shot fired, so retries are bounded and logged.
     pub(super) spy_uniform_retry: BTreeMap<u64, (u64, u64)>,
+    /// One safe staging waypoint per spy; target, post, last cell, progress,
+    /// deadline. No native Capture click until the actual building is seen.
+    pub(super) spy_waypoints: BTreeMap<u64,(u64,(u16,u16),(u16,u16),u64,u64)>,
+    pub(super) spy_waypoint_scan_after: BTreeMap<u64,u64>,
     /// One repair IFV command per short interval: re-aiming every tick
     /// cancels its Guard healer scan just as movement cancels weapon fire.
     pub(super) repair_ifv_after: BTreeMap<u64, u64>,
@@ -726,6 +730,8 @@ impl AssistBrain {
             spy_kind_recent: BTreeMap::new(),
             spy_still: BTreeMap::new(),
             spy_uniform_retry: BTreeMap::new(),
+            spy_waypoints: BTreeMap::new(),
+            spy_waypoint_scan_after: BTreeMap::new(),
             repair_ifv_after: BTreeMap::new(),
             repair_ifv_pending: BTreeMap::new(),
             specialist_shuttles: BTreeMap::new(),
@@ -1460,6 +1466,20 @@ impl Brain for AssistBrain {
             advanced::review_liberation(self,rules,obs,out);
             dodge::review_superweapon_moves(self,rules,obs,out);
         }
+        // Native CanSell is an input gate, not an event-receiver gate.
+        // Protect public technology even from the emergency strike-sale pass.
+        out.intents.retain(|intent|match intent {
+            crate::sim::control::intent::Intent::SellBuilding{entity_id}=>{
+                let allowed=obs.can_sell_own_building(rules,*entity_id)
+                    && obs.entity_type(rules,*entity_id).is_some_and(|ty|
+                        !orders::public_map_technology(ty) && !ty.unsellable);
+                if !allowed {
+                    log::info!("auto play: v91_sale_gate tick={} actor={entity_id}",obs.tick());
+                }
+                allowed
+            }
+            _=>true
+        });
         // Last assistant-only gate, including direct asks and attachments.
         factory_handoff::filter(self, obs.tick(), out);
         // What the army was told this frame, counted by kind: the census line
@@ -1524,6 +1544,8 @@ impl Brain for AssistBrain {
             // Do not resurrect the old strategic mission on a later toggle.
             self.tracked.forget_primary(*actor);
             self.tracked.tasks.release(*actor);
+            self.spy_waypoints.remove(actor);
+            self.spy_waypoint_scan_after.remove(actor);
             self.safety.forget(*actor);
         }
     }

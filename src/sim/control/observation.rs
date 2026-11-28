@@ -377,6 +377,14 @@ impl<'a> Observation<'a> {
         result
     }
 
+    /// AutoPlay's sale must go through the same native input gate as a
+    /// player's sell click. The event receiver itself deliberately does not
+    /// repeat CanSell; this is a read-only admission, not a receiver change.
+    pub(crate) fn can_sell_own_building(&self,rules:&RuleSet,id:u64)->bool {
+        self.production_enabled() && self.owns_object(id) && !self.owned_by_hand(id)
+            && crate::sim::production::can_sell_building(self.sim,rules,id)
+    }
+
     /// Single-centre stock receiver forecast. An uncertain footprint,
     /// unknown warning, modded damage, or native unsellability means KEEP.
     pub(crate) fn forecast_strike_sale(&self,rules:&RuleSet,id:u64,
@@ -1134,6 +1142,19 @@ impl<'a> Observation<'a> {
         })
     }
 
+    /// Does the spy's existing uniform match this visible opponent's house?
+    /// Native IsDisguisedTo without the cell-specific detection counter is
+    /// a route-planning question, NOT proof that the spy is hidden right now.
+    pub(crate) fn spy_uniform_matches_visible_enemy(&self,actor:u64,observer:u64)->bool {
+        if self.observed_object_cell(observer).is_none() || !self.is_hostile(observer) {
+            return false;
+        }
+        let Some(enemy)=self.sim.entities().get(observer) else{return false;};
+        self.sim.entities().get(actor).is_some_and(|e|
+            e.owner()==self.house && e.is_disguised_to(enemy.owner(),None,
+                Some(&self.sim.house_alliances),self.sim.interner()))
+    }
+
     /// Buildings owned by a `MultiplayPassive` house — the neutral and civilian
     /// structures that stand on the map and belong to nobody, in storage order.
     ///
@@ -1149,6 +1170,18 @@ impl<'a> Observation<'a> {
             && e.health.current()>0 && !e.lifecycle.in_limbo()
             && self.is_cell_visible(e.position.rx(),e.position.ry())
             && self.sim.houses().get(&e.owner()).is_some_and(|h|h.multiplay_passive())
+    }
+
+    /// Current visible structures regardless of house classification.
+    /// Scenario civilians need not use the MultiplayerPassive flag.
+    pub(crate) fn visible_map_structures(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
+        self.sim.entities().values().filter_map(move |entity|{
+            if entity.category()!=EntityCategory::Structure
+                || entity.lifecycle.in_limbo() || entity.health.current()<=0 {return None;}
+            let cell=(entity.position.rx(),entity.position.ry());
+            if !self.is_cell_visible(cell.0,cell.1) {return None;}
+            Some(EnemyEntity{entity_id:entity.stable_id(),type_id:entity.type_ref(),cell})
+        })
     }
 
     pub fn neutral_structures(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
@@ -2158,6 +2191,32 @@ impl<'a> Observation<'a> {
         cell: (u16, u16),
     ) -> bool {
         self.sim.deploy_site_admits_at(entity_id, rules, yard, cell)
+    }
+
+    /// The same deploy placement query after lifting the maker and the
+    /// actual own ground units in its future foundation. None means the
+    /// obstruction cannot be solved simply by moving those units.
+    pub(crate) fn deploy_clearable_blockers(&self,rules:&RuleSet,maker:u64,
+        yard:&ObjectType,cell:(u16,u16))->Option<Vec<u64>> {
+        if !self.owns_object(maker) {return None;}
+        let origin=crate::sim::world::deploy_origin(cell,yard);
+        let occupied:std::collections::BTreeSet<_>=yard.foundation.cell_offsets()
+            .into_iter().filter_map(|(dx,dy)|{
+                let x=u16::try_from(i32::from(origin.0)+i32::from(dx)).ok()?;
+                let y=u16::try_from(i32::from(origin.1)+i32::from(dy)).ok()?;
+                Some((x,y))
+            }).collect();
+        let blockers:Vec<_>=self.own_entities().filter(|u|u.entity_id!=maker
+            && u.orderable && !self.owned_by_hand(u.entity_id) && occupied.contains(&u.cell)
+            && self.object_type(rules,u.type_id).is_some_and(|ty|
+                matches!(ty.category,ObjectCategory::Infantry|ObjectCategory::Vehicle)
+                    && !ty.jumpjet && !ty.balloon_hover && ty.speed>0))
+            .map(|u|u.entity_id).collect();
+        if blockers.is_empty(){return None;}
+        let lifted=crate::sim::build_site::LiftedUnit::read_many(self.sim,
+            std::iter::once(maker).chain(blockers.iter().copied()));
+        crate::sim::build_site::can_place_building_at(self.sim,rules,None,yard,origin,
+            None,None,Some(&lifted)).then_some(blockers)
     }
 
     /// Whether `HouseClass::Place_Production` would accept `ty` with its

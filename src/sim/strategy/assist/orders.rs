@@ -166,6 +166,8 @@ pub(super) fn captures(
         tick.saturating_sub(*when) < 2_400);
     brain.spy_still.retain(|agent,_| alive.contains(agent));
     brain.spy_uniform_retry.retain(|agent,_| alive.contains(agent));
+    brain.spy_waypoints.retain(|agent,_|alive.contains(agent));
+    brain.spy_waypoint_scan_after.retain(|agent,end|alive.contains(agent) && tick<*end);
     brain.captured_assets.retain(|id,_| obs.own_entities().any(|e| e.entity_id == *id));
     let visible_spy_cells: BTreeSet<(u16, u16)> = obs.spyable_buildings(rules)
         .filter(|e| obs.is_cell_visible(e.cell.0, e.cell.1))
@@ -269,8 +271,7 @@ pub(super) fn captures(
         .map(|entity| entity.cell).collect();
     // A scout role is NOT disguise detection. The native target scan reads
     // DetectDisguise; control and parasites are independent real hazards.
-    let watchers:Vec<_>=site_threats.iter().filter(|e|
-        spy_watcher_reach(rules,obs,e.entity_id)>0).map(|e|e.cell).collect();
+    // Spy route safety is actor-specific, not a shared square watcher list.
     // The *disguise* specimen is decided before the infiltration-route veto.
     // A dog beside a refinery makes the infiltration unsafe, but that must
     // not prevent a remote MakeupKit shot at a Conscript elsewhere on the map.
@@ -291,10 +292,7 @@ pub(super) fn captures(
         })
         .collect();
     let spy_targets: Vec<(EnemyEntity, u8)> = disguise_sites.iter().copied()
-        .filter(|(target,_)|!site_threats.iter().any(|e|{
-            let reach=spy_watcher_reach(rules,obs,e.entity_id);
-            reach>0 && cell_distance(e.cell,target.cell)<=reach
-        }))
+        // Entrance and live uniform checks are performed for each spy.
         // An engineer already claiming this prize should take ownership,
         // rather than have a spy enter it at the same moment.
         .filter(|(target, _)| !engineer_claimed(
@@ -352,6 +350,10 @@ pub(super) fn captures(
                 || brain.tracked.held(tick,unit.entity_id)
                 || brain.campaign_repairs.values().any(|(actor,_,_)|*actor==unit.entity_id))
         {continue;}
+        if ty.agent && brain.tracked.held(tick,unit.entity_id) {continue;}
+        let spy_guns=if ty.agent {
+            super::safety::envelopes(rules,obs,unit.entity_id,&site_threats,true)
+        }else{Vec::new()};
         if ty.agent {
             // An immobilized spy with a valid old Capture intent is no longer
             // making progress. Release that intent and the site briefly so a
@@ -372,33 +374,83 @@ pub(super) fn captures(
                     unit.entity_id, building);
             }
         }
+        if ty.agent && super::safety::native_capture_target(obs,unit).is_some_and(|target|
+            brain.tracked.tasks.get(unit.entity_id).is_some_and(|job|
+                job.kind==JobKind::Spy && job.target==Some(target)
+                && spy_capture_route_safe(rules,obs,unit.entity_id,unit.cell,target,job.cell,&spy_guns))) {
+            continue;
+        }
+        let mut staged_target=None;
+        if ty.agent {
+            if let Some((target,post,last,progress,end))=brain.spy_waypoints.get(&unit.entity_id).copied() {
+                let id=unit.entity_id;
+                let progress=if last!=unit.cell {tick}else{progress};
+                let reached=squared_distance(unit.cell,post)<=2*2;
+                let direct=spy_capture_route_safe(rules,obs,id,unit.cell,target,None,&spy_guns);
+                let valid=tick<end && tick.saturating_sub(progress)<300
+                    && !brain.tracked.tasks.reserved(JobKind::Spy,target,id)
+                    && obs.observed_object_cell(target).is_some()
+                    && obs.can_take_building(rules,id,target)
+                    && obs.spy_uniform_matches_visible_enemy(id,target)
+                    && reachable(rules,obs,id,post)
+                    && spy_leg_safe(&spy_guns,unit.cell,post,false);
+                if valid && !direct && !reached {
+                    brain.spy_waypoints.insert(id,(target,post,unit.cell,progress,end));
+                    if obs.destination(id)!=Some(post) && issue_tracked(&mut brain.tracked,
+                        brain.trace,out,rules,obs,id,TrackedKind::Move,None,Some(post),Goal::Move{cell:post}) {
+                        issued+=1;
+                    }
+                    continue;
+                }
+                brain.spy_waypoints.remove(&id);
+                if direct && !brain.tracked.tasks.reserved(JobKind::Spy,target,id) {
+                    staged_target=Some(target);
+                } else if !valid || reached {
+                    brain.specialist_risk_after.insert((id,target),tick.saturating_add(180));
+                    if obs.destination(id)==Some(post) {
+                        let _=out.want(id,0,Goal::Stop);
+                        continue;
+                    }
+                }
+            }
+        }
         // Retail [SPY]'s MakeupKit carries MakesDisguise: the same ordinary
         // Attack click the player uses makes the spy wear the *victim's* enemy
         // house uniform. Use the native fire/detonation path; never edit
         // Simulation disguise state. Only click an actually visible enemy
         // infantryman from the house whose building we intend to infiltrate.
         if ty.agent && has_disguise_weapon(rules, ty) {
+            if brain.spy_uniform_retry.get(&unit.entity_id).is_some_and(|(id,end)|
+                tick<*end && obs.attack_target(unit.entity_id)==Some(*id)
+                    && obs.observed_object_cell(*id).is_some()) {continue;}
             // Retail MakeupKit has Range=-2: its native shot changes clothes
             // without walking to the specimen. The old 18-cell and straight
             // path safety checks excluded exactly the useful distant soldiers
             // before L2 ever saw Attack. Modded positive-range kits retain a
             // conservative approach check; no teleport or sim-state write.
             let remote = disguise_shot_is_remote(rules, ty);
+            let already_suited=spy_targets.iter().any(|(site,_)|
+                obs.spy_uniform_matches_visible_enemy(unit.entity_id,site.entity_id)
+                    && obs.can_take_building(rules,unit.entity_id,site.entity_id)
+                    && spy_capture_route_safe(rules,obs,unit.entity_id,unit.cell,site.entity_id,None,&spy_guns));
             let desired = disguise_sites.iter()
                 .filter(|(site, _)| obs.can_take_building(
                     rules, unit.entity_id, site.entity_id))
-                .filter(|(site, _)| !obs.disguised_to_visible_enemy(
-                    unit.entity_id, site.entity_id))
-                .max_by_key(|(site, value)| (spy_target_score(
-                    brain, rules, obs, site, *value, tick),
-                    -squared_distance(unit.cell, site.cell)));
+                .filter(|(site,_)|!engineer_claimed(rules,obs,&brain.census,&brain.tracked,*site))
+                .max_by_key(|(site, value)| (
+                    obs.spy_uniform_matches_visible_enemy(unit.entity_id,site.entity_id),
+                    spy_target_score(brain,rules,obs,site,*value,tick),
+                    -squared_distance(unit.cell,site.cell)));
             // A spy can change uniform *before* the dog discovers a refinery.
             // Requiring a currently visible Spyable building to fire the
             // MakeupKit was a needless dependency: enemy infantry can be
             // visible long before their factory is. When a site is visible,
             // insist on that house's uniform; otherwise take any safe visible
             // hostile infantry specimen and save the long walk for later.
+            let need_uniform=!already_suited && desired.is_none_or(|(site,_)|
+                !obs.spy_uniform_matches_visible_enemy(unit.entity_id,site.entity_id));
             let uniform = obs.visible_enemy_entities()
+                .filter(|_|need_uniform)
                 .filter(|enemy| desired.map_or(true, |(site, _)|
                     obs.visible_enemy_same_owner(enemy.entity_id, site.entity_id)))
                 .filter(|enemy| obs.entity_type(rules, enemy.entity_id)
@@ -406,16 +458,16 @@ pub(super) fn captures(
                         && !inf.agent && !mind_controls(rules, inf)
                         && !super::kite::carries_parasite(rules, inf)
                         && !inf.detect_disguise))
-                .filter(|enemy| !obs.disguised_to_visible_enemy(
+                .filter(|enemy| !obs.spy_uniform_matches_visible_enemy(
                     unit.entity_id, enemy.entity_id))
                 .filter(|enemy| remote
                     || (squared_distance(unit.cell, enemy.cell) <= 18 * 18
-                        && !path_crosses(&watchers, unit.cell, enemy.cell,
-                            SPY_WATCH_CELLS)
                         && !spy_gun_crossfire_except(rules, obs,
                             unit.entity_id, unit.cell, enemy.cell, Some(enemy.entity_id))))
                 // A legal fire error is necessary, but does not by itself
                 // prove that the projectile hit or the uniform changed.
+                .filter(|enemy| !brain.spy_uniform_retry.get(&unit.entity_id)
+                    .is_some_and(|(id,end)|*id==enemy.entity_id && tick<*end))
                 .filter(|enemy| admits(rules, obs, unit.entity_id,
                     &Goal::Attack { target: enemy.entity_id }))
                 .min_by_key(|enemy| (squared_distance(unit.cell, enemy.cell), enemy.entity_id));
@@ -441,19 +493,22 @@ pub(super) fn captures(
                     issued += 1;
                     continue;
                 }
-            } else if tick % 150 == 0 {
+            } else if need_uniform && tick % 150 == 0 {
                 log::info!("auto play: spy {} no legal uniform specimen (remote={remote}, site={:?}); awaiting visibility",
                     unit.entity_id, desired.map(|(site, _)| site.entity_id));
             }
         }
         // A spy takes what is worth most; anyone else takes what is nearest.
         let chosen = if ty.agent {
+            let staged=staged_target.and_then(|id|spy_targets.iter().find(|(site,_)|
+                site.entity_id==id && obs.can_take_building(rules,unit.entity_id,id))
+                .map(|(site,_)|*site));
             let reserved = brain.tracked.tasks.get(unit.entity_id)
                 .filter(|job| job.kind == JobKind::Spy).and_then(|job|
                     spy_targets.iter().find(|(target, _)| Some(target.entity_id) == job.target
                         && obs.can_take_building(rules, unit.entity_id, target.entity_id))
                     .map(|(target, _)| *target));
-            reserved.or_else(|| spy_targets
+            staged.or(reserved).or_else(|| spy_targets
                 .iter()
                 .filter(|(target, _)| obs.can_take_building(
                     rules, unit.entity_id, target.entity_id))
@@ -461,14 +516,16 @@ pub(super) fn captures(
                     tick, TrackedKind::Capture, target.entity_id, unit.entity_id))
                 .filter(|(target, _)| !brain.tracked.tasks.reserved(
                     JobKind::Spy, target.entity_id, unit.entity_id))
+                .filter(|(target,_)|!brain.spy_waypoints.iter().any(|(actor,(site,_,_,_,end))|
+                    *actor!=unit.entity_id && *site==target.entity_id && tick<*end))
                 .filter(|(target, _)| !brain.specialist_risk_after
                     .get(&(unit.entity_id, target.entity_id))
                     .is_some_and(|until| *until > tick))
                 // Each actual observer is checked separately. A uniform
                 // appropriate for one house does not fool all other houses.
                 // Ordinary guns that really accept it are not hazards.
-                .filter(|(target,_)|!spy_gun_crossfire(rules,obs,unit.entity_id,
-                    unit.cell,target.cell))
+                .filter(|(target,_)|spy_capture_route_safe(rules,obs,unit.entity_id,
+                    unit.cell,target.entity_id,None,&spy_guns))
                 .max_by_key(|(target, value)| (spy_target_score(
                     brain, rules, obs, target, *value, tick),
                     -squared_distance(unit.cell, target.cell)))
@@ -515,6 +572,11 @@ pub(super) fn captures(
                 // V37: an operation retains its high-value objective across
                 // frames and engineers. It still passes this exact same native
                 // Capture, path/guard and TaskLedger admission pipeline.
+                .or_else(|| free.iter().filter(|site|obs.object_type(rules,site.type_id)
+                    .is_some_and(public_capture_asset))
+                    .max_by_key(|site|(super::asset_ops::capture_priority(rules,obs,site,
+                        unit.cell,brain.census.refineries<2),std::cmp::Reverse(site.entity_id)))
+                    .copied())
                 .or_else(|| brain.asset_ops.preferred_target(
                     rules, obs, unit.entity_id, unit.cell, &free, &guards, &structures,
                     brain.joint_ops.prize(), &brain.tracked,
@@ -553,6 +615,30 @@ pub(super) fn captures(
                 }
             }
             if ty.agent {
+                let id=unit.entity_id;
+                if !brain.spy_waypoint_scan_after.contains_key(&id) {
+                    brain.spy_waypoint_scan_after.insert(id,tick.saturating_add(90));
+                    let mut sites:Vec<_>=spy_targets.iter().filter(|(site,_)|
+                        obs.spy_uniform_matches_visible_enemy(id,site.entity_id)
+                        && obs.can_take_building(rules,id,site.entity_id)
+                        && !brain.tracked.claimed_by_other(tick,TrackedKind::Capture,site.entity_id,id)
+                        && !brain.tracked.tasks.reserved(JobKind::Spy,site.entity_id,id)
+                        && brain.specialist_risk_after.get(&(id,site.entity_id))
+                            .is_none_or(|end|tick>=*end)).collect();
+                    sites.sort_by_key(|(site,value)|(std::cmp::Reverse(spy_target_score(
+                        brain,rules,obs,site,*value,tick)),squared_distance(unit.cell,site.cell),site.entity_id));
+                    if let Some((target,post))=sites.into_iter().take(4).find_map(|(site,_)|
+                        spy_detour(rules,obs,unit.cell,site.entity_id,ty.movement_zone,&spy_guns)
+                            .map(|post|(site.entity_id,post))) {
+                        if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
+                            TrackedKind::Move,None,Some(post),Goal::Move{cell:post}) {
+                            brain.spy_waypoints.insert(id,(target,post,unit.cell,tick,tick.saturating_add(900)));
+                            issued+=1;
+                            log::info!("auto play: v92_spy_detour tick={tick} actor={id} target={target} post={post:?}");
+                            continue;
+                        }
+                    }
+                }
                 if let Some(post) = spy_recon_post(brain, rules, obs, unit.entity_id,
                     unit.cell, ty.movement_zone) {
                     let _ = issue_tracked(
@@ -587,7 +673,7 @@ pub(super) fn captures(
         let guns_unsafe=if ty.engineer {
             !super::safety::specialist_approach_safe(rules,obs,unit.entity_id,target.entity_id)
         }else if ty.agent {
-            spy_gun_crossfire(rules,obs,unit.entity_id,unit.cell,target.cell)
+            !spy_capture_route_safe(rules,obs,unit.entity_id,unit.cell,target.entity_id,None,&spy_guns)
         }else{
             let close=guards.iter().any(|cell|
                 squared_distance(*cell,unit.cell)<=CAPTURE_CLEAR_CELLS*CAPTURE_CLEAR_CELLS);
@@ -672,7 +758,8 @@ pub(super) fn supervise_specialists(
         let Some(to) = job.cell else { continue };
         // Same actor-specific predicate as new infiltration and final
         // safety. A fogged prize is not evidence that the disguise failed.
-        let watched=spy_gun_crossfire(rules,obs,actor,unit.cell,to);
+        let watched=job.target.is_none_or(|target|
+            !spy_capture_clear(rules,obs,actor,unit.cell,target,Some(to)));
         if !watched { continue; }
         brain.tracked.tasks.release(actor);
         brain.tracked.void(actor, TrackedKind::Capture);
@@ -688,7 +775,7 @@ pub(super) fn supervise_specialists(
         let zone = obs.entity_type(rules, actor).map(|ty| ty.movement_zone);
         let visible:Vec<_>=obs.visible_enemy_entities().collect();
         let guns=super::safety::envelopes(rules,obs,actor,&visible,true);
-        let exposed=!super::safety::safe_leg(&guns,unit.cell,unit.cell,false);
+        let exposed=!spy_leg_safe(&guns,unit.cell,unit.cell,false);
         // Do not manufacture an eight-cell retreat merely because the prize
         // vanished into fog or a garrison filled. Stop at the safe current
         // position and let scouting/new legal assignments take over.
@@ -701,8 +788,8 @@ pub(super) fn supervise_specialists(
                 let cell = (x, y);
                 (obs.is_cell_in_playfield(x, y) && obs.is_ground_walkable(x, y)
                     && zone.is_some_and(|zone| obs.can_reach(zone, unit.cell, cell))
-                    && super::safety::safe_leg(&guns,unit.cell,cell,true)
-                    && super::safety::safe_leg(&guns,cell,cell,false))
+                    && spy_leg_safe(&guns,unit.cell,cell,true)
+                    && spy_leg_safe(&guns,cell,cell,false))
                     .then_some(cell)
             }).min_by_key(|cell| (squared_distance(unit.cell, *cell), *cell))).flatten();
         let command = safe.map_or(Goal::Stop, |cell| Goal::Move { cell });
@@ -737,8 +824,10 @@ pub(super) fn resume_specialist_jobs(
         // Do not reset a living Capture mission every 75 frames; if the unit
         // truly stops, reissue even when it has reached the building door.
         if unit.in_service() {continue;}
-        if matches!(job.kind,JobKind::Engineer|JobKind::Garrison)
-            && job.target.is_some() && obs.own_destination_object(actor)==job.target
+        if (matches!(job.kind,JobKind::Engineer|JobKind::Garrison)
+                && job.target.is_some() && obs.own_destination_object(actor)==job.target)
+            || (job.kind==JobKind::Spy && job.target.is_some()
+                && super::safety::native_capture_target(obs,unit)==job.target)
         {continue;}
         let (kind, target, goal) = match job.kind {
             JobKind::Crate => {
@@ -764,8 +853,8 @@ pub(super) fn resume_specialist_jobs(
                     || !super::safety::specialist_approach_safe(rules,obs,actor,target)) {continue;}
                 if job.kind==JobKind::Garrison
                     && !super::safety::garrison_approach_safe(rules,obs,actor,target) {continue;}
-                if job.kind==JobKind::Spy && (!obs.can_take_building(rules,actor,target)
-                    || job.cell.is_none_or(|at|spy_gun_crossfire(rules,obs,actor,unit.cell,at)))
+                if job.kind==JobKind::Spy
+                    && !spy_capture_clear(rules,obs,actor,unit.cell,target,None)
                 {continue;}
                 (TrackedKind::Capture, Some(target), Goal::Capture { target })
             }
@@ -826,16 +915,97 @@ pub(super) fn protect_engineer_prizes(
 /// Passive tech structures are not demolition targets. A passive building
 /// with a genuine live attack can still be answered in self-defence, except
 /// during an active capture/repair appointment. Ordinary walls are unchanged.
+/// Public map technology has capture value independently of its current
+/// house. Do not confuse ordinary buildable factories with tech prizes.
+/// Armed defensive structures and occupiable civilian cover retain their
+/// existing combat/entry policy.
+pub(super) fn public_map_technology(ty:&ObjectType)->bool {
+    ty.category==ObjectCategory::Building && ty.tech_level<0
+        && !ty.can_be_occupied && !ty.bridge_repair_hut && !ty.wall
+        && !ty.is_base_defense && !ty.build_const_eligible() && !ty.construction_yard
+        && ty.factory_type().is_none() && !ty.resource_destination && !ty.refinery
+        && ((ty.capturable && ty.unsellable) || ty.produce_cash_amount>0 || ty.hospital || ty.unit_repair
+            || ty.radar || ty.power>0 || ty.super_weapon.is_some() || ty.super_weapon2.is_some())
+}
+
+pub(super) fn public_capture_asset(ty:&ObjectType)->bool {
+    ty.capturable && public_map_technology(ty)
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+#[test]
+fn v91_public_technology_is_not_an_ordinary_enemy_factory() {
+    let Some(rules)=crate::rules::retail_ini_fixture::retail_unlayered_rules() else{return;};
+    assert!(public_capture_asset(rules.object("CAOILD").expect("oil derrick")));
+    assert!(public_capture_asset(rules.object("CATHOSP").expect("hospital")));
+    assert!(public_map_technology(rules.object("CAAIRP").expect("airport")));
+    assert!(!public_capture_asset(rules.object("GAWEAP").expect("war factory")));
+    assert!(!public_capture_asset(rules.object("GACNST").expect("yard")));
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+#[test]
+fn v92_public_oil_fire_veto_does_not_depend_on_house_flags() {
+    let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=TANK\n[BuildingTypes]\n0=DERRICK\n\
+         [TANK]\nStrength=100\nSpeed=5\nPrimary=Gun\nArmor=none\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [DERRICK]\nStrength=500\nFoundation=2x2\nTechLevel=-1\n\
+         Capturable=yes\nUnsellable=yes\nProduceCashAmount=20\n\
+         [Gun]\nDamage=20\nROF=20\nRange=4\nWarhead=SA\nProjectile=Bullet\n\
+         [Bullet]\nAG=yes\nAA=no\nInviso=yes\n\
+         [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    )).expect("public technology fixture");
+    let mut sim=crate::sim::arena_fixture::rival_arena_known(&rules,0xA436);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner=sim.interner.intern("Americans");
+    let tank=sim.spawn_object("TANK","Americans",10,20,255,&rules).unwrap();
+    let oil=sim.spawn_object("DERRICK","Russians",20,20,255,&rules).unwrap();
+    let obs=Observation::new(&sim,owner);
+    assert!(obs.is_hostile(oil));
+    assert!(protected_neutral(&rules,&obs,oil));
+    let at=obs.observed_object_cell(oil).expect("visible derrick");
+    let mut brain=AssistBrain::new(0xA436);
+    brain.rebuild_census(&rules,&obs);
+    for goal in [Goal::Attack{target:oil},Goal::AttackCell{cell:(at.0+1,at.1+1)}] {
+        let mut out=Outbox::default();
+        out.orders.push(crate::sim::control::intent::Order{actor:tank,goal});
+        review_capture_prizes(&mut brain,&rules,&obs,&mut out);
+        assert!(!out.orders.iter().any(|o|o.actor==tank && o.goal==goal));
+    }
+}
+
 pub(super) fn protected_neutral(rules:&RuleSet,obs:&Observation<'_>,id:u64)->bool {
-    obs.visible_passive_structure(id) && !obs.is_hostile(id)
+    // Keep the existing neutral protection. Enemy-owned public technology
+    // also remains a capture objective; a failed engineer purchase does not
+    // convert an oil derrick or hospital into a demolition objective.
+    obs.observed_object_cell(id).is_some_and(|at|obs.is_cell_visible(at.0,at.1))
         && obs.entity_type(rules,id).is_some_and(|ty|
-            ty.capturable || ty.can_be_occupied || strategic_public_asset(ty))
+            (public_map_technology(ty) && !obs.owns_object(id))
+            || (obs.visible_passive_structure(id) && !obs.is_hostile(id)
+                && (ty.capturable || ty.can_be_occupied || strategic_public_asset(ty))))
 }
 
 pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
     obs:&Observation<'_>,out:&mut Outbox) {
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let mut protected:BTreeMap<u64,(u16,u16)>=BTreeMap::new();
+    let mut direct_only=BTreeSet::new();
+    let mut public_footprints=BTreeSet::new();
+    for e in obs.visible_map_structures().filter(|e|!obs.owns_object(e.entity_id)) {
+        let Some(ty)=obs.object_type(rules,e.type_id).filter(|ty|public_map_technology(ty))
+            else{continue;};
+        protected.insert(e.entity_id,e.cell);
+        // An explicit attack on any cell of the footprint is a direct
+        // demolition, including a scenario's 2x2 neutral oil derrick.
+        for (dx,dy) in ty.foundation.cell_offsets() {
+            if let (Ok(x),Ok(y))=(u16::try_from(i32::from(e.cell.0)+i32::from(dx)),
+                u16::try_from(i32::from(e.cell.1)+i32::from(dy))) {
+                public_footprints.insert((x,y));
+            }
+        }
+    }
     // The enemy iterator excludes passive neutrals. Include both sources;
     // also protect a just-captured building from an obsolete native attack.
     for e in obs.neutral_structures().filter(|e|obs.is_cell_visible(e.cell.0,e.cell.1)) {
@@ -846,8 +1016,18 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
         }
     }
     for e in &visible {
-        if reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e) {
+        if reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+            || protected_neutral(rules,obs,e.entity_id) {
             protected.insert(e.entity_id,e.cell);
+            if obs.object_type(rules,e.type_id).is_some_and(public_capture_asset)
+                && !engineer_claimed(rules,obs,&brain.census,&brain.tracked,*e)
+                && !brain.tracked.capture_purchase_live(obs.tick(),e.entity_id) {
+                // Direct attacks remain forbidden, but ordinary fighting
+                // against its defenders must not be frozen before an
+                // engineer has a real operation. Active claims keep the
+                // original full collateral protection.
+                direct_only.insert(e.entity_id);
+            }
         }
     }
     // Same-frame Capture orders may not yet be reflected in the ledger.
@@ -858,6 +1038,7 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
             {
                 if let Some(cell)=obs.observed_object_cell(target) {
                     protected.insert(target,cell);
+                    direct_only.remove(&target);
                 }
             }
         }
@@ -869,7 +1050,8 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
     let unsafe_attack=|actor:u64,goal:Goal| {
         let (target,at)=match goal {
             Goal::Attack{target}=>{
-                if protected.contains_key(&target) || active_engineer_targets.contains(&target) {
+                if protected.contains_key(&target) || active_engineer_targets.contains(&target)
+                    || protected_neutral(rules,obs,target) {
                     return true;
                 }
                 // Ownership may have changed while the native attack was
@@ -880,7 +1062,10 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
                 }
                 (Some(target),obs.observed_object_cell(target))
             },
-            Goal::AttackCell{cell}=>(None,Some(cell)),
+            Goal::AttackCell{cell}=>{
+                if public_footprints.contains(&cell) {return true;}
+                (None,Some(cell))
+            },
             _=>return false,
         };
         let Some(at)=at else{return false;};
@@ -906,6 +1091,7 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
         // Do not prevent all defence near a neutral. Only stop a proposed
         // splash whose estimated impact overlaps protected property.
         protected.iter().any(|(id,cell)|Some(*id)!=target
+            && (target.is_none() || !direct_only.contains(id))
             && cell_distance(at,*cell)<=spread
             && (spread>0 || target.is_none()))
     };
@@ -939,13 +1125,19 @@ pub(super) fn spy_watcher_reach(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->
     let Some(ty)=obs.entity_type(rules,actor) else{return 0;};
     if ty.category==ObjectCategory::Building
         && !obs.visible_enemy_building_operational(rules,actor) {return 0;}
-    let weapon=super::advance::weapon_range_cells(rules,ty,obs.is_deployed(actor));
-    let detector=if ty.detect_disguise {
-        i32::from(ty.detect_disguise_range).max(weapon).max(2)+1
-    }else{0};
-    let parasite=if super::kite::carries_parasite(rules,ty) {weapon.max(2)+1}else{0};
-    let control=super::tactics::actor_control_reach(rules,obs,actor).map_or(0,|r|r+1);
-    detector.max(parasite).max(control)
+    // NeverUse scanners and an ordinary gun's range do not enlarge a
+    // fixed building's real disguise-detection field. Mobile dog/parasite
+    // attacks are still immediate hazards even with DetectDisguiseRange=0.
+    let detector=if ty.detect_disguise {i32::from(ty.detect_disguise_range)}else{0};
+    let bite=(0..ty.weapon_record_count()).filter_map(|slot|
+        obs.observed_actor_weapon(rules,actor,slot))
+        .filter(|w|!w.never_use && w.range_leptons>=0)
+        .filter(|w|w.warhead.as_deref().and_then(|name|rules.warhead(name))
+            .is_some_and(|head|head.parasite))
+        .map(super::siege_counter::max_range_cells).max().unwrap_or(0);
+    let control=super::tactics::actor_control_reach(rules,obs,actor).unwrap_or(0);
+    let reach=detector.max(bite).max(control);
+    if reach>0 {reach+1}else{0}
 }
 
 fn spy_ordinary_reach(disguised:bool,aimed:bool,reach:i32)->i32 {
@@ -957,17 +1149,58 @@ fn spy_ordinary_reach(disguised:bool,aimed:bool,reach:i32)->i32 {
 /// uniform has just changed. No other ordinary gun becomes a watcher.
 pub(super) fn spy_threat_reach(rules:&RuleSet,obs:&Observation<'_>,spy:u64,
     enemy:u64)->i32 {
+    let Some(ty)=obs.entity_type(rules,enemy) else{return 0;};
+    if ty.category==ObjectCategory::Building && !obs.visible_enemy_building_operational(rules,enemy) {
+        return 0;
+    }
     let watcher=spy_watcher_reach(rules,obs,enemy);
     let ordinary=super::tactics::effective_reach_against(rules,obs,enemy,spy);
     let aimed=obs.attack_target(enemy)==Some(spy);
-    let ordinary=spy_ordinary_reach(obs.disguised_to_visible_enemy(spy,enemy),aimed,ordinary);
-    watcher.max(if ordinary>0 {ordinary+1}else{0})
+    let uniform=obs.spy_uniform_matches_visible_enemy(spy,enemy);
+    // A native dog with DetectDisguise=yes and a genuine anti-infantry
+    // weapon remains dangerous even though its authored detector radius=0.
+    let hunter=if ty.detect_disguise && ty.category!=ObjectCategory::Building {
+        if ordinary>0 {ordinary+1}else{0}
+    }else{0};
+    // If a sensor actually exposes the spy HERE, nearby ordinary fire is
+    // real. Do not project that temporary exposure onto all distant guns.
+    let exposed_here=uniform && ordinary>0
+        && obs.observed_object_cell(spy).zip(obs.observed_object_cell(enemy))
+            .is_some_and(|(from,at)|squared_distance(from,at)<=(ordinary+1).pow(2))
+        && !obs.disguised_to_visible_enemy(spy,enemy);
+    let ordinary=spy_ordinary_reach(uniform,aimed || exposed_here,ordinary);
+    watcher.max(hunter).max(if ordinary>0 {ordinary+1}else{0})
 }
 
 /// Does the straight-line approach to an enemy spy target cross an active
 /// hostile weapon's envelope? Used only when the real per-observer disguise
 /// query is false; an actually masked spy can walk past ordinary guns but
 /// still avoids the separate detector/parasite/psychic watcher set.
+pub(super) fn spy_leg_safe(guns:&[super::safety::Envelope],from:(u16,u16),
+    to:(u16,u16),escape:bool)->bool {
+    guns.iter().all(|g|{
+        if !super::safety::crosses_mobile_range(from,to,g.at,g.reach){return true;}
+        let x=i64::from(from.0)-i64::from(g.at.0);
+        let y=i64::from(from.1)-i64::from(g.at.1);
+        let dx=i64::from(to.0)-i64::from(from.0);
+        let dy=i64::from(to.1)-i64::from(from.1);
+        let reach=i64::from(g.reach);
+        escape && (dx!=0 || dy!=0) && x*x+y*y<=reach*reach
+            && x*dx+y*dy>=0
+            && (x+dx)*(x+dx)+(y+dy)*(y+dy)>x*x+y*y
+    })
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn v92_spy_circle_does_not_make_square_corners_lethal() {
+    let guns=[super::safety::Envelope{at:(20,20),reach:5}];
+    assert!(spy_leg_safe(&guns,(24,24),(26,24),false));
+    assert!(!spy_leg_safe(&guns,(15,20),(25,20),false));
+    assert!(spy_leg_safe(&guns,(23,20),(28,20),true));
+    assert!(!spy_leg_safe(&guns,(23,20),(16,20),true));
+}
+
 fn spy_gun_crossfire(
     rules: &RuleSet, obs: &Observation<'_>, spy: u64,
     from: (u16, u16), to: (u16, u16),
@@ -982,16 +1215,65 @@ fn spy_gun_crossfire_except(
     rules: &RuleSet, obs: &Observation<'_>, spy: u64,
     from: (u16, u16), to: (u16, u16), spared: Option<u64>,
 ) -> bool {
-    obs.visible_enemy_entities().filter(|enemy| Some(enemy.entity_id) != spared).any(|enemy| {
-        let reach=spy_threat_reach(rules,obs,spy,enemy.entity_id);
-        reach>0 && super::tactics::path_enters_control_box(from,to,enemy.cell,reach)
-    })
+    let visible:Vec<_>=obs.visible_enemy_entities()
+        .filter(|e|Some(e.entity_id)!=spared).collect();
+    let guns=super::safety::envelopes(rules,obs,spy,&visible,true);
+    !spy_leg_safe(&guns,from,to,false)
 }
 
 /// A fogged spy target is an old sighting, *not* an entity we may click.
 /// Stage a spy several cells short of its last seen building, so the ordinary
 /// visibility-gated Capture logic gets another chance. The fog may still be
 /// stale: never issue an object-target command here.
+pub(super) fn spy_capture_route_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
+    from:(u16,u16),target:u64,remembered:Option<(u16,u16)>,
+    guns:&[super::safety::Envelope])->bool {
+    let Some(ty)=obs.entity_type(rules,actor) else{return false;};
+    if obs.observed_object_cell(target).is_none() {
+        // Only a continuing native Capture may use its own remembered
+        // coordinate. Never click a hidden building as a new target.
+        return remembered.is_some_and(|at|!obs.is_cell_visible(at.0,at.1)
+            && spy_leg_safe(guns,from,at,false));
+    }
+    if !obs.is_hostile(target) || !obs.can_take_building(rules,actor,target) {return false;}
+    campaign_building_perimeter(rules,obs,target).into_iter().any(|at|
+        obs.can_reach(ty.movement_zone,from,at) && spy_leg_safe(guns,from,at,false))
+}
+
+fn spy_capture_clear(rules:&RuleSet,obs:&Observation<'_>,actor:u64,from:(u16,u16),
+    target:u64,remembered:Option<(u16,u16)>)->bool {
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    let guns=super::safety::envelopes(rules,obs,actor,&visible,true);
+    spy_capture_route_safe(rules,obs,actor,from,target,remembered,&guns)
+}
+
+fn spy_detour(rules:&RuleSet,obs:&Observation<'_>,from:(u16,u16),
+    target:u64,zone:MovementZone,guns:&[super::safety::Envelope])->Option<(u16,u16)> {
+    let entrances=campaign_building_perimeter(rules,obs,target);
+    if entrances.is_empty() || !spy_leg_safe(&guns,from,from,false) {return None;}
+    let mut best=None;
+    for ring in [6i32,10,14,18] {
+        for (dx,dy) in [(ring,0),(-ring,0),(0,ring),(0,-ring),
+            (ring,ring),(ring,-ring),(-ring,ring),(-ring,-ring)] {
+            let (Ok(x),Ok(y))=(u16::try_from(i32::from(from.0)+dx),
+                u16::try_from(i32::from(from.1)+dy)) else{continue;};
+            let post=(x,y);
+            if !obs.is_cell_in_playfield(x,y) || !obs.is_cell_revealed(x,y)
+                || !obs.is_ground_walkable(x,y) || !obs.can_reach(zone,from,post)
+                || !spy_leg_safe(&guns,from,post,false) {continue;}
+            for &entry in &entrances {
+                if !obs.can_reach(zone,post,entry) || !spy_leg_safe(&guns,post,entry,false) {continue;}
+                let distance=cell_distance(from,post)+cell_distance(post,entry);
+                let direct=cell_distance(from,entry);
+                if distance>direct.saturating_add(28) {continue;}
+                let score=(distance,cell_distance(post,entry),post);
+                if best.is_none_or(|old|score<old){best=Some(score);}
+            }
+        }
+    }
+    best.map(|(_,_,post)|post)
+}
+
 fn spy_recon_post(
     brain: &AssistBrain, rules: &RuleSet, obs: &Observation<'_>,actor:u64,
     from: (u16, u16), zone: MovementZone,
@@ -2362,7 +2644,7 @@ fn engineer_preference(
 /// captures it. Use rules data rather than remembered neutral ownership: an
 /// oil derrick still has ProduceCashAmount after the enemy takes it.
 pub(super) fn strategic_public_asset(ty: &ObjectType) -> bool {
-    ty.capturable && (ty.produce_cash_amount > 0 || ty.hospital
+    public_capture_asset(ty) || ty.capturable && (ty.produce_cash_amount > 0 || ty.hospital
         || ty.unit_repair || ty.refinery || ty.radar
         || ty.super_weapon.is_some() || ty.super_weapon2.is_some()
         || (ty.category==ObjectCategory::Building && ty.tech_level<0
@@ -2410,9 +2692,11 @@ pub(super) fn reclamation_reserved(
     // destroy a lab while its engineer was already inside the last approach.
     if engineer_claimed(rules, obs, census, tracked, target) { return true; }
     let Some(ty) = obs.object_type(rules, target.type_id) else { return false; };
-    if !ty.capturable || !obs.is_cell_visible(target.cell.0, target.cell.1) {
-        return false;
-    }
+    if !obs.is_cell_visible(target.cell.0, target.cell.1) {return false;}
+    // Public map identity is independent of ownership and temporary
+    // scenario capture settings. Military factories still require a claim.
+    if public_map_technology(ty) {return true;}
+    if !ty.capturable {return false;}
     // A defenceless foreign yard, barracks, factory or battle lab is a new
     // production tree, not disposable rubble. Protect strategic capturable
     // buildings BEFORE an engineer happens to acquire a Capture intent.
@@ -3624,7 +3908,8 @@ pub(super) fn sell_hard_to_hold(
         };
         if ty.category != ObjectCategory::Building
             || buildable.contains(&unit.type_id)
-            || obs.owned_by_hand(unit.entity_id)
+            || !obs.can_sell_own_building(rules,unit.entity_id)
+            || public_map_technology(ty)
         {
             continue;
         }
@@ -3672,7 +3957,7 @@ pub(super) fn sell_hard_to_hold(
         // radar, tech or a Construction Yard, even if it came from the enemy.
         // A distant, unthreatened trophy is an asset, not a hostage.
         let strategic = ty.build_const_eligible()
-            || ty.construction_yard
+            || ty.construction_yard || ty.hospital || ty.unsellable
             || ty.refinery
             || ty.produce_cash_amount != 0
             || ty.factory_type().is_some()
@@ -3799,7 +4084,6 @@ pub(super) fn disguise_shot_is_remote(rules: &RuleSet, ty: &ObjectType) -> bool 
 
 /// How near a spy's target a watcher may stand before the walk is refused, in
 /// cells: the reveal range plus a step, since the spy is seen on approach.
-const SPY_WATCH_CELLS: i32 = 6;
 /// Strategic memory lasts longer than live combat sightings, but the next
 /// Capture still requires current visual confirmation of the actual building.
 const SPY_SITE_MEMORY_FRAMES: u64 = 7_200;

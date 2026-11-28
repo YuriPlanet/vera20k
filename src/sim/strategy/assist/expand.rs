@@ -254,6 +254,8 @@ pub(super) fn deploy_yard_maker(
         .collect();
     brain.maker_journeys.retain(|id, _| makers.iter().any(|maker| maker.0 == *id));
     brain.foreign_ready_makers.retain(|id| makers.iter().any(|maker| maker.0 == *id));
+    brain.maker_obstructed.retain(|id,_|makers.iter().any(|maker|maker.0==*id));
+    brain.blocked_expansion_sites.retain(|_,until|*until>obs.tick());
     let picked = makers
         .iter()
         // Finish an already homed technology seed before recalling another
@@ -350,16 +352,21 @@ pub(super) fn deploy_yard_maker(
         // base before anything else, or the house pays 2500 credits to hand the
         // enemy a yard beside their own.
         let dest = obs.destination(entity_id);
-        let walking_away = dest.is_some_and(|(dx, dy)| {
-            home.is_some_and(|home| cell_distance((dx, dy), home) > cell_distance(cell, home))
-        });
+        // The recall appointment below owns its destination until it
+        // arrives, becomes unsafe or has actually stalled.
         let foreign = super::build::foreign_yard(rules, obs, yard);
-        if foreign && (at_home || brain.foreign_ready_makers.contains(&entity_id)) {
+        if brain.foreign_ready_makers.contains(&entity_id)
+            || (at_home && (foreign || brain.retrieve_makers.contains(&entity_id))) {
             // Once inside the recall radius the technology deployment phase
             // owns the MCV until an actual construction yard replaces it.
             // Never return to the recall/second-base branch merely because
             // an available foundation lies beyond RETRIEVE_ARRIVED_CELLS.
-            brain.foreign_ready_makers.insert(entity_id);
+            // A recall waypoint is not a deployment reservation. Once
+            // the maker first arrives home, retain only a native-valid
+            // pad; the home deployment phase owns subsequent movement.
+            if brain.foreign_ready_makers.insert(entity_id) {
+                brain.maker_journeys.remove(&entity_id);
+            }
             brain.retrieve_makers.remove(&entity_id);
             // Once this other-side maker reaches home, it should become a
             // yard *here*, never an outpost in enemy territory. Keep a stable
@@ -367,29 +374,33 @@ pub(super) fn deploy_yard_maker(
             if let Some((site, old, progress)) = brain.maker_journeys.get(&entity_id).copied() {
                 let progressed = if old != cell { obs.tick() } else { progress };
                 // Let the final risk arbiter cancel the still-live native trip.
-                if !risk.site(&brain.census,Some(cell),site) { return; }
-                if maker_trip_stalled(obs.tick(), progressed)
-                    || !obs.entity_type(rules, entity_id).is_some_and(|ty|
-                        obs.can_reach(ty.movement_zone, cell, site)) {
+                let reachable=obs.entity_type(rules,entity_id).is_some_and(|ty|
+                    obs.can_reach(ty.movement_zone,cell,site));
+                if !reachable || !risk.site(&brain.census,Some(cell),site)
+                    || !home.is_some_and(|at|cell_distance(at,site)<=18)
+                    || maker_trip_stalled(obs.tick(),progressed) {
                     brain.maker_journeys.remove(&entity_id);
-                } else if cell_distance(cell, site) > 1 {
-                    brain.maker_journeys.insert(entity_id, (site, cell, progressed));
-                    if obs.destination(entity_id).is_none() {
-                        super::orders::issue(brain, out, rules, obs,
-                            entity_id, Goal::Move { cell: site });
+                    brain.blocked_expansion_sites.insert(site,obs.tick().saturating_add(MCV_REJECT_SITE_FRAMES));
+                    brain.maker_obstructed.remove(&entity_id);
+                }else if cell!=site && !(cell_distance(cell,site)<=1
+                    && obs.deploy_site_admits(rules,entity_id,yard)
+                    && risk.settled_site(&brain.census,Some(cell),cell,4)) {
+                    brain.maker_journeys.insert(entity_id,(site,cell,progressed));
+                    if obs.destination(entity_id)!=Some(site) {
+                        super::orders::issue(brain,out,rules,obs,entity_id,Goal::Move{cell:site});
                     }
                     return;
-                } else if cell != site && obs.destination(entity_id) == Some(site) {
-                    // The native Move is still closing its final one-cell
-                    // approach; do not select another pad under its wheels.
-                    brain.maker_journeys.insert(entity_id, (site, cell, progressed));
+                }else if !obs.deploy_site_admits(rules,entity_id,yard) {
+                    brain.maker_journeys.insert(entity_id,(site,cell,progressed));
+                    clear_mcv_foundation(brain,rules,obs,out,cell,entity_id);
                     return;
-                } else {
+                }else {
                     brain.maker_journeys.remove(&entity_id);
                 }
             }
-            if obs.deploy_site_admits(rules, entity_id, yard)
-                && risk.site(&brain.census,Some(cell),cell) {
+            if home.is_some_and(|at|cell_distance(at,cell)<=18)
+                && obs.deploy_site_admits(rules, entity_id, yard)
+                && risk.settled_site(&brain.census,Some(cell),cell,4) {
                 // A deploy request is not proof of a finished construction
                 // yard. Retain this task until the actual native building
                 // appears, but do not restart Deploy every simulation frame.
@@ -403,6 +414,22 @@ pub(super) fn deploy_yard_maker(
                 }
                 return;
             }
+            // If the current home plot is blocked solely by friendly
+            // movable units, keep it for one bounded clearance term.
+            if home.is_some_and(|at|cell_distance(at,cell)<=18)
+                && !brain.blocked_expansion_sites.contains_key(&cell)
+                && risk.settled_site(&brain.census,Some(cell),cell,4)
+                && obs.deploy_clearable_blockers(rules,entity_id,yard,cell).is_some()
+            {
+                let since=brain.maker_obstructed.entry(entity_id).or_insert((cell,obs.tick()));
+                if since.0!=cell {*since=(cell,obs.tick());}
+                if retry_blocked_site(obs.tick(),since.1) {
+                    clear_mcv_foundation(brain,rules,obs,out,cell,entity_id);
+                    return;
+                }
+                brain.blocked_expansion_sites.insert(cell,obs.tick().saturating_add(MCV_REJECT_SITE_FRAMES));
+                brain.maker_obstructed.remove(&entity_id);
+            }
             // Consider only foundations still inside the original base
             // perimeter. Never fall back to a remote second-base probe.
             // A crowded base may have no clear foundation within six cells
@@ -412,7 +439,8 @@ pub(super) fn deploy_yard_maker(
             let fits = |site: (u16, u16)| {
                 home.is_some_and(|anchor| cell_distance(site, anchor) <= 18)
                     && !matches!(space.ground_at(site), super::terrain::Ground::Enemy)
-                    && risk.site(&brain.census,Some(cell),site)
+                    && risk.settled_site(&brain.census,Some(cell),site,4)
+                    && !brain.blocked_expansion_sites.contains_key(&site)
                     && obs.deploy_admits_at(rules, entity_id, yard, site)
                     && obs.entity_type(rules, entity_id).is_some_and(|ty|
                         obs.can_reach(ty.movement_zone, cell, site))
@@ -445,24 +473,54 @@ pub(super) fn deploy_yard_maker(
                 // The rally cell, and the base itself when every ring around it
                 // is built over: a maker with nowhere to stand is a maker that
                 // never arrives.
-                let target =
-                    super::census::rally_near(obs, home, &brain.census.home_cells).unwrap_or(home);
-                if target != cell
-                    && (dest.is_none() || walking_away)
-                    && !super::orders::issue(
-                        brain,
-                        out,
-                        rules,
-                        obs,
-                        entity_id,
-                        Goal::Move { cell: target },
-                    )
-                {
-                    // The walk was refused, so the maker stays where it is and
-                    // the next frame asks again: clearing the retrieve entry here
-                    // would only send it out as a second base on ground it cannot
-                    // even reach home from.
-                    log::info!("auto play: maker {entity_id} cannot reach home from {cell:?}");
+                let now=obs.tick();
+                let zone=obs.entity_type(rules,entity_id).map(|ty|ty.movement_zone);
+                let rejected:std::collections::BTreeSet<_>=brain.blocked_expansion_sites
+                    .keys().copied().collect();
+                let valid=|at:(u16,u16)|cell_distance(at,home)<=RETRIEVE_ARRIVED_CELLS
+                    && !rejected.contains(&at)
+                    && obs.is_cell_in_playfield(at.0,at.1) && obs.is_ground_walkable(at.0,at.1)
+                    && zone.is_some_and(|zone|obs.can_reach(zone,cell,at))
+                    && risk.site(&brain.census,Some(cell),at);
+                let mut abandoned=None;
+                if let Some((site,last,progress))=brain.maker_journeys.get(&entity_id).copied() {
+                    let progress=if last!=cell {now}else{progress};
+                    if valid(site) && !maker_trip_stalled(now,progress) {
+                        brain.maker_journeys.insert(entity_id,(site,cell,progress));
+                        if dest!=Some(site) {
+                            super::orders::issue(brain,out,rules,obs,entity_id,Goal::Move{cell:site});
+                        }
+                        return;
+                    }
+                    brain.maker_journeys.remove(&entity_id);
+                    brain.blocked_expansion_sites.insert(site,now.saturating_add(MCV_REJECT_SITE_FRAMES));
+                    abandoned=Some(site);
+                }
+                if let Some(site)=dest.filter(|at|Some(*at)!=abandoned && valid(*at)) {
+                    brain.maker_journeys.insert(entity_id,(site,cell,now));
+                    return;
+                }
+                let home_post=rings_to(home,RETRIEVE_ARRIVED_CELLS)
+                    .filter(|at|Some(*at)!=abandoned && valid(*at))
+                    .min_by_key(|at|(cell_distance(cell,*at),*at));
+                // A densely built inner six cells need not trap a returning
+                // MCV outside. A real clear yard plot in the safe home belt
+                // can own the final approach directly.
+                let outer=if home_post.is_none() && now%60==0 {
+                    rings_to(home,18).find(|at|Some(*at)!=abandoned && !rejected.contains(at)
+                        && zone.is_some_and(|zone|obs.can_reach(zone,cell,*at))
+                        && risk.settled_site(&brain.census,Some(cell),*at,4)
+                        && obs.deploy_admits_at(rules,entity_id,yard,*at))
+                }else{None};
+                if let Some(target)=home_post.or(outer) {
+                    if target!=cell && super::orders::issue(brain,out,rules,obs,entity_id,Goal::Move{cell:target}) {
+                        brain.maker_journeys.insert(entity_id,(target,cell,now));
+                        if outer==Some(target) {
+                            brain.foreign_ready_makers.insert(entity_id);
+                            brain.retrieve_makers.remove(&entity_id);
+                        }
+                        log::info!("auto play: v91_mcv_home_plot tick={now} actor={entity_id} plot={target:?} direct={}",outer.is_some());
+                    }
                 }
                 return;
             }
@@ -479,12 +537,19 @@ pub(super) fn deploy_yard_maker(
         && !obs.deploy_site_admits(rules, entity_id, yard)
         && obs.destination(entity_id).is_none_or(|dest|
             cell_distance(cell, dest) <= 2)
-        && brain.census.units.iter().any(|inf| inf.traits.combat
-            && inf.slot == super::census::Slot::Infantry && inf.controllable()
-            && super::squared_distance(inf.cell, cell) <= 3 * 3)
-        && clear_mcv_foundation(brain, rules, obs, out, cell, entity_id) > 0
+        && brain.maker_journeys.get(&entity_id).is_none_or(|(site,_,_)|*site==cell)
+        && !brain.blocked_expansion_sites.contains_key(&cell)
+        && risk.site(&brain.census,Some(cell),cell)
+        && obs.deploy_clearable_blockers(rules,entity_id,yard,cell).is_some()
     {
-        return;
+        let since=brain.maker_obstructed.entry(entity_id).or_insert((cell,obs.tick()));
+        if since.0!=cell {*since=(cell,obs.tick());}
+        if retry_blocked_site(obs.tick(),since.1) {
+            clear_mcv_foundation(brain,rules,obs,out,cell,entity_id);
+            return;
+        }
+        brain.blocked_expansion_sites.insert(cell,obs.tick().saturating_add(MCV_REJECT_SITE_FRAMES));
+        brain.maker_obstructed.remove(&entity_id);
     }
     // The *first* MCV also needs its own appointment. Without a yard, the
     // placement sweep is anchored on the mobile base; as it walks the anchor
@@ -498,18 +563,24 @@ pub(super) fn deploy_yard_maker(
         let progress = if cell != last_cell { obs.tick() } else { last_progress };
         let reachable = obs.entity_type(rules, entity_id)
             .is_some_and(|ty| obs.can_reach(ty.movement_zone, cell, site));
-        if !risk.site(&brain.census,Some(cell),site) { return; }
-        if maker_trip_stalled(obs.tick(), progress) || !reachable {
+        if maker_trip_stalled(obs.tick(), progress) || !reachable
+            || !risk.site(&brain.census,Some(cell),site) {
             brain.maker_journeys.remove(&entity_id);
             if let Some(id) = obs.type_id(&yard.id) {
                 let attempt = brain.maker_site_attempts.get(&id).copied().unwrap_or(0);
                 brain.maker_site_attempts.insert(id,
                     (attempt + 1) % PLACEMENT_ATTEMPTS);
             }
+            brain.blocked_expansion_sites.insert(site,obs.tick().saturating_add(MCV_REJECT_SITE_FRAMES));
             log::debug!("auto play: first MCV {entity_id} rejects stalled plot {site:?}");
-        } else if cell_distance(cell, site) > 2 {
+            if obs.destination(entity_id)==Some(site) && cell!=site {
+                super::orders::issue(brain,out,rules,obs,entity_id,Goal::Stop);
+                return;
+            }
+        } else if cell!=site && !(cell_distance(cell,site)<=1
+            && obs.deploy_site_admits(rules,entity_id,yard)) {
             brain.maker_journeys.insert(entity_id, (site, cell, progress));
-            if obs.destination(entity_id).is_some() { return; }
+            if obs.destination(entity_id)==Some(site) { return; }
             if super::orders::issue(brain, out, rules, obs,
                 entity_id, Goal::Move { cell: site }) { return; }
             brain.maker_journeys.remove(&entity_id);
@@ -547,7 +618,9 @@ pub(super) fn deploy_yard_maker(
     // structure uses.
     let attempt = brain.maker_site_attempts.get(&yard_id).copied().unwrap_or(0);
     match Placement::new(obs, rules).cell_for(yard_id, attempt) {
-        Some(target) if target != cell && risk.site(&brain.census,Some(cell),target) => {
+        Some(target) if target != cell && risk.site(&brain.census,Some(cell),target)
+            && !brain.blocked_expansion_sites.contains_key(&target)
+            && obs.deploy_admits_at(rules,entity_id,yard,target) => {
             if obs.entity_type(rules, entity_id)
                 .is_some_and(|ty| obs.can_reach(ty.movement_zone, cell, target))
             {
@@ -582,7 +655,8 @@ pub(super) fn deploy_yard_maker(
                 &brain.census.home_cells,
                 brain.census.base_cell,
             );
-            match nearest_deploy_site(obs, rules, &space, &brain.census, &risk, entity_id, yard, cell) {
+            match nearest_deploy_site(obs, rules, &space, &brain.census, &risk,
+                entity_id, yard, cell,&brain.blocked_expansion_sites) {
                 Some(target) => {
                     if super::orders::issue(
                         brain,
@@ -640,9 +714,10 @@ fn nearest_deploy_site(
     entity_id: u64,
     yard: &ObjectType,
     from: (u16, u16),
+    rejected:&std::collections::BTreeMap<(u16,u16),u64>,
 ) -> Option<(u16, u16)> {
     let zone = obs.entity_type(rules, entity_id).map(|ty| ty.movement_zone);
-    let fits = |cell: (u16, u16)| risk.site(census,Some(from),cell)
+    let fits = |cell: (u16, u16)| !rejected.contains_key(&cell) && risk.site(census,Some(from),cell)
         && obs.deploy_admits_at(rules, entity_id, yard, cell)
         && zone.is_none_or(|zone| obs.can_reach(zone, from, cell));
     // Ground the house may build on first, any cell the deploy physically fits
@@ -892,7 +967,7 @@ fn deploy_second_yard(
             .or_insert((site, obs.tick()));
         if since.0 != site { *since = (site, obs.tick()); }
         if retry_blocked_site(obs.tick(), since.1) {
-            clear_mcv_foundation(brain, rules, obs, out, site, entity_id);
+            clear_mcv_foundation(brain, rules, obs, out, cell, entity_id);
             return;
         }
         brain.blocked_expansion_sites.insert(site,
@@ -966,8 +1041,7 @@ fn deploy_second_yard(
     // walk is over the map's ground and costs a foundation test per cell, so
     // it is asked when the unit stands still and not once a frame while it
     // drives.
-    if obs.destination(entity_id).is_some_and(|dest|dest==target
-        || risk.settled_site(&brain.census,Some(cell),dest,8)) {
+    if obs.destination(entity_id)==Some(target) {
         return;
     }
     if cell != target {
@@ -999,42 +1073,49 @@ fn retry_blocked_site(now: u64, first_blocked: u64) -> bool {
 }
 
 fn clear_mcv_foundation(
-    brain: &mut AssistBrain, rules: &RuleSet,
-    obs: &Observation<'_>, out: &mut Outbox,
-    site: (u16,u16), maker: u64,
-) -> usize {
-    let mut moved = 0;
-    // A new match may start with ten or more infantry blocking the only yard.
-    // Clear them in one bounded batch, rather than two per long task period.
-    let limit = if yard_stands(&brain.census) { 2 } else { 16 };
-    for infantry in &brain.census.units {
-        if moved >= limit { break; }
-        if infantry.entity_id == maker
-            || infantry.slot != super::census::Slot::Infantry
-            || !infantry.controllable() || infantry.in_service()
-            || super::squared_distance(infantry.cell, site) > 5*5
-            || out.ordered_this_frame(infantry.entity_id)
-            || brain.tracked.held(obs.tick(), infantry.entity_id)
-            || obs.attack_target(infantry.entity_id).is_some() { continue; }
-        let Some(ty) = obs.entity_type(rules, infantry.entity_id) else { continue; };
-        // Walk outward from the blocked footprint. Candidates are bounded
-        // and checked against the real native movement grid and live threats.
-        let offsets = [(7,0),(-7,0),(0,7),(0,-7),(6,6),(6,-6),(-6,6),(-6,-6)];
-        let target = offsets.into_iter().filter_map(|(dx,dy)| {
-            let (Ok(x),Ok(y)) = (u16::try_from(i32::from(site.0)+dx),
-                u16::try_from(i32::from(site.1)+dy)) else { return None; };
-            let new_cell = (x,y);
-            (obs.is_cell_in_playfield(x,y) && obs.is_ground_walkable(x,y)
-                && obs.can_reach(ty.movement_zone, infantry.cell, new_cell)
-                && !obs.visible_enemy_entities().any(|enemy|
-                    super::squared_distance(enemy.cell,new_cell) <= 7*7))
-                .then_some(new_cell)
-        }).min_by_key(|cell| super::squared_distance(infantry.cell,*cell));
-        let Some(target) = target else { continue; };
-        if super::orders::issue_tracked(&mut brain.tracked, brain.trace,
-            out, rules, obs, infantry.entity_id,
-            super::tracked::TrackedKind::Avoid, None, Some(target),
-            Goal::Move { cell: target }) { moved += 1; }
+    brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,out:&mut Outbox,
+    site:(u16,u16),maker:u64,
+)->usize {
+    if !obs.forces_enabled(){return 0;}
+    let Some(yard)=obs.entity_type(rules,maker).and_then(|ty|
+        ty.deploys_into.as_deref()).and_then(|name|rules.object(name)) else{return 0;};
+    let Some(blockers)=obs.deploy_clearable_blockers(rules,maker,yard,site) else{return 0;};
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    let mut moved=0;
+    let mut reserved=Vec::new();
+    let limit=if yard_stands(&brain.census){6}else{16};
+    for id in blockers {
+        if moved>=limit {break;}
+        let Some(u)=brain.census.units.iter().find(|u|u.entity_id==id).copied() else{continue;};
+        if !u.controllable() || u.in_service() || u.traits.yard_maker || u.traits.harvester
+            || u.traits.engineer || u.traits.spy || out.ordered_this_frame(id)
+            || brain.tracked.held(obs.tick(),id) || brain.tracked.tasks.get(id).is_some()
+            || brain.asset_guards.contains_key(&id) || brain.outpost_guards.contains_key(&id)
+            || brain.joint_ops.reserves(id) || obs.own_factory_handoff(rules,id).is_some()
+            || obs.attack_target(id).is_some() {continue;}
+        if obs.destination(id).is_some_and(|at|cell_distance(at,site)>=5){continue;}
+        let Some(ty)=obs.entity_type(rules,id) else{continue;};
+        let guns=super::safety::envelopes(rules,obs,id,&visible,true);
+        let target=[(7i32,0),(-7,0),(0,7),(0,-7),(6,6),(6,-6),(-6,6),(-6,-6)]
+            .into_iter().filter_map(|(dx,dy)|{
+                let x=u16::try_from(i32::from(site.0)+dx).ok()?;
+                let y=u16::try_from(i32::from(site.1)+dy).ok()?;
+                let at=(x,y);
+                (obs.is_cell_in_playfield(x,y) && obs.is_ground_walkable(x,y)
+                    && obs.can_reach(ty.movement_zone,u.cell,at)
+                    && super::safety::safe_leg(&guns,u.cell,at,true)
+                    && super::safety::safe_leg(&guns,at,at,false)
+                    && !reserved.contains(&at)).then_some(at)
+            }).min_by_key(|at|(super::squared_distance(u.cell,*at),*at));
+        let Some(target)=target else{continue;};
+        if super::orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
+            super::tracked::TrackedKind::Avoid,None,Some(target),Goal::Move{cell:target}) {
+            moved+=1;
+            reserved.push(target);
+        }
+    }
+    if moved>0 {
+        log::info!("auto play: v91_mcv_clear tick={} maker={maker} plot={site:?} movers={moved}",obs.tick());
     }
     moved
 }
@@ -1564,12 +1645,13 @@ mod tests {
         // the hostile infantry also serves as a genuine footprint blocker.
         let terrain_only = super::super::site_risk::YardSurvey::terrain_only_for_test();
         let cell = super::nearest_deploy_site(&obs, &rules, &space, &brain.census,
-            &terrain_only, maker, yard, (20, 20)).expect("a cell that takes the deploy");
+            &terrain_only, maker, yard, (20, 20),&std::collections::BTreeMap::new())
+            .expect("a cell that takes the deploy");
         assert!(space.ground_at(cell).buildable(),
             "the maker prefers buildable ground, got {cell:?}");
         let survey = super::super::site_risk::YardSurvey::read(&rules,&obs,yard,Some(maker));
         if let Some(candidate) = super::nearest_deploy_site(&obs, &rules, &space,
-            &brain.census, &survey, maker, yard, (20,20)) {
+            &brain.census, &survey, maker, yard, (20,20),&std::collections::BTreeMap::new()) {
             assert!(survey.site(&brain.census,Some((20,20)),candidate));
         }
     }

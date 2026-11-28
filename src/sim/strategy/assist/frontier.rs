@@ -58,6 +58,11 @@ pub(super) fn needed(
     free: i32,
 ) -> Option<(Item, (u16, u16))> {
     let yard = remote_yard(census, known)?;
+    let ty=obs.own_entities().find_map(|o|
+        (o.cell==yard).then(||obs.object_type(rules,o.type_id)).flatten()
+            .filter(|ty|ty.build_const_eligible() || ty.construction_yard))?;
+    let risk=super::site_risk::YardSurvey::read(rules,obs,ty,None);
+    if !risk.settled_site(census,None,yard,8) {return None;}
     let count = |pred: fn(&ObjectType) -> bool| local_count(rules, obs, yard, pred);
     if count(|ty| ty.resource_destination) == 0 {
         return Some((Item::Refinery, yard));

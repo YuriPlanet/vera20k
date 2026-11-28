@@ -467,6 +467,7 @@ fn shooting(rules: &RuleSet, obs: &Observation<'_>, actor: u64) -> bool {
 fn retreat_step(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
     guns: &[Envelope], rear: Cell, short: bool) -> Option<Cell> {
     let max = if short { 2 } else { 8 };
+    let agent=obs.entity_type(rules,unit.entity_id).is_some_and(|ty|ty.agent);
     let mut best = None;
     for ring in [2i32, 4, 6, 8] {
         if ring > max { break; }
@@ -475,8 +476,12 @@ fn retreat_step(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
             let (Ok(x), Ok(y)) = (u16::try_from(i32::from(unit.cell.0)+dx),
                 u16::try_from(i32::from(unit.cell.1)+dy)) else { continue; };
             let cell = (x,y);
-            if !safe_leg(guns, unit.cell, cell, true) || !valid_cell(rules, obs, unit, cell) { continue; }
-            let score = (covered(guns, cell), distance(cell,rear), ring, cell);
+            let safe=if agent {orders::spy_leg_safe(guns,unit.cell,cell,true)}
+                else{safe_leg(guns,unit.cell,cell,true)};
+            if !safe || !valid_cell(rules, obs, unit, cell) { continue; }
+            let inside=if agent {!orders::spy_leg_safe(guns,cell,cell,false)}
+                else{covered(guns,cell)};
+            let score = (inside, distance(cell,rear), ring, cell);
             if best.is_none_or(|old| score < old) { best = Some(score); }
         }
     }
@@ -539,9 +544,12 @@ fn native_goal(obs: &Observation<'_>, unit: &Unit) -> Option<Goal> {
 fn unsafe_goal(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
     guns: &[Envelope], goal: Goal) -> bool {
     let id = unit.entity_id;
+    let agent=obs.entity_type(rules,id).is_some_and(|ty|ty.agent);
+    let clear=|at,escape|if agent {orders::spy_leg_safe(guns,unit.cell,at,escape)}
+        else{safe_leg(guns,unit.cell,at,escape)};
     let to = match goal {
         Goal::Stop => return false,
-        Goal::Move {cell} => return !safe_leg(guns, unit.cell, cell, true),
+        Goal::Move {cell} => return !clear(cell,true),
         Goal::AttackMove {cell} | Goal::GuardAt {cell} | Goal::AttackCell {cell} => Some(cell),
         Goal::Attack {target} => {
             let Some(cell) = obs.observed_object_cell(target) else { return true; };
@@ -553,7 +561,7 @@ fn unsafe_goal(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
                 && obs.entity_type(rules,target).is_some_and(|ty|
                     ty.category==ObjectCategory::Infantry)
                 && obs.can_engage(rules,id,target) {
-                return covered(guns,unit.cell);
+                return !clear(unit.cell,false);
             }
             // A safe V3/Prism shot need not enter the target's own gun box.
             Some(if obs.engage(rules, id, target) == Engage::Ready { unit.cell } else { cell })
@@ -567,11 +575,12 @@ fn unsafe_goal(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
         Goal::Guard | Goal::Scatter | Goal::Deploy => Some(unit.cell),
         _ => return false,
     };
-    to.is_none_or(|to| !safe_leg(guns, unit.cell, to, false))
+    to.is_none_or(|to| !clear(to,false))
 }
 
 fn clear_task(brain: &mut AssistBrain, actor: u64) {
     brain.tracked.cancel_for_safety(actor);
+    brain.spy_waypoints.remove(&actor);
     brain.crate_claims.remove(&actor);
     brain.crate_returns.remove(&actor);
     // Do not discard a carrier's existing ferry ticket just because the
@@ -1449,10 +1458,13 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
             let native=native_goal(obs,unit);
             let capture_valid=|g:Goal,continuing:bool| {
                 let Goal::Capture{target}=g else{return false;};
-                if !unit.traits.engineer && !garrison_entry {return false;}
+                if !unit.traits.engineer && !garrison_entry && !agent {return false;}
                 let remembered=if continuing && actual_capture==Some(target) {
                     job.filter(|j|j.target==Some(target)).and_then(|j|j.cell)
                 } else {None};
+                if agent {
+                    return orders::spy_capture_route_safe(rules,obs,id,unit.cell,target,remembered,guns);
+                }
                 if obs.observed_object_cell(target).is_some() && unit.traits.engineer
                     && (!obs.can_take_building(rules,id,target)
                         || !super::site_risk::capture_site_safe(&brain.census,rules,obs,target,&visible))
@@ -1462,7 +1474,7 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
             let safe_next_capture=next.is_some_and(|g|capture_valid(g,false));
             let safe_native_capture=native.is_some_and(|g|capture_valid(g,true));
             let unsafe_order=|g:Goal,continuing:bool| {
-                if matches!(g,Goal::Capture{..}) && (unit.traits.engineer || garrison_entry) {
+                if matches!(g,Goal::Capture{..}) && (unit.traits.engineer || garrison_entry || agent) {
                     !(if continuing {safe_native_capture} else {safe_next_capture})
                 } else {unsafe_goal(rules,obs,unit,guns,g)}
             };
@@ -1473,7 +1485,9 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
             // The old square exposure check must not undo a Capture which
             // the shared, actor-specific route policy has already accepted.
             // Other combat/retreat orders still use the original envelopes.
-            let exposed=covered(guns,unit.cell) && !safe_native_capture && !safe_next_capture;
+            let leg=|at,escape|if agent {orders::spy_leg_safe(guns,unit.cell,at,escape)}
+                else{safe_leg(guns,unit.cell,at,escape)};
+            let exposed=!leg(unit.cell,false) && !safe_native_capture && !safe_next_capture;
             if safe_native_capture && next_bad {
                 // Reject the new bad click, not the already safe native
                 // job. No release or Stop merely because a proposal failed.
@@ -1482,10 +1496,10 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
             }
             // A new safe movement out of fire supersedes a bad old order.
             let safe_exit = next.is_some_and(|g| matches!(g,Goal::Move {cell}
-                if cell != unit.cell && safe_leg(guns,unit.cell,cell,true) && valid_cell(rules,obs,unit,cell)
+                if cell != unit.cell && leg(cell,true) && valid_cell(rules,obs,unit,cell)
                     && (!shooting(rules,obs,id) || distance(unit.cell,cell)<=2)));
             let native_exit = native.is_some_and(|g| matches!(g,Goal::Move {cell}
-                if cell != unit.cell && safe_leg(guns,unit.cell,cell,true))) && !native_bad;
+                if cell != unit.cell && leg(cell,true))) && !native_bad;
             // A safe, explicit replacement is allowed to cancel an unsafe
             // native pursuit. Do not veto the very retarget that saves it.
             let overrides = !exposed && next.is_some_and(|g| !next_bad && match g {
