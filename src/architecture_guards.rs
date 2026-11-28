@@ -366,12 +366,16 @@ const ENGINE: &[&str] = &[
 /// (path from `src/`, production text) of the engine's production files,
 /// without the modules declared under a test gate.
 fn engine_production_files() -> Vec<(&'static str, &'static str)> {
+    production_files_in(ENGINE)
+}
+
+fn production_files_in(roots: &[&str]) -> Vec<(&'static str, &'static str)> {
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let files = source_files(&src_root);
     let gated = test_gated_files(files);
     files
         .iter()
-        .filter(|file| ENGINE.iter().any(|root| file.rel.starts_with(root)))
+        .filter(|file| roots.iter().any(|root| file.rel.starts_with(root)))
         .filter(|file| !gated.contains(&file.rel))
         .filter_map(|file| Some((file.rel.as_str(), file.production.as_deref()?)))
         .collect()
