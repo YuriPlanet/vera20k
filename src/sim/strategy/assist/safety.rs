@@ -92,9 +92,16 @@ pub(super) fn remember_roles(brain: &mut AssistBrain, tick: u64) {
     let live: BTreeSet<_> = brain.census.units.iter()
         .filter(|u| !u.hand && !u.traits.spawned && matches!(u.slot, Slot::Infantry | Slot::Vehicle))
         .map(|u| u.entity_id).collect();
+    // Injury recovery and caution remain ground-only. Request cooldowns
+    // and veto diagnostics are shared with review_air_strikes. A fixed-wing
+    // actor must retain those records while alive, even during native
+    // reload/return when it may temporarily be unorderable.
+    let aircraft: BTreeSet<_> = brain.census.units.iter()
+        .filter(|u| !u.hand && !u.traits.spawned && u.slot == Slot::Aircraft)
+        .map(|u| u.entity_id).collect();
     brain.safety.wounded.retain(|id| live.contains(id));
-    brain.safety.requested.retain(|id, _| live.contains(id));
-    brain.safety.blocked_at.retain(|id, _| live.contains(id));
+    brain.safety.requested.retain(|id, _| live.contains(id) || aircraft.contains(id));
+    brain.safety.blocked_at.retain(|id, _| live.contains(id) || aircraft.contains(id));
     brain.safety.caution_until.retain(|id, until| live.contains(id) && tick < *until);
     let raiders = brain.squads.all().iter()
         .filter(|s| matches!(s.role, Role::Harass | Role::Scout))
@@ -1669,6 +1676,61 @@ mod tests {
         assert!(!escape_reduces(&guns,(25,20),(25,20)));
         let more=[guns[0],guns[1],Envelope {at:(25,29),reach:4}];
         assert!(!escape_reduces(&more,(25,20),(25,27)));
+    }
+
+    #[test]
+    fn v91_air_request_history_survives_role_refresh() {
+        let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[AircraftTypes]\n0=PLANE\n\
+             [PLANE]\nStrength=150\nArmor=light\nSpeed=14\n"
+        )).expect("air history fixture rules");
+        let mut sim=crate::sim::arena_fixture::rival_arena_known(&rules,0xA436);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner=sim.interner.intern("Americans");
+        let plane=sim.spawn_object("PLANE","Americans",10,20,255,&rules).unwrap();
+        let obs=Observation::new(&sim,owner);
+        let mut brain=AssistBrain::new(0xA436);
+        brain.rebuild_census(&rules,&obs);
+        let actor=brain.census.units.iter().find(|u|u.entity_id==plane).unwrap();
+        assert_eq!(actor.slot,Slot::Aircraft);
+
+        let goal=Goal::Stop;
+        brain.safety.requested.insert(plane,(goal,100));
+        brain.safety.blocked_at.insert(plane,100);
+        // Aircraft must not accidentally enter ground injury/caution pools.
+        brain.safety.wounded.insert(plane);
+        brain.safety.caution_until.insert(plane,100+CAUTION_FRAMES);
+        remember_roles(&mut brain,101);
+        assert_eq!(brain.safety.requested.get(&plane),Some(&(goal,100)));
+        assert_eq!(brain.safety.blocked_at.get(&plane),Some(&100));
+        assert!(!brain.safety.wounded.contains(&plane));
+        assert!(!brain.safety.caution_until.contains_key(&plane));
+
+        // A temporarily unorderable actor (e.g. native service) is still
+        // owned. Do not drop its retry history before it can resume.
+        brain.census.units.iter_mut().find(|u|u.entity_id==plane).unwrap().orderable=false;
+        remember_roles(&mut brain,100+RETRY_FRAMES-1);
+        assert!(brain.safety.requested.get(&plane).is_some_and(|(_,at)|
+            (100+RETRY_FRAMES-1u64).saturating_sub(*at)<RETRY_FRAMES));
+        remember_roles(&mut brain,100+RETRY_FRAMES);
+        assert!(brain.safety.requested.get(&plane).is_some_and(|(_,at)|
+            (100+RETRY_FRAMES).saturating_sub(*at)>=RETRY_FRAMES));
+
+        // Player/script takeover must release the assistant's history.
+        brain.census.units.iter_mut().find(|u|u.entity_id==plane).unwrap().hand=true;
+        remember_roles(&mut brain,200);
+        assert!(!brain.safety.requested.contains_key(&plane));
+        assert!(!brain.safety.blocked_at.contains_key(&plane));
+
+        // Losing the actor must also release both maps.
+        brain.census.units.iter_mut().find(|u|u.entity_id==plane).unwrap().hand=false;
+        brain.safety.requested.insert(plane,(goal,201));
+        brain.safety.blocked_at.insert(plane,201);
+        brain.census.units.retain(|u|u.entity_id!=plane);
+        remember_roles(&mut brain,202);
+        assert!(!brain.safety.requested.contains_key(&plane));
+        assert!(!brain.safety.blocked_at.contains_key(&plane));
     }
 
     #[test]
