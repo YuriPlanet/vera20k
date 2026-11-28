@@ -345,11 +345,24 @@ impl PreparedCampaignStartup {
             return None;
         }
         let campaign_index = usize::try_from(session.campaign_index()?).ok()?;
-        let campaign = campaigns.get(campaign_index)?.clone();
-        let (scenario_file, scenario_directory) = source.restored_loose_lookup(ra2_dir, launch_dir);
+        let campaign = campaigns.get(campaign_index)?;
+        if !campaign.enabled() {
+            return None;
+        }
+        // Launcher missions remain relative to the selected package, including
+        // when the saved game or package moved since this mission was played.
+        let from_package = campaigns.is_client_catalog()
+            && campaigns
+                .iter()
+                .any(|entry| entry.scenario().eq_ignore_ascii_case(session.map_name()));
+        let (scenario_file, scenario_directory) = if from_package {
+            (None, None)
+        } else {
+            source.restored_loose_lookup(ra2_dir, launch_dir)
+        };
         Some(Self {
             campaign_index,
-            campaign,
+            campaign: campaign.clone(),
             scenario: session.map_name().to_owned(),
             scenario_file: scenario_file.map(str::to_owned),
             mission_counter: session.campaign_mission_counter()?,
@@ -527,10 +540,13 @@ pub(crate) fn prepare_campaign_startup_at_index(
     launch_options: Option<CampaignLaunchOptions>,
     clock: &mut impl MatchSeedClock,
 ) -> Option<PreparedCampaignStartup> {
-    let campaign = campaigns.get(campaign_index)?.clone();
+    let campaign = campaigns.get(campaign_index)?;
+    if !campaign.enabled() {
+        return None;
+    }
     let (scenario, scenario_file) = prepare_campaign_scenario(
         scenario.unwrap_or_default(),
-        &campaign,
+        campaign,
         launch_options.as_ref(),
     )?;
     Some(PreparedCampaignStartup {
@@ -539,7 +555,7 @@ pub(crate) fn prepare_campaign_startup_at_index(
         // retaining the selected campaign's final movie and continuation identity.
         scenario_file,
         scenario,
-        campaign,
+        campaign: campaign.clone(),
         mission_counter: 1,
         difficulty,
         launch_options,

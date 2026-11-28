@@ -272,11 +272,19 @@ background when present. It reads the configured `BackgroundTexture` from
 `SkirmishLobby.ini` or looks for `gamelobbybg.png`, and draws its setup controls
 over the artwork.
 
-This import opens offline Skirmish with the supported maps and modes. It applies
-their plain mode INIs and uses VERA's game options. Client-only forced settings,
-random maps, campaigns specific to the client, and multiplayer through the
-imported catalog are outside this path. An explicit loading section in
-`mod.ini` takes precedence over the client folder's files.
+In **Single Player → New Campaign**, VERA shows the missions listed by the
+client, in the order the author chose. VERA reads the client’s battle list in
+`INI/`, including `BattleFSFileName` and numbered campaign buttons. A story
+selector can name a separate list for each entry in `[ChapterButtons]`.
+Select a mission and press
+**Start**. The map itself must be present as a readable file or in a mounted
+game archive. The client folder does not need a multiplayer map list for this.
+
+Offline Skirmish uses the supported maps and modes from the multiplayer
+catalog. A missing or unreadable catalog leaves those maps unavailable.
+Client-only forced settings, random maps and multiplayer through the imported
+catalog remain outside this path. An explicit loading section in `mod.ini`
+takes precedence over the client folder's files.
 
 The menu keeps your choice in `config.toml`, as a `mod` line under `[paths]`, and makes
 the file beside the program if there is none yet. You can write the line yourself:

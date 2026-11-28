@@ -248,6 +248,14 @@ impl ProcessAssets {
         self
     }
 
+    /// Mission rows frozen when the player selected the client folder. Their
+    /// indices are the indices used for campaign launch, continuation and saves.
+    pub(crate) fn client_campaigns(
+        &self,
+    ) -> Option<&[crate::assets::client_install::ClientCampaign]> {
+        self.resources.client_install.as_ref()?.campaigns.as_deref()
+    }
+
     pub(crate) fn uses_client_catalog(&self) -> bool {
         self.resources.client_install.is_some()
     }
@@ -550,10 +558,7 @@ impl ProcessAssets {
     /// INI roots name through the same archive/loose-file resolver as the
     /// other process sources.
     pub(crate) fn reload_campaigns(&mut self, assets: &AssetManager) {
-        self.apply_campaign_source(crate::rules::retail_sources::select_ini(
-            assets,
-            assets.ini_roots().battle(),
-        ));
+        Self::read_campaigns(assets, self.native_rules.as_ref(), &mut self.campaigns);
     }
 
     /// PrepareSession52DF25 retries Load_Campaigns when the retained array is empty.
@@ -571,31 +576,36 @@ impl ProcessAssets {
     /// ClearScene685609 re-reads the process-retained Campaign registry on
     /// saved loads too. It never infers campaign identity from a map name.
     pub(crate) fn refresh_campaigns_if_available(&mut self) {
-        let selected = self.manager.as_ref().map(|assets| {
-            crate::rules::retail_sources::select_ini(assets, assets.ini_roots().battle())
-        });
-        if let Some(selected) = selected {
-            self.apply_campaign_source(selected);
+        if let Some(assets) = self.manager.as_ref() {
+            Self::read_campaigns(assets, self.native_rules.as_ref(), &mut self.campaigns);
         }
     }
 
-    fn apply_campaign_source(
-        &mut self,
-        selected: Result<crate::rules::retail_sources::SelectedIni, String>,
+    fn read_campaigns(
+        assets: &AssetManager,
+        rules: Option<&crate::rules::process_owner::NativeRulesProcessOwner>,
+        campaigns: &mut Option<crate::rules::campaigns::CampaignRegistry>,
     ) {
-        let registry = self.campaigns.get_or_insert_with(Default::default);
-        let selected = match selected {
-            Ok(selected) => selected,
-            Err(error) => {
-                log::warn!("Campaign catalog unavailable: {error}");
-                return;
-            }
-        };
         let empty_movies = crate::rules::movies::MovieRegistry::default();
-        let movies = self
-            .native_rules
-            .as_ref()
-            .map_or(&empty_movies, |owner| owner.movies());
+        let movies = rules.map_or(&empty_movies, |rules| rules.movies());
+        if let Some(missions) = assets
+            .client_install()
+            .and_then(|client| client.campaigns.as_deref())
+        {
+            *campaigns = Some(crate::rules::campaigns::CampaignRegistry::from_client(
+                missions, movies,
+            ));
+            return;
+        }
+        let registry = campaigns.get_or_insert_with(Default::default);
+        let selected =
+            match crate::rules::retail_sources::select_ini(assets, assets.ini_roots().battle()) {
+                Ok(selected) => selected,
+                Err(error) => {
+                    log::warn!("Campaign catalog unavailable: {error}");
+                    return;
+                }
+            };
         registry.apply_ini(&selected.ini, movies);
         log::info!(
             "Campaign catalog read: {}",

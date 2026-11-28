@@ -75,7 +75,7 @@ Campaign, observer and generated-map presentation retain their existing paths;
 country row flags and status use the country presentation chain, and this
 support does not certify whole-frame parity.
 
-For offline CnCNet campaign launches, every game passes the client's explicit `Scenario`
+For offline CnCNet campaign launches using the game's BATTLEMD catalog, VERA passes the client's explicit `Scenario`
 independently of campaign record 0, as the upstream spawner's
 `StartScenario(ScenarioName, 1, 0)` call does. The retained first record supplies its real CD,
 final movie and continuation identity even when its authored Scenario differs. `CampaignID`
@@ -85,6 +85,11 @@ game keeps the Side 0/1 admission. This does not change named campaigns in VERA'
 The [native prefix controls](../tools/input_oracle/campaign_start_prefix.md) demonstrate
 filename/index/CD independence; they do not certify the installed legacy mod spawner,
 complete mission loading or all downstream campaign extensions.
+
+When a mod supplies a launcher mission list, a matching `Scenario` starts the
+listed mission with its CD and final movie. Disabled missions are refused.
+Nested mission maps come from the selected mod folder. An unlisted flat
+filename such as a generated `spawnmap.ini` keeps the external record-0 path.
 
 Supported extensions:
 

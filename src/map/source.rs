@@ -664,6 +664,34 @@ fn load_map_input_with_assets<T>(
     limit: Option<usize>,
     decode: impl Fn(MapInput<'_>) -> Result<T>,
 ) -> Result<T> {
+    if let Some(root) = assets.mod_dir()
+        && let Some(rows) = assets
+            .client_install()
+            .and_then(|client| client.campaigns.as_deref())
+    {
+        // The launcher admitted nested missions as loose files in this package.
+        // Recheck their containment on open, including an absolute path from a
+        // saved game. Never substitute a different map if the file moved.
+        let requested = Path::new(map_name);
+        let relative = requested.strip_prefix(root).unwrap_or(requested);
+        if let Some(name) = relative.to_str().filter(|name| name.contains(['/', '\\'])) {
+            let normalized = name.replace('\\', "/");
+            if let Some(row) = rows
+                .iter()
+                .find(|row| row.scenario.eq_ignore_ascii_case(&normalized))
+            {
+                let path = crate::assets::client_install::resolve_client_file(root, &row.scenario)
+                    .map_err(anyhow::Error::msg)?
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Launcher mission map {} is missing from the mod",
+                            row.scenario
+                        )
+                    })?;
+                return decode(read_loose_map_input_bounded(&path, limit)?);
+            }
+        }
+    }
     let local = local_map_path_in(assets.mod_dir(), ra2_dir, downloaded_maps_dir(), map_name)
         .and_then(|path| read_loose_map_input_bounded(&path, limit))
         .and_then(&decode);

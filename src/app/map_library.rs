@@ -1231,6 +1231,7 @@ mod tests {
             AssetManager::from_loose_root_for_test(dir.path()).with_mod_sources(&ResourceConfig {
                 mod_folder: Some(ModFolder::loose(dir.path().to_path_buf())),
                 client_install: Some(Arc::new(ClientInstall {
+                    campaigns: None,
                     maps: vec![],
                     modes: vec![],
                     theme: Default::default(),

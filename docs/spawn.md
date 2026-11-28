@@ -64,6 +64,12 @@ Skirmish mode. For a launch selecting another `GameMode`, use that row's digest 
 `game_modes`. Custom ids are reported too; if the catalog has no mode 1, the launcher must name
 its chosen id explicitly in `spawn.ini`.
 
+For a client folder with no usable Skirmish mode, `game_modes` is empty.
+The top-level digest then covers the selected base rules with no mode
+override. A launcher can still offer the enabled missions in `campaigns`.
+For imported campaign lists, each entry is one authored mission, in selector
+order, with the author's display text and scenario filename.
+
 ### Rules parts
 
 `rules_parts`, beside `rules_digest` and in each `game_modes` row, is that digest in parts, so a
