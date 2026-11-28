@@ -239,6 +239,8 @@ fn after_a_blocked_try_the_yard_waits_the_placement_delay() {
 #[test]
 fn a_failed_exit_abandons_the_object_and_refunds_it() {
     let mut f = fixture();
+    // The enemy's only object is the tank blocking the building site.
+    f.sim.session.game_options_mut_for_test().short_game = false;
     let enemy = f.sim.interner.intern("Enemy");
     f.sim
         .houses

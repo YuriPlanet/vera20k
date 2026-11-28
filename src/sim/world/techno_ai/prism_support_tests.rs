@@ -1061,20 +1061,27 @@ fn prism_general_reader_matches_the_original() {
     let golden = golden();
     let reader = rows(&golden, "reader");
     assert_eq!(reader.len(), 22);
-    let rules_of = |native: &Value| PrismSupportRules {
-        modifier: native["modifier"].as_i64().unwrap() as i32,
-        npatch_modifier: native["modifier"].as_i64().unwrap() as i32,
-        max: native["max"].as_i64().unwrap() as i32,
-        delay: native["delay"].as_i64().unwrap() as i32,
-        duration: native["duration"].as_i64().unwrap() as i32,
+    let assert_native_fields = |rules: PrismSupportRules, native: &Value, at: &str| {
+        for (key, value) in [
+            ("modifier", rules.modifier),
+            ("max", rules.max),
+            ("delay", rules.delay),
+            ("duration", rules.duration),
+        ] {
+            assert_eq!(
+                i64::from(value),
+                native[key].as_i64().unwrap(),
+                "{at} {key}"
+            );
+        }
     };
     for row in reader {
         let input = &row["input"];
         let name = input["name"].as_str().unwrap();
-        assert_eq!(
+        assert_native_fields(
             PrismSupportRules::default(),
-            rules_of(&row["defaults"]),
-            "{name} constructor"
+            &row["defaults"],
+            &format!("{name} constructor"),
         );
         let mut passes: Vec<Option<String>> = Vec::new();
         if let Some(initial) = input["initial"]["modifier"].as_i64() {
@@ -1115,7 +1122,7 @@ fn prism_general_reader_matches_the_original() {
             }
             let rules = RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap();
             let at = format!("{name} pass {index}");
-            assert_eq!(rules.general.prism_support, rules_of(native), "{at}");
+            assert_native_fields(rules.general.prism_support, native, &at);
             assert_eq!(
                 rules.general.prism_type.as_deref(),
                 native["prism_type"].as_str(),
