@@ -85,6 +85,16 @@ pub(crate) struct RulesSettings {
     /// Effective Kratos behavior of the startup rules. Stock games keep their original parts.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) kratos: bool,
+    /// Any NPatch feature or fix plays in the startup rules: a feature key,
+    /// `[General] NPatch=yes`, or the launch setting On. Left out while off,
+    /// so stock games keep their original parts.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) npatch: bool,
+    /// The NPExt fix chains play in the startup rules: `[General] NPatch=yes`
+    /// or the launch setting On. Left out while off, so stock games keep their
+    /// original parts.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) npatch_fixes: bool,
     /// The INI roots listed under `resources` and the theater suffix are all
     /// YR's (`ProcessAssets::stock_ini_roots`).
     pub(crate) ini_roots_stock: bool,
@@ -112,13 +122,14 @@ pub(crate) type AgreedIni =
     std::collections::BTreeMap<&'static str, std::collections::BTreeMap<&'static str, String>>;
 
 /// The VERA.INI keys whose values a launcher's network match plays and its
-/// rules digest covers: the launch settings (Ares, Kratos, RA2 Mode) and the
-/// player's own rule switches that match plays (`cncnet::start_spawn`, which
-/// leaves the Building Production Queue off). A new VERA.INI setting that
-/// changes the digest is named here in the same change.
+/// rules digest covers: the launch settings (Ares, Kratos, NPatch, RA2 Mode)
+/// and the player's own rule switches that match plays (`cncnet::start_spawn`,
+/// which leaves the Building Production Queue off). A new VERA.INI setting
+/// that changes the digest is named here in the same change.
 pub(crate) fn agreed_ini(
     ares: crate::util::ares_launch::AresSetting,
     kratos: crate::util::kratos_launch::KratosSetting,
+    npatch: crate::util::npatch_launch::NpatchSetting,
     ra2: bool,
     personal: &crate::rules::personal_rules::PersonalRules,
 ) -> AgreedIni {
@@ -126,6 +137,7 @@ pub(crate) fn agreed_ini(
     let vera = std::collections::BTreeMap::from([
         ("Ares", ares.ini_value().to_owned()),
         ("Kratos", kratos.ini_value().to_owned()),
+        ("NPatch", npatch.ini_value().to_owned()),
         ("RA2Mode", yes_no(ra2)),
         ("TerrainDeformation", yes_no(personal.terrain_deformation())),
         ("SuperweaponLimit", personal.superweapon_limit().to_string()),
@@ -263,6 +275,8 @@ impl RulesParts {
                 ares: "auto",
                 ares_mix: false,
                 kratos: false,
+                npatch: false,
+                npatch_fixes: false,
                 ini_roots_stock: true,
                 ra2: false,
                 resources: None,

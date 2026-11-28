@@ -36,6 +36,7 @@ and executes the saved command before it accepts the fixture.
 | `main-0b918d053.sav` | `0b918d053` (Wasm client modules on the control points) | `skirmish` |
 | `main-c3609b58a.sav` | `c3609b58a` (per-house driver policy, PR #4576) | `skirmish` |
 | `main-a17a144ca.sav` | `a17a144ca` (shared Chronosphere and Temporal warp-out flag) | `temporal` |
+| `npatch-1ec2905bba.sav` | `1ec2905bba` (NPatch launch setting and NPExt fixes) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -70,6 +71,10 @@ The image-states scenario registers the authored `COMPATGLOW` animation and
 a `POST` overlay using the same picture. The writer at `eb05f451e` included
 both types' image state in the rules digest before the alternate-theater ART
 flag existed. Its test checks both registries after conversion.
+
+The `1ec2905bba` writer is in PR #5250: fetch `pull/5250/head` before checking
+out the revision. Its `0xC3475E7D` layout is the first with the NPatch launch
+setting and NPExt fields.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
