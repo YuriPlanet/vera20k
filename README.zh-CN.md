@@ -87,6 +87,8 @@ VERA20K 的开发者都是你们的朋友。我们希望把庞大的中国红警
 欢迎在 GitHub 上[提交 issue](https://github.com/YuriPlanet/vera20k/issues)，或者来 [Discord](https://discord.gg/kmjRUn5m5F) 或 QQ 群（群号 1097193563）找我们。
 用中文写 issue 也完全没问题。
 
+**VERA20K Switch 交流 QQ 群：1132025619**（Switch 移植版专用，安装、更新与真机问题在这里讨论）。
+
 ## 自定义
 
 VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options** 菜单中调整声音、画面和操作设置，也可以开启 VERA 专属功能。游戏会将设置保存在 `VERA.INI` 中，其中 VERA 专属选项位于 `[VERA]` 节。

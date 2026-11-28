@@ -76,6 +76,8 @@ Admins: [hrusten](https://github.com/hrusten), [996666925](https://github.com/99
 
 Discussion is on [Discord](https://discord.gg/kmjRUn5m5F) and in the QQ group (1097193563).
 
+**VERA20K Switch QQ group: 1132025619.**
+
 ## Architecture
 
 The engine has three main parts:
