@@ -127,6 +127,9 @@ its passengers out instead of killing them
 Each implemented fix records its issue, the NPExt changelog item it adopts,
 and the native site the defect lives at, next to the Rust that changes it.
 The sections follow the behavior chains of #3024.
+NPExt item 15 is not adopted: NPSE 2.0 keeps `Spawned=yes` aircraft selectable;
+the ext173 hook (`0x5F6C5C -> 0xC2D1DB`, `WhatAmI==2`, `[type+0xD54]`) is
+NPExt-only.
 
 ### Rules and repeated INI reads
 
@@ -353,11 +356,6 @@ The sections follow the behavior chains of #3024.
 - #2941 (NPExt changelog item 95): a key release clears the held-key state
   even while the pause gate refuses the edge, so a held scroll key cannot
   keep the camera moving after a pause or focus loss.
-- #2964 (NPExt changelog item 15): a `Spawned=yes` aircraft such as a
-  carrier's Hornet is not selectable under NPatch. Native `Object5F6C30`
-  (+138) read only `Selectable=`; the type's `Spawned=` flag (Techno+0x6B8)
-  kept no selection arm, so players could box-select and order carrier-born
-  jets.
 - #2970 (NPExt changelog item 73): a building entering the Selling mission
   releases its gattling `Report=` loop immediately, instead of waiting for
   stage 2's limbo release (`0x006F6C6B`), so a sold Gatling cannon is silent.

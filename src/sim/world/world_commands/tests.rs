@@ -67,10 +67,10 @@ pub(super) fn spawn_rule_backed_unit(
     sim.substrate.entities.insert(entity);
 }
 
-/// NPExt item 15: a carrier's `Spawned=yes` aircraft is not selectable under
-/// NPatch; stock reads only `Selectable=` at `Object5F6C30 +138`.
+/// NPSE 2.0 keeps `Spawned=yes` aircraft selectable; NPExt ext173's
+/// `0x5F6C5C -> 0xC2D1DB` gate is not adopted.
 #[test]
-fn npatch_keeps_a_spawned_aircraft_unselectable() {
+fn npse_keeps_a_spawned_aircraft_selectable() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[AircraftTypes]\n0=HORNET\n\
          [HORNET]\nStrength=100\nSelectable=yes\nSpawned=yes\n",
@@ -86,7 +86,7 @@ fn npatch_keeps_a_spawned_aircraft_unselectable() {
     assert!(sim.object_is_selectable(101, &rules));
     let mut npatch = rules.clone();
     npatch.set_npatch_for_test(true);
-    assert!(!sim.object_is_selectable(101, &npatch));
+    assert!(sim.object_is_selectable(101, &npatch));
 }
 
 #[test]
