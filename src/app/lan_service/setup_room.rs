@@ -94,7 +94,8 @@ pub(super) fn announce(
     let name = local_name(frontend, &match_state.session);
     let broadcast = GlobalDestination::Broadcast { port_override: 0 };
     if discovery && let Ok(message) = LanMessage::named(LanNamedMessage::Discovery, &name) {
-        send(match_state, &message, broadcast, false);
+        let sent = send(match_state, &message, broadcast, false);
+        log::info!("LAN discovery broadcast: sent={sent}");
     }
     if query {
         let game_name = active_game_name(match_state).or_else(|| {
@@ -107,7 +108,31 @@ pub(super) fn announce(
         if let Some(game_name) = game_name
             && let Ok(message) = LanMessage::named(LanNamedMessage::GameQuery, &game_name)
         {
+            // Type3 binds the host's endpoint in the guest's roster. Query the
+            // admitted address directly while it is missing: the limited
+            // broadcast may leave through another interface on a multi-NIC PC.
+            if let Some(endpoint) = unbound_admitted_host(match_state) {
+                send(match_state, &message, direct(endpoint), false);
+            }
             send(match_state, &message, broadcast, false);
+        }
+    }
+    // A host also announces its room on the presence cadence, not only as a
+    // unicast reply to a client's Discovery. On real hardware a PC client's
+    // limited broadcast may leave through the wrong interface, or the client's
+    // firewall may drop our unicast reply, which left a room hosted on the
+    // Switch invisible to the PC while the reverse direction worked. The
+    // broadcast advertisement is the host's own announcement; every client
+    // already records it and ignores its own name, so it is safe to repeat.
+    if host_setup && presence {
+        let room_name = match_state
+            .session
+            .network_setup()
+            .and_then(|launch| launch.humans.first().map(|human| human.name.clone()))
+            .unwrap_or_default();
+        if let Ok(message) = LanMessage::advertisement(&room_name, true) {
+            let sent = send(match_state, &message, broadcast, false);
+            log::info!("LAN host advertisement broadcast: sent={sent}");
         }
     }
     if presence && lease_active {
@@ -130,6 +155,17 @@ pub(super) fn announce(
             send(match_state, &message, broadcast, false);
         }
     }
+}
+
+fn unbound_admitted_host(
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> Option<SocketAddrV4> {
+    let (_, endpoint) = match_state.lan_service.as_ref()?.admitted_host.as_ref()?;
+    match_state
+        .session
+        .network_endpoint_source(*endpoint)
+        .is_none()
+        .then_some(*endpoint)
 }
 
 pub(super) fn remote_sources(
@@ -285,11 +321,18 @@ fn setup_request(
         NetworkSetupRequest::RequestAcceptance => {
             LanMessage::start_prompt(&local_name(&state.frontend, &state.match_state.session))?
         }
-        NetworkSetupRequest::Chat(text) => chat_packet(
-            &local_name(&state.frontend, &state.match_state.session),
-            &active_game_name(&state.match_state).unwrap_or_default(),
-            text,
-        )?,
+        NetworkSetupRequest::Chat(text) => {
+            if unbound_admitted_host(&state.match_state).is_some() {
+                // The local echo already happened. Retain the send until Type3
+                // supplies the host's entry instead of queuing zero recipients.
+                return Ok(false);
+            }
+            chat_packet(
+                &local_name(&state.frontend, &state.match_state.session),
+                &active_game_name(&state.match_state).unwrap_or_default(),
+                text,
+            )?
+        }
         NetworkSetupRequest::PlayerChoices { slot, observer, .. } => {
             let message = LanMessage::player_choices(
                 &local_name(&state.frontend, &state.match_state.session),

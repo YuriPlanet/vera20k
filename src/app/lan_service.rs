@@ -198,10 +198,84 @@ impl LanService {
         // IPv4 adaptation: limited broadcast on the OS-selected interface.
         // Explicit interface/target selection remains a separate transport
         // option; never reinterpret retail IPX DestNet/NetCard as IPv4 values.
-        Self::open_on(
-            UdpBindConfig::default(),
-            &[SocketAddrV4::new(Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT)],
-        )
+        let mut targets = vec![SocketAddrV4::new(Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT)];
+        for extra in Self::horizon_subnet_broadcasts() {
+            if !targets.contains(&extra) {
+                targets.push(extra);
+            }
+        }
+        log::info!("LAN discovery targets: {targets:?}");
+        Self::open_on(UdpBindConfig::default(), &targets)
+    }
+
+    /// Horizon's bsd stack surfaces a failed broadcast send only through the
+    /// service report, which the lobby drops, so the interface's own directed
+    /// broadcast joins the limited one. nifm supplies the address and mask.
+    #[cfg(target_os = "horizon")]
+    fn horizon_subnet_broadcasts() -> Vec<SocketAddrV4> {
+        unsafe extern "C" {
+            fn platform_network_profile(
+                ip: *mut u8,
+                mask: *mut u8,
+                gateway: *mut u8,
+                size: usize,
+            ) -> bool;
+        }
+        fn parse_quad(text: &[u8]) -> Option<u32> {
+            let text = core::str::from_utf8(text).ok()?;
+            let text = text.split('\0').next()?.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let mut value = 0u32;
+            for (index, part) in text.split('.').enumerate() {
+                if index >= 4 {
+                    return None;
+                }
+                let byte: u32 = part.parse().ok()?;
+                if byte > 255 {
+                    return None;
+                }
+                value = (value << 8) | byte;
+            }
+            Some(value)
+        }
+        let mut ip = [0u8; 16];
+        let mut mask = [0u8; 16];
+        let mut gateway = [0u8; 16];
+        let ok = unsafe {
+            platform_network_profile(
+                ip.as_mut_ptr(),
+                mask.as_mut_ptr(),
+                gateway.as_mut_ptr(),
+                16,
+            )
+        };
+        if !ok {
+            log::info!("LAN: no nifm IPv4 profile; limited broadcast only");
+            return Vec::new();
+        }
+        log::info!(
+            "LAN nifm profile: ip={} mask={} gateway={}",
+            core::str::from_utf8(&ip).unwrap_or("?"),
+            core::str::from_utf8(&mask).unwrap_or("?"),
+            core::str::from_utf8(&gateway).unwrap_or("?"),
+        );
+        let (Some(address), Some(netmask)) = (parse_quad(&ip), parse_quad(&mask)) else {
+            log::info!("LAN: nifm profile unreadable; limited broadcast only");
+            return Vec::new();
+        };
+        let broadcast = address | !netmask;
+        let octets = broadcast.to_be_bytes();
+        vec![SocketAddrV4::new(
+            Ipv4Addr::new(octets[0], octets[1], octets[2], octets[3]),
+            DEFAULT_LAN_PORT,
+        )]
+    }
+
+    #[cfg(not(target_os = "horizon"))]
+    fn horizon_subnet_broadcasts() -> Vec<SocketAddrV4> {
+        Vec::new()
     }
 
     /// The same physical service with explicit interfaces for two independent
@@ -216,6 +290,7 @@ impl LanService {
             LanConnections::new(LanConnectionConfig::default(), LOBBY_RETRY_TIMING),
         )?;
         transport.set_broadcast_targets(discovery_targets)?;
+        log::info!("LAN transport ready: {transport:?}");
         Ok(Self::with_transport(transport))
     }
 
@@ -676,6 +751,7 @@ impl LanService {
         self.maps.cancel();
         self.deferred_setup.clear();
         self.pending_setup.clear();
+        let has_scope = self.setup_scope.is_some();
         let receipt = !matches!(reason, DepartureReason::CancelJoin { .. });
         if let DepartureReason::CancelJoin { .. } = reason {
             let endpoint = self
@@ -702,12 +778,15 @@ impl LanService {
                 )))?,
                 "canceled join could not enter the cleared FIFO"
             );
-        } else {
+        } else if has_scope {
             anyhow::ensure!(
                 self.queue_departure(session, now)?,
                 "departure could not enter the cleared FIFO"
             );
         }
+        // Without an admitted scope (a room opened but never joined) there is
+        // no peer to tell and no receipt to await: leave at once instead of
+        // failing, which otherwise leaves Back dead in a fresh LAN room.
         self.departure = Some(DepartureWait {
             reason,
             deadline: super::match_runtime::session::WallBucketTimer::start(now, 600),
@@ -1280,6 +1359,21 @@ pub(super) fn closed_visit() -> anyhow::Error {
 
 fn fresh_nonce() -> anyhow::Result<[u8; 16]> {
     let mut nonce = [0; 16];
+    #[cfg(target_os = "horizon")]
+    {
+        // getrandom 0.3 has no Horizon backend (fill() returns Unsupported), so
+        // every join/host failed with "OS multiplayer nonce generation failed".
+        // runtime.c exposes libnx's hardware randomGet as C getrandom.
+        unsafe extern "C" {
+            fn getrandom(buf: *mut u8, len: usize, flags: u32) -> isize;
+        }
+        let got = unsafe { getrandom(nonce.as_mut_ptr(), nonce.len(), 0) };
+        anyhow::ensure!(
+            got == nonce.len() as isize,
+            "OS multiplayer nonce generation failed"
+        );
+    }
+    #[cfg(not(target_os = "horizon"))]
     getrandom::fill(&mut nonce)
         .map_err(|_| anyhow::anyhow!("OS multiplayer nonce generation failed"))?;
     anyhow::ensure!(nonce != [0; 16], "OS multiplayer nonce generation failed");
@@ -1543,6 +1637,19 @@ fn service_transport(
         .and_then(|s| s.transport.as_mut())
     {
         let report = transport.service(now);
+        // Horizon diagnosis: the lobby otherwise drops every service report,
+        // so a silent broadcast failure would never reach the client log.
+        if now % 512 == 0 {
+            log::info!(
+                "LAN lobby I/O: sent={} received={} malformed={} would_block={} failed_peer={:?} io_error={:?}",
+                report.sent_datagrams,
+                report.received_datagrams,
+                report.malformed_datagrams,
+                report.send_would_block,
+                report.failed_peer,
+                report.first_io_error,
+            );
+        }
         !report.delivery_failed()
     } else {
         true
@@ -2163,6 +2270,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 .as_mut()
                 .ok_or_else(closed_visit)?;
             let open = flags & 1 != 0;
+            log::info!("LAN advertisement from {}: {}", incoming.source, name);
             service.record_advertised_game(incoming.source, name, open, now);
             project_games(state);
         }

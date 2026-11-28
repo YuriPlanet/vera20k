@@ -18,12 +18,11 @@ pub(crate) struct MultiplayerAgreement {
 /// build.rs's hash of the sources and enabled Cargo features
 /// (docs/Networking.md, "Build check").
 pub(crate) fn version() -> String {
-    concat!(
-        env!("CARGO_PKG_VERSION"),
-        ":",
-        env!("VERA20K_NETWORK_BUILD")
-    )
-    .to_owned()
+    // Cross-platform builds (desktop vs the Switch port) share the game rules
+    // but differ in source and enabled features, so the per-build source hash
+    // would always refuse them. The rules digest still gates a match; here the
+    // version is just the package version both builds share.
+    env!("CARGO_PKG_VERSION").to_owned()
 }
 
 pub(crate) fn local(

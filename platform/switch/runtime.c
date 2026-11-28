@@ -40,7 +40,38 @@ static void setup_rust_tls(void) {
     __asm__ volatile("msr tpidr_el0, %0" : : "r"(pointer) : "memory");
 }
 
-void userAppInit(void) { setup_rust_tls(); }
+// std::net (newlib sockets) needs libnx's bsd service before the first
+// socket()/bind(); without it the LAN lobby cannot open UDP 1234/1236.
+void userAppInit(void) {
+    setup_rust_tls();
+    Result socket_rc = socketInitializeDefault();
+    if (R_FAILED(socket_rc)) {
+        // Keep booting: single-player and save data work without sockets.
+        printf("VERA20k: socketInitializeDefault failed: 0x%x\n", socket_rc);
+    }
+}
+
+void userAppExit(void) { socketExit(); }
+
+// The active network profile's IPv4 facts as dotted-quad strings. Horizon's
+// bsd stack reports a failed broadcast send only through the game's service
+// report, so the LAN service also targets the subnet's directed broadcast;
+// that needs the interface's address and mask, which std::net cannot read.
+bool platform_network_profile(char *ip, char *mask, char *gateway, size_t size) {
+    if (!ip || !mask || !gateway || size < 16) return false;
+    ip[0] = mask[0] = gateway[0] = '\0';
+    if (R_FAILED(nifmInitialize(NifmServiceType_User))) return false;
+    // nifmGetCurrentNetworkProfile reports the *configured* (often DHCP-zero)
+    // values; nifmGetCurrentIpConfigInfo reports the address actually in use.
+    u32 addr = 0, net = 0, route = 0, dns1 = 0, dns2 = 0;
+    Result rc = nifmGetCurrentIpConfigInfo(&addr, &net, &route, &dns1, &dns2);
+    nifmExit();
+    if (R_FAILED(rc)) return false;
+    snprintf(ip, size, "%u.%u.%u.%u", addr & 0xFF, (addr >> 8) & 0xFF, (addr >> 16) & 0xFF, (addr >> 24) & 0xFF);
+    snprintf(mask, size, "%u.%u.%u.%u", net & 0xFF, (net >> 8) & 0xFF, (net >> 16) & 0xFF, (net >> 24) & 0xFF);
+    snprintf(gateway, size, "%u.%u.%u.%u", route & 0xFF, (route >> 8) & 0xFF, (route >> 16) & 0xFF, (route >> 24) & 0xFF);
+    return true;
+}
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -134,6 +165,102 @@ int32_t platform_applet_type(void) { return appletGetAppletType(); }
 uint64_t platform_memory_size(int32_t info_type) {
     uint64_t value = 0;
     return R_SUCCEEDED(svcGetInfo(&value, (InfoType)info_type, CUR_PROCESS_HANDLE, 0)) ? value : 0;
+}
+
+// Whole-machine CPU load per core for the performance panel. Horizon exposes
+// idle ticks through svcGetInfo(InfoType_IdleTickCount), but only for the core
+// the calling thread is running on, so one low-priority preemptible worker per
+// allowed core keeps sampling. Each worker accumulates busy/total ticks since
+// start; platform_core_ticks hands the cumulative counters to Rust, which diffs
+// two readings exactly as its Windows/Linux/macOS samplers do.
+typedef struct {
+    uint64_t busy;
+    uint64_t total;
+} VeraCoreTicks;
+
+typedef struct {
+    int core;
+} VeraCoreSamplerArg;
+
+static uint64_t g_core_busy[4];
+static uint64_t g_core_total[4];
+static bool g_core_valid[4];
+static VeraCoreSamplerArg g_core_args[4];
+static Thread g_core_threads[4];
+static Mutex g_core_lock;
+static bool g_core_attempted;
+static bool g_core_started;
+
+static void core_load_sampler(void *argument) {
+    const int core = ((VeraCoreSamplerArg *)argument)->core;
+    // IdleTickCount requires the zero handle, even for the calling core.
+    const u64 subtype = (u64)core;
+    u64 previous_idle = 0;
+    u64 previous_tick = armGetSystemTick();
+    if (R_FAILED(svcGetInfo(&previous_idle, InfoType_IdleTickCount, INVALID_HANDLE, subtype))) {
+        return;
+    }
+    for (;;) {
+        svcSleepThread(200000000ULL); // 200 ms, one panel window's sampling share
+        u64 idle = 0;
+        const u64 now = armGetSystemTick();
+        if (R_SUCCEEDED(svcGetInfo(&idle, InfoType_IdleTickCount, INVALID_HANDLE, subtype))) {
+            const u64 total = now - previous_tick;
+            const u64 idle_delta = idle - previous_idle;
+            if (total != 0 && idle_delta <= total) {
+                mutexLock(&g_core_lock);
+                g_core_busy[core] += total - idle_delta;
+                g_core_total[core] += total;
+                g_core_valid[core] = true;
+                mutexUnlock(&g_core_lock);
+            }
+        }
+        previous_tick = now;
+        previous_idle = idle;
+    }
+}
+
+static void start_core_samplers(void) {
+    u64 mask = 0;
+    if (R_FAILED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0))) return;
+    mutexInit(&g_core_lock);
+    unsigned started = 0;
+    for (int core = 0; core < 4; ++core) {
+        if (!(mask & (1ULL << core))) continue;
+        g_core_args[core].core = core;
+        // 0x3B on cores 0..2 enables preemptive multithreading, so the sampler
+        // still runs while the game's own threads are busy.
+        Result rc = threadCreate(&g_core_threads[core], core_load_sampler,
+            &g_core_args[core], NULL, 0x4000, 0x3B, core);
+        if (R_FAILED(rc)) continue;
+        if (R_FAILED(threadStart(&g_core_threads[core]))) {
+            threadClose(&g_core_threads[core]);
+            continue;
+        }
+        ++started;
+    }
+    g_core_started = started > 0;
+}
+
+// Copies up to `max` per-core cumulative {busy,total} tick counters in core
+// order and returns how many were written. 0 until the first sampler window.
+uint32_t platform_core_ticks(VeraCoreTicks *out, uint32_t max) {
+    if (!out || max == 0) return 0;
+    if (!g_core_attempted) {
+        g_core_attempted = true;
+        start_core_samplers();
+    }
+    if (!g_core_started) return 0;
+    uint32_t count = 0;
+    mutexLock(&g_core_lock);
+    for (int core = 0; core < 4 && count < max; ++core) {
+        if (!g_core_valid[core]) continue;
+        out[count].busy = g_core_busy[core];
+        out[count].total = g_core_total[core];
+        ++count;
+    }
+    mutexUnlock(&g_core_lock);
+    return count;
 }
 uint64_t platform_buttons(void) { padUpdate(&pad); return padGetButtonsDown(&pad); }
 uint64_t platform_buttons_held(void) { return padGetButtons(&pad); }

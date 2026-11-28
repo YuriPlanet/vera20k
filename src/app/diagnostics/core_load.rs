@@ -9,6 +9,7 @@
 //! - **Anything else** (the web build): no reading, and the panel hides the row.
 
 /// One logical core's running busy and total time, in the platform's ticks.
+#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct CoreTicks {
     busy: u64,
@@ -247,7 +248,43 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "horizon")]
+mod platform {
+    //! One preemptible sampler thread per allowed core reads
+    //! `svcGetInfo(InfoType_IdleTickCount)`, which the kernel only answers for
+    //! the caller's current core. The C side accumulates busy/total ticks and
+    //! hands them over when the panel closes a window.
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct HorizonCoreTicks {
+        busy: u64,
+        total: u64,
+    }
+
+    unsafe extern "C" {
+        fn platform_core_ticks(out: *mut HorizonCoreTicks, max: u32) -> u32;
+    }
+
+    pub(super) fn core_ticks() -> Option<Vec<super::CoreTicks>> {
+        let mut buffer = [HorizonCoreTicks::default(); 4];
+        let count = unsafe { platform_core_ticks(buffer.as_mut_ptr(), buffer.len() as u32) };
+        if count == 0 {
+            return None;
+        }
+        Some(
+            buffer[..count as usize]
+                .iter()
+                .map(|entry| super::CoreTicks {
+                    busy: entry.busy,
+                    total: entry.total,
+                })
+                .collect(),
+        )
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos", target_os = "horizon")))]
 mod platform {
     pub(super) fn core_ticks() -> Option<Vec<super::CoreTicks>> {
         None
