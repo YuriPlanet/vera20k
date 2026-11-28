@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::{
-    blank_comments_and_literals, closing, count_identifier, engine_production_files, source_files,
-    strip_test_items, test_gated_files,
+    ENGINE, blank_comments_and_literals, closing, count_identifier, engine_production_files,
+    production_files_in, source_files, strip_test_items, test_gated_files,
 };
 
 /// Identifiers that enter the worker pool: the `sim::parallel` module (any
@@ -36,7 +36,7 @@ fn pool_entry_count(code: &str) -> usize {
         .sum()
 }
 
-/// Every engine production file that enters the worker pool, with its count
+/// Every engine or radar production file that enters the worker pool, with its count
 /// of entry mentions and what its pooled tasks do about the shared cell
 /// Dummy (`map::resolved_terrain::SharedCellDummy`). No pooled task writes
 /// the Dummy's other words: every writer of them takes `&mut` of the grid,
@@ -176,7 +176,8 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
 
 #[test]
 fn pool_entries_say_how_their_tasks_treat_the_cell_dummy() {
-    let found: BTreeMap<&str, usize> = engine_production_files()
+    let roots = [ENGINE, &["render/radar/"]].concat();
+    let found: BTreeMap<&str, usize> = production_files_in(&roots)
         .into_iter()
         .map(|(file, production)| (file, pool_entry_count(production)))
         .filter(|&(_, count)| count > 0)
