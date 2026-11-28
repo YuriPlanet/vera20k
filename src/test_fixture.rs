@@ -17,6 +17,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+/// Whether a recorded stock-start command script (`tools/map_observation.*`)
+/// still names the objects it meant. NPatch (#2971): un-owned tech buildings
+/// skip their opening anims, which take IDs from the shared counter, so later
+/// objects get other IDs.
+/// Goldens recorded from the stock game: the NPatch arms never overwrite
+/// them, so every build starts from the same IDs.
+pub const RECORDED_STOCK_START_IDS: bool = true;
+
 /// The checkout root that fixture paths start from. This crate's manifest
 /// sits in `src/`, and Cargo runs its tests from there, so tests name checkout
 /// files from this root, never from the working directory.
@@ -200,7 +208,7 @@ where
 /// The stack of the threads the game loads and plays on: its main thread has
 /// 8 MiB on every platform (`build.rs` links `/STACK` on Windows), as the
 /// simulation thread has (`SimWorker::spawn`).
-pub const GAME_STACK_BYTES: usize = 8 << 20;
+pub use crate::util::GAME_STACK_BYTES;
 
 /// Run a test's body on a thread with the game's stack instead of libtest's
 /// 2 MiB one, under the test's name, and pass its panic on. Unoptimized, the

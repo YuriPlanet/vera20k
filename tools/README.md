@@ -16,9 +16,10 @@ oracle families index their own fixtures and producers.
 | Inspect process audio definitions, sample sources and retention evidence | [Process audio catalog owner](audio_catalog_owner.md), `asset sound` |
 | Wait for builds; test, check, lint or build the current checkout; preserve A/B binaries | `python -m tools.cargo_run` (below) |
 | Avoid shell traps that make a failed run look clean | [shell pitfalls](#shell-pitfalls) |
-| Compile and test one optional capability (`phobos`, `npatch`, diagnostic builds), or all of them | [capabilities](../docs/capabilities.md), `python -m tools.capability_tests` |
+| Compile and test one optional capability (`phobos`, diagnostic builds), or all of them | [capabilities](../docs/capabilities.md), `python -m tools.capability_tests` |
 | Run a committed test map headless or interactive, by scenario name | [capabilities](../docs/capabilities.md#test-maps), `python -m tools.run_test_map` |
 | Generate a large map, such as 500×500 with 30 starts | `python -m tools.scale_map large500.map --size 500 --starts 30` |
+| Time the 20,000-unit, 30-house battle: the simulation tick and the client frame, on the shipping profile | [the scale benchmark](../docs/scale-benchmark.md), `python -m tools.scale_bench` |
 | Find a built or preserved host executable for shell use | `python -m tools.cargo_run --resolve asset --profile release` (below) |
 | Run retail corpus checks or export a decoder-baseline candidate | [retail corpus](retail_corpus.md) |
 | Check hermetic gameplay fixtures against production-selected retail sources | [retail fixture contracts](retail_fixture_contracts.md), ordinary library tests with `RA2_DIR` |
@@ -229,6 +230,11 @@ incrementally, so a play-test, capture or other run after an edit rebuilds in a 
 time. Keep timing and performance numbers on `--release`. The runner records, labels and
 resolves `fast` host executables as it does `release` and `debug` ones.
 
+A timing run needs the same quiet: `tools.scale_bench` takes the shared lock
+for each timed run (`cargo_run.build_lock`), so a cooperating build waits for
+it as it would for another build, and the run starts only once no Cargo or
+rustc is running.
+
 `--wait-seconds 60` bounds the wait (default one hour). Ctrl-C interrupts the
 runner. It does not kill other owners. Failed commands retain their exit code,
 produce no label and leave compiler diagnostics visible. Source edits during a
@@ -294,7 +300,9 @@ If the argument is omitted, the extractor reads `RA2_DIR`, then `config.toml`.
 
 A label preserves every executable reported by **that Cargo invocation**, including
 fresh cache hits, under `<git-common-dir>/owned-builds/artifacts/<label>`.
-Executables retain their original basename inside numbered subdirectories.
+Executables retain their original basename inside numbered subdirectories. Each has
+a copy of the build’s two loose `Terrain` files beside it, so map loads still work
+after the checkout changes.
 The printed directory's `manifest.json` gives the executable filenames, SHA-256s,
 checkout, commit, dirty status, combined tracked/nonignored source hash, command,
 Cargo/Rust versions and common build environment overrides. Labels cannot be
@@ -365,8 +373,9 @@ are adopted only when their live checkout/common Git directory and namespace
 prove ownership. A registered cache whose checkout no longer exists is abandoned
 once it has been idle ten minutes (`ABANDONED_SECONDS`), it sits in this repository's
 cache root under its checkout's namespace, and no run holds that checkout's lock.
-Every pass then removes the Cargo profile output in it, `--target` builds of any
-profile included, whatever the budgets, apart from files a preserved or latest build
+Every pass then removes the Cargo profile output in it, host and `--target` builds
+of any profile (such as `shipping` or `wasm`) included, whatever the budgets, apart
+from files a preserved or latest build
 still names; its latest record goes first, since only its live checkout could resolve
 it. Empty directories go with it, and a cache left empty leaves the registry.
 Unregistered or unverifiable caches stay untouched.
@@ -490,7 +499,9 @@ and unmet targets, each cache profile's last use and the profiles whose working
 sets it evicted, in eviction order, and the checkouts whose held lock alone kept
 an otherwise reclaimable executable alive. Releasing one of those locks makes
 that executable reclaimable, so a later pass stops trusting the receipt while
-the lock is gone. A pass removes receipts older than seven days. Dry runs never remove files; their projected space is an estimate.
+the lock is gone. A pass removes receipts older than seven days, and an applied
+pass removes the inspection record of each executable that no longer exists.
+Dry runs never remove files; their projected space is an estimate.
 APFS clones/snapshots and unrelated volume activity can make observed reclamation
 differ from file allocation; applying a plan rechecks real free space and tries
 additional eligible cold entries when necessary. Plans are never reused for deletion.

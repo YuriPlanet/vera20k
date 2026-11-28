@@ -47,8 +47,11 @@ Thumbs.db
 !/docs/save-compatibility.md
 !/docs/capabilities.md
 !/docs/rfcs/
+!/docs/hd-art.md
 !/docs/wasm.md
+!/docs/aarch64-linux.md
 !/docs/sim-thread.md
+!/docs/scale-benchmark.md
 !/docs/ares.md
 !/docs/android.md
 !/docs/ares-side-defaults.md
@@ -104,12 +107,14 @@ Thumbs.db
 !/docs/ini-roots.md
 !/docs/personal-rules.md
 !/docs/modding.md
+!/docs/wasm-modules/
 !/docs/map-format.md
 !/docs/terrain-deformation.md
 !/docs/ts-ice.md
 !/docs/superweapon-limit.md
 !/docs/dormant-stock-rules.md
 !/docs/ts-ion-cannon.md
+!/docs/ts-webs.md
 !/docs/_config.yml
 !/docs/index.md
 !/docs/menu-reference.md
@@ -130,6 +135,7 @@ Thumbs.db
 !/docs/formation-line.md
 !/docs/ferry.md
 !/docs/auto-repair.md
+!/docs/autosave.md
 !/docs/level-bridge-decks.md
 !/docs/minimap-beacons.md
 !/docs/primary-rotation.md
@@ -151,6 +157,9 @@ Thumbs.db
 !/docs/zh-CN/
 !/docs/images/
 !/docs/images/**
+!/docs/picture-model-art.md
+!/docs/opus-audio.md
+!/docs/zoom-one-pass.md
 
 .mcp.json
 # Cloudflare CLI cache: holds the account ID and email wherever `cf` runs.

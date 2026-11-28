@@ -74,21 +74,88 @@ ShowMeTheMoney=250
 ```
 
 写负数则扣钱。给钱按「每次范围伤害」结算一次，所以 CellSpread 爆炸不会按受害者数量重复给；
-而且必须有攻击方所属——没有来源的范围伤害（炸弹引信、动画落地）不给钱。
+而且必须有攻击方所属——没有攻击方所属的范围伤害不给钱。
 
 Kratos 在 `MapClass::DamageArea` 钩子（`0x489280`，给钱分支 `0x489286`，
 [源码](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/MapExtHook.cpp)）里做这件事：
-VERA 把键读进 `WarheadType::show_me_the_money`，并在
-`world_receiver::apply_area_damage_in_run_with_target` 结算——直接调用和伤害事务两条路径都
-经过这个所有者。漂浮的 `+$` 文字没有移植：VERA 没有伤害文字这一所有者，所以
-`ShowMeTheMoneyDisplay` 不读取，也不会点亮开关。
+VERA 把键读进 `WarheadType::show_me_the_money`，在 `world_receiver::collect_area_at` 开头
+结算——这是 `0x489280` 的共享入口，直接调用、伤害事务和弹丸引爆都经过它。漂浮的 `+$` 文字
+没有移植：VERA 没有伤害文字这一所有者，所以 `ShowMeTheMoneyDisplay` 不读取，也不会点亮开关。
+
+## 只打空中的抛射体
+
+在 `[ProjectileType]`（抛射体类型）段写 `AAOnly=yes`，该抛射体就拒绝朝不在空中的目标开火：
+
+```ini
+[MissileAA]
+AA=yes
+AAOnly=yes
+```
+
+Kratos 把这个检查放在 `TechnoClass_CanFire` 钩子（`0x6FC339`，拒绝时返回 `0x6FCB7E` =
+ILLEGAL）：当目标不在空中、开火者的 `LandTargeting` 不为 `1`（`Land_Not_OK`，原版对陆地目标本来就会
+拒绝）且抛射体带 `AA=yes` 时终止发射。没有 `AA=yes` 时该键不起作用，与 Kratos 一致
+（[源码](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/Status/CanFireCheck.cpp)）。
+
+VERA 把这个键读进 `ProjectileType::aa_only`，在 `sim::combat::fire_error` 里与同一个钩子的
+Phobos、Ares 分支并列判定。它只是原版已有类型上的一个开关，所以放在该类型的读取器里，
+而不是单独开一个模块。
+
+## 武器要钱
+
+在 `[WeaponType]` 写 `NoMoneyNoTalk`，开火方所属不够这笔钱就无法开火；写负数则是「钱太多就不
+打」，超过该数值的绝对值时拒绝：
+
+```ini
+[GoldShell]
+NoMoneyNoTalk=1000
+```
+
+同一段写 `DontNeedMoney=yes` 跳过该检查。数值在每次请求开火时读取，所以所属攒够钱后下一次
+尝试就能开火。
+
+Kratos 在 `TechnoStatus::CanFire_CheckWeapon` 里做这件事，运行于 `TechnoClass::CanFire`
+钩子（`0x6FC339`，拒绝返回 `0x6FCB7E` = ILLEGAL），并且它的 AE 也能提供该数值
+（`src/Ext/TechnoType/Status/CanFireCheck.cpp`）。VERA 在 `kratos_read` 里读取这两个武器键，
+并在 `sim::combat::fire_error` 中与同一钩子的其它分支并列判定。提供数值的 AttachEffect 尚未
+移植：只认武器自己写的键。
+
+## 冻结类型
+
+在 `[TechnoType]` 写 `Wreck=yes`，该类型就是不可使用的残骸：不移动、不索敌，炮塔也不转。
+
+```ini
+[HTNK_HULK]
+Wreck=yes
+```
+
+在 Kratos 里这个键只是逐单位 `Freezing` 字节的三个来源之一
+（`src/Ext/TechnoType/Status/Freeze.cpp`），另外两个是活着的 `Freeze` 脚本和
+`VectorFreezeActive` 闩锁。`Freezing` 成立时，单位每次更新都会清空目标并强制停下
+（`TechnoStatus::OnUpdate_Freeze`），`TechnoClass::IsUnderEMP`（`0x70EFD0`）回答 true，
+引擎的运动与朝向钩子也拒绝推进它（`0x4CCBB3`、`0x54AED0`、`0x6622E0`，以及 `0x736A95`
+的炮塔自转分支）。
+
+VERA 在 `rules::kratos_freeze` 里从类型推导该状态，这对 `Wreck` 是精确的：残骸存活期间一直
+冻结，因此不需要逐单位标记，也不需要存档字段。将来那两个逐单位来源会跟自己的所有者一起进来，
+在同一个地方增加运行时输入而不是第二个状态。目前有三个所有者读取它：
+
+- `world::object_turn`：地面与空中 locomotor 的 Process 在做任何工作之前返回，单位保持坐标、
+  朝向和待执行的路线；
+- `world::techno_ai::target_scan`：既不索敌也不反击；
+- `movement::turret::facing_update`：`TurretSpins` 类型跳过自转分支，与 `0x736A95` 钩子跳到
+  `0x736AD5` 完全一致，因此普通的回位路径照常运行。
+
+残留：`TechnoClass::IsUnderEMP` 这个谓词本身没有接冻结，所以直接询问它的代码（EMP 火花、
+部署、navcom）仍会把残骸当作可操作对象。上面三个所有者覆盖了原版拒绝推进冻结单位的全部位置，
+也就是这个键真正的作用范围。
 
 ## 原作者与项目
 
 VERA20K 用 Rust 重新实现行为，不加载 `Kratos.dll`，也不重新分发 Kratos 二进制；每个已移植的
 功能都按代码旁注明的 Kratos 源码翻译。
 
-This product includes software developed by the Kratos PP author.
+This product includes software developed by the Kratos Authors.
 
 [Kratos PP](https://github.com/ChrisLv-CN/KratosPP) 是 **DPKratos** 的 C++ 移植版，作者
 **双杀步枪（ChrisLv_CN）**（开发者），策划 **艾木魁（M.Kenosis）**，测试 **冲冲冲14782**。
@@ -102,17 +169,36 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 - 卧倒射击点（`CrawlingFLH`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/TechnoType/CrawlingFLH.cpp` 与 `CrawlingFLHData.h`。
 - 弹头给钱（`ShowMeTheMoney`）— **双杀步枪（ChrisLv_CN）**，`src/Hooks/MapExtHook.cpp`。
+- 只打空中的抛射体（`AAOnly`）— **双杀步枪（ChrisLv_CN）**，
+  `src/Ext/TechnoType/Status/CanFireCheck.cpp`。
+- 武器要钱（`NoMoneyNoTalk`）— **双杀步枪（ChrisLv_CN）**，
+  `src/Ext/TechnoType/Status/CanFireCheck.cpp`。
+- 冻结类型（`Wreck`）— **双杀步枪（ChrisLv_CN）**，`src/Ext/TechnoType/Status/Freeze.cpp`
+  与 `src/Hooks/TechnoExtHook.cpp`。
 
 ## VERA20K 移植署名
 
 各扩展功能的 Rust 移植由 VERA20K 贡献者以合并的 pull request 完成；下面用 GitHub 用户名
 标注每个链条对应的合并 PR 作者：
 
-- **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）与弹头给钱
-  （`ShowMeTheMoney`）。
+- **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）、弹头给钱
+  （`ShowMeTheMoney`）、只打空中的抛射体（`AAOnly`）、武器要钱（`NoMoneyNoTalk`）与冻结类型
+  （`Wreck`）。
 
 ## 添加一个功能
 
 已移植的功能把它的键放在 `kratos_read` 里读取，这些读取会被标记为 Kratos 读取器；开关只统计没有
 被其它读取器读到的键。键名、默认值和钳制值来自 Kratos PP 以及 Kratos 所挂钩的 `gamemd.exe`，
 不是凭清单猜的；原生地址写在 Rust 代码旁。没有该键的游戏保持原版路径。
+
+### 一个功能一个模块
+
+每项功能的键、默认值和判定都放在 `src/rules/<扩展>_<功能>.rs`，测试放在同目录的
+`<扩展>_<功能>_tests.rs`。读取逻辑遵循 Kratos 对应的 `Read` 方法，模拟在用到该值时调用此模块的判定。
+
+例如，`kratos_crawling_flh.rs` 对应 `Ext/TechnoType/CrawlingFLHData.h`。读取器把两组坐标写入
+`WeaponOffsets.crawling` 和 `WeaponOffsets.elite_crawling`。`get_weapon_record` 通过借用这两个字段
+的视图调用 `flh(slot, elite, prone)`。玩家存档的布局记录字段名、类型和顺序，因此这两个字段保留原来的
+名称、类型和顺序。
+
+类型数据保存在共享的 `RuleSet` 中，即使场上有两万个单位，同一类型的单位也共用一组偏移量。

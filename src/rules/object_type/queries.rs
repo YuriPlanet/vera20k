@@ -59,10 +59,14 @@ impl ObjectType {
         self.weapon_offsets.weapon(index, use_elite)
     }
 
-    /// Kratos firing offsets at normal and elite rank. In each group the first
-    /// pair is prone primary/secondary, the second standing primary/secondary.
-    pub(crate) fn kratos_weapon_offsets(&self) -> [&[[i32; 3]; 4]; 2] {
-        self.weapon_offsets.kratos_weapon_offsets()
+    /// The Kratos crawling offsets retained by this type.
+    pub(crate) fn kratos_crawling(&self) -> crate::rules::kratos_crawling_flh::CrawlingFlh<'_> {
+        self.weapon_offsets.kratos_crawling()
+    }
+
+    /// Kratos' frozen status inputs for this type (`kratos_freeze`).
+    pub(crate) fn kratos_freeze(&self) -> &crate::rules::kratos_freeze::FreezeRules {
+        &self.kratos_freeze
     }
 
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
@@ -932,11 +936,17 @@ impl ObjectType {
     /// GetCurrentWeapon70E1A0's resolved range; Option already represents the
     /// null WeaponStruct/WeaponType test70E240. No General.GapRadius fallback.
     /// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
+    ///
+    /// NPATCH deviation (issue #2930, NPExt bug-fix changelog item 53): under
+    /// NPatch `SensorArray=` is out of the ring-radius choice, so a plain
+    /// sensor array falls through to the weapon-range arm instead of drawing
+    /// `CloakRadiusInCells=`; the cloak-generator arm stays native.
     pub fn building_sensor_range(
         &self,
         gap_supercharged: bool,
         weapon_range: Option<i32>,
         ares: bool,
+        npatch: bool,
     ) -> i32 {
         // Ares BuildingClass_GetRangeOfRadial_Radius (10048E60, hook
         // 0x4566B0) answers a set RadialIndicatorRadius at the entry.
@@ -955,7 +965,7 @@ impl ObjectType {
             // Ares GetRangeOfRadial_SensorArray10016D30 (hook4566F9) shows
             // the SensorsSight the array deposits.
             i32::from(self.sensors_sight)
-        } else if self.sensor_array || self.cloak_generator {
+        } else if (self.sensor_array && !npatch) || self.cloak_generator {
             i32::from(self.cloak_radius_in_cells)
         } else {
             weapon_range
@@ -1667,14 +1677,22 @@ impl ObjectType {
         self.undeploys_into.is_some() && self.foundation.dimensions() == (1, 1)
     }
 
+    /// BuildingType::ReadINI at 0x0046108A negates a negative `Power=`
+    /// into the signed drain dword. INT_MIN stays negative on x86.
+    pub(crate) fn power_drain(&self) -> i32 {
+        if self.power < 0 {
+            self.power.wrapping_neg()
+        } else {
+            0
+        }
+    }
+
     /// YRpp `BuildingTypeClass::CanTogglePower`, inlined in DetermineAction's
     /// power arm (`0x0069286F..0x00692891`) and Ares 3.0's (`1005C790`):
     /// `TogglePower=` (`+0x154A`) with a positive drain (`+0xEE4`) or
     /// `Powered=` (`+0x1573`).
     pub fn can_toggle_power(&self) -> bool {
-        self.toggle_power
-            && (crate::sim::power_system::native_building_power_drain(self.power) > 0
-                || self.powered)
+        self.toggle_power && (self.power_drain() > 0 || self.powered)
     }
 
     /// BuildingClass::CanBeSelectedNow's type test (`0x00459C03`): whether a

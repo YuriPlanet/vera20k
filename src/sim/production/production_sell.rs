@@ -535,6 +535,12 @@ pub(crate) fn begin_selling(sim: &mut Simulation, rules: &RuleSet, id: u64, rout
         entity.bind_building_sell_rate(sell_rate);
     }
     entity.install_building_down(route);
+    if rules.npatch_fixes() {
+        // NPatch (NPExt item 73, #2970): the sale takes the Selling mission
+        // now, but the gattling report loop would otherwise survive until
+        // stage 2's limbo.
+        sim.gattling_stop_sale_loop(id);
+    }
 }
 
 /// `BuildingClass::CanSell @ 0x004494C0` (vt+0x98), which the sell cursor
@@ -965,10 +971,12 @@ pub(crate) fn sell_complete(
     // may change the owner, detach the Tag or remove the receiver. The
     // retained sentinel also applies to their nested accounting callbacks.
     building.suppress_building_sale_loss();
-    sim.record_the_kill(
+    // A sale is no death: no Wasm module `FatalDamage` (`record_the_kill`).
+    sim.record_the_kill_by_warhead(
         id,
         KillSource::Techno(None),
         KillCallback::Terminal,
+        -1,
         context.reborrow(),
     );
     // Ares BuildingClass_Mi_Selling_DetonatePostBuildup (hook 0x44A1FF),

@@ -37,6 +37,7 @@ use crate::sim::movement::air_movement::current_fly_height;
 use crate::sim::rocking::RockingState;
 use crate::sim::world::FrameEffects;
 use crate::util::fixed_math::SimFixed;
+use crate::util::forked::Forked;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 
 use super::{Simulation, UninitContext};
@@ -434,7 +435,7 @@ impl Simulation {
             }
         } else if crashable {
             self.set_object_height(id, 0, rules, frame_effects);
-            let bridge_state_changed = if balloon_hover {
+            let bridge_state_changed = if balloon_hover || rules.npatch_fixes() {
                 self.fire_death_weapon(id, rules, overlay_registry, frame_effects)
             } else {
                 self.unit_death_explosion(
@@ -623,6 +624,7 @@ impl Simulation {
             &self.resolved_terrain,
             id,
             rules,
+            None,
         )
         .is_some_and(|detonation| {
             self.commit_logic_projectile_detonations(
@@ -685,11 +687,12 @@ impl Simulation {
     ///
     /// Nothing on the Fly path lowers the latch; besides the constructor only
     /// the Jumpjet Descend touchdown clears it (`0x0054CA12`, a Magnetron drop
-    /// that lands).
+    /// that lands). `sound_events` is written only for an event
+    /// (`util::forked`).
     pub(crate) fn crash_edge_sounds(
         interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
-        sound_events: &mut FrameChannel<SimSoundEvent>,
+        sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
         session: &ScenarioSession,
         houses: &Houses,
         id: u64,
@@ -710,15 +713,21 @@ impl Simulation {
             let object = interner.object_type(entity.type_ref(), rules);
             let voice = object.and_then(|object| object.voice_crashing.as_deref());
             let crashing_sound = object.and_then(|object| object.crashing_sound.as_deref());
+            // NPatch (NPExt item 19, #2956): a Magnetron drop is not a
+            // self-powered crash; NPExt suppresses the crash voice and sound.
+            let magnetron_drop = rules.npatch_fixes() && entity.seldom.drop_credit.being_manipulated();
             if let Some(voice) = voice
                 && Simulation::is_human_player(session, houses, owner)
+                && !magnetron_drop
             {
                 sound_events.emit(super::SimSoundEvent::voc_at(
                     rules.sound_name(voice),
                     &entity.position,
                 ));
             }
-            if let Some(sound) = crashing_sound {
+            if let Some(sound) = crashing_sound
+                && !magnetron_drop
+            {
                 let world = Self::movement_sound_world(entity);
                 sound_events.emit(super::SimSoundEvent::AnimationStarted {
                     anim_id: id,

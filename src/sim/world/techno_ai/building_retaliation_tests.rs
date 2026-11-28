@@ -156,7 +156,7 @@ fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, u64, Option<u64>) {
             .map_mut_for_test()
             .insert(owner, power_state);
     }
-    sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+    *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     let entity = sim.substrate.entities.get_mut(building).unwrap();
     // The original block fixture supplies this retained +53C prior.
     entity.initialize_building_loss_index(0x7777);
@@ -360,7 +360,7 @@ fn production_fixture(
         .spawn_object("GUN", "Russians", cell.0, cell.1, 0, rules)
         .unwrap();
     sim.session.set_binary_frame_for_test(FRAME);
-    sim.scenario_rng = SimRng::new(1);
+    *sim.scenario_rng = SimRng::new(1);
     (sim, building, source)
 }
 
@@ -418,6 +418,28 @@ fn a_deployed_slave_miner_pings_the_ore_miner_line() {
             })
             .collect::<Vec<_>>(),
         [true]
+    );
+}
+
+/// NPatch (NPExt item 81, #2939): a fatal C4 packet still warns the owner
+/// even though the surviving-building hit response never runs.
+#[test]
+fn npatch_c4_demolition_alarm_reaches_the_owner() {
+    let mut rules = production_rules("");
+    rules.set_npatch_for_test(true);
+    let (mut sim, building, _source) = production_fixture(&rules, "DEF", false, OUT_OF_RANGE);
+    sim.building_c4_alarm(
+        building,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        sim.sound_events
+            .iter()
+            .filter(|event| matches!(event, SimSoundEvent::UnderAttack { .. }))
+            .count(),
+        1
     );
 }
 

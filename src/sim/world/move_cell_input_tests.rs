@@ -166,7 +166,7 @@ fn retail_scene(type_name: &str) -> Option<(Simulation, RuleSet, InternedId, u64
         assert!(
             cell_is_in_playfield_height_aware_in_query(
                 (i32::from(cell.0), i32::from(cell.1)),
-                sim.playfield_bounds,
+                *sim.playfield_bounds,
                 sim.resolved_terrain.as_ref(),
                 None,
             ),
@@ -299,6 +299,50 @@ fn an_aircraft_click_keeps_a_river_cell() {
     assert_eq!(graph.nodes[0].members, vec![gi, harrier]);
 }
 
+/// On shrouded water the Black Eagle still asks Find_Nearby_Passable_Cell
+/// (0x004DE528). Its Winged speed admits the cell before the zone comparison
+/// (CellClass::CheckCellPassability, 0x004834A7).
+#[test]
+fn a_shrouded_aircraft_click_keeps_the_cell_when_its_fly_zone_is_split() {
+    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let (mut sim, rules, _) = Simulation::walk_cell_input_test_scene_with(battle.rules, false);
+    let owner = sim.interner.get("Local").unwrap();
+    let eagle = sim.spawn_object("BEAG", "Local", 6, 4, 0, &rules).unwrap();
+    sim.resolve_type_handles(&rules);
+    let eagle_type = rules.object("BEAG").unwrap();
+    assert!(eagle_type.move_to_shroud);
+
+    let shrouded = (9, 5);
+    *sim.fog = crate::sim::vision::FogState::new(16, 16);
+    sim.fog.reveal_cells_for_owner(owner, [(6, 4)]);
+    assert!(!sim.fog.is_cell_revealed(owner, shrouded.0, shrouded.1));
+
+    let zones = sim.zone_grid.as_mut().unwrap();
+    let index = usize::from(shrouded.1) * usize::from(zones.width()) + usize::from(shrouded.0);
+    let base = zones.base_topology_mut_for_test();
+    let cluster = base.zone_ids_mut_for_test()[index];
+    let row = MovementZone::Fly.matrix_row().unwrap();
+    base.raw_zone_ids_by_row_mut_for_test()[row][cluster as usize] = 999;
+    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let fly_zone = |cell| {
+        zones
+            .get_zone_id_native(terrain, cell, MovementZone::Fly, false)
+            .unwrap()
+    };
+    assert_ne!(fly_zone((6, 4)), fly_zone(shrouded));
+
+    let goal = sim
+        .cell_click_destination(owner, eagle, shrouded, false, &rules)
+        .unwrap();
+    assert_eq!(
+        (goal, eagle_type.speed_type),
+        (Some(shrouded), SpeedType::Winged)
+    );
+}
+
 /// A Teleporter whose own What_Action answers Move keeps the clicked Cell,
 /// even across the river (`0x004DE467..0x004DE47E`). Over the river its
 /// Can_Enter_Cell answers NoMove, so the zone test and FNPC send it to its
@@ -334,7 +378,7 @@ fn shroud_bars_a_type_without_move_to_shroud() {
     assert!(!rules.object("CLEG").unwrap().move_to_shroud);
     assert!(rules.object("MTNK").unwrap().move_to_shroud);
     let shrouded = (12, 5);
-    sim.fog = crate::sim::vision::FogState::new(16, 16);
+    *sim.fog = crate::sim::vision::FogState::new(16, 16);
     sim.fog.reveal_cells_for_owner(
         owner,
         (0..16)
@@ -395,7 +439,7 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
     let tank = spawn("MTNK", taken);
     sim.resolve_type_handles(&rules);
     let all = || (0..16).flat_map(|y| (0..16).map(move |x| (x, y)));
-    sim.fog = crate::sim::vision::FogState::new(16, 16);
+    *sim.fog = crate::sim::vision::FogState::new(16, 16);
     sim.fog.reveal_cells_for_owner(owner, all());
     let ask = |sim: &Simulation, id, cell, mouse_over| {
         sim.cell_move_action(owner, id, cell, query(mouse_over, false), &rules)
@@ -418,7 +462,7 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
     );
 
     assert!(rules.object("HARV").unwrap().move_to_shroud);
-    sim.fog = crate::sim::vision::FogState::new(16, 16);
+    *sim.fog = crate::sim::vision::FogState::new(16, 16);
     sim.fog
         .reveal_cells_for_owner(owner, all().filter(|&cell| cell != open));
     assert_eq!(ask(&sim, war, open, false), MoveAction::Move);
@@ -502,7 +546,7 @@ fn no_move_over_a_shrouded_object_needs_move_to_shroud() {
     let tank = sim.spawn_object("MTNK", "Local", 6, 6, 0, &rules).unwrap();
     let hidden = sim.spawn_object("MTNK", "Local", 12, 5, 0, &rules).unwrap();
     sim.resolve_type_handles(&rules);
-    sim.fog = crate::sim::vision::FogState::new(16, 16);
+    *sim.fog = crate::sim::vision::FogState::new(16, 16);
     sim.fog.reveal_cells_for_owner(
         owner,
         (0..16)
@@ -563,7 +607,7 @@ fn an_object_outside_the_playfield_sends_every_mover_to_a_cell() {
     sim.resolve_type_handles(&rules);
     assert!(!cell_is_in_playfield_height_aware_in_query(
         (3, 3),
-        sim.playfield_bounds,
+        *sim.playfield_bounds,
         sim.resolved_terrain.as_ref(),
         None,
     ));
@@ -577,7 +621,7 @@ fn an_object_outside_the_playfield_sends_every_mover_to_a_cell() {
         assert!(
             cell_is_in_playfield_height_aware_in_query(
                 (i32::from(x), i32::from(y)),
-                sim.playfield_bounds,
+                *sim.playfield_bounds,
                 sim.resolved_terrain.as_ref(),
                 None,
             ),
@@ -667,9 +711,9 @@ impl Simulation {
         sim.session.set_map_height_for_test(16);
         // Native Unlimbo now publishes sight synchronously. Allocate the map
         // domain before either source can create a viewer plane/cache.
-        sim.fog = crate::sim::vision::FogState::new(16, 16);
-        sim.playfield_bounds = Some(bounds());
-        sim.playfield_size_height = Some(8);
+        *sim.fog = crate::sim::vision::FogState::new(16, 16);
+        *sim.playfield_bounds = Some(bounds());
+        *sim.playfield_size_height = Some(8);
         let clear = rules
             .terrain_rules
             .semantics_for_land_type(crate::rules::terrain_rules::LandType::Clear.as_index())
@@ -720,7 +764,7 @@ impl Simulation {
                 active: true,
                 bridge_kind: BridgeRecordKind::High,
             }];
-            sim.zone_grid = Some(
+            *sim.zone_grid = Some(
                 ZoneGrid::build_with_native_bridge_geometry(
                     sim.path_grid().unwrap(),
                     sim.resolved_terrain.as_ref().unwrap(),
@@ -762,7 +806,7 @@ impl Simulation {
             cell.bridge_walkable = false;
             cell.bridge_transition = false;
         }
-        self.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
+        *self.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
         assert!(self.rebuild_dynamic_navigation(rules));
     }
 }
@@ -798,7 +842,7 @@ fn a_wall_warhead_reaches_the_attack_rung_over_an_enemy_wall() {
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(width, height);
     grid.place_owned_wall(8, 4, wall, 0, enemy);
     grid.place_owned_wall(6, 6, wall, 0, owner);
-    sim.overlay_grid = Some(grid);
+    *sim.overlay_grid = Some(grid);
     let admits = |id, cell| sim.cell_attack_rung_admits(id, cell, &rules, Some(&registry));
     assert!(admits(tank, (8, 4)));
     assert!(!admits(gi, (8, 4)), "SA has no Wall=");
@@ -837,7 +881,7 @@ fn a_terrain_fire_weapon_reaches_the_attack_rung_over_a_rock() {
     };
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(width, height);
     grid.place_overlay(8, 4, rock, 0);
-    sim.overlay_grid = Some(grid);
+    *sim.overlay_grid = Some(grid);
     let admits = |id, cell| sim.cell_attack_rung_admits(id, cell, &rules, Some(&registry));
     assert!(admits(tank, (8, 4)));
     assert!(!admits(gi, (8, 4)), "M60 has no TerrainFire=");

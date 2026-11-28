@@ -299,8 +299,17 @@ fn eject_garrison_passengers_at_edges(
             GarrisonEjectMode::Release | GarrisonEjectMode::Hunt => None,
         });
     let mut ejected: usize = 0;
+    // The occupants that left, LIFO, with how many stayed inside after each
+    // (Wasm module exit events, raised after the bracket).
+    let mut left: Vec<(u64, i32)> = Vec::new();
 
     let Some((exit_rx, exit_ry)) = exit_cell else {
+        // NPatch (NPExt item 52, #2967): a manual Release order with no
+        // ring exit leaves the garrison inside instead of silently
+        // UnIniting every occupant without a kill record.
+        if rules.npatch_fixes() && matches!(mode, GarrisonEjectMode::Release) {
+            return Some(0);
+        }
         // 458180..458190: no exit and not interior -> KillOccupants(NULL),
         // then return without the placement bracket or the 4581D6 refresh.
         kill_building_occupants(sim, building_id, None, uninit_context);
@@ -333,12 +342,31 @@ fn eject_garrison_passengers_at_edges(
                 uninit_context.reborrow(),
             ) {
                 ejected += 1;
+                left.push((pax_id, index as i32));
             } else {
+                sim.raise_module_garrison_left(
+                    rules,
+                    uninit_context.effects(),
+                    building_id,
+                    pax_id,
+                    index as i32,
+                );
                 //458193..458197: failed Unlimbo is followed by UnInit.
                 uninit_garrison_passenger_without_exit(sim, pax_id, uninit_context.reborrow());
             }
         }
     });
+    // Wasm module `TransportExited` and `PassengerRemoved` (garrison form)
+    // for each placed occupant, outside the placement bracket.
+    for (pax_id, inside) in left {
+        sim.raise_module_garrison_left(
+            rules,
+            uninit_context.effects(),
+            building_id,
+            pax_id,
+            inside,
+        );
+    }
 
     Some(ejected)
 }
@@ -416,6 +444,15 @@ pub(crate) fn kill_building_occupants(
                 );
             }
         }
+        // Wasm module exit events (garrison form) while the occupant is
+        // still there to read.
+        sim.raise_module_garrison_left(
+            context.rules(),
+            context.effects(),
+            building_id,
+            id,
+            index as i32,
+        );
         uninit_garrison_passenger_without_exit(sim, id, context.reborrow());
     }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
@@ -479,7 +516,11 @@ pub(crate) fn sell_building_occupants(
     ) else {
         return 0;
     };
-
+    // NPatch (NPExt item 52, #2967): the Release arm's no-exit path is a
+    // no-op, so the wrapper must not clear the occupant vector.
+    if rules.npatch_fixes() && matches!(mode, GarrisonEjectMode::Release) && ejected == 0 {
+        return 0;
+    }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
         building.passenger_role_mut().occupants.clear();
     }
@@ -792,10 +833,11 @@ pub(crate) mod tests {
         let building_id = 9;
         insert_garrison_building(&mut sim, building_id);
         let before = &row["rng_full_before"];
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(before["scenario"].as_str().unwrap());
-        sim.main_rng = SimRng::from_native_state_hex_for_test(before["main"].as_str().unwrap());
-        sim.mapgen_rng = SimRng::from_native_state_hex_for_test(before["mapgen"].as_str().unwrap());
+        *sim.main_rng = SimRng::from_native_state_hex_for_test(before["main"].as_str().unwrap());
+        *sim.mapgen_rng =
+            SimRng::from_native_state_hex_for_test(before["mapgen"].as_str().unwrap());
         let (_, draws) = crate::sim::rng::trace_draws(|| {
             sim.with_object_placement_scope(|sim| {
                 for &id in ids.iter().rev() {
@@ -1035,6 +1077,39 @@ pub(crate) mod tests {
         );
         sim.flush_pending_delete();
         assert!(sim.substrate.entities.get(21).is_none());
+    }
+
+    #[test]
+    fn npatch_release_without_exit_leaves_the_garrison_inside() {
+        let mut rules = garrison_edge_rules();
+        rules.set_npatch_for_test(true);
+        let mut sim = garrison_map(&rules);
+        insert_captured_player_owned_garrison(&mut sim, &rules, 20, 21);
+        block_all_garrison_exit_cells(&mut sim, &rules, 10, 10, 2, 2);
+        assert_eq!(
+            sell_building_occupants(
+                &mut sim,
+                &rules,
+                None,
+                20,
+                GarrisonEjectMode::Release,
+                &mut FrameEffects::default(),
+            ),
+            0
+        );
+        let pax = sim.substrate.entities.get(21).unwrap();
+        assert!(pax.lifecycle.object_alive());
+        assert!(!pax.passenger_role().is_none());
+        assert!(
+            sim.substrate
+                .entities
+                .get(20)
+                .unwrap()
+                .passenger_role()
+                .occupants()
+                .ids()
+                .contains(&21)
+        );
     }
 
     #[test]
@@ -1330,9 +1405,9 @@ pub(crate) mod tests {
                 );
                 occupants.push(id);
             }
-            sim.scenario_rng = SimRng::new(seed);
-            sim.main_rng = SimRng::new(seed);
-            sim.mapgen_rng = SimRng::new(seed);
+            *sim.scenario_rng = SimRng::new(seed);
+            *sim.main_rng = SimRng::new(seed);
+            *sim.mapgen_rng = SimRng::new(seed);
             let warhead = sim.interner.intern(&rules.bridge_warheads.c4_name);
             // Building Update440345's lethal C4 receiver bypasses the health
             // threshold which would eject occupants on an earlier nonfatal hit.

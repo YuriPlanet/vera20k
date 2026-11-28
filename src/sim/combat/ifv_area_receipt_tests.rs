@@ -95,10 +95,10 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
         };
         world.intern_rule_type_ids(&rules);
         world.resolve_type_handles(&rules);
-        world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        *world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
         ));
-        world.scenario_rng = SimRng::new(input["scenario_rng_seed"].as_u64().unwrap());
+        *world.scenario_rng = SimRng::new(input["scenario_rng_seed"].as_u64().unwrap());
         let coordinate = ProjectileCoord::new(2688, 5248, 624);
         assert_eq!(
             serde_json::json!([coordinate.x, coordinate.y, coordinate.z]),
@@ -163,7 +163,10 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
         // admits its damage smoke before returning to the impact caller.
         // Assert this one excluded allocation explicitly; do not treat the
         // isolated native cursor as a whole-receiver identity golden.
-        let receiver_allocations = u32::from(input["receiver_mode"] == "receiver");
+        // NPatch (#2968): the receiver starts exactly on yellow (100 of 200),
+        // which already counts as yellow, so this hit crosses nothing.
+        let receiver_allocations =
+            u32::from(input["receiver_mode"] == "receiver");
         assert_eq!(
             world.particle_systems().len(),
             receiver_allocations as usize,

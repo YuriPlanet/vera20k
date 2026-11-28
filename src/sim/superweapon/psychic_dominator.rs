@@ -360,7 +360,16 @@ fn mind_control_area(
     let mut bridge_changed = false;
     if let Some(warhead) = rules.warhead(&general.dominator_warhead) {
         let warhead_id = sim.interner.intern(&general.dominator_warhead);
-        let storm_house = sim.lightning_storm.owner();
+        // NPatch (NPExt bug-fix changelog item 80, issue #2938): the strike
+        // books its kills to the Dominator's owner. Native passes the
+        // Lightning Storm's house slot (0x00A9FACC), which is empty whenever
+        // no storm is active, so building kills reached no score and no
+        // destroyed-buildings count.
+        let storm_house = if rules.npatch_fixes() {
+            sim.psychic_dominator.owner
+        } else {
+            sim.lightning_storm.owner()
+        };
         let [x, y, z] = coords;
         bridge_changed = crate::sim::combat::world_receiver::apply_area_damage(
             sim,
@@ -776,10 +785,13 @@ fn ares_fire(
         let Some(object) = sim.object_type(entity.type_ref(), rules) else {
             continue;
         };
-        let immune = object.immune_to_psionics
-            || object
-                .promotion_abilities()
-                .is_some_and(|abilities| abilities.psionics_immune(entity.veterancy.raw()));
+        let immune = entity.module_immune(
+            crate::sim::ext_modules::modifiers::Immunity::MindControl,
+            object.immune_to_psionics
+                || object
+                    .promotion_abilities()
+                    .is_some_and(|abilities| abilities.psionics_immune(entity.veterancy.raw())),
+        );
         let controlled = entity.seldom.mind_control.controller().is_some();
         if crate::sim::superweapon::invulnerability::is_invulnerable(
             entity.invulnerability.as_ref(),

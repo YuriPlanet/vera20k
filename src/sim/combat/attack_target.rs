@@ -167,14 +167,14 @@ impl TarCom {
     /// (`Simulation::detach_all`) and in UnInit's. An
     /// infantryman deployed without `DeployFire=` refuses that write
     /// (`0x0051B273..0x0051B299`) and keeps the target.
-    pub(crate) fn set(&mut self, target: Option<TargetKind>) {
+    pub(crate) fn set(&mut self, target: Option<TargetKind>, _: crate::sim::game_entity::NameNote) {
         self.target = target;
     }
 
     /// Install a fixture's target without the setter's effects.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_for_test(&mut self, target: Option<TargetKind>) {
-        self.target = target;
+        self.set(target, crate::sim::game_entity::NameNote::fixture());
     }
 }
 
@@ -339,6 +339,7 @@ pub fn install_entity_attack_target_for_test(
         Some(TargetKind::Entity(target_id)),
         Some(TargetKind::Entity(target_id)),
         RuleSet::empty_for_test().ares_form(),
+        RuleSet::empty_for_test().npatch_fixes(),
     );
 
     true
@@ -388,6 +389,7 @@ pub fn install_cell_attack_target_for_test(
         Some(TargetKind::Cell(target_rx, target_ry)),
         // An armed attacker was read from these rules above.
         rules.is_some_and(RuleSet::ares_form),
+        rules.is_some_and(RuleSet::npatch),
     );
     true
 }

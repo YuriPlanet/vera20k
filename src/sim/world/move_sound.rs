@@ -11,6 +11,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::util::forked::Forked;
 
 /// Foot+0x53C and signed dword+0x540. The sound may have finished (or playback
 /// may have been rejected) while the latch remains set. Device state must
@@ -48,12 +49,14 @@ impl Simulation {
     /// Ordinary unlinked SQD is covered; linked actors can retain/start a
     /// sound and spend a Main draw wrongly.
     /// Held locomotor routes retain their existing moving-now/cadence limits.
+    /// The Main stream and the sound channel are written only by a draw or
+    /// an event (`util::forked`).
     pub(super) fn tick_move_sound_after_process(
         interner: &StringInterner,
         session: &ScenarioSession,
-        main_rng: &mut SimRng,
+        main_rng: &mut Forked<SimRng>,
         substrate: &mut ObjectSubstrate,
-        sound_events: &mut FrameChannel<SimSoundEvent>,
+        sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
         houses: &Houses,
         stable_id: u64,
         body_frame_before_process: u32,
@@ -74,7 +77,13 @@ impl Simulation {
         // Native +8D/+425. A retained parachute object alone is not this gate.
         let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
         let state = entity.move_sound;
-        if changed_or_moving && !falling_or_crashing {
+        // NPatch (NPExt bug-fix changelog item 19, issue #2956): a unit the
+        // Magnetron lifts is not self-propelled — held locomotion plays no
+        // move sounds. Native `FootClass::AI @ 0x004DA530` reads no lift
+        // field and plays the victim's own move-sound tail. The skip also
+        // skips that tail's Main RNG draw (`0x004DAACB`).
+        let magnetron_held = rules.npatch_fixes() && entity.lift.source().is_some();
+        if changed_or_moving && !falling_or_crashing && !magnetron_held {
             let sounds = interner
                 .object_type(entity.type_ref(), rules)
                 .map_or(&[][..], |object| object.move_sound.as_slice());

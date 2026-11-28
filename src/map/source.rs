@@ -103,6 +103,49 @@ impl LoadedMapSource {
         (saved_path::basename(path), None)
     }
 
+    /// Keep an external file and its continuation directory. A moved loose
+    /// mission may use the selected package's copy if its saved bytes match.
+    pub fn restored_campaign_lookup<'a>(
+        &'a self,
+        ra2_dir: Option<&'a Path>,
+        launch_dir: Option<&'a Path>,
+        assets: Option<&'a AssetManager>,
+        scenario: &'a str,
+    ) -> Option<(Option<&'a str>, Option<&'a Path>)> {
+        let original = self.restored_loose_lookup(ra2_dir, launch_dir);
+        let Self::Loose {
+            path, payload_len, ..
+        } = self
+        else {
+            return Some(original);
+        };
+        let Some(assets) = assets else {
+            return Some(original);
+        };
+        let Some(row) = assets
+            .client_install()
+            .and_then(|c| c.loose_campaign(scenario))
+        else {
+            return Some(original);
+        };
+        let Some(target) = assets.mod_dir().and_then(|root| row.loose_path(root).ok()) else {
+            return Some(original);
+        };
+        if *path != target {
+            if original.1.is_some() {
+                return Some(original);
+            }
+            // A different file of the same name cannot restart this saved mission.
+            let source = read_loose_map_input_bounded(&target, Some(*payload_len))
+                .ok()?
+                .source;
+            if source.physical_identity() != self.physical_identity() {
+                return None;
+            }
+        }
+        Some((Some(&row.scenario), None))
+    }
+
     /// Fixed authored map bytes, as opposed to a seed or a legacy fallback.
     pub fn is_authored(&self) -> bool {
         matches!(
@@ -494,7 +537,7 @@ fn read_loose_map_input_bounded(path: &Path, limit: Option<usize>) -> Result<Map
         use std::io::Read;
         let mut bytes = Vec::new();
         let file = std::fs::File::open(path)?;
-        file.take(limit.map_or(u64::MAX, |limit| limit as u64 + 1))
+        file.take(limit.map_or(u64::MAX, |limit| (limit as u64).saturating_add(1)))
             .read_to_end(&mut bytes)?;
         bytes
     };
@@ -664,6 +707,21 @@ fn load_map_input_with_assets<T>(
     limit: Option<usize>,
     decode: impl Fn(MapInput<'_>) -> Result<T>,
 ) -> Result<T> {
+    if let Some(root) = assets.mod_dir()
+        && let Some(client) = assets.client_install()
+    {
+        // A launcher-admitted loose mission remains that file, even when a
+        // lower-priority archive contains a valid scenario of the same name.
+        let requested = Path::new(map_name);
+        let relative = requested.strip_prefix(root).unwrap_or(requested);
+        if let Some(row) = relative
+            .to_str()
+            .and_then(|name| client.loose_campaign(name))
+        {
+            let path = row.loose_path(root).map_err(anyhow::Error::msg)?;
+            return decode(read_loose_map_input_bounded(&path, limit)?);
+        }
+    }
     let local = local_map_path_in(assets.mod_dir(), ra2_dir, downloaded_maps_dir(), map_name)
         .and_then(|path| read_loose_map_input_bounded(&path, limit))
         .and_then(&decode);
@@ -725,6 +783,41 @@ pub fn map_source_identity(
     assets: &AssetManager,
 ) -> Result<LoadedMapSource> {
     load_map_input_with_assets(ra2_dir, map_name, assets, None, |input| Ok(input.source))
+}
+
+/// The INI of the map a restored save was played on, read again for what
+/// the save does not carry: the client modules' `ui.wasm`, `[VeraUI]` and
+/// storage key (RFC 0001 section 10). The file is found as the restored
+/// world finds it ([`LoadedMapSource::restored_loose_lookup`], then the
+/// ordinary loose-before-MIX lookup), and counts only when its length and
+/// SHA-256 are the saved ones. `Ok(None)` for a source without authored
+/// bytes (a generated map, a fallback), which embeds nothing.
+pub fn reread_saved_map_ini(
+    source: &LoadedMapSource,
+    ra2_dir: &Path,
+    launch_dir: Option<&Path>,
+    assets: &AssetManager,
+) -> Result<Option<IniFile>> {
+    let Some((length, digest)) = source.physical_identity().filter(|_| source.is_authored()) else {
+        return Ok(None);
+    };
+    let name = match source {
+        LoadedMapSource::Loose { .. } => source
+            .restored_loose_lookup(Some(ra2_dir), launch_dir)
+            .0
+            .ok_or_else(|| anyhow::anyhow!("the saved map path has no file name"))?,
+        LoadedMapSource::Mix { logical_name, .. }
+        | LoadedMapSource::Bundled { logical_name, .. } => logical_name.as_str(),
+        _ => return Ok(None),
+    };
+    load_map_input_with_assets(ra2_dir, name, assets, None, |input| {
+        anyhow::ensure!(
+            input.source.physical_identity() == Some((length, digest)),
+            "the map file {name} is not the one the game was saved on"
+        );
+        decode_metadata_with_assets(input, assets)
+    })
+    .map(|loaded| Some(loaded.ini))
 }
 
 pub fn load_map_ini_by_name_or_path_with_assets(
@@ -2179,6 +2272,35 @@ mod tests {
                 .section_or_empty("Basic")
                 .read_name("Name", 128),
             Some("Base arena")
+        );
+    }
+
+    #[test]
+    fn a_saved_map_is_read_again_only_when_its_bytes_are_the_saved_ones() {
+        use crate::assets::asset_manager::MediaArchiveMode;
+
+        let base = crate::assets::asset_manager::test_support::audio_test_install("map-reread");
+        let map = [SOURCE_TEST_MAP, b"[VeraUI]\nParts=Score\n"].concat();
+        std::fs::write(base.path().join("Arena.map"), &map).unwrap();
+        let assets = AssetManager::new(base.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+        let saved = map_source_identity(base.path(), "Arena.map", &assets).unwrap();
+
+        let ini = reread_saved_map_ini(&saved, base.path(), None, &assets)
+            .unwrap()
+            .expect("an authored map");
+        assert!(ini.section("VeraUI").is_some());
+
+        std::fs::write(base.path().join("Arena.map"), SOURCE_TEST_MAP).unwrap();
+        assert!(reread_saved_map_ini(&saved, base.path(), None, &assets).is_err());
+
+        let generated = LoadedMapSource::Generated {
+            seed_name: "RandMap.Sed".into(),
+            seed_source: None,
+        };
+        assert!(
+            reread_saved_map_ini(&generated, base.path(), None, &assets)
+                .unwrap()
+                .is_none()
         );
     }
 

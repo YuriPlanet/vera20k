@@ -42,6 +42,9 @@ pub(crate) struct ProcessAssets {
     /// The launch's Kratos setting (`util::kratos_launch::KratosSetting`),
     /// kept so a rebuilt manager selects the same games.
     kratos_setting: crate::util::kratos_launch::KratosSetting,
+    /// The launch's NPatch setting (`util::npatch_launch::NpatchSetting`),
+    /// kept so a rebuilt manager selects the same games.
+    npatch_setting: crate::util::npatch_launch::NpatchSetting,
     /// Whether that setting on Auto mounts `ares.mix` for this game
     /// (`AssetManager::auto_mounts_ares`), and whether set to Off it keeps
     /// the startup Rules' own Ares keys from turning Ares on
@@ -50,6 +53,12 @@ pub(crate) struct ProcessAssets {
     auto_mounts_ares: bool,
     /// Whether the resolved startup rules play Kratos, retained while assets are leased.
     startup_kratos: bool,
+    /// Whether the resolved startup Rules play any NPatch feature, retained
+    /// while assets are leased and compared as the `npatch` setting part.
+    startup_npatch: bool,
+    /// Whether the resolved startup Rules play the NPExt fix chains, retained
+    /// while assets are leased and compared as the `npatch_fixes` setting part.
+    startup_npatch_fixes: bool,
     rules_keep_ares_off: bool,
     /// That folder's files, read once: the pre-match check compares their
     /// digest.
@@ -208,8 +217,11 @@ impl ProcessAssets {
             media_archive_mode,
             ares_setting: Default::default(),
             kratos_setting: Default::default(),
+            npatch_setting: Default::default(),
             auto_mounts_ares: false,
             startup_kratos: false,
+            startup_npatch: false,
+            startup_npatch_fixes: false,
             rules_keep_ares_off: false,
             mod_files: Default::default(),
             mod_files_ahead: false,
@@ -248,6 +260,14 @@ impl ProcessAssets {
         self
     }
 
+    /// Mission rows frozen when the player selected the client folder. Their
+    /// indices are the indices used for campaign launch, continuation and saves.
+    pub(crate) fn client_campaigns(
+        &self,
+    ) -> Option<&[crate::assets::client_install::ClientCampaign]> {
+        self.resources.client_install.as_ref()?.campaigns.as_deref()
+    }
+
     pub(crate) fn uses_client_catalog(&self) -> bool {
         self.resources.client_install.is_some()
     }
@@ -273,6 +293,14 @@ impl ProcessAssets {
         setting: crate::util::kratos_launch::KratosSetting,
     ) -> Self {
         self.kratos_setting = setting;
+        self
+    }
+
+    pub(crate) fn with_npatch_setting(
+        mut self,
+        setting: crate::util::npatch_launch::NpatchSetting,
+    ) -> Self {
+        self.npatch_setting = setting;
         self
     }
 
@@ -443,6 +471,7 @@ impl ProcessAssets {
         )?
         .with_mod_sources(&self.resources);
         assets.set_kratos_setting(self.kratos_setting);
+        assets.set_npatch_setting(self.npatch_setting);
         Ok(if let Some(roots) = &self.selected_ini_roots {
             assets.with_selected_ini_roots(roots.clone())
         } else {
@@ -524,8 +553,23 @@ impl ProcessAssets {
         self.native_rules = Some(owner);
         self.auto_mounts_ares = assets.auto_mounts_ares();
         self.startup_kratos = rules.as_ref().is_some_and(|rules| rules.kratos());
+        self.startup_npatch = rules.as_ref().is_some_and(|rules| rules.npatch());
+        self.startup_npatch_fixes = rules.as_ref().is_some_and(|rules| rules.npatch_fixes());
         self.rules_keep_ares_off = rules.as_ref().is_some_and(|rules| rules.ares_kept_off());
         Ok((rules, projection))
+    }
+
+    /// A label in the language in use ([`crate::i18n::label`]): VERA's own
+    /// (`VERA:`) come from its language files, the game's from the loaded
+    /// table, and `fallback` stands in while none is loaded.
+    pub(crate) fn csf_label(&self, key: &str, fallback: &str) -> String {
+        crate::i18n::label(self.csf.as_ref(), key, fallback)
+    }
+
+    /// [`Self::csf_label`] with the key itself standing in while no table is
+    /// loaded (a missing label resolves to the CSF's `MISSING:'key'` text).
+    pub(crate) fn csf_text(&self, key: &str) -> String {
+        self.csf_label(key, key)
     }
 
     pub(crate) fn audio_catalog(&self) -> Option<&ProcessAudioCatalog> {
@@ -537,10 +581,7 @@ impl ProcessAssets {
     /// INI roots name through the same archive/loose-file resolver as the
     /// other process sources.
     pub(crate) fn reload_campaigns(&mut self, assets: &AssetManager) {
-        self.apply_campaign_source(crate::rules::retail_sources::select_ini(
-            assets,
-            assets.ini_roots().battle(),
-        ));
+        Self::read_campaigns(assets, self.native_rules.as_ref(), &mut self.campaigns);
     }
 
     /// PrepareSession52DF25 retries Load_Campaigns when the retained array is empty.
@@ -558,31 +599,36 @@ impl ProcessAssets {
     /// ClearScene685609 re-reads the process-retained Campaign registry on
     /// saved loads too. It never infers campaign identity from a map name.
     pub(crate) fn refresh_campaigns_if_available(&mut self) {
-        let selected = self.manager.as_ref().map(|assets| {
-            crate::rules::retail_sources::select_ini(assets, assets.ini_roots().battle())
-        });
-        if let Some(selected) = selected {
-            self.apply_campaign_source(selected);
+        if let Some(assets) = self.manager.as_ref() {
+            Self::read_campaigns(assets, self.native_rules.as_ref(), &mut self.campaigns);
         }
     }
 
-    fn apply_campaign_source(
-        &mut self,
-        selected: Result<crate::rules::retail_sources::SelectedIni, String>,
+    fn read_campaigns(
+        assets: &AssetManager,
+        rules: Option<&crate::rules::process_owner::NativeRulesProcessOwner>,
+        campaigns: &mut Option<crate::rules::campaigns::CampaignRegistry>,
     ) {
-        let registry = self.campaigns.get_or_insert_with(Default::default);
-        let selected = match selected {
-            Ok(selected) => selected,
-            Err(error) => {
-                log::warn!("Campaign catalog unavailable: {error}");
-                return;
-            }
-        };
         let empty_movies = crate::rules::movies::MovieRegistry::default();
-        let movies = self
-            .native_rules
-            .as_ref()
-            .map_or(&empty_movies, |owner| owner.movies());
+        let movies = rules.map_or(&empty_movies, |rules| rules.movies());
+        if let Some(missions) = assets
+            .client_install()
+            .and_then(|client| client.campaigns.as_deref())
+        {
+            *campaigns = Some(crate::rules::campaigns::CampaignRegistry::from_client(
+                missions, movies,
+            ));
+            return;
+        }
+        let registry = campaigns.get_or_insert_with(Default::default);
+        let selected =
+            match crate::rules::retail_sources::select_ini(assets, assets.ini_roots().battle()) {
+                Ok(selected) => selected,
+                Err(error) => {
+                    log::warn!("Campaign catalog unavailable: {error}");
+                    return;
+                }
+            };
         registry.apply_ini(&selected.ini, movies);
         log::info!(
             "Campaign catalog read: {}",
@@ -720,6 +766,16 @@ impl ProcessAssets {
         }
         if self.startup_kratos {
             bytes.extend_from_slice(b"kratos on\0");
+        }
+        // VERA: what the NPatch launch setting made the startup rules play,
+        // which the digested sources leave out: On adds both, Off disables
+        // both, and Auto follows the data. A peer whose same files play the
+        // other answer must not agree.
+        if self.startup_npatch {
+            bytes.extend_from_slice(b"npatch features on\0");
+        }
+        if self.startup_npatch_fixes {
+            bytes.extend_from_slice(b"npatch fixes on\0");
         }
         // VERA: RA2 mode (docs/ra2-mode.md) also plays RA2's rules in the
         // simulation (`util::ra2_launch`), which its INI roots alone do not
@@ -896,10 +952,12 @@ impl ProcessAssets {
                     Some(shipped) => shipped.used(&name).and_then(|used| used.shipped_bytes()),
                     None => assets.installed_file(&name).map(|(_, bytes)| bytes),
                 };
+                // VERA's tile-picture key does not count
+                // (`retail_sources::vera_drawing_keys`).
                 let digest = bytes.and_then(|bytes| {
-                    IniFile::from_bytes(bytes)
-                        .ok()
-                        .map(|ini| ini.multiplayer_digest())
+                    IniFile::from_bytes(bytes).ok().map(|ini| {
+                        ini.multiplayer_digest_without(crate::map::theater::VERA_THEATER_KEYS)
+                    })
                 });
                 AgreedIni {
                     id: format!("theater:{}", name.to_ascii_lowercase()),
@@ -949,6 +1007,8 @@ impl ProcessAssets {
             terrain_deformation: rules.personal_rules().terrain_deformation(),
             superweapon_limit: rules.personal_rules().superweapon_limit(),
             building_production_queue: rules.personal_rules().building_production_queue(),
+            wasm_budget: rules.personal_rules().wasm_budget(),
+            automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.
             ares: match self.agreed_ares(Some(assets)) {
                 crate::util::ares_launch::AresSetting::Auto => "auto",
@@ -960,6 +1020,8 @@ impl ProcessAssets {
             // a mod only On mounts it, and Off never does.
             ares_mix: assets.ares_mix_mounted(),
             kratos: self.startup_kratos,
+            npatch: self.startup_npatch,
+            npatch_fixes: self.startup_npatch_fixes,
             ini_roots_stock: self.stock_ini_roots(),
             // As the digest counts it.
             ra2: crate::util::ra2_launch::enabled(),
@@ -969,6 +1031,13 @@ impl ProcessAssets {
                     crate::app::mods::name_and_version(dir, &self.mod_folder_name());
                 ModIdentity { title, version }
             }),
+            ini: crate::app::rules_parts::agreed_ini(
+                assets.ares_setting(),
+                self.kratos_setting,
+                self.npatch_setting,
+                crate::util::ra2_launch::enabled(),
+                rules.personal_rules(),
+            ),
         };
         let mod_check = mod_files.and_then(|files| match &files.against {
             crate::app::mod_files::Against::Same => Some(ModCheck {
@@ -1014,7 +1083,16 @@ impl ProcessAssets {
                                 let retail = retail
                                     .and_then(|bytes| IniFile::from_bytes(bytes).ok())
                                     .unwrap_or_else(IniFile::empty);
-                                part.set_sections(used.differing_sections(&retail));
+                                // VERA's drawing keys count neither here
+                                // nor in `ShippedCopy` (an INI that differs
+                                // only in them is `Same`), as the digests
+                                // leave them out.
+                                let dropped = crate::rules::retail_sources::vera_drawing_keys(
+                                    assets, &ini.name,
+                                );
+                                part.set_sections(
+                                    used.differing_sections_without(&retail, dropped),
+                                );
                             }
                         }
                     }
@@ -1126,7 +1204,7 @@ impl ProcessAssets {
                 .is_some_and(|used| used.shipped != ShippedCopy::Same);
             let digest = used
                 .and_then(|used| IniFile::from_bytes(used.bytes).ok())
-                .map(|ini| ini.multiplayer_digest());
+                .map(|ini| ini.multiplayer_digest_without(crate::map::theater::VERA_THEATER_KEYS));
             hash.update(&[u8::from(digest.is_some())]);
             if let Some(digest) = digest {
                 hash.update(digest.as_bytes());
@@ -1579,13 +1657,71 @@ mod tests {
     }
 
     #[test]
+    fn npatch_setting_matches_the_game_and_names_it_in_the_rules_parts() {
+        use crate::assets::asset_manager::test_support::audio_test_install;
+        use crate::util::npatch_launch::NpatchSetting::{Auto, Off, On};
+
+        let install = audio_test_install("npatch-agreement");
+        for (file, data) in [
+            ("aimd.ini", "[AI]\nValue=1\n"),
+        ] {
+            std::fs::write(install.path().join(file), data).unwrap();
+        }
+        std::fs::write(install.path().join("artmd.ini"), "[GI]\n").unwrap();
+        let game = |setting, general: &str| {
+            std::fs::write(
+                install.path().join("rulesmd.ini"),
+                format!("{general}[InfantryTypes]\n0=GI\n[GI]\nPrimary=GUN\n"),
+            )
+            .unwrap();
+            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false)
+                .with_npatch_setting(setting);
+            let assets = process.reconstruct_manager(install.path()).unwrap();
+            process.initialize_sources_if_needed(&assets).unwrap();
+            process.return_from_loading(assets);
+            let parts = process.multiplayer_rules_parts(&[""]).unwrap().remove(0);
+            let parts: serde_json::Value = serde_json::from_str(&parts.json()).unwrap();
+            (
+                process.multiplayer_rules_digest("").unwrap(),
+                parts["settings"].clone(),
+                parts["settings"]["ini"].clone(),
+            )
+        };
+        let stock = game(Auto, "");
+        assert!(stock.1.get("npatch").is_none());
+        assert!(stock.1.get("npatch_fixes").is_none());
+        assert_eq!(stock.2["VERA"]["NPatch"], "Auto");
+        let off_stock = game(Off, "");
+        assert_eq!(off_stock.0, stock.0, "Off on stock data adds no digest");
+        assert!(off_stock.1.get("npatch").is_none());
+        assert!(off_stock.1.get("npatch_fixes").is_none());
+        assert_eq!(off_stock.2["VERA"]["NPatch"], "Off");
+        let off_data = game(Off, "[General]\nNPatch=yes\n");
+        assert_ne!(off_data.0, stock.0);
+        assert!(off_data.1.get("npatch").is_none());
+        assert_eq!(off_data.2["VERA"]["NPatch"], "Off");
+        let auto_data = game(Auto, "[General]\nNPatch=yes\n");
+        assert_eq!(auto_data.1["npatch"], serde_json::Value::Bool(true));
+        assert_eq!(auto_data.1["npatch_fixes"], serde_json::Value::Bool(true));
+        assert_eq!(auto_data.2["VERA"]["NPatch"], "Auto");
+        let enabled = game(On, "");
+        assert_ne!(enabled.0, stock.0);
+        assert_eq!(enabled.1["npatch"], serde_json::Value::Bool(true));
+        assert_eq!(enabled.1["npatch_fixes"], serde_json::Value::Bool(true));
+        assert_eq!(enabled.2["VERA"]["NPatch"], "On");
+    }
+
+    #[test]
     fn kratos_agreement_matches_the_game_and_names_it_in_the_rules_parts() {
         use crate::assets::asset_manager::test_support::audio_test_install;
         use crate::util::kratos_launch::KratosSetting::{Auto, Off, On};
 
         let install = audio_test_install("kratos-agreement");
         for (file, data) in [
-            ("rulesmd.ini", "[InfantryTypes]\n0=GI\n[GI]\nPrimary=GUN\nFearless=no\n"),
+            (
+                "rulesmd.ini",
+                "[InfantryTypes]\n0=GI\n[GI]\nPrimary=GUN\nFearless=no\n",
+            ),
             ("aimd.ini", "[AI]\nValue=1\n"),
         ] {
             std::fs::write(install.path().join(file), data).unwrap();
@@ -1598,7 +1734,10 @@ mod tests {
             process.return_from_loading(assets);
             let parts = process.multiplayer_rules_parts(&[""]).unwrap().remove(0);
             let parts: serde_json::Value = serde_json::from_str(&parts.json()).unwrap();
-            (process.multiplayer_rules_digest("").unwrap(), parts["settings"].get("kratos").cloned())
+            (
+                process.multiplayer_rules_digest("").unwrap(),
+                parts["settings"].get("kratos").cloned(),
+            )
         };
         let art = install.path().join("artmd.ini");
         std::fs::write(&art, "[GI]\nPrimaryFireFLH=12,0,60\n").unwrap();

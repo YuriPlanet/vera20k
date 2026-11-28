@@ -16,6 +16,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::util::forked::Forked;
 
 /// The cells one marked structure blocks for movement: its base foundation
 /// with the bib edge relaxed. Every structure-presence reader uses this rule.
@@ -26,7 +27,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 /// BRIDGE_OCCUPANCY_OBJECT_LISTS_GHIDRA_REPORT.md. Held factory objects and
 /// retained attached upgrades have no independent marked footprint. A dying
 /// structure still blocks until the lifecycle owner unmarks it.
-pub(super) fn marked_structure_movement_cells<'a>(
+fn marked_structure_movement_cells<'a>(
     entity: &'a GameEntity,
     interner: &StringInterner,
     rules: &'a RuleSet,
@@ -49,31 +50,19 @@ pub(super) fn marked_structure_movement_cells<'a>(
         .flatten()
 }
 
-/// Structure presence over every marked structure. Consumers are
-/// order-insensitive (cell blocks, sets and presence tests). The store's
-/// category column picks the structures, so no other object is loaded.
-fn visit_structure_movement_cells(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    rules: &RuleSet,
-    mut visit: impl FnMut((u16, u16)),
-) {
-    for entity in entities.values_of_category(EntityCategory::Structure) {
-        marked_structure_movement_cells(entity, interner, rules).for_each(&mut visit);
-    }
-}
-
-/// Every cell a marked structure blocks for movement.
-pub(super) fn structure_movement_cells(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    rules: &RuleSet,
-) -> BTreeSet<(u16, u16)> {
-    let mut cells = BTreeSet::new();
-    visit_structure_movement_cells(entities, interner, rules, |cell| {
-        cells.insert(cell);
-    });
-    cells
+/// The real cells blocked by marked structures. MapClass::Place_Down
+/// (0x0056846B) and Pick_Up (0x005688AD) resolve each foundation offset
+/// through the map's cell array and skip missing slots.
+pub(super) fn structure_movement_cells<'a>(
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    rules: &'a RuleSet,
+    terrain: &'a ResolvedTerrainGrid,
+) -> impl Iterator<Item = (u16, u16)> + 'a {
+    entities
+        .values_of_category(EntityCategory::Structure)
+        .flat_map(move |entity| marked_structure_movement_cells(entity, interner, rules))
+        .filter_map(move |coord| terrain.allocated_cell_coord(coord))
 }
 
 /// The requested cells a marked structure blocks, from one structure scan.
@@ -81,24 +70,30 @@ pub(super) fn structure_blocked_among(
     entities: &EntityStore,
     interner: &StringInterner,
     rules: &RuleSet,
+    terrain: Option<&ResolvedTerrainGrid>,
     cells: &[(u16, u16)],
 ) -> BTreeSet<(u16, u16)> {
-    let mut blocked = BTreeSet::new();
-    if cells.is_empty() {
-        return blocked;
+    let Some(terrain) = terrain else {
+        return BTreeSet::new();
+    };
+    let requested: BTreeSet<_> = cells
+        .iter()
+        .filter_map(|&coord| terrain.allocated_cell_coord(coord))
+        .collect();
+    if requested.is_empty() {
+        return requested;
     }
-    let requested: BTreeSet<(u16, u16)> = cells.iter().copied().collect();
-    visit_structure_movement_cells(entities, interner, rules, |marked| {
-        if requested.contains(&marked) {
-            blocked.insert(marked);
-        }
-    });
-    blocked
+    structure_movement_cells(entities, interner, rules, terrain)
+        .filter(|cell| requested.contains(cell))
+        .collect()
 }
 
+/// The world's zone and path caches are its fields as they are
+/// (`util::forked`), so a publication that finds a cell current only reads
+/// them.
 pub(super) struct NavigationCaches<'a> {
-    pub(super) zones: &'a mut Option<ZoneGrid>,
-    pub(super) path: &'a mut Option<Arc<PathGrid>>,
+    pub(super) zones: &'a mut Forked<Option<ZoneGrid>>,
+    pub(super) path: &'a mut Forked<Option<Arc<PathGrid>>>,
     /// The live overlay surface the path projection reads for bridge sprites.
     pub(super) overlays: Option<&'a OverlayGrid>,
     /// Current operation's world bounds; this borrowed view is never retained.
@@ -106,8 +101,7 @@ pub(super) struct NavigationCaches<'a> {
 }
 
 impl NavigationCaches<'_> {
-    /// Ordinary movement supplies structure presence from this cell's live
-    /// list. It must not scan every object/footprint for every paid crossing.
+    /// Publish one real Recalc receiver with its marked-structure presence.
     pub(super) fn publish_recalculated_cell_with_presence(
         &mut self,
         terrain: &ResolvedTerrainGrid,
@@ -117,22 +111,25 @@ impl NavigationCaches<'_> {
         let cell = terrain
             .cell(coord.0, coord.1)
             .ok_or("Recalc cell is outside terrain")?;
-        // Only a changed cell rewrites the grid.
-        if let Some(zones) = self.zones.as_mut()
-            && !zones.base_cell_attributes_current(terrain, coord.0, coord.1)
+        // Only a changed cell rewrites the grid, and only it takes the grid
+        // for writing.
+        if self
+            .zones
+            .as_ref()
+            .is_some_and(|zones| !zones.base_cell_attributes_current(terrain, coord.0, coord.1))
+            && let Some(zones) = self.zones.as_mut()
         {
             zones.refresh_base_cell_attributes_at(terrain, coord.0, coord.1);
         }
-        if let Some(path) = self.path.as_mut() {
+        if let Some(path) = self.path.as_ref() {
             if path.width() != terrain.width() || path.height() != terrain.height() {
                 return Err("path dimensions differ from terrain".into());
             }
-            if !path.resolved_cell_is_current(cell, self.overlays, structure_blocked)
-                && !Arc::make_mut(path).refresh_resolved_cell(
-                    cell,
-                    self.overlays,
-                    structure_blocked,
-                )
+            let overlays = self.overlays;
+            if !path.resolved_cell_is_current(cell, overlays, structure_blocked)
+                && !self.path.as_mut().is_some_and(|path| {
+                    Arc::make_mut(path).refresh_resolved_cell(cell, overlays, structure_blocked)
+                })
             {
                 return Err("current path cell could not be published".into());
             }
@@ -151,7 +148,8 @@ impl NavigationCaches<'_> {
     ) -> Result<BTreeSet<(u16, u16)>, String> {
         let mut grid = PathGrid::from_resolved_terrain_with_bridges(terrain, self.overlays);
 
-        let structure_cells = structure_movement_cells(entities, interner, rules);
+        let structure_cells: BTreeSet<_> =
+            structure_movement_cells(entities, interner, rules, terrain).collect();
         for &(x, y) in &structure_cells {
             grid.block_structure_cell(x, y);
         }
@@ -167,7 +165,7 @@ impl NavigationCaches<'_> {
                     .unwrap_or(&[]),
                 self.playfield_bounds,
             )?;
-            *self.path = Some(Arc::new(grid));
+            **self.path = Some(Arc::new(grid));
         } else {
             self.rebuild_zones(Arc::new(grid), terrain, bridges);
         }
@@ -186,24 +184,10 @@ impl NavigationCaches<'_> {
         rules: &RuleSet,
         coord: (u16, u16),
     ) -> Result<(), String> {
-        self.publish_recalculated_cells(terrain, entities, interner, rules, &[coord])
-    }
-
-    /// Batch form of [`Self::publish_recalculated_cell`]: one structure scan
-    /// supplies every cell's presence, then each cell publishes in order.
-    pub(super) fn publish_recalculated_cells(
-        &mut self,
-        terrain: &ResolvedTerrainGrid,
-        entities: &EntityStore,
-        interner: &StringInterner,
-        rules: &RuleSet,
-        cells: &[(u16, u16)],
-    ) -> Result<(), String> {
-        let blocked = structure_blocked_among(entities, interner, rules, cells);
-        for &coord in cells {
-            self.publish_recalculated_cell_with_presence(terrain, coord, blocked.contains(&coord))?;
-        }
-        Ok(())
+        // The bridge callback already holds the real Cell receiver.
+        let blocked =
+            structure_movement_cells(entities, interner, rules, terrain).any(|cell| cell == coord);
+        self.publish_recalculated_cell_with_presence(terrain, coord, blocked)
     }
 
     /// Current Cell/path view only. Native ramp repair's raw +11B writes can
@@ -226,10 +210,8 @@ impl NavigationCaches<'_> {
             if path.width() != terrain.width() || path.height() != terrain.height() {
                 return Err("path dimensions differ from terrain".into());
             }
-            let mut structure_blocked = false;
-            visit_structure_movement_cells(entities, interner, rules, |marked| {
-                structure_blocked |= marked == coord;
-            });
+            let structure_blocked = structure_movement_cells(entities, interner, rules, terrain)
+                .any(|marked| marked == coord);
             if !Arc::make_mut(path).refresh_resolved_cell(cell, self.overlays, structure_blocked) {
                 return Err("current path cell could not be published".into());
             }
@@ -267,7 +249,7 @@ impl NavigationCaches<'_> {
         {
             // PathGrid does not carry CellClass reduced zone type.
             // Both path state and retained base classes must match.
-            *self.path = Some(path_grid);
+            **self.path = Some(path_grid);
             return;
         }
         self.rebuild_zones_full(path_grid, terrain, bridges);
@@ -281,7 +263,7 @@ impl NavigationCaches<'_> {
         terrain: &ResolvedTerrainGrid,
         bridges: Option<&BridgeRuntimeState>,
     ) {
-        *self.zones = Some(
+        **self.zones = Some(
             ZoneGrid::build_with_native_map_context(
                 &path_grid,
                 terrain,
@@ -293,6 +275,6 @@ impl NavigationCaches<'_> {
             )
             .into(),
         );
-        *self.path = Some(path_grid);
+        **self.path = Some(path_grid);
     }
 }

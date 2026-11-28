@@ -182,6 +182,11 @@ pub(crate) fn try_fire(
     if !ares && human {
         return;
     }
+    // VERA: a Wasm module that claimed `SuperWeapons` chooses and fires
+    // them by order (RFC 0001 6i, `sim::ext_modules::claims`).
+    if sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS) {
+        return;
+    }
     for name in &rules.super_weapon_order {
         let Some(sw) = rules.super_weapon(name) else {
             continue;
@@ -630,7 +635,7 @@ fn find_best_rally_target(
         .map(|entity| rally_entry(sim, rules, house, Some(enemy), entity, ladder))
         .collect();
     let ares = ladder == RallyLadder::BestRally && rules.ares_form();
-    pick_best_rally_target(&entries, &mut sim.scenario_rng, ares)
+    pick_best_rally_target(&entries, &mut sim.scenario_rng, ares, rules.npatch_fixes())
 }
 
 /// VERA's Tiberian Sun Ion Cannon arm: Firestorm 2.0's House AI picker
@@ -901,11 +906,7 @@ fn rally_value(
             Some(FactoryType::UnitType) if !ty.naval => value(&values.war_factory),
             // `Power=` as the reader stores it (`0x00461080..0x0046109A`):
             // the bonus when not negative, else the negated drain.
-            _ if ty.power.max(0)
-                > crate::sim::power_system::native_building_power_drain(ty.power) =>
-            {
-                value(&values.power)
-            }
+            _ if ty.power.max(0) > ty.power_drain() => value(&values.power),
             _ if ty.is_base_defense => value(&values.base_defense),
             _ if ty.is_plug => value(&values.plug),
             _ if ty.is_temple => value(&values.temple),
@@ -972,11 +973,7 @@ fn ion_cannon_value(
         EntityCategory::Structure => match ty.factory_type() {
             Some(FactoryType::BuildingType) => value(&values.con_yard),
             Some(FactoryType::UnitType) => value(&values.war_factory),
-            _ if ty.power.max(0)
-                > crate::sim::power_system::native_building_power_drain(ty.power) =>
-            {
-                value(&values.power)
-            }
+            _ if ty.power.max(0) > ty.power_drain() => value(&values.power),
             _ if ty.is_base_defense => value(&values.base_defense),
             _ if ty.is_plug => value(&values.plug),
             _ if ty.is_temple => value(&values.temple),
@@ -997,15 +994,22 @@ fn ion_cannon_value(
 /// Scenario draw `RandomRanged(0, picks - 1)` chooses; none is the empty cell.
 /// `ares` is [`RuleSet::ares`] for the BestRally ladder, false for the Ion
 /// Cannon walk.
-fn pick_best_rally_target(entries: &[RallyEntry], rng: &mut SimRng, ares: bool) -> (i16, i16) {
+fn pick_best_rally_target(
+    entries: &[RallyEntry],
+    rng: &mut SimRng,
+    ares: bool,
+    npatch: bool,
+) -> (i16, i16) {
     let mut best = 0i32;
     let mut picks: Vec<(i16, i16)> = Vec::new();
     for entry in entries {
         let mut value = if entry.in_playfield { entry.value } else { 0 };
         // Ares 3.0 HouseClass_PickOffensiveSWTarget 10034C50 (hook
         // 0x0050CFAA, size 0, resuming at 0x0050CFC9) replaces the cloaked
-        // entry's draw: its value becomes 0 and it is no candidate.
-        if ares && entry.cloaked {
+        // entry's draw: its value becomes 0 and it is no candidate. NPATCH
+        // (NPExt bug-fix changelog item 9, issue #2935) does the same, so the
+        // AI super weapon no longer aims at submerged subs or stealth tanks.
+        if (ares || npatch) && entry.cloaked {
             continue;
         }
         if entry.cloaked {

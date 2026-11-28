@@ -140,7 +140,7 @@ fn scripted_rally_preference_and_clear_match_original_targets_and_rng() {
             .set_preferred_super_weapon_target(wide(cell(&input["initial_other_preferred"])));
         sim.session
             .set_binary_frame_for_test(int(&control["frame"]) as u32);
-        sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+        *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
         // These are the five admitted MapClass predicate inputs in the
         // generator, not a terrain-height fit to a captured target.
         sim.set_playfield_bounds_for_test(Some(PlayfieldBounds {
@@ -163,10 +163,10 @@ fn scripted_rally_preference_and_clear_match_original_targets_and_rng() {
             )
             .unwrap();
         }
-        sim.main_rng = SimRng::from_native_state_hex_for_test(seeds["main"].as_str().unwrap());
-        sim.scenario_rng =
+        *sim.main_rng = SimRng::from_native_state_hex_for_test(seeds["main"].as_str().unwrap());
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(seeds["scenario"].as_str().unwrap());
-        sim.mapgen_rng = SimRng::from_native_state_hex_for_test(seeds["mapgen"].as_str().unwrap());
+        *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(seeds["mapgen"].as_str().unwrap());
         assert_eq!(rng_hashes(&sim), control["rng_before"]);
         for row in control["rows"].as_array().unwrap() {
             let stage = row["stage"].as_str().unwrap();
@@ -441,7 +441,7 @@ fn the_best_rally_target_matches_native() {
         }
         let mut rng = SimRng::new(int(&row["seed"]) as u64);
         assert_eq!(
-            pick_best_rally_target(&entries, &mut rng, rules.ares()),
+            pick_best_rally_target(&entries, &mut rng, rules.ares(), rules.npatch_fixes()),
             cell(&row["cell"]),
             "{row}"
         );
@@ -468,7 +468,7 @@ fn ares_a_cloaked_rally_target_is_skipped_without_a_draw() {
     };
     let entries = [entry((5, 5), 900, true), entry((9, 9), 1, false)];
     let mut rng = SimRng::new(0x50CFAA);
-    assert_eq!(pick_best_rally_target(&entries, &mut rng, true), (9, 9));
+    assert_eq!(pick_best_rally_target(&entries, &mut rng, true, false), (9, 9));
     assert_eq!(rng.logical_state(), SimRng::new(0x50CFAA).logical_state());
 }
 
@@ -531,7 +531,7 @@ fn the_try_fire_arms_match_native() {
         );
         sim.session
             .set_binary_frame_for_test(int(&row["frame"]) as u32);
-        sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+        *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
         sim.set_playfield_bounds_for_test(Some(test_playfield_bounds()));
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
         let rally = cell(&row["rally"]);
@@ -548,7 +548,7 @@ fn the_try_fire_arms_match_native() {
             .expect("the rally object stands");
         }
         if flag(&row["storm"]) {
-            sim.lightning_storm = LightningStorm::raging_for_test(enemy, (3, 3));
+            *sim.lightning_storm = LightningStorm::raging_for_test(enemy, (3, 3));
         }
         let mut ids = Vec::new();
         for (index, kind) in kinds.iter().enumerate() {
@@ -676,7 +676,7 @@ fn the_genetic_mutator_target_matches_native() {
             .entry(COMPUTER.to_ascii_uppercase())
             .or_default()
             .insert(ALLY.to_ascii_uppercase());
-        sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+        *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
         sim.set_playfield_bounds_for_test(Some(playfield(&oracle)));
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
         // Each listed object and its cell, in arrival order; the cells that
@@ -902,7 +902,7 @@ fn retail_skirmish() -> Option<(RuleSet, Simulation, InternedId, InternedId)> {
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.game_options_mut_for_test().super_weapons = true;
-    sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+    *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
     sim.set_playfield_bounds_for_test(Some(test_playfield_bounds()));
     crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
     Some((rules, sim, americans, russians))
@@ -1185,11 +1185,11 @@ fn the_psychic_dominator_target_matches_native() {
             .entry(COMPUTER.to_ascii_uppercase())
             .or_default()
             .insert(ALLY.to_ascii_uppercase());
-        sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
+        *sim.resolved_terrain = Some(test_grid(64, 64, test_terrain_cell));
         sim.set_playfield_bounds_for_test(Some(playfield(&oracle)));
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "ai fire flat 64");
         let status = u8::try_from(int(&row["psydom"])).unwrap();
-        sim.psychic_dominator = PsychicDominatorState::for_test(
+        *sim.psychic_dominator = PsychicDominatorState::for_test(
             status,
             (0, 0),
             (status != 0).then_some(computer),
@@ -1345,4 +1345,50 @@ fn the_psychic_dominator_target_matches_native() {
             .clear_preferred_super_weapon_target();
         assert_eq!(psychic_dominator_target(&sim, &rules, computer), expected);
     }
+}
+
+
+/// NPatch (NPExt bug-fix changelog item 9, issue #2935): a fully cloaked
+/// candidate no longer draws `RandomRanged(0, best + 10)` against the real
+/// candidates — the AI super weapon skips it outright, draws nothing for it,
+/// and fires at nothing when only cloaked entries remain.
+#[test]
+fn npatch_rally_target_skips_fully_cloaked_entries() {
+    let real = RallyEntry {
+        candidate: true,
+        value: 4,
+        cell: (5, 6),
+        in_playfield: true,
+        cloaked: false,
+    };
+    let cloaked_high = RallyEntry {
+        candidate: true,
+        value: 9,
+        cell: (7, 8),
+        in_playfield: true,
+        cloaked: true,
+    };
+    let cloaked_only = RallyEntry {
+        candidate: true,
+        value: 9,
+        cell: (7, 8),
+        in_playfield: true,
+        cloaked: true,
+    };
+    for seed in [1u64, 0x5EED, 0xDEAD_BEEF] {
+        let mut rng = SimRng::new(seed);
+        assert_eq!(
+            pick_best_rally_target(&[real, cloaked_high], &mut rng, false, true),
+            (5, 6),
+            "seed {seed}"
+        );
+    }
+    let mut rng = SimRng::new(7);
+    let before = rng.native_state_hex();
+    assert_eq!(pick_best_rally_target(&[cloaked_only], &mut rng, false, true), NO_CELL);
+    assert_eq!(
+        rng.native_state_hex(),
+        before,
+        "a skipped entry draws nothing"
+    );
 }

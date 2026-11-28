@@ -76,22 +76,95 @@ ShowMeTheMoney=250
 ```
 
 A negative value charges the house instead. The payout happens once per area damage, so a
-CellSpread explosion does not pay per victim, and it needs an attacking house: an area damage
-with no source (a bomb's fuse, an anim's landing) pays nothing.
+CellSpread explosion does not pay per victim. It needs an attacking house: an area damage
+without one pays nothing.
 
 Kratos runs it from its `MapClass::DamageArea` hook (`0x489280`, the payout at `0x489286`,
 [source](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/MapExtHook.cpp)): `VERA`
-reads the key into `WarheadType::show_me_the_money` and pays in
-`world_receiver::apply_area_damage_in_run_with_target`, the one owner every direct and
-transaction area damage passes through. The floating `+$` text is not ported: VERA has no
-damage-text owner, so `ShowMeTheMoneyDisplay` is not read and does not turn the switch on.
+reads the key into `WarheadType::show_me_the_money` and pays at the start of
+`world_receiver::collect_area_at`, the shared `0x489280` entry, so direct callers, damage
+transactions and a bullet's detonation all pay. The floating `+$` text is not ported: VERA
+has no damage-text owner, so `ShowMeTheMoneyDisplay` is not read and does not turn the
+switch on.
+
+## Anti-air-only projectile
+
+`AAOnly=yes` on a `[ProjectileType]` section (the bullet) refuses every shot at a target that
+is not in the air:
+
+```ini
+[MissileAA]
+AA=yes
+AAOnly=yes
+```
+
+Kratos runs the check at its `TechnoClass_CanFire` hook (`0x6FC339`, whose refusal returns
+`0x6FCB7E` = ILLEGAL): the shot stops when the target is not in the air, the firer's
+`LandTargeting` is not `1` (`Land_Not_OK`, which the original refuses on land) and the
+projectile has `AA=yes`. Without `AA=yes` the key does nothing, as in Kratos
+([source](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/Status/CanFireCheck.cpp)).
+
+VERA reads the key into `ProjectileType::aa_only` and answers it in `sim::combat::fire_error`,
+beside the Phobos and Ares arms of the same hook. It is one flag on a type the original already
+has, so it lives in that type's reader instead of a module of its own.
+
+## Weapon money gate
+
+`NoMoneyNoTalk` on a `[WeaponType]` keeps the shot from starting until the firing house holds
+that much money; a negative value refuses while the house holds more than its magnitude:
+
+```ini
+[GoldShell]
+NoMoneyNoTalk=1000
+```
+
+`DontNeedMoney=yes` on the same section skips the test. The value is read every time the shot
+is asked for, so a house that earns the money can fire on the next attempt.
+
+Kratos runs it in `TechnoStatus::CanFire_CheckWeapon` at its `TechnoClass::CanFire` hook
+(`0x6FC339`, refusal `0x6FCB7E` = ILLEGAL), and its AE can supply the value instead
+(`src/Ext/TechnoType/Status/CanFireCheck.cpp`). VERA reads the two weapon keys inside
+`kratos_read` and answers them in `sim::combat::fire_error` beside the other arms of that
+hook. The AttachEffect that supplies a value is not ported: only the weapon's own key counts.
+
+## Frozen types
+
+`Wreck=yes` on a `[TechnoType]` marks a type as an unusable wreck: it never moves, never looks
+for a target and never spins its turret.
+
+```ini
+[HTNK_HULK]
+Wreck=yes
+```
+
+In Kratos the key is one of three sources of a per-techno `Freezing` byte
+(`src/Ext/TechnoType/Status/Freeze.cpp`), next to a live `Freeze` script and a
+`VectorFreezeActive` latch. `Freezing` then clears the techno's targets and stops it every
+update (`TechnoStatus::OnUpdate_Freeze`), answers yes to `TechnoClass::IsUnderEMP` (`0x70EFD0`),
+and makes the engine's locomotion and facing hooks refuse to advance it (`0x4CCBB3`, `0x54AED0`,
+`0x6622E0`, and the turret-spin arm at `0x736A95`).
+
+VERA derives the status from the type in `rules::kratos_freeze`, which is exact for `Wreck`: a
+wreck is frozen for as long as it exists, so no per-unit flag or save field is needed. The
+per-unit sources will arrive with their own owners and add a runtime input there rather than a
+second status. Three owners read it today:
+
+- `world::object_turn` — the ground and air locomotor Process return before doing any work, so
+  the object keeps its coordinate, heading and pending route;
+- `world::techno_ai::target_scan` — the object neither scans for a target nor retaliates;
+- `movement::turret::facing_update` — a `TurretSpins` type skips the spin arm, exactly as the
+  `0x736A95` hook's jump to `0x736AD5` does, so the ordinary idle path still runs.
+
+RESIDUAL: `TechnoClass::IsUnderEMP` is not gated, so code that asks that one predicate directly
+(EMP sparkles, deploy, navcom) still sees the object as operable. The movement arms above cover
+every place the original refuses to advance a frozen techno, which is what the key is for.
 
 ## Original project and authors
 
 VERA20K implements the behavior in Rust. It does not load `Kratos.dll` and does not redistribute
 Kratos binaries; each ported piece is translated from the Kratos source named beside it.
 
-This product includes software developed by the Kratos PP author.
+This product includes software developed by the Kratos Authors.
 
 [Kratos PP](https://github.com/ChrisLv-CN/KratosPP) is the C++ port of **DPKratos**, created by
 **双杀步枪 (ChrisLv_CN)** (developer), with **艾木魁 (M.Kenosis)** (design) and
@@ -107,14 +180,22 @@ The features ported here originate with:
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/CrawlingFLH.cpp` and `CrawlingFLHData.h`.
 - Warhead payout (`ShowMeTheMoney`) -
   **双杀步枪 (ChrisLv_CN)**, `src/Hooks/MapExtHook.cpp`.
+- Anti-air-only projectiles (`AAOnly`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/CanFireCheck.cpp`.
+- Weapon money gate (`NoMoneyNoTalk`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/CanFireCheck.cpp`.
+- Frozen types (`Wreck`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/Freeze.cpp` and
+  `src/Hooks/TechnoExtHook.cpp`.
 
 ## VERA20K porting credits
 
 The Rust ports are individual VERA20K contributions; GitHub usernames name the merged pull
 requests that carried each chain:
 
-- **1372704087** — the Kratos switch, the prone firing offset (`CrawlingFLH`) and the warhead
-  payout (`ShowMeTheMoney`).
+- **1372704087** — the Kratos switch, the prone firing offset (`CrawlingFLH`), the warhead
+  payout (`ShowMeTheMoney`), the anti-air-only projectile (`AAOnly`), the weapon money gate
+  (`NoMoneyNoTalk`) and frozen types (`Wreck`).
 
 简体中文：[Kratos 扩展支持](zh-CN/kratos.md) · [扩展支持与原作者](zh-CN/credits.md).
 
@@ -125,3 +206,18 @@ reader's; the switch then counts a key that no other reader found. The keys, the
 and their clamps come from Kratos PP and from `gamemd.exe` where Kratos hooks it, not from a
 list; the address of the native site goes next to the Rust. A game without the key keeps the
 native path.
+
+### One piece, one module
+
+Put a piece’s keys, defaults and decision in `src/rules/<ext>_<feature>.rs`, with
+tests in `<ext>_<feature>_tests.rs`. Its reader follows the corresponding Kratos
+`Read` method. The simulation uses the decision where it needs that value.
+
+For example, `kratos_crawling_flh.rs` implements `Ext/TechnoType/CrawlingFLHData.h`.
+Its reader fills `WeaponOffsets.crawling` and `WeaponOffsets.elite_crawling`.
+`get_weapon_record` asks a borrowed view for `flh(slot, elite, prone)`. Keeping both
+fields in their original order preserves the player-save layout, which records
+field names and types as well as their order.
+
+Type-level data belongs in the shared `RuleSet` so all units of a type use the
+same offsets at 20,000 units.

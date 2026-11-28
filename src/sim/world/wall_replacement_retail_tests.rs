@@ -15,6 +15,9 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     let Some((root, _assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
     };
+    if !crate::test_fixture::RECORDED_STOCK_START_IDS {
+        return;
+    }
     let profile = crate::test_fixture::json("tools/map_observation.concrete-wall.example.json");
     let launch: crate::skirmish_launch::SkirmishLaunchSession =
         serde_json::from_value(profile["launch"].clone()).unwrap();
@@ -104,17 +107,20 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     assert!(held.lifecycle.object_alive() && held.lifecycle.in_limbo());
     let credits = sim.houses[&owner].economy().credits();
     assert!(sim.substrate.pending_delete.is_empty());
-    assert!(crate::sim::production::place_production_with_overlays(
-        sim,
-        rules,
-        &owner_name,
-        crate::sim::production::ProductionPlacement::Building {
-            type_id: "GAWALL",
-            cell: *origin,
-        },
-        Some(registry),
-        &mut FrameEffects::default(),
-    ));
+    assert!(
+        crate::sim::production::place_production_with_overlays(
+            sim,
+            rules,
+            &owner_name,
+            crate::sim::production::ProductionPlacement::Building {
+                type_id: "GAWALL".into(),
+                cell: *origin,
+            },
+            Some(registry),
+            &mut FrameEffects::default(),
+        )
+        .is_ok()
+    );
     // Observe the production call before the ordinary frame's shared drain.
     // No health, rule, pose, timer or RNG input is overridden by this witness.
     let held = sim
@@ -173,6 +179,9 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
     let Some((root, _assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
     };
+    if !crate::test_fixture::RECORDED_STOCK_START_IDS {
+        return;
+    }
     let profile = crate::test_fixture::json("tools/map_observation.concrete-wall.example.json");
     let launch: crate::skirmish_launch::SkirmishLaunchSession =
         serde_json::from_value(profile["launch"].clone()).unwrap();

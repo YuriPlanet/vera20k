@@ -128,7 +128,10 @@ pub mod attach_effect;
 pub mod building_select_bracket;
 pub mod digital_display;
 pub mod insignia_type;
+pub mod kratos_crawling_flh;
+pub mod kratos_freeze;
 pub mod kratos_switch;
+pub mod npatch_switch;
 #[cfg(feature = "phobos")]
 pub mod invulnerability_rules;
 pub mod phobos_parallel_ai_queues;
@@ -165,14 +168,9 @@ pub mod phobos_shields;
 /// feature turns on in every game; this gates the `cfg(feature = "phobos")`
 /// sites not yet moved to that switch, and launch and network identity.
 pub const PHOBOS_ENABLED: bool = cfg!(feature = "phobos");
-/// Whether this binary includes supported NPatch behavior. INIs cannot change it.
-pub const NPATCH_ENABLED: bool = cfg!(feature = "npatch");
 /// Whether this binary includes VERA20K's own extension behaviors. INIs cannot
 /// change it; builds without the feature keep every stock path.
 pub const VERAX_ENABLED: bool = cfg!(feature = "verax");
-/// Whether this binary includes the NPBUG bug-fix extension. INIs cannot
-/// change it; builds without the feature keep every native path.
-pub const NPBUG_ENABLED: bool = cfg!(feature = "npbug");
 pub mod ares_switch;
 pub(crate) mod ares_prerequisites;
 pub(crate) mod ares_armor;
@@ -210,6 +208,7 @@ mod ares_type_selection_tests;
 pub mod compatibility;
 pub mod animation_sequence;
 pub mod art_data;
+pub mod art_problems;
 pub mod bridge_warheads;
 pub mod building_extra_power;
 pub mod building_light;
@@ -245,7 +244,11 @@ pub use ini_parser::ini_value;
 pub mod audio_sources;
 pub mod jumpjet_params;
 #[cfg(all(test, tests_rules_a_n))]
+mod kratos_crawling_flh_tests;
+#[cfg(all(test, tests_rules_a_n))]
 mod kratos_switch_tests;
+#[cfg(all(test, tests_rules_a_n))]
+mod npatch_switch_tests;
 pub mod locomotor_type;
 pub mod mind_control_rules;
 pub mod missile_spawn;
@@ -277,6 +280,7 @@ pub mod shp_vehicle_sequence;
 pub mod skirmish_colors;
 pub mod smudge_type;
 pub mod sound_ini;
+pub mod team_colors;
 pub mod theme_ini;
 pub(crate) mod superweapon_influence;
 pub mod superweapon_targeting;

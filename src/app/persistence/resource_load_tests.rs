@@ -17,12 +17,7 @@ const SAVED_ELAPSED_BUCKETS: u32 = 180;
 const MISSING_FOLLOW_ID: u64 = 0xBAD_F011;
 
 /// Optional local replay of a player's save with their installed retail assets.
-#[cfg(not(any(
-    feature = "phobos",
-    feature = "npatch",
-    feature = "verax",
-    feature = "npbug"
-)))]
+#[cfg(not(any(feature = "phobos", feature = "verax")))]
 #[test]
 #[ignore = "requires VERA20K_VERIFY_PLAYER_SAVE and its matching RA2_DIR"]
 fn external_player_save_resumes_and_saves_again() {
@@ -301,6 +296,7 @@ fn bound_saved_world(
 ) -> (SimRuntime, SavedMapMetadata, String) {
     let map = loaded.map;
     let theater = theater::load_scenario_theater(assets, &map.header.theater, &map.ini, false)
+        .unwrap()
         .expect("retail saved-world theater");
     let (mut rules, _, fixed_art, _) = owner
         .load_scenario(
@@ -706,8 +702,7 @@ fn assert_incoming_resources(
         "unrelated trigger hold survives missing video retirement"
     );
     assert!(
-        restored_session
-            .resume_scenario()
+        Vec::from(restored_session.resume_scenario())
             .contains(&crate::sim::trigger_runtime::TriggerEffect::ScenarioResume)
     );
     assert!(!restored_session.session().scenario_paused());

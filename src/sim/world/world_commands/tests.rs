@@ -67,6 +67,28 @@ pub(super) fn spawn_rule_backed_unit(
     sim.substrate.entities.insert(entity);
 }
 
+/// NPSE 2.0 keeps `Spawned=yes` aircraft selectable; NPExt ext173's
+/// `0x5F6C5C -> 0xC2D1DB` gate is not adopted.
+#[test]
+fn npse_keeps_a_spawned_aircraft_selectable() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[AircraftTypes]\n0=HORNET\n\
+         [HORNET]\nStrength=100\nSelectable=yes\nSpawned=yes\n",
+    ))
+    .expect("HORNET rules");
+    let mut sim = Simulation::new();
+    let type_ref = sim.interner.intern("HORNET");
+    let mut entity = GameEntity::test_default(101, "HORNET", "Test", 20, 5);
+    entity.set_type_ref_for_test(type_ref);
+    entity.set_category_for_test(EntityCategory::Aircraft);
+    entity.lifecycle.set_in_limbo_for_test(false);
+    sim.substrate.entities.insert(entity);
+    assert!(sim.object_is_selectable(101, &rules));
+    let mut npatch = rules.clone();
+    npatch.set_npatch_for_test(true);
+    assert!(sim.object_is_selectable(101, &npatch));
+}
+
 #[test]
 fn delegated_mission_only_unit_cannot_be_selected() {
     use crate::sim::control_authority::{ControlGrant, ControlGrantLevel};
@@ -115,7 +137,7 @@ fn stop_leaves_a_miner_on_a_hidden_flat_cell_harvesting() {
         let mut sim = Simulation::new();
         // The projection probe from (20, 20) meets (21, 21) four levels
         // up, which covers (20, 20) on screen.
-        sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
+        *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
             let mut cell = crate::map::resolved_terrain::test_flat_cell(rx, ry);
             if hidden && (rx, ry) == (21, 21) {
                 cell.level = 4;
@@ -153,7 +175,14 @@ fn lockstep_subject_gate_refuses_an_unrecognized_native_opcode() {
     let command = Command::SynchronizedRecord {
         record: CommandRecord::encode(0xff, 0, 0, &[]).unwrap(),
     };
-    assert!(sim.network_command_actor_foreign("Americans", None, &command, rules, None));
+    assert!(sim.network_command_actor_foreign(
+        "Americans".into(),
+        None,
+        &command,
+        rules,
+        None,
+        false
+    ));
 }
 
 /// Event IDLE admits its actor on `+0x90` and `+0x81` alone
@@ -169,7 +198,7 @@ fn stop_admits_a_live_actor_at_zero_strength() {
     ))
     .expect("HARV rules");
     let mut sim = Simulation::new();
-    sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_flat_cell,
@@ -340,17 +369,18 @@ fn network_match_refuses_selling_another_houses_wall() {
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(3, 3);
     grid.place_owned_wall(1, 1, 2, 0, owner);
-    sim.overlay_grid = Some(grid);
+    *sim.overlay_grid = Some(grid);
     let sale = Command::SellWallAtCell { x: 1, y: 1 };
     let sell = |sim: &mut Simulation, house: &str| {
         sim.apply_command_with_overlays(
-            None,
+            CommandSender::Player(None),
             house,
             &sale,
             &rules,
             Some(&overlays),
             &mut FrameEffects::default(),
         )
+        .is_ok()
     };
     let wall = |sim: &Simulation| sim.overlay_grid.as_ref().unwrap().cell(1, 1).overlay_id;
 
@@ -1247,8 +1277,8 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
             .unwrap()
             .state();
         saw_track_step |= state == BunkerState::TrackStep;
-        sim.session
-            .set_binary_frame_for_test(sim.session.binary_frame() + 1);
+        let session = &mut *sim.session;
+        session.set_binary_frame_for_test(session.binary_frame() + 1);
         if state == BunkerState::Occupied {
             break;
         }
@@ -1375,8 +1405,8 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
     for _ in 0..600 {
         sim.process_ground_locomotor_stats_for_test(1, Some(&rules), None)
             .expect("normal release reaches the production movement corridor");
-        sim.session
-            .set_binary_frame_for_test(sim.session.binary_frame() + 1);
+        let session = &mut *sim.session;
+        session.set_binary_frame_for_test(session.binary_frame() + 1);
         let unit = sim.substrate.entities.get(1).unwrap();
         if (unit.position.rx(), unit.position.ry()) == exit
             && crate::sim::movement::track_head::committed_track_head(unit).is_none()
@@ -1402,3 +1432,51 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
         BunkerState::Idle
     );
 }
+
+
+/// NPatch (NPExt bug-fix changelog item 10, issue #2955): the guard
+    /// hotkey's miner fallback (Guard730D60) must not retask a foreign ore
+    /// miner onto area guard; the player's own harvester keeps it.
+    #[test]
+    fn npatch_guard_hotkey_refuses_a_foreign_harvester() {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n\
+             [VehicleTypes]\n\
+             0=HARV\n\
+             [AircraftTypes]\n\
+             [BuildingTypes]\n\
+             [HARV]\n\
+             Strength=1000\n\
+             Speed=4\n\
+             Sight=8\n\
+             Harvester=yes\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+        );
+        let mut rules = RuleSet::from_ini(&ini).expect("harvester rules");
+        rules.set_npatch_for_test(true);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 77);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let foreign = sim
+            .spawn_object("HARV", "Russians", 16, 16, 0, &rules)
+            .expect("foreign harvester");
+        let owned = sim
+            .spawn_object("HARV", "Americans", 18, 16, 0, &rules)
+            .expect("owned harvester");
+        let americans = sim.interner.intern("Americans");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(americans));
+        assert!(
+            sim.substrate.entities.get(foreign).unwrap().is_harvester(),
+            "the fixture's HARV carries the native Harvester flag"
+        );
+        assert_eq!(
+            sim.area_guard_key_command(foreign, &rules),
+            None,
+            "the G hotkey's miner fallback must not admit a foreign harvester"
+        );
+        assert!(
+            sim.area_guard_key_command(owned, &rules).is_some(),
+            "the player's own harvester keeps its miner fallback"
+        );
+    }
