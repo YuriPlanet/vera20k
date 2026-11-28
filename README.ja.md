@@ -75,6 +75,8 @@ cp config.toml.example config.toml
 cargo run --release --bin vera20k
 ```
 
+これでゲームが起動するはずです。開発とテストを楽しんでください！
+
 ## 開発の進め方
 
 コードの大部分は AI コーディングエージェントが書いています。エージェントは Ghidra でオリジナルのエンジンを調べ、その挙動を Rust に移植し、[比較ツール](tools/native_oracle.md)とテストプレイで確認します。エージェントは [AGENTS.md](AGENTS.md) に従います。
@@ -118,6 +120,14 @@ VERA20K は標準で Yuri's Revenge オリジナル版のルールを使いま�
   <a href="https://www.youtube.com/@haojunyang2337"><img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang"></a>
   <a href="https://www.youtube.com/@haojunyang2337">HaoJun Yang</a> で VERA20K が紹介されています。<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">VERA20K 0.41 で遊ぶ Red Alert 2</a><br clear="all">
+</p>
+
+## マップエディター
+
+<p>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
+  「Yuri’s Revenge」のマップを作成し、VERA20K でテストプレイできます。<br clear="all">
 </p>
 
 ## 謝辞と法的事項
