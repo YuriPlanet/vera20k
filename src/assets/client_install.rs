@@ -712,7 +712,7 @@ mod tests {
             "[ChapterButtons]\n0=Introduction,menus/one.ini,map.png\n1= ,menus/two.ini\n[CampaignGroups]\n0=T,Training,icon.png\n",
         );
         write(
-            "Resources/CampaignStory1.ini",
+            "Resources/CampaignStory-ignored-example.ini",
             "[ChapterButtons]\n0=Unused,menus/stale.ini\n",
         );
         write(
