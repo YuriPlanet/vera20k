@@ -118,7 +118,7 @@ pub(crate) use action::OrderModifier;
 pub(crate) use action::armed_action;
 use action::armed_action_with;
 pub(crate) use action::attack_action;
-use action::attack_action_with;
+pub(in crate::app::input) use action::attack_action_with;
 pub(super) use action::ctrl_forces_attack_rung;
 pub(super) use action::healer_guards_itself;
 pub(super) use action::healer_supports_over_terrain;

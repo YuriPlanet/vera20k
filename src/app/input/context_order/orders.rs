@@ -688,6 +688,16 @@ pub(super) fn finish_order(
                 accepted = sim.issue_local_commands(encoded);
             }
             if accepted {
+                // VERA guard zone: any manual context order on a guarding unit
+                // replaces its automated guard assignment.
+                let ordered_actors: Vec<u64> = feedback
+                    .iter()
+                    .filter_map(|env| crate::app::input::guard_zone::command_actor_id(&env.payload))
+                    .collect();
+                crate::app::input::guard_zone::stop_selected(
+                    &mut match_state.input,
+                    &ordered_actors,
+                );
                 if let Some(speaker_id) = speaker_id {
                     emit_resolved_order_voice(match_state, speaker_id, &feedback);
                 }
