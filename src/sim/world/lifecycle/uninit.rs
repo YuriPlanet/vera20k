@@ -965,15 +965,7 @@ impl Simulation {
         self.trace_lifecycle_for_test(LifecycleTestEvent::PendingDeleteDrainStarted);
         let mut index = 0;
         while let Some(ticket) = self.substrate.pending_delete.ticket(index) {
-            let ready = match ticket {
-                DeferredDeleteTicket::Object(id) => self.pending_object_is_ready(id),
-                DeferredDeleteTicket::Overlay(id) => self.load_objects.queued_overlay_is_ready(id),
-                // Abstract410440's +44 returns true for both live families.
-                DeferredDeleteTicket::Tag(_)
-                | DeferredDeleteTicket::Trigger(_)
-                | DeferredDeleteTicket::DiskLaser(_) => true,
-            };
-            if !ready {
+            if !self.pending_ticket_is_ready(ticket) {
                 index += 1;
                 continue;
             }
@@ -982,22 +974,46 @@ impl Simulation {
             self.substrate.pending_delete.remove(ticket);
             #[cfg(any(test, feature = "test-support"))]
             self.trace_lifecycle_for_test(LifecycleTestEvent::DeferredDeleteSelected { ticket });
-            match ticket {
-                DeferredDeleteTicket::Object(id) => {
-                    self.finalize_and_remove_common(
-                        id,
-                        UninitContext::new(rules).with_effects(effects),
-                        game_state,
-                    );
-                }
-                DeferredDeleteTicket::Overlay(id) => self.load_objects.destroy_queued_overlay(id),
-                DeferredDeleteTicket::Tag(id) => {
-                    self.delete_live_tag(id, rules, game_state, started)
-                }
-                DeferredDeleteTicket::Trigger(id) => self.trigger_runtime.delete_live_trigger(id),
-                DeferredDeleteTicket::DiskLaser(id) => self.destroy_disk_laser(id),
-            }
+            self.dispatch_pending_delete(ticket, rules, effects, game_state, started);
         }
+        self.finish_pending_delete_drain();
+    }
+
+    fn pending_ticket_is_ready(&self, ticket: DeferredDeleteTicket) -> bool {
+        match ticket {
+            DeferredDeleteTicket::Object(id) => self.pending_object_is_ready(id),
+            DeferredDeleteTicket::Overlay(id) => self.load_objects.queued_overlay_is_ready(id),
+            // Abstract410440's +44 returns true for both live families.
+            DeferredDeleteTicket::Tag(_)
+            | DeferredDeleteTicket::Trigger(_)
+            | DeferredDeleteTicket::DiskLaser(_) => true,
+        }
+    }
+
+    fn dispatch_pending_delete(
+        &mut self,
+        ticket: DeferredDeleteTicket,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+        game_state: i32,
+        started: bool,
+    ) {
+        match ticket {
+            DeferredDeleteTicket::Object(id) => {
+                self.finalize_and_remove_common(
+                    id,
+                    UninitContext::new(rules).with_effects(effects),
+                    game_state,
+                );
+            }
+            DeferredDeleteTicket::Overlay(id) => self.load_objects.destroy_queued_overlay(id),
+            DeferredDeleteTicket::Tag(id) => self.delete_live_tag(id, rules, game_state, started),
+            DeferredDeleteTicket::Trigger(id) => self.trigger_runtime.delete_live_trigger(id),
+            DeferredDeleteTicket::DiskLaser(id) => self.destroy_disk_laser(id),
+        }
+    }
+
+    fn finish_pending_delete_drain(&mut self) {
         self.substrate.pending_delete.finish_drain();
         for anim in self.substrate.anims.drain_local_deletes() {
             self.delete_anim_alpha_shape(anim);
