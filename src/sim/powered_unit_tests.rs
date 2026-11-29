@@ -66,7 +66,23 @@ fn offline_sparks_match_original_execution() {
             .set_binary_frame_for_test(row["frame"].as_u64().unwrap() as u32);
         let seed = row["seed"].as_u64().unwrap();
         *sim.scenario_rng = SimRng::new(seed);
-        sim.deactivated_unit_sparks(1, &rules);
+        deactivated_unit_sparks(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            sim.session.binary_frame(),
+            1,
+            &rules,
+        );
 
         let mut expected = row["expected"].clone();
         let draws = expected.as_object_mut().unwrap().remove("draws").unwrap();

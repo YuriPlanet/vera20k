@@ -16,6 +16,7 @@ use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::house_state::HouseState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::team_script_vm::team_can_add;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
 use crate::sim::world::house_bunkers;
 use crate::sim::world::house_occupiables;
@@ -688,11 +689,35 @@ fn a_seeking_foot_is_not_recruited() {
     let (mut sim, _) = arena(&rules);
     let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
     let team = seek_team(&mut sim, 62, Vec::new());
-    assert_eq!(sim.team_can_add(team, infantry, true, &rules), Some(0));
+    assert_eq!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        ),
+        Some(0)
+    );
 
     set_should_enter_absorber_for_test(sim.substrate.entities.get_mut(infantry).unwrap(), true);
 
-    assert_eq!(sim.team_can_add(team, infantry, true, &rules), None);
+    assert_eq!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        ),
+        None
+    );
 }
 
 /// A loaded Bio Reactor accepts the player's Unload order and ejects its cargo
@@ -1591,7 +1616,19 @@ fn a_seeker_whose_reactor_dies_gives_up_and_can_be_recruited() {
         MissionId::from_known(MissionType::Enter)
     );
     let team = seek_team(&mut sim, 62, Vec::new());
-    assert!(sim.team_can_add(team, infantry, true, &rules).is_some());
+    assert!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        )
+        .is_some()
+    );
 }
 
 /// Two seekers for a reactor's last slot: the first HELLOs it and holds its

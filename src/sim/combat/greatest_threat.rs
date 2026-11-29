@@ -748,9 +748,8 @@ struct ScanContext<'a> {
     /// `[ESP+0x13]` in the global walks (`0x006F8FA8..0x006F8FD7`).
     controller_house: Option<InternedId>,
     /// The world GetFireError reads for Evaluate_Candidate's probe
-    /// (`0x006F7CE8`). Every production caller supplies it; `None` only in
-    /// unit tests of the walk and the score, which then skip the probe.
-    fire_world: Option<&'a crate::sim::world::Simulation>,
+    /// (`0x006F7CE8`) and the scan's other world reads ([`ScanWorld`]).
+    fire_world: Option<ScanWorld<'a>>,
     /// The scanner's selection-ladder facts (`attacker_facts`), read once.
     scanner_facts: AttackerFacts,
     /// Scenario+0 bit `0x800` while the scan runs: campaign's retained map
@@ -769,6 +768,187 @@ struct ScanContext<'a> {
     /// name per candidate. Empty while the bit is clear, the ordinary
     /// skirmish path.
     harvester_unit_ids: Vec<InternedId>,
+}
+
+/// The world GetFireError reads for Evaluate_Candidate's probe
+/// (`0x006F7CE8`) and the scan's other world reads. Every production caller
+/// supplies it; `None` only in unit tests of the walk and the score, which
+/// then skip those reads.
+#[derive(Clone, Copy)]
+pub(crate) struct ScanWorld<'a> {
+    pub(crate) world: &'a crate::sim::world::Simulation,
+}
+
+impl<'a> ScanWorld<'a> {
+    /// The Scenario stream (Scenario+0x218), copied at the scan's first draw.
+    fn scenario_rng(&self) -> SimRng {
+        (*self.world.scenario_rng).clone()
+    }
+
+    /// `HouseClass::Cost_Of` of `obj` for `owner`.
+    fn cost_of(&self, owner: InternedId, obj: &ObjectType, rules: &RuleSet) -> i32 {
+        cost_of(&self.world.interner, &self.world.houses, owner, obj, rules)
+    }
+
+    /// `owner` is `MultiplayPassive` (HouseType `+0x1A6`).
+    fn house_is_passive(&self, owner: InternedId) -> bool {
+        self.world
+            .houses
+            .get(&owner)
+            .is_some_and(|house| house.multiplay_passive())
+    }
+
+    /// Whether `scanner` may enter `building` as an occupier.
+    fn can_dock_occupier_garrison(
+        &self,
+        scanner: &GameEntity,
+        building: &GameEntity,
+        scanner_obj: &ObjectType,
+        building_obj: &ObjectType,
+        occupants: &crate::sim::passenger::BuildingOccupants,
+        rules: &RuleSet,
+    ) -> bool {
+        crate::sim::passenger::can_dock_occupier_garrison(
+            scanner,
+            building,
+            scanner_obj,
+            building_obj,
+            occupants,
+            rules,
+            self.world.playfield_bounds(),
+            &self.world.interner,
+            &self.world.type_tech_levels,
+            &self.world.house_alliances,
+            &self.world.houses,
+            self.world.resolved_terrain.as_ref(),
+        )
+    }
+
+    /// The scanner's house and the session rules its gates read.
+    fn standing(&self, attacker: &AttackerSnapshot) -> ScannerStanding<'a> {
+        let house = self.world.houses.get(&attacker.owner);
+        let policy = self.world.session.rule_policy();
+        let campaign_discovery = policy.uses_campaign_discovery();
+        ScannerStanding {
+            house,
+            human: house.is_none_or(|house| house.is_controlled_by_human(policy)),
+            requires_player_discovery: campaign_discovery
+                && !self.world.session.execution_topology().is_lockstep(),
+            respects_passive_houses: !campaign_discovery,
+            team: (attacker.category != EntityCategory::Structure)
+                .then(|| {
+                    self.world
+                        .team_script_vm
+                        .team_for_member(attacker.stable_id)
+                })
+                .flatten()
+                .map(|(_, is_base_defense)| is_base_defense),
+        }
+    }
+
+    /// Scenario+0 bit `0x800`.
+    fn harvester_immune(&self) -> bool {
+        self.world.session.harvester_immune()
+    }
+
+    /// [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`].
+    fn truce_harvester_types(&self, rules: &RuleSet, interner: &StringInterner) -> Vec<InternedId> {
+        self.world.session.truce_harvester_types(rules, interner)
+    }
+
+    fn binary_frame(&self) -> u32 {
+        self.world.session.binary_frame()
+    }
+
+    /// The scenario's map width and height.
+    fn map_size(&self) -> (u16, u16) {
+        (
+            self.world.session.map_width(),
+            self.world.session.map_height(),
+        )
+    }
+
+    /// MapRect ([`map_rect`]).
+    fn map_rect(&self) -> Option<[i32; 4]> {
+        map_rect(
+            self.world.playfield_bounds(),
+            self.world.playfield_size_height(),
+        )
+    }
+
+    /// Size's `In_Bounds` diamond ([`map_size_diamond`]).
+    fn size_diamond(&self) -> Option<(i32, i32)> {
+        map_size_diamond(
+            self.world.playfield_bounds(),
+            self.world.playfield_size_height(),
+        )
+    }
+
+    /// [`super::can_fire_at_target`] on the live stores.
+    #[allow(clippy::too_many_arguments)]
+    fn can_fire_at_target(
+        &self,
+        rules: &RuleSet,
+        interner: &StringInterner,
+        attacker_id: u64,
+        target: &super::TargetKind,
+        terrain: &ResolvedTerrainGrid,
+        alliances: Option<&HouseAlliances>,
+        los: &super::line_of_fire::LineOfFireInputs<'_>,
+    ) -> bool {
+        super::can_fire_at_target(
+            &self.world.substrate.entities,
+            &self.world.terrain_objects,
+            self.world.overlay_grid.as_ref(),
+            self.world.session.binary_frame(),
+            rules,
+            interner,
+            attacker_id,
+            target,
+            terrain,
+            alliances,
+            los,
+        )
+    }
+
+    fn display_layer_of(&self, id: u64) -> Option<crate::sim::world::display_layers::DisplayLayer> {
+        self.world.substrate.display.layer_of(id)
+    }
+
+    /// The terrain objects in cell `(rx, ry)`.
+    fn terrain_members_at(self, cell: (u16, u16)) -> impl Iterator<Item = u64> + 'a {
+        self.world.terrain_objects.members_at(cell)
+    }
+
+    /// [`nearby_passable_cell`] on the live map.
+    fn nearby_passable_cell(&self, seed: (i32, i32), args: NearbyArgs) -> Option<(u16, u16)> {
+        nearby_passable_cell(
+            self.world.playfield_bounds(),
+            self.world.playfield_size_height(),
+            &self.world.substrate.occupancy,
+            &self.world.substrate.raw_cell_occupation,
+            &self.world.substrate.entities,
+            &self.world.terrain_objects,
+            self.world.zone_grid.as_ref(),
+            self.world.path_grid.as_deref(),
+            self.world.resolved_terrain.as_ref(),
+            self.world.overlay_grid.as_ref(),
+            self.world.session.binary_frame(),
+            seed,
+            args,
+        )
+    }
+
+    /// [`probe_is_illegal`] on the live world.
+    fn probe_is_illegal(
+        &self,
+        ctx: &ScanContext<'_>,
+        state: &mut ScanState,
+        candidate: &GameEntity,
+        weapon_index: i32,
+    ) -> bool {
+        probe_is_illegal(ctx, state, self.world, candidate, weapon_index)
+    }
 }
 
 /// What one scan changes as it walks: its answer memos, the Scenario stream
@@ -809,7 +989,7 @@ impl ScanContext<'_> {
         disguise_detection_roll(
             state
                 .scenario_rng
-                .get_or_insert_with(|| (*world.scenario_rng).clone()),
+                .get_or_insert_with(|| world.scenario_rng()),
             self.standing.house,
             self.rules,
         )
@@ -960,15 +1140,9 @@ impl ScanContext<'_> {
             && ratio(self.rules.general.condition_red)
                 .is_some_and(|order| order != MaskedX87Ordering::Greater)
             && candidate.category() == EntityCategory::Structure
-            && obj().zip(self.fire_world).is_some_and(|(obj, world)| {
-                cost_of(
-                    &world.interner,
-                    &world.houses,
-                    candidate.owner(),
-                    obj,
-                    self.rules,
-                ) > 0
-            })
+            && obj()
+                .zip(self.fire_world)
+                .is_some_and(|(obj, world)| world.cost_of(candidate.owner(), obj, self.rules) > 0)
     }
 
     /// G10, `0x006F7EA2..0x006F7FFB`: whether the ally arm refuses
@@ -1030,8 +1204,7 @@ impl ScanContext<'_> {
     /// The candidate's owner is `MultiplayPassive` (HouseType `+0x1A6`).
     fn owner_is_passive(&self, candidate: &GameEntity) -> bool {
         self.fire_world
-            .and_then(|world| world.houses.get(&candidate.owner()))
-            .is_some_and(|house| house.multiplay_passive())
+            .is_some_and(|world| world.house_is_passive(candidate.owner()))
     }
 
     /// The exception both passive-house gates share (`0x006F8292..0x006F835E`,
@@ -1061,14 +1234,13 @@ impl ScanContext<'_> {
                     let Some(scanner) = self.entities.get(self.attacker.stable_id) else {
                         return false;
                     };
-                    crate::sim::passenger::can_dock_occupier_garrison(
+                    world.can_dock_occupier_garrison(
                         scanner,
                         candidate,
                         self.attacker_obj,
                         candidate_obj,
                         candidate.passenger_role().occupants(),
                         self.rules,
-                        world,
                     )
                 }))
     }
@@ -1133,10 +1305,7 @@ struct ScannerStanding<'a> {
 impl<'a> ScannerStanding<'a> {
     /// With no world (unit tests of the walk and the score) the scanner is a
     /// human player's outside any team, the case those fixtures describe.
-    fn resolve(
-        world: Option<&'a crate::sim::world::Simulation>,
-        attacker: &AttackerSnapshot,
-    ) -> Self {
+    fn resolve(world: Option<ScanWorld<'a>>, attacker: &AttackerSnapshot) -> Self {
         let Some(world) = world else {
             return Self {
                 house: None,
@@ -1146,20 +1315,7 @@ impl<'a> ScannerStanding<'a> {
                 team: None,
             };
         };
-        let house = world.houses.get(&attacker.owner);
-        let policy = world.session.rule_policy();
-        let campaign_discovery = policy.uses_campaign_discovery();
-        Self {
-            house,
-            human: house.is_none_or(|house| house.is_controlled_by_human(policy)),
-            requires_player_discovery: campaign_discovery
-                && !world.session.execution_topology().is_lockstep(),
-            respects_passive_houses: !campaign_discovery,
-            team: (attacker.category != EntityCategory::Structure)
-                .then(|| world.team_script_vm.team_for_member(attacker.stable_id))
-                .flatten()
-                .map(|(_, is_base_defense)| is_base_defense),
-        }
+        world.standing(attacker)
     }
 
     /// The owner's current enemy (`House+0x5600`).
@@ -1307,7 +1463,7 @@ pub(crate) fn greatest_threat(
     require_playfield_membership: bool,
     zone_grid: Option<&ZoneGrid>,
     los: crate::sim::combat::line_of_fire::LineOfFireInputs<'_>,
-    fire_world: Option<&crate::sim::world::Simulation>,
+    fire_world: Option<ScanWorld<'_>>,
     scan_coord: Option<[i32; 3]>,
 ) -> ThreatScanOutcome {
     // The scan runs on a live scanner: its one caller,
@@ -1473,7 +1629,7 @@ pub(crate) fn greatest_threat(
 
     // Scenario+0 bit `0x800`, read once per scan; the HarvesterImmune gate's
     // Rules list resolves with it so the ordinary bit-off scan builds nothing.
-    let harvester_immune = fire_world.is_some_and(|world| world.session.harvester_immune());
+    let harvester_immune = fire_world.is_some_and(|world| world.harvester_immune());
     let ctx = ScanContext {
         entities,
         scanner,
@@ -1509,9 +1665,9 @@ pub(crate) fn greatest_threat(
         scanner_facts: facts,
         harvester_immune,
         harvester_unit_ids: fire_world.map_or_else(Vec::new, |world| {
-            world.session.truce_harvester_types(rules, interner)
+            world.truce_harvester_types(rules, interner)
         }),
-        frame: fire_world.map_or(0, |world| world.session.binary_frame() as i32),
+        frame: fire_world.map_or(0, |world| world.binary_frame() as i32),
         scanner_web_duration: scanner_web_duration(
             scanner,
             attacker_obj,
@@ -1584,9 +1740,7 @@ pub(crate) fn greatest_threat(
     };
     let air_extent = terrain
         .map(|terrain| (terrain.width(), terrain.height()))
-        .or_else(|| {
-            fire_world.map(|world| (world.session.map_width(), world.session.map_height()))
-        });
+        .or_else(|| fire_world.map(|world| world.map_size()));
     let airborne = air_center
         .as_ref()
         .zip(air_extent)
@@ -1640,7 +1794,7 @@ pub(crate) fn greatest_threat(
     // for the native early returns below and visit all in-bounds rings in order.
     let rings = radius.min(
         fire_world
-            .and_then(|world| map_rect(world.playfield_bounds(), world.playfield_size_height()))
+            .and_then(|world| world.map_rect())
             .map_or(i32::from(MAX_CELL_SIDE), |rect| {
                 square_rings_covering_rect((cx, cy), rect)
             }),
@@ -1651,9 +1805,8 @@ pub(crate) fn greatest_threat(
             // Map568300 tests Size's diamond. Loaded-world callers own Size;
             // mapless walk fixtures retain their rectangular coordinate domain.
             let coord = (x as i16, y as i16);
-            if let Some((width, height)) = fire_world.and_then(|world| {
-                map_size_diamond(world.playfield_bounds(), world.playfield_size_height())
-            }) && !crate::map::playfield::size_diamond_contains(width, height, coord)
+            if let Some((width, height)) = fire_world.and_then(|world| world.size_diamond())
+                && !crate::map::playfield::size_diamond_contains(width, height, coord)
             {
                 continue;
             }
@@ -1742,11 +1895,7 @@ fn wall_threat_score(ctx: &ScanContext<'_>, state: &mut ScanState, cell: (i16, i
         return 0;
     }
     let target = super::TargetKind::Cell(cell.0 as u16, cell.1 as u16);
-    if !super::can_fire_at_target(
-        &world.substrate.entities,
-        &world.terrain_objects,
-        world.overlay_grid.as_ref(),
-        world.session.binary_frame(),
+    if !world.can_fire_at_target(
         ctx.rules,
         ctx.interner,
         ctx.scanner.stable_id(),
@@ -2140,7 +2289,7 @@ fn flat_walk_admits(
     // VERA-internal: with no world (walk unit tests) there is no display and
     // the gate is off.
     if let Some(world) = ctx.fire_world
-        && world.display_layers().layer_of(id)
+        && world.display_layer_of(id)
             != Some(crate::sim::world::display_layers::DisplayLayer::GROUND)
     {
         return false;
@@ -2250,7 +2399,7 @@ fn walk_cell_list(
     let terrain = ctx
         .fire_world
         .into_iter()
-        .flat_map(|world| world.terrain_objects.members_at((rx, ry)));
+        .flat_map(|world| world.terrain_members_at((rx, ry)));
     let mut held = None;
     for member in ctx.cells.cell_objects(rx, ry, layer, terrain) {
         let CellObjectMember::Entity(id) = member else {
@@ -2388,24 +2537,12 @@ fn reaches_from_nearby_cell(
     };
     // `CellStruct::Empty`, (0, 0), is no cell, and `MapClass::TryGetCellAt`
     // has none off the map.
-    let Some(cell) = nearby_passable_cell(
-        world.playfield_bounds(),
-        world.playfield_size_height(),
-        &world.substrate.occupancy,
-        &world.substrate.raw_cell_occupation,
-        &world.substrate.entities,
-        &world.terrain_objects,
-        world.zone_grid.as_ref(),
-        world.path_grid.as_deref(),
-        world.resolved_terrain.as_ref(),
-        world.overlay_grid.as_ref(),
-        world.session.binary_frame(),
-        (i32::from(x), i32::from(y)),
-        args,
-    )
-    .filter(|&cell| cell != (0, 0))
-    .map(|(x, y)| get_cellclass_fallback(ctx.terrain, i32::from(x), i32::from(y)))
-    .filter(|cell| matches!(cell, CellRef::Real(_))) else {
+    let Some(cell) = world
+        .nearby_passable_cell((i32::from(x), i32::from(y)), args)
+        .filter(|&cell| cell != (0, 0))
+        .map(|(x, y)| get_cellclass_fallback(ctx.terrain, i32::from(x), i32::from(y)))
+        .filter(|cell| matches!(cell, CellRef::Real(_)))
+    else {
         return false;
     };
     // Phobos reads the slot's WeaponType without a null check; VERA refuses a
@@ -2524,7 +2661,7 @@ fn evaluate_candidate(
     // (`0x006FC31C`) answers CANT, which this reject does not take.
     if ctx.mask & 0x18200 == 0
         && let Some(world) = ctx.fire_world
-        && probe_is_illegal(ctx, state, world, candidate, weapon_index)
+        && world.probe_is_illegal(ctx, state, candidate, weapon_index)
     {
         return None;
     }
@@ -2604,9 +2741,7 @@ fn evaluate_candidate(
     // and occupy scans (mask `0x200` engineer, `0x8000` occupiable, `0x10000`
     // tech buildings) fire nothing and keep native.
     if ctx.rules.npatch_fixes() && ctx.mask & 0x18200 == 0 {
-        let frame = ctx
-            .fire_world
-            .map_or(0, |world| world.session.binary_frame());
+        let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         if crate::sim::superweapon::invulnerability::is_invulnerable(
             candidate.invulnerability.as_ref(),
             frame,
@@ -2907,9 +3042,7 @@ fn evaluate_candidate(
     // running and a computer attacker's detection roll succeeds.
     let candidate_disguised_to_attacker =
         candidate.is_disguised_to(ctx.attacker.owner, ctx.fog, ctx.alliances(), ctx.interner);
-    let frame = ctx
-        .fire_world
-        .map_or(0, |world| world.session.binary_frame());
+    let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
     let blink = candidate
         .seldom
         .disguise
@@ -3033,15 +3166,7 @@ fn evaluate_candidate(
                 == MaskedX87Ordering::Greater
                 || ctx.fire_world.map_or_else(
                     || ctx.rules.cost_of(candidate_obj, None),
-                    |world| {
-                        cost_of(
-                            &world.interner,
-                            &world.houses,
-                            ctx.scanner.owner(),
-                            candidate_obj,
-                            ctx.rules,
-                        )
-                    },
+                    |world| world.cost_of(ctx.scanner.owner(), candidate_obj, ctx.rules),
                 ) == 0)
         {
             return None;
@@ -3192,10 +3317,7 @@ fn threat_avoidance(
     {
         return score;
     }
-    let Some([left, top, width, height]) = ctx
-        .fire_world
-        .and_then(|world| map_rect(world.playfield_bounds(), world.playfield_size_height()))
-    else {
+    let Some([left, top, width, height]) = ctx.fire_world.and_then(|world| world.map_rect()) else {
         return score;
     };
     let coords = object_get_coords(candidate, ctx.terrain);

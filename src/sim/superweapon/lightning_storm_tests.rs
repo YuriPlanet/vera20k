@@ -499,7 +499,19 @@ fn storm_start_matches_native_rows() {
             None,
         );
         lightning_storm::start(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.power_states,
+            &mut sim.lightning_storm,
+            &sim.psychic_dominator,
             &rules,
             int(&row["duration"]),
             int(&row["deferment"]),
@@ -891,7 +903,26 @@ fn launched(event: &SimSoundEvent) -> bool {
 fn launch(sim: &mut Simulation, rules: &RuleSet) -> InternedId {
     let owner = sim.interner.intern("Americans");
     let sw_type = charge_super(sim, owner, STORM);
-    assert!(lightning_storm::launch(sim, rules, owner, sw_type, (8, 9)));
+    assert!(lightning_storm::launch(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.interner,
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.power_states,
+        &sim.super_weapons,
+        &mut sim.lightning_storm,
+        &sim.psychic_dominator,
+        rules,
+        owner,
+        sw_type,
+        (8, 9)
+    ));
     owner
 }
 

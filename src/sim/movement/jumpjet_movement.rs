@@ -177,38 +177,6 @@ impl JumpjetRuntime {
         self.landing_latched
     }
 
-    /// Publish the in-progress instance before an owner callback, then keep
-    /// the instance that callback leaves installed. State1's class setter
-    /// returns at54BB32 before Mark and the phase3 write; State3's tail at
-    ///54C4FD reads the destination that setter changed. The working value is
-    /// never an independent destination authority across either callback.
-    /// A synchronous receiver can remove the owner or replace its locomotor.
-    /// In that case there is no installed Jumpjet to read back.
-    pub(crate) fn with_owner_call<R>(
-        &mut self,
-        sim: &mut Simulation,
-        id: u64,
-        call: impl FnOnce(&mut Simulation) -> R,
-    ) -> R {
-        *sim.substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.locomotor.as_mut())
-            .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
-            .expect("Jumpjet callback retains its installed instance") = self.clone();
-        let result = call(sim);
-        if let Some(installed) = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.locomotor.as_ref())
-            .and_then(|locomotor| locomotor.jumpjet_runtime())
-        {
-            self.clone_from(installed);
-        }
-        result
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_destination_for_test(mut self, destination: DriveCoord) -> Self {
         self.destination = destination;
@@ -402,6 +370,38 @@ impl JumpjetRuntime {
     pub(crate) fn clear_failed_stop_destination(&mut self) {
         self.destination = Self::NULL;
     }
+}
+
+/// Publish `runtime`, the in-progress instance, before an owner callback, then
+/// keep the instance that callback leaves installed. State1's class setter
+/// returns at54BB32 before Mark and the phase3 write; State3's tail at
+///54C4FD reads the destination that setter changed. The working value is
+/// never an independent destination authority across either callback.
+/// A synchronous receiver can remove the owner or replace its locomotor.
+/// In that case there is no installed Jumpjet to read back.
+pub(crate) fn with_owner_call<R>(
+    runtime: &mut JumpjetRuntime,
+    sim: &mut Simulation,
+    id: u64,
+    call: impl FnOnce(&mut Simulation) -> R,
+) -> R {
+    *sim.substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+        .expect("Jumpjet callback retains its installed instance") = runtime.clone();
+    let result = call(sim);
+    if let Some(installed) = sim
+        .substrate
+        .entities
+        .get(id)
+        .and_then(|entity| entity.locomotor.as_ref())
+        .and_then(|locomotor| locomotor.jumpjet_runtime())
+    {
+        runtime.clone_from(installed);
+    }
+    result
 }
 
 /// 54D6D0's arm for an owner that is null or not a Unit (`0x0054D6D9..E7`): 4ACA10

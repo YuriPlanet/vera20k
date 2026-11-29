@@ -238,7 +238,13 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
         provider: u64,
     }
     impl crate::sim::world::SoundBoundary for ActivationBoundary {
-        fn consume(&mut self, sim: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(
+            &mut self,
+            sim: crate::sim::world::ClientWorld<'_>,
+            rules: &RuleSet,
+            events: &[SimSoundEvent],
+        ) {
+            let sim = sim.world_for_test();
             for event in &events[self.delivered.get()..] {
                 if let SimSoundEvent::SuperWeaponActivation { sw_type, world } = event
                     && *sw_type == self.id

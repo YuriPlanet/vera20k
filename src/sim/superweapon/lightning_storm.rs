@@ -111,17 +111,27 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS};
 
 mod ares;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::anim_stage_and_frames;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
+use crate::sim::light_sources::update_lighting;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::map_rect;
-pub(crate) use ares::bolt_explosion as ares_bolt_explosion;
+pub(crate) use ares::ares_bolt_explosion;
 pub(super) use ares::{abort_fire as ares_abort_fire, launch as ares_launch};
 
 /// The empty cell `0x00A9F9F8`, `(0, 0)`: Start draws a cell for it, and the
@@ -262,17 +272,42 @@ pub(crate) fn request_end(lightning_storm: &mut LightningStorm) {
 /// (`0x006CCD81`) and, for the local player, the dropped selection and queued
 /// `EVA_LightningStormReady` (`0x006CCD95..0x006CCDAB`).
 pub(super) fn launch(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    power_states: &mut PowerStates,
+    super_weapons: &SuperWeapons,
+    lightning_storm: &mut crate::sim::superweapon::lightning_storm::LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     (rx, ry): (u16, u16),
 ) -> bool {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
     start(
-        sim,
+        playfield_bounds,
+        playfield_size_height,
+        interner,
+        session,
+        rng,
+        alliances,
+        sounds,
+        lighting_sources,
+        houses,
+        terrain,
+        power_states,
+        lightning_storm,
+        psychic_dominator,
         rules,
         rules.general.lightning_storm_duration,
         rules.general.lightning_deferment,
@@ -282,7 +317,7 @@ pub(super) fn launch(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(rx, ry, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world,
@@ -309,7 +344,19 @@ pub(super) fn launch(
 ///    [`SimSoundEvent::LightningStormBegan`] (StormSound and
 ///    `TXT_LIGHTNING_STORM`).
 pub(crate) fn start(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    power_states: &mut PowerStates,
+    lightning_storm: &mut crate::sim::superweapon::lightning_storm::LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
     rules: &RuleSet,
     duration: i32,
     deferment: i32,
@@ -317,26 +364,45 @@ pub(crate) fn start(
     owner: Option<InternedId>,
 ) {
     if rules.ares_form()
-        && let Some(storm) = ares::current(sim, rules)
+        && let Some(storm) = ares::current(interner, &*lightning_storm, rules)
     {
-        ares::start(sim, rules, storm, duration, deferment, cell, owner);
+        ares::start(
+            playfield_bounds,
+            playfield_size_height,
+            interner,
+            session,
+            rng,
+            alliances,
+            sounds,
+            lighting_sources,
+            houses,
+            terrain,
+            power_states,
+            lightning_storm,
+            psychic_dominator,
+            rules,
+            storm,
+            duration,
+            deferment,
+            cell,
+            owner,
+        );
         return;
     }
     if cell == EMPTY_CELL
-        && !map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell)
-        && let Some([_, _, width, height]) =
-            map_rect(sim.playfield_bounds(), sim.playfield_size_height())
+        && !map_cell_in_bounds(playfield_bounds, playfield_size_height, cell)
+        && let Some([_, _, width, height]) = map_rect(playfield_bounds, playfield_size_height)
     {
         loop {
-            let y = sim.superweapon_rng().next_range_i32_inclusive(0, height);
-            let x = sim.superweapon_rng().next_range_i32_inclusive(0, width);
+            let y = rng.next_range_i32_inclusive(0, height);
+            let x = rng.next_range_i32_inclusive(0, width);
             cell = (x as i16, y as i16);
-            if map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell) {
+            if map_cell_in_bounds(playfield_bounds, playfield_size_height, cell) {
                 break;
             }
         }
     }
-    let storm = &mut sim.lightning_storm;
+    let storm = &mut *lightning_storm;
     storm.cell = cell;
     storm.owner = owner;
     if storm.active {
@@ -350,11 +416,11 @@ pub(crate) fn start(
         return;
     }
 
-    sim.sound_events.emit(SimSoundEvent::RadarEvent {
+    sounds.emit(SimSoundEvent::RadarEvent {
         radar: RadarEventRequest::new(RadarEventType::ImpactSilent, cell.0 as u16, cell.1 as u16),
     });
-    let frame = sim.session.binary_frame();
-    let storm = &mut sim.lightning_storm;
+    let frame = session.binary_frame();
+    let storm = &mut *lightning_storm;
     storm.duration = duration;
     storm.start_frame = frame as i32;
     storm.active = true;
@@ -362,32 +428,32 @@ pub(crate) fn start(
     // LAN/WOL retains every House's radar, so one defeated local viewer cannot
     // suppress other Houses' retained outages. Their own Defeated test below
     // remains authoritative. Source: original gamemd.exe539FD3..53A002.
-    let local_player_defeated = !sim.session.execution_topology().is_lockstep()
-        && crate::sim::world::local_player_defeated(&sim.session, &sim.houses);
+    let local_player_defeated = !session.execution_topology().is_lockstep()
+        && crate::sim::world::local_player_defeated(&*session, &*houses);
     // HouseClass::Array, in creation order.
-    for index in 0..sim.houses.order().len() {
-        let house = sim.houses.order()[index];
+    for index in 0..houses.order().len() {
+        let house = houses.order()[index];
         if let Some(owner) = owner
-            && sim.house_alliances.is_allied(&sim.interner, owner, house)
+            && alliances.is_allied(interner, owner, house)
         {
             continue;
         }
-        if sim
-            .houses
-            .get(&house)
-            .is_none_or(|state| state.is_defeated())
-            || local_player_defeated
-        {
+        if houses.get(&house).is_none_or(|state| state.is_defeated()) || local_player_defeated {
             continue;
         }
-        sim.power_states
+        power_states
             .house_mut(house)
             .start_radar_outage(frame, duration);
     }
-    recheck_viewer_radar(&sim.session, &mut sim.houses, &mut sim.power_states);
-    sim.update_lighting();
+    recheck_viewer_radar(&*session, &mut *houses, &mut *power_states);
+    update_lighting(
+        session,
+        lighting_sources,
+        &*lightning_storm,
+        psychic_dominator,
+    );
     if rules.general.lightning_print_text {
-        sim.sound_events.emit(SimSoundEvent::LightningStormBegan);
+        sounds.emit(SimSoundEvent::LightningStormBegan);
     }
     // The full-screen redraw (`0x0053A082`) is presentation.
 }
@@ -453,7 +519,7 @@ pub(super) fn process(
         process_lists(sim, rules, overlay_registry, frame_effects)
     };
     if rules.ares_form()
-        && let Some(storm) = ares::current(sim, rules)
+        && let Some(storm) = ares::current(&sim.interner, &sim.lightning_storm, rules)
     {
         ares::process(sim, rules, storm);
         return bridge_changed;
@@ -482,7 +548,26 @@ pub(super) fn process(
         storm.deferment -= 1;
         if storm.deferment == 0 {
             let (duration, cell, owner) = (storm.duration, storm.cell, storm.owner);
-            start(sim, rules, duration, 0, cell, owner);
+            start(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.interner,
+                &mut sim.session,
+                &mut sim.scenario_rng,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.power_states,
+                &mut sim.lightning_storm,
+                &sim.psychic_dominator,
+                rules,
+                duration,
+                0,
+                cell,
+                owner,
+            );
         } else if storm.deferment % APPROACHING_INTERVAL == 0 && rules.general.lightning_print_text
         {
             sim.sound_events
@@ -533,7 +618,12 @@ fn process_lists(
                 storm.active = false;
                 storm.owner = None;
                 storm.cell = EMPTY_CELL;
-                sim.update_lighting();
+                update_lighting(
+                    &mut sim.session,
+                    &mut sim.lighting_sources,
+                    &sim.lightning_storm,
+                    &sim.psychic_dominator,
+                );
             }
             sim.lightning_storm.time_to_end = false;
         }
@@ -690,7 +780,7 @@ impl StormCell {
 /// the zero coordinate `0x00A9FA30` first, which a cell centre never is.)
 pub(crate) fn create_cloud_bolt(sim: &mut Simulation, rules: &RuleSet, cell: (i16, i16)) {
     if rules.ares_form()
-        && let Some(storm) = ares::current(sim, rules)
+        && let Some(storm) = ares::current(&sim.interner, &sim.lightning_storm, rules)
     {
         ares::create_cloud_bolt(sim, rules, storm, cell);
         return;
@@ -758,7 +848,7 @@ pub(super) fn ground_strike(
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     if rules.ares_form()
-        && let Some(storm) = ares::current(sim, rules)
+        && let Some(storm) = ares::current(&sim.interner, &sim.lightning_storm, rules)
     {
         return ares::ground_strike(sim, rules, overlay_registry, storm, [x, y], frame_effects);
     }
@@ -814,9 +904,17 @@ pub(super) fn ground_strike(
     let coordinate = ProjectileCoord::new(strike[0], strike[1], strike[2]);
     let warhead = rules.warhead(&general.lightning_warhead);
     if let Some(warhead) = warhead {
-        let land = crate::sim::combat::detonation_anim::land_at(sim, coordinate);
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            sim,
+        let land = crate::sim::combat::detonation_anim::land_at(
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            coordinate,
+        );
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &sim.lightning_storm,
             rules,
             warhead,
             general.lightning_damage,
@@ -829,7 +927,14 @@ pub(super) fn ground_strike(
         }
     }
 
-    let before = StrikeCell::read(sim, &target, coordinate);
+    let before = StrikeCell::read(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &target,
+        coordinate,
+    );
     let mut bridge_changed = false;
     if let Some(warhead) = warhead {
         let warhead_ref = sim.interner.intern(&general.lightning_warhead);
@@ -863,7 +968,14 @@ pub(super) fn ground_strike(
     }
     let after = {
         let cell = get_cellclass_fallback_leptons(sim.resolved_terrain.as_ref(), x, y);
-        StrikeCell::read(sim, &StormCell::of(&cell), coordinate)
+        StrikeCell::read(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &StormCell::of(&cell),
+            coordinate,
+        )
     };
     if !debris_due(&before, &after) {
         return bridge_changed;
@@ -901,20 +1013,19 @@ pub(super) struct StrikeCell {
 }
 
 impl StrikeCell {
-    fn read(sim: &Simulation, cell: &StormCell, coordinate: ProjectileCoord) -> Self {
+    fn read(
+        occupancy: &OccupancyGrid,
+        entities: &EntityStore,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        cell: &StormCell,
+        coordinate: ProjectileCoord,
+    ) -> Self {
         let (building, nearest) = if cell.real {
             let at = (cell.coords.0 as u16, cell.coords.1 as u16);
             (
-                sim.substrate
-                    .occupancy
-                    .first_building_on_layer(at.0, at.1, MovementLayer::Ground),
-                nearest_cell_object(
-                    &sim.substrate.occupancy,
-                    &sim.substrate.entities,
-                    at,
-                    MovementLayer::Ground,
-                    None,
-                ),
+                occupancy.first_building_on_layer(at.0, at.1, MovementLayer::Ground),
+                nearest_cell_object(occupancy, entities, at, MovementLayer::Ground, None),
             )
         } else {
             (None, None)
@@ -923,12 +1034,16 @@ impl StrikeCell {
             building,
             nearest,
             nearest_is_infantry: nearest
-                .and_then(|id| sim.substrate.entities.get(id))
+                .and_then(|id| entities.get(id))
                 .is_some_and(|object| {
                     object.category() == crate::map::entities::EntityCategory::Infantry
                 }),
             level: cell.level,
-            land: crate::sim::combat::detonation_anim::land_at(sim, coordinate),
+            land: crate::sim::combat::detonation_anim::land_at(
+                terrain,
+                shared_cell_dummy,
+                coordinate,
+            ),
         }
     }
 }

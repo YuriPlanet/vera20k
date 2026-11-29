@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::retail_ini_fixture::{RetailBattleRules, retail_battle_rules_for_map};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::present_effect_anims;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
@@ -828,7 +829,19 @@ fn natural_charge_expiry_preserves_native_bullet_and_spark_visit_order() {
             )
             .unwrap();
         }
-        sim.clear_building_anim_slot(source, 3);
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            source,
+            3,
+        );
         let charge = sim
             .set_building_anim_slot(source, 10, damaged, false, 0, rules)
             .expect("physical Tesla charge animation is bound");

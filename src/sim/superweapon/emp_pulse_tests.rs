@@ -427,7 +427,16 @@ fn assert_self_guard_protects(building: &str, upgrade: Option<&str>) {
             crate::sim::world::UninitContext::new(&rules),
         ));
     } else {
-        super::grant_provided_supers(&mut sim, &rules, owner);
+        super::grant_provided_supers(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.power_states,
+            &mut sim.super_weapons,
+            &rules,
+            owner,
+        );
     }
     assert!(sim.super_weapons[&owner][&sw].is_ready());
     crate::sim::house_strategy::update_strategy(

@@ -9,6 +9,8 @@ use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::sim_state_access::install_session_admission;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_size_height_for_test;
 use crate::sim::world::tests::{gsi_04_07_wall_sell_rules, gsi_04_07_wall_sell_seed_houses};
 use crate::sim::world::world_commands::decode_native_command_record;
 use crate::sim::world::world_commands::encode_archive_record;
@@ -318,7 +320,7 @@ fn combat_scene() -> (Simulation, RuleSet, u64, u64, u64) {
         off_104: 128,
         off_108: 128,
     }));
-    sim.set_playfield_size_height_for_test(Some(64));
+    set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(64));
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let actor = sim.spawn_object("E1", "Local", 10, 10, 0, &rules).unwrap();
     let guard = sim.spawn_object("E1", "Local", 10, 12, 0, &rules).unwrap();

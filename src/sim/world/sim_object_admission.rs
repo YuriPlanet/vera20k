@@ -18,6 +18,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 #[cfg(any(debug_assertions, test))]
 use crate::sim::anim_class::AnimStore;
+use crate::sim::combat::ares_inviso_obstacle;
 use crate::sim::combat::ares_shrapnel_flak_placement;
 #[cfg(any(debug_assertions, test))]
 use crate::sim::entity_store::EntityStore;
@@ -28,13 +29,16 @@ use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
 #[cfg(any(debug_assertions, test))]
 use crate::sim::particles::ParticleSystemStore;
+use crate::sim::particles::spawn::spawn_particle_system;
 #[cfg(debug_assertions)]
 use crate::sim::production::ProductionState;
+use crate::sim::rng::SimRng;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 #[cfg(any(debug_assertions, test))]
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 #[cfg(debug_assertions)]
 use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::FrameChannel;
@@ -346,7 +350,18 @@ impl Simulation {
                     if self.ares_inviso_firestorm(stable_id, placement, rules) {
                         continue;
                     }
-                    let placement = self.ares_inviso_obstacle(stable_id, placement, rules);
+                    let placement = ares_inviso_obstacle(
+                        &self.substrate.occupancy,
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.house_alliances,
+                        &self.projectiles,
+                        self.resolved_terrain.as_ref(),
+                        self.overlay_grid.as_ref(),
+                        stable_id,
+                        placement,
+                        rules,
+                    );
                     placement
                 } else {
                     placement
@@ -784,89 +799,170 @@ impl Simulation {
         packets: &mut Vec<crate::sim::voxel_anim::VoxelDebrisSpawn>,
         rules: &RuleSet,
     ) -> Result<(), crate::util::native_x87::NativeX87Error> {
-        let stable_id = self.substrate.allocate_stable_id();
-        let native_unique_id = next_native_runtime_id(&mut self.native_unique_ids);
-        let object = crate::sim::voxel_anim::spawn_debris_piece(
-            stable_id,
-            native_unique_id,
+        emit_debris_voxel(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.resolved_terrain,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
             type_id,
             voxel_type,
             owner_house,
             origin,
-            &mut self.scenario_rng,
-        )?;
-        let attached_system = voxel_type
-            .attached_system
-            .as_deref()
-            .and_then(|name| rules.ps_type_id_by_name(name))
-            .map(|system_type| (system_type, origin));
-        let spawn = crate::sim::voxel_anim::VoxelDebrisSpawn {
-            object,
-            attached_system,
-        };
-        if admit_inline {
-            self.admit_death_debris(std::iter::once(spawn), rules);
-        } else {
-            packets.push(spawn);
-        }
-        Ok(())
+            admit_inline,
+            packets,
+            rules,
+        )
     }
+}
 
-    /// Register already-constructed debris. This also delivers numeric-fixture
-    /// packets; neither stable nor native identity is allocated a second time.
-    pub(crate) fn admit_death_debris(
-        &mut self,
-        spawns: impl IntoIterator<Item = crate::sim::voxel_anim::VoxelDebrisSpawn>,
-        rules: &RuleSet,
-    ) {
-        for spawn in spawns {
-            let stable_id = spawn.object.stable_id();
-            self.substrate.voxel_anims.insert(spawn.object);
-            if reveal_voxel_anim(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.smudge_grid.as_ref(),
+/// Common VoxelAnim7493B0 constructor/admission for typed Techno and
+/// Bullet debris, trigger action 43 and meteor children. Create_ID74944E
+/// precedes the launch and Bounce4397E0 RNG; admission finishes before
+/// the next typed selector.
+/// `admit_inline=false` is the caller's existing no-callback numeric-fixture
+/// boundary: its packet retains both identities for later registration.
+pub fn emit_debris_voxel(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    type_id: crate::rules::voxel_anim_type::VoxelAnimTypeId,
+    voxel_type: &crate::rules::voxel_anim_type::VoxelAnimType,
+    owner_house: Option<InternedId>,
+    origin: glam::IVec3,
+    admit_inline: bool,
+    packets: &mut Vec<crate::sim::voxel_anim::VoxelDebrisSpawn>,
+    rules: &RuleSet,
+) -> Result<(), crate::util::native_x87::NativeX87Error> {
+    let stable_id = substrate.allocate_stable_id();
+    let native_unique_id = next_native_runtime_id(&mut *native_unique_ids_slot);
+    let object = crate::sim::voxel_anim::spawn_debris_piece(
+        stable_id,
+        native_unique_id,
+        type_id,
+        voxel_type,
+        owner_house,
+        origin,
+        &mut *rng,
+    )?;
+    let attached_system = voxel_type
+        .attached_system
+        .as_deref()
+        .and_then(|name| rules.ps_type_id_by_name(name))
+        .map(|system_type| (system_type, origin));
+    let spawn = crate::sim::voxel_anim::VoxelDebrisSpawn {
+        object,
+        attached_system,
+    };
+    if admit_inline {
+        admit_death_debris(
+            substrate,
+            interner,
+            terrain_objects,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            projectiles,
+            waves,
+            resolved_terrain,
+            smudge_grid,
+            alpha_shapes,
+            std::iter::once(spawn),
+            rules,
+        );
+    } else {
+        packets.push(spawn);
+    }
+    Ok(())
+}
+
+/// Register already-constructed debris. This also delivers numeric-fixture
+/// packets; neither stable nor native identity is allocated a second time.
+pub(crate) fn admit_death_debris(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    spawns: impl IntoIterator<Item = crate::sim::voxel_anim::VoxelDebrisSpawn>,
+    rules: &RuleSet,
+) {
+    for spawn in spawns {
+        let stable_id = spawn.object.stable_id();
+        substrate.voxel_anims.insert(spawn.object);
+        if reveal_voxel_anim(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *lifecycle_test_events,
+            &mut *projectiles,
+            &mut *waves,
+            smudge_grid,
+            stable_id,
+        ) {
+            unlimbo_alpha_shape(
+                &substrate.entities,
+                &substrate.anims,
+                &substrate.voxel_anims,
+                &substrate.particle_systems,
+                interner,
+                &*terrain_objects,
+                &*projectiles,
+                resolved_terrain.as_ref(),
+                &mut *alpha_shapes,
                 stable_id,
-            ) {
-                unlimbo_alpha_shape(
-                    &self.substrate.entities,
-                    &self.substrate.anims,
-                    &self.substrate.voxel_anims,
-                    &self.substrate.particle_systems,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.projectiles,
-                    self.resolved_terrain.as_ref(),
-                    &mut self.alpha_shapes,
-                    stable_id,
-                    ObjectKind::VoxelAnim,
-                    rules,
-                );
-            }
-            // The constructor's tail (`0x00749864..0x007498BD`) builds the
-            // type's AttachedSystem at the input location, aimed at the cell
-            // there (Map565730), owned by the anim, with zero target coords
-            // (`0x00B1D188`) and no House, and keeps the result at +0x108.
-            // RESIDUAL: off the map, Map565730 gives the shared dummy cell to
-            // aim at; VERA passes no target, so the target coords stay zero.
-            if let Some((system_type, origin)) = spawn.attached_system {
-                let target = Self::map_coord_cell(&self.resolved_terrain, origin.x, origin.y)
+                ObjectKind::VoxelAnim,
+                rules,
+            );
+        }
+        // The constructor's tail (`0x00749864..0x007498BD`) builds the
+        // type's AttachedSystem at the input location, aimed at the cell
+        // there (Map565730), owned by the anim, with zero target coords
+        // (`0x00B1D188`) and no House, and keeps the result at +0x108.
+        // RESIDUAL: off the map, Map565730 gives the shared dummy cell to
+        // aim at; VERA passes no target, so the target coords stay zero.
+        if let Some((system_type, origin)) = spawn.attached_system {
+            let target =
+                crate::sim::world::Simulation::map_coord_cell(resolved_terrain, origin.x, origin.y)
                     .map(|(x, y)| crate::sim::combat::TargetKind::Cell(x, y));
-                let system = self.spawn_particle_system(
-                    system_type,
-                    origin,
-                    target,
-                    Some(stable_id),
-                    glam::IVec3::ZERO,
-                    None,
-                    rules,
-                );
-                if let Some(piece) = self.substrate.voxel_anims.get_mut(stable_id) {
-                    piece.bind_attached_system(system);
-                }
+            let system = spawn_particle_system(
+                substrate,
+                interner,
+                terrain_objects,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                projectiles,
+                waves,
+                resolved_terrain.as_ref(),
+                smudge_grid,
+                alpha_shapes,
+                system_type,
+                origin,
+                target,
+                Some(stable_id),
+                glam::IVec3::ZERO,
+                None,
+                rules,
+            );
+            if let Some(piece) = substrate.voxel_anims.get_mut(stable_id) {
+                piece.bind_attached_system(system);
             }
         }
     }

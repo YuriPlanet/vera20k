@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::world::UninitContext;
 use crate::sim::world::clone_scenario_rng;
@@ -14,7 +15,17 @@ fn rules(ini: &str) -> RuleSet {
 }
 
 fn spawn(sim: &mut Simulation, rules: &RuleSet, name: &str, at: IVec3, target: IVec3) -> u64 {
-    sim.spawn_particle_system(
+    spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
         rules.ps_type_id_by_name(name).unwrap(),
         at,
         None,

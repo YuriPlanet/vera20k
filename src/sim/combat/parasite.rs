@@ -80,6 +80,7 @@ use crate::sim::movement::{ground_pose, target_cell_coord};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -593,7 +594,17 @@ impl Simulation {
                 .as_deref()
                 .and_then(|name| rules.ps_type_id_by_name(name))
             {
-                self.spawn_particle_system(
+                spawn_particle_system(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    self.resolved_terrain.as_ref(),
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
                     system,
                     glam::IVec3::new(location.x, location.y, location.z),
                     None,

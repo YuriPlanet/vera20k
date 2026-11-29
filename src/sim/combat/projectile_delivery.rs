@@ -5,7 +5,10 @@ use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::ares_firestorm::ares_fire_at_firestorm;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -468,7 +471,18 @@ fn admit_bullet(
             if world.ares_inviso_firestorm(bullet_id, placement, rules) {
                 return false;
             }
-            world.ares_inviso_obstacle(bullet_id, placement, rules)
+            ares_inviso_obstacle(
+                &world.substrate.occupancy,
+                &world.substrate.entities,
+                &world.interner,
+                &world.house_alliances,
+                &world.projectiles,
+                world.resolved_terrain.as_ref(),
+                world.overlay_grid.as_ref(),
+                bullet_id,
+                placement,
+                rules,
+            )
         } else {
             placement
         };
@@ -509,71 +523,72 @@ pub(crate) fn ares_shrapnel_flak_placement(
     inviso_fire_placement(&mut *rng, rules, flak_scatter, weapon, origin, placement)
 }
 
-impl Simulation {
-    /// Ares `BulletClass_SetMovement_Obstacle @ 1001A940` (hook `0x4688BD`),
-    /// `BulletClass::Fire`'s Inviso arm: the bullet stands on the first
-    /// obstacle between the coordinate Fire was given (its Unlimbo location)
-    /// and `placement`, at that cell's GetCoords (vt+0x48), else on
-    /// `placement` (`FindFirstObstacle 1006E2B0`, with the bullet's Owner
-    /// and Target as GetObstacle's pSource/pTarget). Fire's original walk
-    /// result is overwritten (`0x0046897D`), so a game without Ares stands it
-    /// on `placement` even through a wall.
-    ///
-    /// Its firestorm arm, which runs first, is
-    /// [`Simulation::ares_inviso_firestorm`].
-    pub(crate) fn ares_inviso_obstacle(
-        &self,
-        bullet_id: u64,
-        placement: ProjectileCoord,
-        rules: &RuleSet,
-    ) -> ProjectileCoord {
-        use crate::sim::combat::line_of_fire::{
-            CellBuildings, LineOfFireInputs, LineOfFireParties, LineOfFireShot,
-            walk_line_for_blocking_cell,
-        };
-        let (Some(bullet), Some(terrain)) = (
-            self.projectiles.get(bullet_id),
-            self.resolved_terrain.as_ref(),
-        ) else {
-            return placement;
-        };
-        let projectile_type = bullet
-            .payload()
-            .projectile_type()
-            .and_then(|id| self.interner.projectile_type(id, rules));
-        let owner = self.substrate.entities.get(bullet.source_id());
-        let point =
-            |coord: ProjectileCoord| (i64::from(coord.x), i64::from(coord.y), i64::from(coord.z));
-        walk_line_for_blocking_cell(
-            point(bullet.position()),
-            point(placement),
-            LineOfFireShot::of(
-                projectile_type,
-                LineOfFireParties {
-                    firing_house: owner.map(|owner| owner.owner()),
-                    source_object: owner.map(|owner| owner.stable_id()),
-                    target_object: match bullet.target() {
-                        crate::sim::projectile::ProjectileTarget::Entity(id) => Some(id),
-                        _ => None,
-                    },
+/// Ares `BulletClass_SetMovement_Obstacle @ 1001A940` (hook `0x4688BD`),
+/// `BulletClass::Fire`'s Inviso arm: the bullet stands on the first
+/// obstacle between the coordinate Fire was given (its Unlimbo location)
+/// and `placement`, at that cell's GetCoords (vt+0x48), else on
+/// `placement` (`FindFirstObstacle 1006E2B0`, with the bullet's Owner
+/// and Target as GetObstacle's pSource/pTarget). Fire's original walk
+/// result is overwritten (`0x0046897D`), so a game without Ares stands it
+/// on `placement` even through a wall.
+///
+/// Its firestorm arm, which runs first, is
+/// [`Simulation::ares_inviso_firestorm`].
+pub(crate) fn ares_inviso_obstacle(
+    occupancy: &OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    projectiles: &ProjectileStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    bullet_id: u64,
+    placement: ProjectileCoord,
+    rules: &RuleSet,
+) -> ProjectileCoord {
+    use crate::sim::combat::line_of_fire::{
+        CellBuildings, LineOfFireInputs, LineOfFireParties, LineOfFireShot,
+        walk_line_for_blocking_cell,
+    };
+    let (Some(bullet), Some(terrain)) = (projectiles.get(bullet_id), resolved_terrain) else {
+        return placement;
+    };
+    let projectile_type = bullet
+        .payload()
+        .projectile_type()
+        .and_then(|id| interner.projectile_type(id, rules));
+    let owner = entities.get(bullet.source_id());
+    let point =
+        |coord: ProjectileCoord| (i64::from(coord.x), i64::from(coord.y), i64::from(coord.z));
+    walk_line_for_blocking_cell(
+        point(bullet.position()),
+        point(placement),
+        LineOfFireShot::of(
+            projectile_type,
+            LineOfFireParties {
+                firing_house: owner.map(|owner| owner.owner()),
+                source_object: owner.map(|owner| owner.stable_id()),
+                target_object: match bullet.target() {
+                    crate::sim::projectile::ProjectileTarget::Entity(id) => Some(id),
+                    _ => None,
                 },
-                rules.ares(),
-            ),
-            rules,
-            &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
-            &self.interner,
-            &LineOfFireInputs {
-                overlay_grid: self.overlay_grid.as_ref(),
-                overlay_registry: Some(rules.overlay_registry()),
-                alliances: Some(&self.house_alliances),
-                buildings: Some(CellBuildings::of(self)),
             },
-        )
-        .map_or(placement, |cell| {
-            let coord = cell.get_coords();
-            ProjectileCoord::new(coord.x, coord.y, coord.z)
-        })
-    }
+            rules.ares(),
+        ),
+        rules,
+        &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
+        interner,
+        &LineOfFireInputs {
+            overlay_grid: overlays,
+            overlay_registry: Some(rules.overlay_registry()),
+            alliances: Some(alliances),
+            buildings: Some(CellBuildings::of(occupancy, entities)),
+        },
+    )
+    .map_or(placement, |cell| {
+        let coord = cell.get_coords();
+        ProjectileCoord::new(coord.x, coord.y, coord.z)
+    })
 }
 
 /// `BulletClass::Fire`'s placement for its Inviso arm: the target coordinate

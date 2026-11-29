@@ -257,6 +257,41 @@ pub fn exit_cell_position(
     RevealPosition::new(rx, ry, z, None, sub_x, sub_y)
 }
 
+/// [`depart_cargo_head`] for a test outside the simulation: the head leaves
+/// at exit cell `(rx, ry)` and level `z` ([`exit_cell_position`]), revealed
+/// as a caller that raised A8E7AC reveals it ([`reveal_unloaded_passenger`]).
+#[cfg(any(test, feature = "test-support"))]
+pub fn depart_cargo_head_at_for_test(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    transport_id: u64,
+    route: DepartureRoute,
+    rx: u16,
+    ry: u16,
+    z: u8,
+) -> Result<(), DepartureFailure> {
+    depart_cargo_head(
+        sim,
+        rules,
+        transport_id,
+        route,
+        |sim, passenger, _| {
+            let position = exit_cell_position(&sim.substrate.entities, passenger, rx, ry, z);
+            reveal_unloaded_passenger(
+                sim,
+                rules,
+                transport_id,
+                passenger,
+                position,
+                PlacementEvidence::MarkSucceeded,
+                None,
+                &mut FrameEffects::default(),
+            )
+        },
+        &mut FrameEffects::default(),
+    )
+}
+
 /// Reveal a cargo passenger at `position` under the caller's Unlimbo
 /// evidence. A caller that raises A8E7AC around the Unlimbo (Mission_Unload
 /// `0x0073DA48..0x0073DB79`, the absorber `0x0044DA40..0x0044DB9D`) skips

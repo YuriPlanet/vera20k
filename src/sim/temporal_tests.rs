@@ -6,6 +6,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::anim_class::anim_absolute_coord;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::radar_jammer::update_ares_radar_jammer;
@@ -1141,7 +1142,19 @@ fn a_warped_buildings_slot_anims_freeze() {
     assert!(sim.anim(anim).unwrap().draw_runtime().forced_translucent);
     assert_eq!(play(&mut sim, anim), playing, "AI stops at 0x004244A9");
 
-    sim.clear_building_anim_slot(plant, 3);
+    clear_building_anim_slot(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        plant,
+        3,
+    );
     let created = sim
         .set_building_anim_slot(plant, 3, false, false, 0, &rules)
         .expect("ActiveAnim");
@@ -1898,7 +1911,18 @@ fn erasing_a_bunkered_tank_clears_its_bunker() {
         building.building.bunker_runtime = Some(BunkerRuntime::idle());
     }
     // Occupied walls, as UpdateBunker's install leaves them.
-    crate::sim::docking::bunker_link::install_bunker_link(&mut sim, bunker, tank, &rules);
+    crate::sim::docking::bunker_link::install_bunker_link(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.lifecycle_outputs,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        bunker,
+        tank,
+        &rules,
+    );
     crate::sim::docking::bunker_link::emit_bunker_wall_anim(&mut sim, bunker, true, &rules);
     assert_eq!(entity(&sim, bunker).bunker.occupant(), Some(tank));
     assert_eq!(
@@ -2426,7 +2450,7 @@ fn only_a_temporal_scanner_acquires_a_warped_enemy() {
             crate::sim::combat::ScanMission::Guard,
             None,
             crate::sim::combat::line_of_fire::LineOfFireInputs::default(),
-            Some(sim),
+            Some(crate::sim::combat::greatest_threat::ScanWorld { world: sim }),
             None,
         )
         .object()

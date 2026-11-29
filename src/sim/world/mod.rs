@@ -76,8 +76,8 @@ pub(crate) use voxel_anim_effects::BounceContactDamage;
 mod unit_repair_seek;
 pub(crate) use frame_channel::FrameChannel;
 pub use frame_effects::{
-    FrameClient, FrameEffects, LocalPlanningBoundary, NetworkCommandBoundary, NetworkCommandError,
-    OutcomeWaitBoundary, SoundBoundary, TacticalRadarBoundary,
+    ClientWorld, FrameClient, FrameEffects, LocalPlanningBoundary, NetworkCommandBoundary,
+    NetworkCommandError, OutcomeWaitBoundary, SoundBoundary, TacticalRadarBoundary,
 };
 pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
@@ -128,7 +128,7 @@ mod fly_process;
 mod frame_error;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod kratos_wreck_tests;
-mod lifecycle;
+pub(crate) mod lifecycle;
 mod master_frame;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use master_frame::FrameStep;
@@ -214,7 +214,7 @@ mod world_hash;
 
 #[cfg(all(test, tests_sim_world_c_o))]
 mod custom_foundation_tests;
-mod world_orders;
+pub(crate) mod world_orders;
 mod world_spawn;
 
 #[cfg(all(test, tests_sim_world_a_b))]
@@ -570,6 +570,9 @@ mod sim_state_access;
 
 pub(crate) use aircraft_attack::aircraft_begin_attack;
 pub(crate) use aircraft_move::aircraft_nav_cell_free;
+pub(crate) use alpha_shape::AlphaShapes;
+pub(crate) use alpha_shape::delete_anim_alpha_shape;
+pub(crate) use alpha_shape::unlimbo_alpha_shape;
 pub(crate) use camera_home::home_camera_coordinate;
 pub(crate) use camera_home::opening_view_on_player_technos;
 #[cfg(feature = "phobos")]
@@ -585,6 +588,7 @@ pub(crate) use display_registry::entity_display_layer;
 pub(crate) use display_registry::picture_draw_order;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use display_registry::resubmit_entity_display_for_test;
+pub(crate) use expiry_listeners::ExpiryListeners;
 pub(crate) use fly_orders::aircraft_edge_cell;
 pub(crate) use fly_orders::aircraft_house_waypoint_edge;
 pub(crate) use gap_generator::building_operational_state;
@@ -613,7 +617,11 @@ pub(crate) use lifecycle::base_reservation_house_index;
 pub(crate) use lifecycle::classify_object;
 pub(crate) use lifecycle::conceal_anim;
 pub(crate) use lifecycle::install_watcher;
+pub(crate) use lifecycle::logic_objects::reveal_particle_system;
+pub(crate) use lifecycle::notify_anim_pointer_expired;
 pub(crate) use lifecycle::object_placement_scope_active;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use lifecycle::reveal::trace_lifecycle_for_test;
 pub(crate) use lifecycle::shared_owned_by_current_house;
 pub(crate) use lifecycle::techno_discovered_by_viewer;
 pub(crate) use lifecycle::unregister_non_entity_object;
@@ -627,6 +635,7 @@ pub(crate) use projectile_collision::map_coordinates_legal;
 pub(crate) use selection_voice::deploy_voice_request;
 #[cfg(test)]
 pub(crate) use selection_voice::selection_voice_request;
+pub(crate) use shroud_refresh::deselect_over_player_shroud;
 pub(crate) use shroud_refresh::each_represented_player_map;
 pub(crate) use shroud_refresh::fog_viewers;
 pub(crate) use shroud_refresh::human_player_client_set;
@@ -653,6 +662,7 @@ pub use sim_events::FireOriginSnapshot;
 pub use sim_events::SimFireEvent;
 pub use sim_events::SimSoundEvent;
 pub use sim_events::TriggerSoundTarget;
+pub(crate) use sim_frame_upkeep::announce_super_weapon_building_complete;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_frame_upkeep::install_fixture_path_grid;
 pub(crate) use sim_house_ownership::grant_house_self_heal;
@@ -666,6 +676,8 @@ pub(crate) use sim_map_services::map_rect;
 pub(crate) use sim_map_services::map_size_diamond;
 #[cfg(test)]
 pub(crate) use sim_map_services::prepare_fog_view_for;
+#[cfg(test)]
+pub(crate) use sim_map_services::tick_scenario_lighting_transition;
 pub(crate) use sim_navigation_rebuild::apply_wall_damage;
 pub(crate) use sim_navigation_rebuild::path_grid_snapshot;
 pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
@@ -673,6 +685,7 @@ pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
 pub(crate) use sim_navigation_rebuild::rebuild_zone_grid;
 #[cfg(all(debug_assertions, test))]
 pub(crate) use sim_object_admission::debug_assert_lifecycle_consistent;
+pub(crate) use sim_object_admission::emit_debris_voxel;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_object_admission::set_logic_order_for_test;
 #[cfg(any(test, feature = "test-support"))]
@@ -683,6 +696,7 @@ pub(crate) use sim_state_access::bomb_attach_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::bomb_defuse_for_test;
 pub(crate) use sim_state_access::control_scope_for_source;
+pub(crate) use sim_state_access::crate_slot_updates;
 pub(crate) use sim_state_access::effective_shared_cell_dummy;
 #[cfg(test)]
 pub(crate) use sim_state_access::initialize_random_number_system;
@@ -723,13 +737,20 @@ pub(crate) use sim_state_access::set_next_stable_object_id_for_test;
 pub(crate) use sim_state_access::set_trigger_variable_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::substrate_mut_for_test;
+pub(crate) use spotlight::SpotlightStore;
+#[cfg(test)]
+pub(crate) use spotlight::building_spotlight;
+pub(crate) use spotlight::set_spotlight_behavior;
 pub(crate) use spotlight::spotlight_object_coord;
 pub(crate) use spotlight::validate_restored_spotlights;
+pub(crate) use techno_ai::ScanBatch;
+pub(crate) use techno_ai::anim_bounce_update;
 pub(crate) use techno_ai::ares_prism_breaks_support;
 pub(crate) use techno_ai::ares_prism_shot_damage_add;
 pub(crate) use techno_ai::batch_target_scans;
 #[cfg(test)]
 pub(crate) use techno_ai::batched_scans_used;
+pub(crate) use techno_ai::bounce_cell_is_water;
 pub(crate) use techno_ai::finish_batched_scans;
 #[cfg(test)]
 pub(crate) use techno_ai::infantry_idle_guard_pick_for_test;
@@ -740,6 +761,7 @@ pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub(crate) use trigger_camera::trigger_waypoint_location;
 pub(crate) use trigger_chrono::chrono_warp_coord;
+pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 #[cfg(test)]
 pub(crate) use world_commands::decode_native_command_record;
 #[cfg(test)]
@@ -791,6 +813,7 @@ pub(crate) use world_orders::infiltrator_target_building;
 pub(crate) use world_orders::techno_is_active;
 #[cfg(test)]
 pub(crate) use world_orders::techno_player_controllable;
+pub(crate) use world_spawn::building_enter_idle_mode;
 pub(crate) use world_spawn::building_upgrade_host_at;
 #[cfg(test)]
 pub(crate) use world_spawn::can_undeploy_building_runtime;
@@ -840,11 +863,12 @@ pub struct Simulation {
     pub(crate) interner: Forked<crate::sim::intern::StringInterner>,
     /// Runtime TechnoType+634 writes; RuleSet remains the frozen read projection.
     #[serde(default)]
-    type_tech_levels: Forked<TypeTechLevels>,
+    pub(crate) type_tech_levels: Forked<TypeTechLevels>,
     /// Runtime BuildingType normal PowerUp animation names (44099B..4409C4).
     /// Shared by all instances of the type; the upgrade/art owner mutates it.
     #[serde(default)]
-    building_upgrade_art_names: Forked<crate::sim::building_upgrades::BuildingUpgradeArtNames>,
+    pub(crate) building_upgrade_art_names:
+        Forked<crate::sim::building_upgrades::BuildingUpgradeArtNames>,
     /// VoxelAnimAI74A8F8 supplies the live Type Damage field to receivers.
     #[serde(default)]
     voxel_type_damage: Forked<crate::sim::voxel_anim::VoxelTypeDamage>,
@@ -1000,7 +1024,7 @@ pub struct Simulation {
     pub(super) terminal_score_snapshot: Forked<crate::sim::score::TerminalScore>,
     /// Internal order proof; release builds carry no ledger or recording branch.
     #[serde(skip)]
-    lifecycle_test_events: Forked<gated::LifecycleTestEvents>,
+    pub(crate) lifecycle_test_events: Forked<gated::LifecycleTestEvents>,
     #[serde(skip)]
     pub(crate) receiver_fixture: Forked<gated::ReceiverFixture>,
     /// App-visible outcomes produced by the authoritative trigger rung.
@@ -1087,7 +1111,7 @@ pub struct Simulation {
     /// Which listeners each pointer expiry reaches (`expiry_listeners`).
     /// Derived from the listener stores; never serialized or hashed.
     #[serde(skip)]
-    expiry_listeners: Forked<expiry_listeners::ExpiryListeners>,
+    pub(crate) expiry_listeners: Forked<expiry_listeners::ExpiryListeners>,
     /// Batched path searches (`movement::path_batch`); `None`
     /// searches in native order. Its registrations wait across a save.
     pub(crate) path_batch: Forked<Option<crate::sim::movement::path_batch::PathBatch>>,
@@ -1169,7 +1193,7 @@ pub struct Simulation {
     pub(crate) overlay_grid: Forked<Option<crate::sim::overlay_grid::OverlayGrid>>,
     /// Persistent MapClass scenario-crate slots, including accepted ghosts and
     /// their native timer words. This is authoritative save/hash state.
-    crate_authority: Forked<crate::sim::crates::CrateAuthority>,
+    pub(crate) crate_authority: Forked<crate::sim::crates::CrateAuthority>,
     /// Per-cell smudge state (craters, scorches). Seeded from map [Smudge]
     /// entries at init, mutated by combat death-handling at runtime.
     pub(crate) smudge_grid: Forked<Option<crate::sim::smudge_grid::SmudgeGrid>>,
@@ -1257,7 +1281,7 @@ pub struct Simulation {
     /// AlphaShapeClass's vector (`0x0088A0F0`), owned by `alpha_shape`.
     /// Saved, never hashed.
     #[serde(default)]
-    alpha_shapes: Forked<alpha_shape::AlphaShapes>,
+    pub(crate) alpha_shapes: Forked<alpha_shape::AlphaShapes>,
     /// Per-cell terrain speed modifier config (slope climb/descend).
     /// Built from [General] rules at map load.
     #[serde(skip)]
@@ -1962,16 +1986,27 @@ impl SyncedWorld {
         }
     }
 
-    fn put(self, sim: &mut Simulation) {
-        *sim.resolved_terrain = self.terrain;
-        *sim.overlay_grid = self.overlays;
-        *sim.smudge_grid = self.smudges;
-        *sim.terrain_objects = self.terrain_objects;
-        *sim.interner = self.interner;
-        *sim.substrate.occupancy = self.occupancy;
-        *sim.substrate.raw_cell_occupation = self.raw_cell_occupation;
-        *sim.substrate.hidden_occupation = self.hidden_occupation;
-        *sim.substrate.air_slots = self.air_slots;
+    fn put(
+        self,
+        occupancy: &mut OccupancyGrid,
+        raw_occupation: &mut crate::sim::occupancy::RawCellOccupationGrid,
+        hidden_occupation: &mut crate::sim::occupancy::HiddenOccupationGrid,
+        air_slots: &mut crate::sim::occupancy::AirSlotGrid,
+        interner: &mut StringInterner,
+        terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<crate::sim::smudge_grid::SmudgeGrid>,
+    ) {
+        *resolved_terrain = self.terrain;
+        *overlay_grid = self.overlays;
+        *smudge_grid_slot = self.smudges;
+        *terrain_objects = self.terrain_objects;
+        *interner = self.interner;
+        *occupancy = self.occupancy;
+        *raw_occupation = self.raw_cell_occupation;
+        *hidden_occupation = self.hidden_occupation;
+        *air_slots = self.air_slots;
     }
 
     /// Bring `mirror` up to these parts; an absent part leaves none.

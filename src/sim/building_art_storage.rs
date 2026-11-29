@@ -2,6 +2,7 @@
 use super::{RuleSet, Simulation, requested_damage_state};
 use crate::sim::ares_tiberium_storage::TiberiumStore;
 use crate::sim::ares_tiberium_storage::ares_ledger_store;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, NativeF64Bits};
@@ -159,7 +160,19 @@ impl Simulation {
             let frame = storage_view(&self.substrate.entities, &self.houses, id)
                 .map_or(0, |storage| storage.silo_frame(capacity));
             if frame == 0 {
-                self.clear_building_anim_slot(id, 10);
+                clear_building_anim_slot(
+                    &mut self.substrate,
+                    &mut self.terrain_objects,
+                    &mut self.fog,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
+                    id,
+                    10,
+                );
             } else {
                 let slot_anim = |sim: &Self| {
                     sim.entities()
@@ -197,7 +210,19 @@ impl Simulation {
             return;
         }
         if let Some(slot) = active_slot(storage.refinery_tier) {
-            self.clear_building_anim_slot(id, slot);
+            clear_building_anim_slot(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.fog,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                id,
+                slot,
+            );
         }
         //450E12 re-reads storage after the synchronous old Anim destructor.
         let tier = storage_view(&self.substrate.entities, &self.houses, id)

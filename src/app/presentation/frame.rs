@@ -669,7 +669,7 @@ impl Seen {
         let sim = at.sim;
         let rules = at.rules();
         let observer = crate::app::presentation::instances::observer_draw_context(
-            sim,
+            sim.client_world(),
             entity,
             at.observer,
             at.observer_id,

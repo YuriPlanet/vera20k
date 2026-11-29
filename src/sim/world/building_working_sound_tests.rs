@@ -26,7 +26,7 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
 
     use crate::sim::anim_class::AnimWorldCoord;
     use crate::sim::command::Command;
-    use crate::sim::world::{FrameEffects, SoundBoundary, TickLane};
+    use crate::sim::world::{ClientWorld, FrameEffects, SoundBoundary, TickLane};
 
     struct Heard {
         owner: u64,
@@ -34,7 +34,7 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
         calls: RefCell<Vec<(&'static str, Option<AnimWorldCoord>)>>,
     }
     impl SoundBoundary for Heard {
-        fn consume(&mut self, _: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, _: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 let kind = match event {
                     SimSoundEvent::ObjectSoundDetached { owner } if *owner == self.owner => {
@@ -57,7 +57,7 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
         fn delivered(&self) -> usize {
             self.delivered.get()
         }
-        fn update_looping_sound(&mut self, _: &Simulation, owner: u64, world: AnimWorldCoord) {
+        fn update_looping_sound(&mut self, _: ClientWorld<'_>, owner: u64, world: AnimWorldCoord) {
             if owner == self.owner {
                 self.calls.borrow_mut().push(("position", Some(world)));
             }
@@ -112,7 +112,7 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
                 &mut FrameEffects::for_sound(&mut heard),
             )
             .unwrap();
-        heard.consume(&sim, &rules, &output.sound_events);
+        heard.consume(sim.client_world(), &rules, &output.sound_events);
         heard
             .calls
             .borrow()
@@ -150,7 +150,7 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
             .unwrap();
         // Destructors publish the undelivered suffix after their owner is
         // removed; consume it at the same boundary as the app.
-        heard.consume(&sim, &rules, &output.sound_events);
+        heard.consume(sim.client_world(), &rules, &output.sound_events);
         planted |= sim
             .entities()
             .get(patriot)

@@ -13,8 +13,10 @@ use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::trigger_runtime::actions::live_action_house;
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
+use crate::sim::trigger_runtime::events::has_occurred;
 use crate::sim::trigger_runtime::lifecycle::construct_trigger_tag;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::trigger_runtime::lifecycle::validate_restored_trigger_runtime;
 #[cfg(any(test, feature = "dev-overlays"))]
 use crate::sim::trigger_runtime::trace::record_trigger_springs;
 #[cfg(any(test, feature = "dev-overlays"))]
@@ -618,8 +620,25 @@ fn retail_sov01_closeout_queues_matching_triggers_without_detaching_them() {
             .flatten()
             .all(|trigger| !trigger.pending)
     );
-    sim.validate_restored_trigger_runtime(rules.ares_form())
-        .unwrap();
+    validate_restored_trigger_runtime(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.substrate.pending_delete,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &sim.trigger_runtime,
+        rules.ares_form(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -682,8 +701,25 @@ fn delete_tag_returns_safely_through_its_active_dispatcher() {
             assert!(!sim.trigger_runtime.locals_set.contains(&7));
             assert!(!sim.trigger_runtime.tag(other).unwrap().dispatch_guard);
             sim.process_pending_delete_with(&rules, &mut FrameEffects::default(), 1, true);
-            sim.validate_restored_trigger_runtime(rules.ares_form())
-                .unwrap();
+            validate_restored_trigger_runtime(
+                &sim.substrate.logic,
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.substrate.voxel_anims,
+                &sim.substrate.spotlights,
+                &sim.substrate.particle_systems,
+                &sim.substrate.pending_delete,
+                &sim.terrain_objects,
+                &sim.projectiles,
+                &sim.waves,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.smudge_grid.as_ref(),
+                &sim.trigger_runtime,
+                rules.ares_form(),
+            )
+            .unwrap();
         }
     }
 }
@@ -766,8 +802,25 @@ fn retail_sov01_boris_tag_delete_is_immediate_and_releases_attachments() {
             .iter()
             .all(|&id| sim.trigger_runtime.trigger(id).is_none())
     );
-    sim.validate_restored_trigger_runtime(rules.ares_form())
-        .unwrap();
+    validate_restored_trigger_runtime(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.substrate.pending_delete,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &sim.trigger_runtime,
+        rules.ares_form(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -1303,7 +1356,23 @@ fn scenario_timer_retail_sov01_actions_reach_the_expiry_predicate() {
     for (frame, elapsed) in [(1922, false), (1923, true)] {
         sim.session.set_binary_frame_for_test(frame);
         assert_eq!(
-            sim.has_occurred(0, TagEventInput::default(), None, &mut false, &rules, live,),
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
+                0,
+                TagEventInput::default(),
+                None,
+                &mut false,
+                &rules,
+                live,
+            ),
             elapsed
         );
     }
@@ -3304,7 +3373,16 @@ fn destroyed_house_predicates_match_original_independent_signed_counters() {
         let mut persistence = false;
         sim.session.set_binary_frame_for_test(123);
         let mut evaluate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: case["inputs"]["raised"].as_i64().unwrap() as i32,

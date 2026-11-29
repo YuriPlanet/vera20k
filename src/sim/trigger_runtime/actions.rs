@@ -14,12 +14,17 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ini_value::crt_atoi;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::publish_global_lighting;
+use crate::sim::particles::spawn::trigger_create_particle_system_at_waypoint;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::chrono_screen::start_chrono_screen;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
 use crate::sim::world::emit_trigger_sound;
 use crate::sim::world::home_camera_coordinate;
 use crate::sim::world::house_by_trigger_selector;
+use crate::sim::world::set_spotlight_behavior;
+use crate::sim::world::trigger_play_voxel_anim_at_waypoint;
 use crate::sim::world::trigger_waypoint_coord;
 use crate::sim::world::trigger_waypoint_location;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
@@ -566,7 +571,17 @@ impl Simulation {
                             live,
                         )
                     {
-                        self.set_spotlight_behavior(light, value.unwrap_or(0));
+                        set_spotlight_behavior(
+                            &self.substrate.occupancy,
+                            &self.substrate.entities,
+                            &mut self.substrate.spotlights,
+                            &self.interner,
+                            &self.house_alliances,
+                            self.resolved_terrain.as_ref(),
+                            &self.shared_cell_dummy,
+                            light,
+                            value.unwrap_or(0),
+                        );
                         matched = true;
                     }
                     ordinal += 1;
@@ -1383,7 +1398,14 @@ impl Simulation {
             127 => {
                 // Execute6DFABF -> ChronoScreen53B460. A nonpositive duration
                 // is a no-op there; the action still returns success.
-                self.start_chrono_screen(value.unwrap_or(0), effects);
+                start_chrono_screen(
+                    &mut self.session,
+                    &mut self.lighting_sources,
+                    &self.lightning_storm,
+                    &self.psychic_dominator,
+                    value.unwrap_or(0),
+                    effects,
+                );
             }
             131 => {
                 // FlashBuildings6E4560..6E45DE: incoming House's live
@@ -1485,7 +1507,18 @@ impl Simulation {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                return self.trigger_create_particle_system_at_waypoint(
+                return trigger_create_particle_system_at_waypoint(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.session,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    self.resolved_terrain.as_ref(),
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
                     index,
                     waypoint as i32,
                     rules,
@@ -1571,7 +1604,23 @@ impl Simulation {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                return self.trigger_play_voxel_anim_at_waypoint(rules, index, waypoint as i32);
+                return trigger_play_voxel_anim_at_waypoint(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &self.resolved_terrain,
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
+                    rules,
+                    index,
+                    waypoint as i32,
+                );
             }
             58 => {
                 let (Some(intensity), Some(waypoint)) = (value, action.waypoint_index) else {
@@ -1710,7 +1759,13 @@ impl Simulation {
                     .session
                     .lighting_mut()
                     .retint_normal_component((action.kind - 142) as usize, value);
-                self.publish_global_lighting(crate::sim::light_sources::PaletteUpdate::Normal(rgb));
+                publish_global_lighting(
+                    &self.session,
+                    &mut self.lighting_sources,
+                    &self.lightning_storm,
+                    &self.psychic_dominator,
+                    crate::sim::light_sources::PaletteUpdate::Normal(rgb),
+                );
             }
             73 => {
                 let Some(value) = value else {
@@ -2004,7 +2059,19 @@ impl Simulation {
                     return false;
                 };
                 crate::sim::superweapon::lightning_storm::start(
-                    self,
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.interner,
+                    &mut self.session,
+                    &mut self.scenario_rng,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &mut self.lighting_sources,
+                    &mut self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.power_states,
+                    &mut self.lightning_storm,
+                    &self.psychic_dominator,
                     rules,
                     duration,
                     rules.general.lightning_deferment,
@@ -2042,7 +2109,19 @@ impl Simulation {
                     return false;
                 };
                 crate::sim::superweapon::lightning_storm::start(
-                    self,
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.interner,
+                    &mut self.session,
+                    &mut self.scenario_rng,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &mut self.lighting_sources,
+                    &mut self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.power_states,
+                    &mut self.lightning_storm,
+                    &self.psychic_dominator,
                     rules,
                     rules.general.lightning_storm_duration,
                     rules.general.lightning_deferment,

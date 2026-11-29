@@ -111,10 +111,12 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
+use crate::sim::light_sources::update_lighting;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_load_id;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::chrono_screen::step_chrono_screen;
 use crate::sim::timer::CdTimer;
 use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::world::FrameChannel;
@@ -125,6 +127,8 @@ use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits,
 #[cfg(test)]
 pub(crate) use chronosphere::super_placement_anims;
 pub(crate) use targeting::ares_house_relation;
+#[cfg(test)]
+pub(crate) use targeting::super_weapon_target_check;
 pub(crate) use two_stage::validate_paid_super_weapon_selections;
 pub(crate) use two_stage::validate_paid_super_weapon_selections_for_load;
 
@@ -2176,10 +2180,20 @@ pub(crate) fn tick_active_superweapon_effects(
     let frame = sim.session.binary_frame() as i32;
     if sim.session.lighting_mut().step_nuke_flash(frame) {
         // `0x0053A705`; the screen redraw (`0x0053A711`) is presentation.
-        sim.update_lighting();
+        update_lighting(
+            &mut sim.session,
+            &mut sim.lighting_sources,
+            &sim.lightning_storm,
+            &sim.psychic_dominator,
+        );
     }
     let dominator = psychic_dominator::process(sim, rules, overlay_registry, frame_effects);
-    let chrono = sim.step_chrono_screen();
+    let chrono = step_chrono_screen(
+        &mut sim.session,
+        &mut sim.lighting_sources,
+        &sim.lightning_storm,
+        &sim.psychic_dominator,
+    );
     sim.publish_trigger_effects(chrono);
     let storm = lightning_storm::process(sim, rules, overlay_registry, frame_effects);
     if rules.ares_form() {
@@ -2258,14 +2272,20 @@ fn owned_building_present(
 /// and Phobos closes with `SW.AuxTechnos`/`SW.NegTechnos`. Presence is owned,
 /// present or limboed, not power. A game Ares doesn't play in keeps the stock
 /// Aux-only gate in its place.
-pub fn super_weapon_available(
-    sim: &Simulation,
+pub(crate) fn super_weapon_available(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &crate::sim::superweapon::SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     name: &str,
 ) -> bool {
+    #[cfg(not(feature = "phobos"))]
+    let _ = entities;
     #[cfg(feature = "phobos")]
-    if !phobos_tech_level_allows(&sim.houses, rules, owner, name) {
+    if !phobos_tech_level_allows(houses, rules, owner, name) {
         return false;
     }
 
@@ -2274,52 +2294,42 @@ pub fn super_weapon_available(
             return false;
         };
         let policy = metadata.availability();
-        let count = sim
-            .interner
+        let count = interner
             .get(name)
-            .and_then(|id| sim.super_weapons.get(&owner)?.get(&id))
+            .and_then(|id| super_weapons.get(&owner)?.get(&id))
             .map_or(0, |instance| instance.ares_launch_count);
         if !policy.allows_shots(count) {
             return false;
         }
-        let Some(house) = sim.houses.get(&owner) else {
+        let Some(house) = houses.get(&owner) else {
             return false;
         };
-        if !policy.allows_controller(house.is_controlled_by_human(sim.session.rule_policy())) {
+        if !policy.allows_controller(house.is_controlled_by_human(session.rule_policy())) {
             return false;
         }
-        if metadata.native_auxiliary().is_some_and(|aux| {
-            !owned_building_present(&sim.interner, &sim.houses, rules, owner, aux)
-        }) {
+        if metadata
+            .native_auxiliary()
+            .is_some_and(|aux| !owned_building_present(interner, houses, rules, owner, aux))
+        {
             return false;
         }
         let country = house
             .country()
-            .map(|id| sim.interner.resolve(id))
+            .map(|id| interner.resolve(id))
             .and_then(|id| rules.country_index(id))
             .map_or(0, |index| i32::from(index.0));
         policy.allows_country(country)
             && metadata.building_requirements().is_none_or(|requirements| {
-                requirements.allows(|id| {
-                    owned_building_present(&sim.interner, &sim.houses, rules, owner, id)
-                })
+                requirements.allows(|id| owned_building_present(interner, houses, rules, owner, id))
             })
     } else {
         rules
             .super_weapon(name)
-            .is_some_and(|sw| aux_building_present(&sim.interner, &sim.houses, rules, owner, sw))
+            .is_some_and(|sw| aux_building_present(interner, houses, rules, owner, sw))
     };
 
     #[cfg(feature = "phobos")]
-    let allowed = allowed
-        && phobos_technos_allow(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            rules,
-            owner,
-            name,
-        );
+    let allowed = allowed && phobos_technos_allow(entities, interner, houses, rules, owner, name);
 
     allowed
 }
@@ -2438,14 +2448,30 @@ fn building_super_weapon_definitions<'r>(
 /// RESIDUAL: stock grant/hold also counts upgrade Supers without testing
 /// AuxBuilding (50B242..50B267, 50AFF2..50B02A). Retail has no upgrades.
 pub(crate) fn provided_supers<'r>(
-    sim: &'r Simulation,
+    entities: &'r EntityStore,
+    interner: &'r StringInterner,
+    session: &'r ScenarioSession,
+    houses: &'r Houses,
+    super_weapons: &'r crate::sim::superweapon::SuperWeapons,
     rules: &'r RuleSet,
     building: &'r crate::sim::game_entity::GameEntity,
     with_upgrades: bool,
 ) -> impl Iterator<Item = &'r str> {
     let owner = building.owner();
-    building_super_weapon_definitions(&sim.interner, rules, building, with_upgrades)
-        .filter(move |name| super_weapon_available(sim, rules, owner, name))
+    building_super_weapon_definitions(interner, rules, building, with_upgrades).filter(
+        move |name| {
+            super_weapon_available(
+                entities,
+                interner,
+                session,
+                houses,
+                super_weapons,
+                rules,
+                owner,
+                name,
+            )
+        },
+    )
 }
 
 /// One countdown line a building draws above itself (VERA's Super Weapon
@@ -2552,27 +2578,54 @@ pub(crate) fn type_super_weapons(
 /// PickTarget (100389FC) and IsLaunchSite (1006DA11). A matching definition
 /// still needs to be available to this building's owner (10011F12).
 fn building_has_super_weapon(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &crate::sim::superweapon::SuperWeapons,
     rules: &RuleSet,
     building: &crate::sim::game_entity::GameEntity,
     sw_id: &str,
 ) -> bool {
-    building_super_weapon_definitions(&sim.interner, rules, building, true)
+    building_super_weapon_definitions(interner, rules, building, true)
         .any(|name| name.eq_ignore_ascii_case(sw_id))
-        && super_weapon_available(sim, rules, building.owner(), sw_id)
+        && super_weapon_available(
+            entities,
+            interner,
+            session,
+            houses,
+            super_weapons,
+            rules,
+            building.owner(),
+            sw_id,
+        )
 }
 
 /// BuildingTypeExt::GetSuperWeapon1000D610: primary, secondary and additional
 /// definitions, first available instance; no granted/charge admission and no
 /// second Super store. The House constructor owns every retained instance.
 pub(crate) fn first_available_building_super<'a>(
-    sim: &'a Simulation,
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    session: &'a ScenarioSession,
+    houses: &'a Houses,
+    super_weapons: &'a crate::sim::superweapon::SuperWeapons,
     rules: &RuleSet,
     building: &crate::sim::game_entity::GameEntity,
 ) -> Option<&'a SuperWeaponInstance> {
-    let name = provided_supers(sim, rules, building, false).next()?;
-    let id = sim.interner.get(name)?;
-    sim.super_weapons.get(&building.owner())?.get(&id)
+    let name = provided_supers(
+        entities,
+        interner,
+        session,
+        houses,
+        super_weapons,
+        rules,
+        building,
+        false,
+    )
+    .next()?;
+    let id = interner.get(name)?;
+    super_weapons.get(&building.owner())?.get(&id)
 }
 
 /// The Super whose type's SWTypeExt the common Launch (10032ED0) reads for
@@ -2708,7 +2761,15 @@ struct SuperProviders {
 
 /// Shared provider facts for one reached House pass. Source authority is the
 /// retained House building list and the existing457630/457690 provider readers.
-fn provider_supers(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> SuperProviders {
+fn provider_supers(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &crate::sim::superweapon::SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> SuperProviders {
     let mut providers = SuperProviders::default();
     // Ares GetSuperWeaponStatuses10038F10: the observer House has none; an
     // available `SW.AlwaysGranted` type is Available, PowerSourced and
@@ -2718,15 +2779,24 @@ fn provider_supers(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Supe
     // all peers skip the same Houses.
     let ares = rules.ares_form();
     if ares {
-        if sim.session.is_observer_house(owner) {
+        if session.is_observer_house(owner) {
             return providers;
         }
         for name in &rules.super_weapon_order {
             if rules
                 .super_weapon_metadata(name)
                 .is_some_and(|metadata| metadata.availability().always_granted())
-                && super_weapon_available(sim, rules, owner, name)
-                && let Some(id) = sim.interner.get(name)
+                && super_weapon_available(
+                    entities,
+                    interner,
+                    session,
+                    houses,
+                    super_weapons,
+                    rules,
+                    owner,
+                    name,
+                )
+                && let Some(id) = interner.get(name)
             {
                 providers.provided.insert(id);
                 providers.online.insert(id);
@@ -2734,19 +2804,14 @@ fn provider_supers(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Supe
             }
         }
     }
-    for building in owned_live_buildings(&sim.substrate.entities, &sim.houses, owner) {
+    for building in owned_live_buildings(entities, houses, owner) {
         // 10038F10 asks the building's power once: HasPower, not under EMP
         // and NoOperatorRequired or operated (10062F50). The stock pass
         // reads the online byte alone and has no Charging status.
         let powered = building.building_online()
             && (!ares
                 || (building.emp_remaining() <= 0
-                    && ares_is_operated(
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        building.stable_id(),
-                        rules,
-                    )));
+                    && ares_is_operated(entities, interner, building.stable_id(), rules)));
         let charging = ares && powered && !building.is_warped_out() && {
             use crate::sim::mission::MissionType::{Construction, Selling};
             ![
@@ -2756,8 +2821,17 @@ fn provider_supers(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Supe
             .iter()
             .any(|mission| matches!(mission, Some(Construction | Selling)))
         };
-        for name in provided_supers(sim, rules, building, ares) {
-            if let Some(id) = sim.interner.get(name) {
+        for name in provided_supers(
+            entities,
+            interner,
+            session,
+            houses,
+            super_weapons,
+            rules,
+            building,
+            ares,
+        ) {
+            if let Some(id) = interner.get(name) {
                 providers.provided.insert(id);
                 if powered {
                     providers.online.insert(id);
@@ -2791,7 +2865,15 @@ pub(crate) fn update_owned_supers(
         .power_states
         .get(&owner)
         .is_some_and(|state| state.low_power());
-    let providers = provider_supers(sim, rules, owner);
+    let providers = provider_supers(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        rules,
+        owner,
+    );
     for name in &rules.super_weapon_order {
         let Some(type_id) = house_super(&sim.interner, &sim.super_weapons, owner, name) else {
             continue;
@@ -2864,7 +2946,15 @@ pub(crate) fn update_owned_supers(
                 sw_type: selection.destination,
             });
     }
-    sync_building_charges(sim, rules, owner);
+    sync_building_charges(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &mut sim.super_weapons,
+        rules,
+        owner,
+    );
 }
 
 /// VERA's Superweapon Limit (`SuperWeaponPerBuilding=`,
@@ -2875,24 +2965,41 @@ pub(crate) fn update_owned_supers(
 /// Super keeps its charges, a one-time, `ManualControl=`, `UseChargeDrain=`
 /// or `PostClick=` one has none. Without the key every list is empty and
 /// nothing changes.
-fn sync_building_charges(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
+fn sync_building_charges(
+    entities: &EntityStore,
+    string_interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &mut crate::sim::superweapon::SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+) {
     let mut buildings: std::collections::BTreeMap<InternedId, Vec<u64>> = Default::default();
-    for building in owned_live_buildings(&sim.substrate.entities, &sim.houses, owner) {
-        if !sim
+    for building in owned_live_buildings(entities, houses, owner) {
+        if !string_interner
             .object_type(building.type_ref(), rules)
             .is_some_and(|object| object.super_weapon_per_building)
         {
             continue;
         }
-        for name in provided_supers(sim, rules, building, false) {
-            if let Some(id) = sim.interner.get(name) {
+        for name in provided_supers(
+            entities,
+            string_interner,
+            session,
+            houses,
+            &*super_weapons,
+            rules,
+            building,
+            false,
+        ) {
+            if let Some(id) = string_interner.get(name) {
                 buildings.entry(id).or_default().push(building.stable_id());
             }
         }
     }
-    let interner = &sim.interner;
-    let frame = sim.session.binary_frame();
-    for (type_id, instance) in sim.super_weapons.house_instances_mut(&owner) {
+    let interner = string_interner;
+    let frame = session.binary_frame();
+    for (type_id, instance) in super_weapons.house_instances_mut(&owner) {
         let Some(sw) = rules.super_weapon(interner.resolve(*type_id)) else {
             continue;
         };
@@ -2966,8 +3073,17 @@ pub(super) fn super_hold(
 /// placement merely requests that tail; upgrade attachment calls it
 /// synchronously (`0x004409EF`, `sim::building_upgrades`). Never construct a
 /// missing Super here.
-pub(crate) fn grant_provided_supers(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
-    let Some(house) = sim.houses.get(&owner) else {
+pub(crate) fn grant_provided_supers(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    power_states: &PowerStates,
+    super_weapons: &mut crate::sim::superweapon::SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+) {
+    let Some(house) = houses.get(&owner) else {
         return;
     };
     if house.is_defeated() {
@@ -2975,13 +3091,20 @@ pub(crate) fn grant_provided_supers(sim: &mut Simulation, rules: &RuleSet, owner
     }
     let ares = rules.ares_form();
     //50B2C7..50B305 uses the power ratio even for an unpowered Super type.
-    let low_power = sim
-        .power_states
+    let low_power = power_states
         .get(&owner)
         .is_some_and(|state| state.low_power());
-    let providers = provider_supers(sim, rules, owner);
+    let providers = provider_supers(
+        &substrate.entities,
+        interner,
+        session,
+        houses,
+        &*super_weapons,
+        rules,
+        owner,
+    );
     for name in &rules.super_weapon_order {
-        let Some(type_id) = house_super(&sim.interner, &sim.super_weapons, owner, name) else {
+        let Some(type_id) = house_super(interner, &*super_weapons, owner, name) else {
             continue;
         };
         if !providers.provided.contains(&type_id) {
@@ -2990,7 +3113,7 @@ pub(crate) fn grant_provided_supers(sim: &mut Simulation, rules: &RuleSet, owner
         let Some(sw) = rules.super_weapon(name) else {
             continue;
         };
-        if !sim.session.game_options().super_weapons && sw.disableable_from_shell {
+        if !session.game_options().super_weapons && sw.disableable_from_shell {
             continue;
         }
         // Ares 10039580 grants with `!PowerSourced` (10038F10): a powered
@@ -3002,11 +3125,11 @@ pub(crate) fn grant_provided_supers(sim: &mut Simulation, rules: &RuleSet, owner
             low_power
         };
         grant_super(
-            &sim.interner,
-            &sim.session,
-            &mut sim.substrate,
-            &sim.houses,
-            &mut sim.super_weapons,
+            interner,
+            session,
+            &mut *substrate,
+            houses,
+            &mut *super_weapons,
             rules,
             owner,
             type_id,
@@ -3014,7 +3137,15 @@ pub(crate) fn grant_provided_supers(sim: &mut Simulation, rules: &RuleSet, owner
             low_power,
         );
     }
-    sync_building_charges(sim, rules, owner);
+    sync_building_charges(
+        &substrate.entities,
+        interner,
+        session,
+        houses,
+        super_weapons,
+        rules,
+        owner,
+    );
 }
 
 /// Full Grant6CB560 owner: retained instance flags/timers, timer-list admission

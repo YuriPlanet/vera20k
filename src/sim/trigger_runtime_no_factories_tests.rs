@@ -2,6 +2,7 @@
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::trigger_runtime::events::has_occurred;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::append_house_base_building_for_test;
 use crate::sim::world::house_by_country_index;
@@ -207,7 +208,16 @@ fn no_factories_event_matches_original_incoming_house_list_and_raw_class() {
         seed_native(&mut sim, &native["rng_before"]);
         let mut persistence = int(&case["initial_persistence"]) != 0;
         let mut predicate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: int(&case["raised"]),

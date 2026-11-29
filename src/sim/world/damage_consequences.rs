@@ -15,6 +15,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::world::sim_combat_commit::dispatch_unit_lost_events;
 use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
+use crate::sim::world::sim_object_admission::admit_death_debris;
 
 enum DamageDelivery {
     Immediate,
@@ -243,7 +244,20 @@ impl DamageConsequences {
             &terrain_navigation_changed_cells,
         );
 
-        world.admit_death_debris(std::mem::take(&mut effects.voxel_debris), rules);
+        admit_death_debris(
+            &mut world.substrate,
+            &world.interner,
+            &mut world.terrain_objects,
+            &mut world.native_unique_ids,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            &world.resolved_terrain,
+            world.smudge_grid.as_ref(),
+            &mut world.alpha_shapes,
+            std::mem::take(&mut effects.voxel_debris),
+            rules,
+        );
         // Explicit callback-disabled fixtures retain their effect packets;
         // production death producers already admitted each birth inline.
         // Remaining effects are `AnimClass` instances, not legacy world effects: only the real

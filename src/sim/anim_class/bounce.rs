@@ -12,6 +12,8 @@ use crate::sim::bounce::{BounceOutcome, BounceState};
 use crate::sim::movement::ground_pose::deck_surface_z;
 use crate::sim::overlay_mark_host::{OverlayRecalc, RuntimeOverlayError};
 use crate::sim::projectile::{ProjectileCoord, projectile_ground_z};
+use crate::sim::world::anim_bounce_update;
+use crate::sim::world::bounce_cell_is_water;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
@@ -147,7 +149,15 @@ impl Simulation {
         let Some(mut body) = self.anim(id).and_then(|anim| anim.bounce) else {
             return Ok(None);
         };
-        let outcome = self.anim_bounce_update(&mut body, rules);
+        let outcome = anim_bounce_update(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &mut body,
+            rules,
+        );
         if config.is_meteor
             && let Err(error) = body.compensate_meteor_gravity()
         {
@@ -273,7 +283,16 @@ impl Simulation {
                 &self.shared_cell_dummy,
                 position,
             );
-        if self.bounce_cell_is_water(position, rules) && !above_deck {
+        if bounce_cell_is_water(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            position,
+            rules,
+        ) && !above_deck
+        {
             //423CDB..423DE2: a meteor uses the LAST splash, without a Wake.
             if !config.is_meteor {
                 let wake = &rules.general.wake.name;

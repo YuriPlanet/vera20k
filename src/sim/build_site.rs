@@ -28,9 +28,11 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_upgrades::can_install_building_upgrade;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::PlayfieldBounds;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_mark::unit_mark_up_raw_cleared;
@@ -39,8 +41,14 @@ use crate::sim::movement::locomotor_owner::locomotor_occupation_cleared;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::occupancy::{CellObjectMember, RawCellKey};
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -84,23 +92,20 @@ pub struct LiftedUnit {
 }
 
 impl LiftedUnit {
-    pub fn read(sim: &Simulation, id: u64) -> Self {
-        let ground_cells = unit_mark_up_raw_cleared(
-            &sim.substrate.entities,
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            id,
-        )
-        .into_iter()
-        .chain(locomotor_occupation_cleared(
-            &sim.substrate,
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            id,
-        ))
-        .filter(|&(_, layer)| layer != MovementLayer::Bridge)
-        .map(|(at, _)| at)
-        .collect();
+    pub fn read(
+        substrate: &ObjectSubstrate,
+        path_grid: Option<&PathGrid>,
+        terrain: Option<&ResolvedTerrainGrid>,
+        id: u64,
+    ) -> Self {
+        let ground_cells = unit_mark_up_raw_cleared(&substrate.entities, path_grid, terrain, id)
+            .into_iter()
+            .chain(locomotor_occupation_cleared(
+                substrate, path_grid, terrain, id,
+            ))
+            .filter(|&(_, layer)| layer != MovementLayer::Bridge)
+            .map(|(at, _)| at)
+            .collect();
         Self { id, ground_cells }
     }
 
@@ -148,7 +153,18 @@ pub fn can_place_building_at(
     for (dx, dy) in ty.foundation.cell_offsets() {
         let cell = cells.lookup((origin.0.wrapping_add(dx), origin.1.wrapping_add(dy)));
         if is_clear_to_build(
-            sim,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
             rules,
             registry,
             cell,
@@ -177,7 +193,18 @@ pub fn can_place_building_at(
 /// Dummy coordinates/ground fields come from that identity without relookup.
 /// `lifted` is a Unit its caller lifts around the test ([`LiftedUnit`]).
 pub(crate) fn is_clear_to_build(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
     cell: NativeCellIdentity,
@@ -187,24 +214,30 @@ pub(crate) fn is_clear_to_build(
     native_cells: Option<&NativeCellQuery<'_>>,
     lifted: Option<&LiftedUnit>,
 ) -> bool {
+    #[cfg(not(feature = "debug-tools"))]
+    let _ = session;
+    #[cfg(not(feature = "debug-tools"))]
+    let _ = houses;
+    #[cfg(not(feature = "debug-tools"))]
+    let _ = debug_tools;
     // Original47C632 returns true while the shared A8E7AC bracket is raised.
     // Building440580 still enters449440; the bypass belongs to this cell
     // decision, not to a caller-specific skipping of Building's admission.
-    if sim.object_placement_scope_active() {
+    if object_placement_scope_active(object_placement_scope_depth) {
         return true;
     }
-    let Some(terrain) = sim.resolved_terrain.as_ref() else {
+    let Some(terrain) = resolved_terrain else {
         return false;
     };
     let canonical = NativeCellQuery::canonical(terrain);
     let cells = native_cells.unwrap_or(&canonical);
     if let Some(ty) = ty
         && !objects_admit(
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
             rules,
             terrain,
             cell,
@@ -215,14 +248,14 @@ pub(crate) fn is_clear_to_build(
     {
         return false;
     }
-    if !crate::sim::cell_rect::retained_cell_is_in_playfield(cell, sim.playfield_bounds(), cells) {
+    if !crate::sim::cell_rect::retained_cell_is_in_playfield(cell, playfield_bounds, cells) {
         return false;
     }
     // Deliberate developer override; object occupancy and bounds above still apply.
     #[cfg(feature = "debug-tools")]
     if ty.is_some()
         && house.is_some_and(|house| {
-            debug_flags_for(&sim.session, &sim.debug_tools, &sim.houses, house).build_anywhere
+            debug_flags_for(session, debug_tools, houses, house).build_anywhere
         })
     {
         return true;
@@ -231,7 +264,7 @@ pub(crate) fn is_clear_to_build(
     let slope = cells.ground_fields(cell).1;
     if let NativeCellIdentity::Real(index) = cell {
         let (rx, ry) = (terrain.cells()[index].rx, terrain.cells()[index].ry);
-        if let Some(overlay) = sim.overlay_grid.as_ref().map(|grid| *grid.cell(rx, ry))
+        if let Some(overlay) = overlays.map(|grid| *grid.cell(rx, ry))
             && let Some(overlay_id) = overlay.overlay_id
         {
             return overlay_admits(

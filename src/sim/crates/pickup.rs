@@ -500,7 +500,19 @@ pub(crate) fn pickup_crate(
         // statistics block (`0x00749020`). VERA runs no mode-4 session.
     }
     // `0x00481D86`: removal, then the replacement crate.
-    let _ = remove_pickup_crate(sim, rules, registry, cell);
+    let _ = remove_pickup_crate(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.session,
+        &mut sim.scenario_rng,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.crate_authority,
+        rules,
+        registry,
+        cell,
+    );
     if policy.uses_match_crates() && sim.session.game_options().crates {
         if let Err(error) = place_one_random_crate(
             sim,

@@ -17,6 +17,7 @@ use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::anim_class::AnimStore;
+use crate::sim::building_art::clear_building_anim_slot;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
@@ -113,7 +114,13 @@ impl Simulation {
             // definition-index scan. No eligible Super still creates14 when
             // the primary definition exists (10034A91..10034ACD).
             let selected = crate::sim::superweapon::first_available_building_super(
-                self, rules, entity,
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.super_weapons,
+                rules,
+                entity,
             )
             .map(|instance| {
                 let frame = self.session.binary_frame() as i32;
@@ -214,9 +221,15 @@ impl Simulation {
         let remaining = if ares {
             // Ares450F9E ->10034AF0: unavailable returns451145; only an
             // actual selected instance reaches the shared retail timer body.
-            let Some(instance) =
-                crate::sim::superweapon::first_available_building_super(self, rules, entity)
-            else {
+            let Some(instance) = crate::sim::superweapon::first_available_building_super(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.super_weapons,
+                rules,
+                entity,
+            ) else {
                 return;
             };
             let frame = self.session.binary_frame() as i32;
@@ -261,7 +274,19 @@ impl Simulation {
             if !present {
                 continue;
             }
-            self.clear_building_anim_slot(id, occupied);
+            clear_building_anim_slot(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.fog,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                id,
+                occupied,
+            );
             let damaged =
                 super::requested_damage_state(health, strength, rules.general.condition_yellow);
             self.set_building_anim_slot(id, replacement, damaged, false, 0, rules);
@@ -390,7 +415,19 @@ mod tests {
             .unwrap();
         // The spawn's own opening is not the row's: start from empty slots.
         for slot in SUPER_ANIM..=SUPER_ANIM_CLOSING {
-            sim.clear_building_anim_slot(id, slot);
+            crate::sim::building_art::clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                id,
+                slot,
+            );
         }
         let weapons = sim
             .super_weapons

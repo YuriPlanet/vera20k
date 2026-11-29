@@ -9,9 +9,11 @@ use std::collections::BTreeMap;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::infantry_destination_inputs_available;
@@ -72,7 +74,15 @@ pub(crate) trait ConcreteMissionEffects: private::Sealed {
 
     fn preflight(
         &mut self,
-        sim: &Simulation,
+        entities: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
         receiver: u64,
         request: ConcreteSetterRequest,
     ) -> Result<Self::Prepared, AuthorityUnavailable>;
@@ -109,7 +119,15 @@ impl ConcreteMissionEffects for UnavailableConcreteMissionEffects {
 
     fn preflight(
         &mut self,
-        _sim: &Simulation,
+        _entities: &EntityStore,
+        _voxel_anims: &VoxelAnimStore,
+        _interner: &StringInterner,
+        _terrain_objects: &TerrainObjectStore,
+        _session: &ScenarioSession,
+        _alliances: &HouseAlliances,
+        _houses: &Houses,
+        _terrain: Option<&ResolvedTerrainGrid>,
+        _overlays: Option<&OverlayGrid>,
         receiver: u64,
         request: ConcreteSetterRequest,
     ) -> Result<Self::Prepared, AuthorityUnavailable> {
@@ -288,11 +306,19 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
 
     fn preflight(
         &mut self,
-        sim: &Simulation,
+        entities: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
         receiver: u64,
         request: ConcreteSetterRequest,
     ) -> Result<Self::Prepared, AuthorityUnavailable> {
-        if !sim.substrate.entities.contains(receiver) {
+        if !entities.contains(receiver) {
             return Err(match request {
                 ConcreteSetterRequest::Destination { .. } => {
                     AuthorityUnavailable::DestinationSetter(receiver)
@@ -312,14 +338,14 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             } => (requested_target, requested_destination),
         };
         if !self.destination_available(
-            &sim.substrate.entities,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            houses,
+            terrain,
+            overlays,
             receiver,
             destination,
         ) {
@@ -328,28 +354,22 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         // The Infantry Target setter's infiltration arm sets a destination of
         // its own ([`Self::apply_target`]). NavCom, which decides that arm,
         // has no writer before it, so this answers as the arm will.
-        if infiltrator_target_building(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.house_alliances,
-            receiver,
-            target,
-            self.rules,
-        )
-        .is_some_and(|building| {
-            !self.destination_available(
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
-                receiver,
-                Some(NavTargetRef::object(building)),
-            )
-        }) {
+        if infiltrator_target_building(entities, interner, alliances, receiver, target, self.rules)
+            .is_some_and(|building| {
+                !self.destination_available(
+                    entities,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    houses,
+                    terrain,
+                    overlays,
+                    receiver,
+                    Some(NavTargetRef::object(building)),
+                )
+            })
+        {
             return Err(AuthorityUnavailable::TargetSetter(receiver));
         }
         Ok(RepresentedPrepared { receiver })
@@ -431,7 +451,15 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             self.rules.ares_form(),
             self.rules.npatch_fixes(),
         ) {
-            sim.assign_target_fire_teardown(
+            assign_target_fire_teardown(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
                 prepared.receiver,
                 self.rules,
                 Some(self.rules.overlay_registry()),
@@ -943,7 +971,15 @@ impl ConcreteMissionEffects for RecordingConcreteMissionEffects {
 
     fn preflight(
         &mut self,
-        _sim: &Simulation,
+        _entities: &EntityStore,
+        _voxel_anims: &VoxelAnimStore,
+        _interner: &StringInterner,
+        _terrain_objects: &TerrainObjectStore,
+        _session: &ScenarioSession,
+        _alliances: &HouseAlliances,
+        _houses: &Houses,
+        _terrain: Option<&ResolvedTerrainGrid>,
+        _overlays: Option<&OverlayGrid>,
         receiver: u64,
         request: ConcreteSetterRequest,
     ) -> Result<Self::Prepared, AuthorityUnavailable> {

@@ -34,8 +34,13 @@ use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
+use crate::sim::light_sources::publish_global_lighting;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::superweapon::lightning_storm::LightningStorm;
+use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameContinuation;
 use crate::sim::world::building_working_sound::working_sound_owner_coord;
@@ -380,41 +385,53 @@ pub(super) fn termination_frame_requested(
     quit_requested || connection_lost || natural_outcome_exit_ready(session)
 }
 
-impl Simulation {
-    /// Advance the global ambient scalar before ore and active superweapons.
-    /// A storm selecting Ion later in this frame can first move it next frame.
-    /// `LogicClass::PerTickUpdate` (`0x0055B33D..0x0055B4D7`) restarts the
-    /// fade timer with `NukeAmbientChangeRate=` while the nuke flash fades in
-    /// or out (`0x0055B389`, `0x0055B392`), else with
-    /// `DominatorAmbientChangeRate=` while the Psychic Dominator is active
-    /// (`PsyDom::Active`, `0x0055B3A4`), else with `AmbientChangeRate=`. The
-    /// chrono screen's test (`0x0055B39B`) shares the nuke arm. Original
-    /// controls: superweapon_oracle.json/ambient_step, chrono=1.
-    pub(crate) fn tick_scenario_lighting_transition(&mut self, rules: &RuleSet) {
-        let (rate_nonzero, normal_interval, ambient_step) =
-            self.session.lighting().ambient_change_terms(rules);
-        let interval_frames = if self.session.lighting().nuke_flash_running()
-            || self.session.chrono_screen().active()
-        {
-            self.session.lighting().nuke_change_rate()
-        } else if crate::sim::superweapon::psychic_dominator::active(self) {
-            self.session.lighting().dominator_change_rate()
+/// Advance the global ambient scalar before ore and active superweapons.
+/// A storm selecting Ion later in this frame can first move it next frame.
+/// `LogicClass::PerTickUpdate` (`0x0055B33D..0x0055B4D7`) restarts the
+/// fade timer with `NukeAmbientChangeRate=` while the nuke flash fades in
+/// or out (`0x0055B389`, `0x0055B392`), else with
+/// `DominatorAmbientChangeRate=` while the Psychic Dominator is active
+/// (`PsyDom::Active`, `0x0055B3A4`), else with `AmbientChangeRate=`. The
+/// chrono screen's test (`0x0055B39B`) shares the nuke arm. Original
+/// controls: superweapon_oracle.json/ambient_step, chrono=1.
+pub(crate) fn tick_scenario_lighting_transition(
+    session: &mut ScenarioSession,
+    lighting_sources: &mut LightingSources,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+    triggers: &mut TriggerRuntime,
+    rules: &RuleSet,
+) {
+    let (rate_nonzero, normal_interval, ambient_step) =
+        session.lighting().ambient_change_terms(rules);
+    let interval_frames =
+        if session.lighting().nuke_flash_running() || session.chrono_screen().active() {
+            session.lighting().nuke_change_rate()
+        } else if crate::sim::superweapon::psychic_dominator::active(psychic_dominator) {
+            session.lighting().dominator_change_rate()
         } else {
             normal_interval
         };
-        let frame = self.session.binary_frame();
-        if self.session.lighting_mut().advance_transition_if_due(
-            frame,
-            rate_nonzero,
-            interval_frames,
-            ambient_step,
-        ) {
-            self.trigger_runtime.mark_ambient_light_changed();
-            //55B4C6 refreshes Cell scalars without calling palette53AD00.
-            self.publish_global_lighting(crate::sim::light_sources::PaletteUpdate::Preserve);
-        }
+    let frame = session.binary_frame();
+    if session.lighting_mut().advance_transition_if_due(
+        frame,
+        rate_nonzero,
+        interval_frames,
+        ambient_step,
+    ) {
+        triggers.mark_ambient_light_changed();
+        //55B4C6 refreshes Cell scalars without calling palette53AD00.
+        publish_global_lighting(
+            &*session,
+            lighting_sources,
+            lightning_storm,
+            psychic_dominator,
+            crate::sim::light_sources::PaletteUpdate::Preserve,
+        );
     }
+}
 
+impl Simulation {
     pub(super) fn tick_ore_growth_rungs(
         &mut self,
         rules: &RuleSet,
@@ -630,13 +647,34 @@ impl Simulation {
     /// predicate fields. Size height is retained separately because later
     /// action-40 writers normalize another raw LocalSize against the same Size.
     pub fn install_playfield_from_map_header(&mut self, header: &crate::map::map_file::MapHeader) {
-        *self.playfield_size_height = Some(header.height as i32);
-        *self.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds::from_map_header(
+        install_playfield_from_map_header(
+            &mut self.playfield_bounds,
+            &mut self.playfield_size_height,
+            &mut self.playfield_revision,
             header,
-        ));
-        *self.playfield_revision = 0;
+        )
     }
+}
 
+/// Install the initial normalized MapClass playfield authority.
+///
+/// `MapClass::Set_Clipped_LocalSize @ 0x00567230` establishes the five
+/// predicate fields. Size height is retained separately because later
+/// action-40 writers normalize another raw LocalSize against the same Size.
+pub fn install_playfield_from_map_header(
+    playfield_bounds: &mut Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: &mut Option<i32>,
+    playfield_revision: &mut u64,
+    header: &crate::map::map_file::MapHeader,
+) {
+    *playfield_size_height = Some(header.height as i32);
+    *playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds::from_map_header(
+        header,
+    ));
+    *playfield_revision = 0;
+}
+
+impl Simulation {
     /// Apply YR trigger action 0x28's mutable visible-map-area authority.
     ///
     /// `FUN_006E21E0` writes LocalSize, normalizes it, recalculates all cells,

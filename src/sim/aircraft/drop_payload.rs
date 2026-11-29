@@ -662,19 +662,12 @@ mod tests {
             .set_current_for_test(ammo);
     }
 
-    fn ammo(sim: &Simulation, id: u64) -> i32 {
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .ammo()
-            .unwrap()
-            .current()
+    fn ammo(entities: &crate::sim::entity_store::EntityStore, id: u64) -> i32 {
+        entities.get(id).unwrap().ammo().unwrap().current()
     }
 
-    fn cargo(sim: &Simulation, id: u64) -> Vec<u64> {
-        sim.substrate
-            .entities
+    fn cargo(entities: &crate::sim::entity_store::EntityStore, id: u64) -> Vec<u64> {
+        entities
             .get(id)
             .unwrap()
             .passenger_role()
@@ -750,7 +743,10 @@ mod tests {
                     &rules,
                     &mut crate::sim::world::FrameEffects::default(),
                 );
-                assert!(cargo(&sim, 1).is_empty(), "native row={row}");
+                assert!(
+                    cargo(&sim.substrate.entities, 1).is_empty(),
+                    "native row={row}"
+                );
                 let passenger = sim.substrate.entities.get(2).unwrap();
                 assert_eq!(
                     (passenger.position.rx(), passenger.position.ry()),
@@ -839,11 +835,11 @@ mod tests {
             );
             let passenger = sim.substrate.entities.get(2).unwrap();
             if blocked {
-                assert_eq!(cargo(&sim, 1), vec![2]);
+                assert_eq!(cargo(&sim.substrate.entities, 1), vec![2]);
                 assert!(passenger.lifecycle.in_limbo());
                 assert!(!passenger.is_falling_down());
             } else {
-                assert!(cargo(&sim, 1).is_empty());
+                assert!(cargo(&sim.substrate.entities, 1).is_empty());
                 assert_eq!(
                     (passenger.position.rx(), passenger.position.ry()),
                     native_cell
@@ -882,7 +878,7 @@ mod tests {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert!(cargo(&sim, aircraft_id).is_empty());
+        assert!(cargo(&sim.substrate.entities, aircraft_id).is_empty());
         let parachute = sim.interner.get("PARACH").expect("type interned");
         let canopy = |sim: &Simulation| {
             sim.substrate
@@ -1246,7 +1242,7 @@ mod tests {
             plane.seldom.rearm_timer.timer(),
             crate::sim::timer::CdTimer::started(77, 0)
         );
-        assert_eq!(ammo(&sim, aircraft_id), 3);
+        assert_eq!(ammo(&sim.substrate.entities, aircraft_id), 3);
         let passenger = sim.substrate.entities.get(passenger_id).unwrap();
         assert!(passenger.lifecycle.object_alive());
         assert!(!passenger.lifecycle.in_limbo());
@@ -1323,8 +1319,11 @@ mod tests {
             );
 
             assert!(chute_sounds(&sim.sound_events).is_empty());
-            assert_eq!(cargo(&sim, aircraft_id), vec![passenger_id]);
-            assert_eq!(ammo(&sim, aircraft_id), 4);
+            assert_eq!(
+                cargo(&sim.substrate.entities, aircraft_id),
+                vec![passenger_id]
+            );
+            assert_eq!(ammo(&sim.substrate.entities, aircraft_id), 4);
             let plane = sim.substrate.entities.get(aircraft_id).unwrap();
             assert_eq!(
                 plane.mission_leaf.as_aircraft().unwrap().paradrop_passes(),
@@ -1414,7 +1413,7 @@ mod tests {
                 .any(|call| matches!(call, Observed::Queue(..) | Observed::DoAction(..))),
             "{observed:?}"
         );
-        assert!(cargo(&sim, 1).is_empty());
+        assert!(cargo(&sim.substrate.entities, 1).is_empty());
         let tank = sim.substrate.entities.get(2).unwrap();
         assert!(tank.is_falling_down() && !tank.lifecycle.in_limbo());
         assert_eq!(
@@ -1467,7 +1466,10 @@ mod tests {
         );
 
         assert!(chute_sounds(&sim.sound_events).is_empty());
-        assert_eq!(cargo(&sim, aircraft_id), vec![missing_passenger_id]);
+        assert_eq!(
+            cargo(&sim.substrate.entities, aircraft_id),
+            vec![missing_passenger_id]
+        );
         assert!(
             !sim.substrate
                 .entities
@@ -1528,7 +1530,7 @@ mod tests {
                 held
             );
             assert_eq!(aircraft.current_weapon_number(), 99);
-            assert_eq!(ammo(&sim, 1), 4);
+            assert_eq!(ammo(&sim.substrate.entities, 1), 4);
             let passenger = sim.substrate.entities.get(2).unwrap();
             assert_eq!(passenger.passenger_role().inside_transport_id(), Some(1));
             assert!(passenger.lifecycle.in_limbo());

@@ -15,6 +15,7 @@ use super::Simulation;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::smudge_grid::{SmudgeCell, SmudgeGrid};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::time_warp::trigger_clear_all_smudges;
@@ -344,17 +345,22 @@ fn action118_matches_original_smudge_fields_dummy_and_first_null_controls() {
             &mut sim.ice_cracks,
             terrain,
         );
-        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-            theater: "TEMPERATE".into(),
-            fill: "Clear".into(),
-            level: 0,
-            width: 6,
-            height: 4,
-            local_left: 0,
-            local_top: 0,
-            local_width: 6,
-            local_height: 4,
-        });
+        install_playfield_from_map_header(
+            &mut sim.playfield_bounds,
+            &mut sim.playfield_size_height,
+            &mut sim.playfield_revision,
+            &crate::map::map_file::MapHeader {
+                theater: "TEMPERATE".into(),
+                fill: "Clear".into(),
+                level: 0,
+                width: 6,
+                height: 4,
+                local_left: 0,
+                local_top: 0,
+                local_width: 6,
+                local_height: 4,
+            },
+        );
         let rng_before = sim.scenario_rng.native_state_hex();
         assert!(
             trigger_clear_all_smudges(

@@ -104,11 +104,14 @@ pub struct CellBuildings<'a> {
 }
 
 impl<'a> CellBuildings<'a> {
-    /// The live world's buildings.
-    pub fn of(world: &'a crate::sim::world::Simulation) -> Self {
+    /// The buildings on `occupancy`'s cells.
+    pub fn of(
+        occupancy: &'a crate::sim::occupancy::OccupancyGrid,
+        entities: &'a crate::sim::entity_store::EntityStore,
+    ) -> Self {
         Self {
-            occupancy: &world.substrate.occupancy,
-            entities: &world.substrate.entities,
+            occupancy,
+            entities,
         }
     }
 

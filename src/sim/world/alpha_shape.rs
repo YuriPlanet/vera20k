@@ -452,15 +452,7 @@ pub(crate) fn delete_alpha_shape(
     }
 }
 
-impl Simulation {
-    /// [`Self::delete_alpha_shape`] for an Anim destroyed outside the common
-    /// destructor: a scalar slot delete, or the local list's drain. Only Ares
-    /// puts an Anim's shape on the Anim listeners, so that flag stands for
-    /// the Ares switch here.
-    pub(crate) fn delete_anim_alpha_shape(&mut self, anim: u64) {
-        delete_anim_alpha_shape(&mut self.alpha_shapes, anim)
-    }
-}
+impl Simulation {}
 
 /// [`Self::delete_alpha_shape`] for an Anim destroyed outside the common
 /// destructor: a scalar slot delete, or the local list's drain. Only Ares

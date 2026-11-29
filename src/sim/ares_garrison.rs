@@ -39,6 +39,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::announce_building_capture;
 use crate::sim::world::control_scope_for_source;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -373,7 +374,7 @@ impl Simulation {
 /// building, not at red health), and the building is his house's, of a
 /// `MultiplayPassive=` house (`passive`), or `Bunker.Raidable` and empty.
 pub(crate) fn occupier_admitted(
-    sim: &Simulation,
+    type_tech_levels: &TypeTechLevels,
     passenger: &crate::sim::game_entity::GameEntity,
     building: &crate::sim::game_entity::GameEntity,
     passenger_obj: &crate::rules::object_type::ObjectType,
@@ -387,7 +388,7 @@ pub(crate) fn occupier_admitted(
         return false;
     }
     let full = occupants as u32 == building_obj.max_number_occupants;
-    let ineligible = (sim.object_tech_level(building_obj) == -1 && red_health)
+    let ineligible = (type_tech_levels.get(building_obj) == -1 && red_health)
         || passenger.seldom.mind_control.is_mind_controlled();
     if full || ineligible {
         return false;

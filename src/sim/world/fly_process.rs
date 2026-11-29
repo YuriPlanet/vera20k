@@ -56,8 +56,10 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
 use crate::sim::world::fly_landing::fly_building_at;
+use crate::sim::world::shroud_refresh::deselect_over_player_shroud;
 use crate::sim::world::sim_map_services::map_rect;
 use crate::sim::world::sim_map_services::map_size_diamond;
+use crate::sim::world::world_orders::house_is_human_player;
 use crate::sim::world::world_spawn::is_evacuation_civilian;
 use crate::util::native_x87::NativeF64Bits;
 
@@ -952,7 +954,15 @@ impl Simulation {
             self.begin_fly_landing(id, rules, frame_effects);
         }
         // 0x004CF55D..0x004CF5EC: the owner test is 0x0050B6F0.
-        self.deselect_over_player_shroud(id, Self::house_is_human_player);
+        deselect_over_player_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            self.resolved_terrain.as_ref(),
+            id,
+            |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
+        );
         distance
     }
 

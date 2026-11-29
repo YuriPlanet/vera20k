@@ -223,9 +223,24 @@ impl RocketHost for RocketProcessHost<'_> {
             return;
         };
         let coordinate = ProjectileCoord::new(coord[0], coord[1], coord[2]);
-        let land = crate::sim::combat::detonation_anim::land_at(self.sim, coordinate);
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            self.sim, self.rules, warhead, damage, land, coordinate, coordinate, false,
+        let land = crate::sim::combat::detonation_anim::land_at(
+            self.sim.resolved_terrain.as_ref(),
+            &self.sim.shared_cell_dummy,
+            coordinate,
+        );
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut self.sim.interner,
+            &mut self.sim.scenario_rng,
+            self.sim.resolved_terrain.as_ref(),
+            &self.sim.shared_cell_dummy,
+            &self.sim.lightning_storm,
+            self.rules,
+            warhead,
+            damage,
+            land,
+            coordinate,
+            coordinate,
+            false,
         ) {
             super::damage_consequences::admit_explosion_effect(self.sim, self.rules, effect);
         }

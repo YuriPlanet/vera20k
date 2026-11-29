@@ -25,6 +25,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::gated::HouseAiActivationOrderTestTrace;
 use crate::sim::world::sim_house_ownership::building_services_require_discovery;
@@ -242,46 +243,58 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// `BuildingClass::OnConstructionComplete @ 0x00445F80`, the
-    /// `SuperWeapon=` announce block (`0x004468AD..0x00446995`): a completed
-    /// building whose type names a `[SuperWeaponTypes]` section
-    /// (`Type+0x16F0 != -1`) reports itself. Only the owner-independent half
-    /// lives here; the listener gates (local player, `IsAlliedWith(PlayerPtr)`,
-    /// `[0xA8B538]`, `GameMode`, `AuxBuilding` ownership) are the app's.
-    /// Ares's hook there (4468F4, Ares.dll 100349D0) announces the first Super
-    /// of the type its owner can use (BuildingTypeExt 1000D610), including
-    /// `SuperWeapon2=` and `SuperWeapons=`.
-    pub(crate) fn announce_super_weapon_building_complete(
-        &mut self,
-        stable_id: u64,
-        rules: &RuleSet,
-    ) {
-        let Some(building) = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .filter(|e| e.category() == EntityCategory::Structure && !e.death.is_dying())
-        else {
-            return;
-        };
-        let owner = building.owner();
-        let sw_type = if rules.ares() {
-            crate::sim::superweapon::first_available_building_super(self, rules, building)
-                .map(|instance| instance.type_id())
-        } else {
-            self.interner
-                .object_type(building.type_ref(), rules)
-                .and_then(|obj| obj.super_weapon.as_deref())
-                .map(|section| self.interner.intern(section))
-        };
-        let Some(sw_type) = sw_type else {
-            return;
-        };
-        self.sound_events
-            .emit(SimSoundEvent::SuperWeaponDetected { owner, sw_type });
-    }
+/// `BuildingClass::OnConstructionComplete @ 0x00445F80`, the
+/// `SuperWeapon=` announce block (`0x004468AD..0x00446995`): a completed
+/// building whose type names a `[SuperWeaponTypes]` section
+/// (`Type+0x16F0 != -1`) reports itself. Only the owner-independent half
+/// lives here; the listener gates (local player, `IsAlliedWith(PlayerPtr)`,
+/// `[0xA8B538]`, `GameMode`, `AuxBuilding` ownership) are the app's.
+/// Ares's hook there (4468F4, Ares.dll 100349D0) announces the first Super
+/// of the type its owner can use (BuildingTypeExt 1000D610), including
+/// `SuperWeapon2=` and `SuperWeapons=`.
+pub(crate) fn announce_super_weapon_building_complete(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    super_weapons: &SuperWeapons,
+    stable_id: u64,
+    rules: &RuleSet,
+) {
+    let Some(building) = entities
+        .get(stable_id)
+        .filter(|e| e.category() == EntityCategory::Structure && !e.death.is_dying())
+    else {
+        return;
+    };
+    let owner = building.owner();
+    let sw_type = if rules.ares() {
+        crate::sim::superweapon::first_available_building_super(
+            entities,
+            &*interner,
+            session,
+            houses,
+            super_weapons,
+            rules,
+            building,
+        )
+        .map(|instance| instance.type_id())
+    } else {
+        interner
+            .object_type(building.type_ref(), rules)
+            .and_then(|obj| obj.super_weapon.as_deref())
+            .map(|section| interner.intern(section))
+    };
+    let Some(sw_type) = sw_type else {
+        return;
+    };
+    sounds.emit(SimSoundEvent::SuperWeaponDetected { owner, sw_type });
+}
 
+impl Simulation {
     /// The Selling mission's visit in the building's own LogicVector slot
     /// (`BuildingClass::Update`: UpdateAnimation `0x0043FE22`, then Sell
     /// through the mission dispatch in `TechnoClass::Update` `0x0043FE56`), so

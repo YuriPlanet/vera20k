@@ -154,7 +154,8 @@ fn record_and_both_lifetime_limit_queries_match_original_retained_histories() {
                             .expect("valid typed actor for original Record prior");
                         let product_view =
                             crate::sim::production::factory_lifecycle::BuiltObject::capture(
-                                &sim, product,
+                                &sim.substrate.entities,
+                                product,
                             );
                         crate::sim::production::factory_lifecycle::record_last_built(
                             &sim.interner,
@@ -253,7 +254,15 @@ fn record_and_both_lifetime_limit_queries_match_original_retained_histories() {
                         for control in query["can_build"].as_array().unwrap() {
                             let args = control["args"].as_array().unwrap();
                             let answer = can_build(
-                                &sim,
+                                &sim.substrate.entities,
+                                &sim.interner,
+                                &sim.type_tech_levels,
+                                &sim.production,
+                                &sim.session,
+                                &sim.debug_tools,
+                                &sim.houses,
+                                &sim.trigger_runtime,
+                                &sim.ext_modules,
                                 &rules,
                                 owner,
                                 obj,
@@ -271,7 +280,20 @@ fn record_and_both_lifetime_limit_queries_match_original_retained_histories() {
                     // Ares hook 0x50B370 (10024F80) replaces CheckBuildLimit too.
                     if !ares_way {
                         assert_eq!(
-                            check_build_limit(&sim, &rules, owner, obj),
+                            check_build_limit(
+                                &sim.substrate.entities,
+                                &sim.interner,
+                                &sim.type_tech_levels,
+                                &sim.production,
+                                &sim.session,
+                                &sim.debug_tools,
+                                &sim.houses,
+                                &sim.trigger_runtime,
+                                &sim.ext_modules,
+                                &rules,
+                                owner,
+                                obj
+                            ),
                             query["check_build_limit"].as_bool().unwrap(),
                             "{context}: {name}"
                         );

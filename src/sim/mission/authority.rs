@@ -680,8 +680,19 @@ impl Simulation {
             return Err(MissionAuthorityError::MissingReceiver(receiver));
         }
         let mut effects = RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow());
-        let prepared =
-            effects.preflight(self, receiver, ConcreteSetterRequest::Target { requested })?;
+        let prepared = effects.preflight(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            receiver,
+            ConcreteSetterRequest::Target { requested },
+        )?;
         effects.apply_target(self, &prepared, requested);
         Ok(())
     }
@@ -732,7 +743,15 @@ impl Simulation {
             return Err(MissionAuthorityError::MissingReceiver(receiver));
         }
         let prepared = effects.preflight(
-            self,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
             receiver,
             ConcreteSetterRequest::Destination { requested },
         )?;
@@ -964,7 +983,19 @@ impl Simulation {
                 }
             }
         };
-        let prepared = effects.preflight(self, receiver, request)?;
+        let prepared = effects.preflight(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            receiver,
+            request,
+        )?;
 
         {
             let entity = self
@@ -1020,7 +1051,19 @@ impl Simulation {
                 }
             }
         };
-        let prepared = effects.preflight(self, receiver, request)?;
+        let prepared = effects.preflight(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            receiver,
+            request,
+        )?;
 
         let restored = {
             let entity = self

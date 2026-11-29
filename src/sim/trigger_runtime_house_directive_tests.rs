@@ -2,6 +2,7 @@
 use super::*;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::capture_manager::can_capture;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
@@ -242,7 +243,14 @@ fn house_directive_make_ally_runs_both_directions_and_preserves_native_receipt()
 fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shared_consumers() {
     let (mut sim, rules, registry, houses, ids) = building_scene();
     assert!(
-        sim.can_capture(ids[3], ids[1], &rules),
+        can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            ids[3],
+            ids[1],
+            &rules
+        ),
         "the custom building is capturable before transfer"
     );
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
@@ -284,7 +292,14 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
             techno_original_owner(&sim.substrate.entities, id),
             Some(houses[1])
         );
-        assert!(!sim.can_capture(ids[3], id, &rules));
+        assert!(!can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            ids[3],
+            id,
+            &rules
+        ));
     }
     assert_eq!(
         sim.substrate.entities.get(ids[4]).unwrap().owner(),

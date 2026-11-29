@@ -22,6 +22,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::track_host::track_occupation_cleared;
+use crate::sim::movement::walk_head::release_walk_occupation_before_foot_limbo;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::ObjectSubstrate;
@@ -328,7 +329,14 @@ impl crate::sim::world::Simulation {
                 | crate::rules::locomotor_type::LocomotorKind::Rocket,
             ) => {}
             _ if !put => {
-                self.release_walk_occupation_before_foot_limbo(id);
+                release_walk_occupation_before_foot_limbo(
+                    &mut self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &mut self.lifecycle_test_events,
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    id,
+                );
                 Self::release_teleport_occupation_before_foot_limbo(
                     &mut self.substrate,
                     &self.path_grid,

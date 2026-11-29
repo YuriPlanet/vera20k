@@ -34,13 +34,25 @@ mod storage;
 mod super_anim;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::anim_class::AnimStore;
+use crate::sim::anim_class::scalar_delete_anim;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 use crate::sim::building_art::power::building_anim_power_flags;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::factory_owners::grant_factory_plans;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::light_building;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::secret_lab::ares_update_secret_lab;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::announce_super_weapon_building_complete;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::grant_house_self_heal;
 use crate::sim::world::house_is_human_player;
@@ -361,36 +373,45 @@ fn building_anim_world_coord(
     })
 }
 
-impl Simulation {
-    /// Building43F738 repositions the existing 21 slots after its coordinate
-    /// changes. It neither reconstructs animations nor resets their timers.
-    pub(crate) fn reposition_building_anim_slots(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
+/// Building43F738 repositions the existing 21 slots after its coordinate
+/// changes. It neither reconstructs animations nor resets their timers.
+pub(crate) fn reposition_building_anim_slots(
+    entities: &EntityStore,
+    anims: &mut AnimStore,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.category() != crate::map::entities::EntityCategory::Structure {
+        return;
+    }
+    let slots = entity.building_art.anim_slots;
+    for (slot, anim_id) in slots.into_iter().enumerate() {
+        let Some(anim_id) = anim_id else { continue };
+        let Some(config) = building_anim_config(
+            entities,
+            interner,
+            building_upgrade_art_names,
+            id,
+            slot as u8,
+            rules,
+        ) else {
+            continue;
         };
-        if entity.category() != crate::map::entities::EntityCategory::Structure {
-            return;
-        }
-        let slots = entity.building_art.anim_slots;
-        for (slot, anim_id) in slots.into_iter().enumerate() {
-            let Some(anim_id) = anim_id else { continue };
-            let Some(config) = self.building_anim_config(id, slot as u8, rules) else {
-                continue;
-            };
-            let coord = building_anim_world_coord(
-                &self.substrate.entities,
-                &self.session,
-                self.resolved_terrain.as_ref(),
-                id,
-                &config,
-            )
-            .unwrap();
-            if let Some(anim) = self.substrate.anims.get_mut(anim_id) {
-                anim.move_with_building(coord);
-            }
+        let coord = building_anim_world_coord(entities, session, terrain, id, &config).unwrap();
+        if let Some(anim) = anims.get_mut(anim_id) {
+            anim.move_with_building(coord);
         }
     }
+}
 
+impl Simulation {
     /// Original Grand_Opening445F80. First-opening effects depend on6E4,
     /// independently of the capture argument. Captures of already placed
     /// buildings still rearm ProduceCash and apply activation/house effects.
@@ -414,7 +435,17 @@ impl Simulation {
         // including repeated and capture calls.
         let ares = rules.ares_form();
         if ares {
-            self.ares_update_secret_lab(id, rules);
+            ares_update_secret_lab(
+                &mut self.substrate.entities,
+                &mut self.interner,
+                &self.type_tech_levels,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.houses,
+                id,
+                rules,
+            );
             grant_factory_plans(
                 &self.substrate.entities,
                 &self.interner,
@@ -589,7 +620,16 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.building_art.actually_placed = true;
         }
-        self.announce_super_weapon_building_complete(id, rules);
+        announce_super_weapon_building_complete(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            &self.super_weapons,
+            id,
+            rules,
+        );
         // 446AAF: Ares marks the block run on its first reach, whatever the
         // capture and ScenarioInit arguments, and skips it afterwards (a
         // building ChronoWarp put back opens again with +6E4 clear).
@@ -612,41 +652,43 @@ impl Simulation {
             self.create_ares_initial_payload(id, rules, effects);
         }
     }
-    fn building_anim_config(
-        &self,
-        id: u64,
-        slot: u8,
-        rules: &RuleSet,
-    ) -> Option<BuildingAnimConfig> {
-        let entity = self.substrate.entities.get(id)?;
-        let name = self.interner.resolve(entity.type_ref());
-        let object = rules.object(name)?;
-        let mut config = if let Some(record) = object.building_upgrade().power_up_art(slot) {
-            // PowerUp records belong to the retained BuildingType, including
-            // constructor defaults when no ART section was ever reached.
-            rules.art().building_power_up_config(slot, record)
-        } else if slot == 9 {
-            // Slot 9's record is read from the rules INI, not ART
-            // (`0x00464450..0x00464632`).
-            crate::rules::art_data::building_turret_anim_config(object)
-        } else {
-            rules
-                .art()
-                .resolve_metadata_entry(name, &object.image)?
-                .building_anims
-                .iter()
-                .find(|config| config.native_slot == slot)
-                .cloned()?
-        };
-        if let Some(normal_name) = self
-            .building_upgrade_art_names()
-            .name(entity.type_ref(), slot)
-        {
-            config.anim_type = normal_name.to_owned();
-        }
-        Some(config)
-    }
+}
 
+fn building_anim_config(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    id: u64,
+    slot: u8,
+    rules: &RuleSet,
+) -> Option<BuildingAnimConfig> {
+    let entity = entities.get(id)?;
+    let name = interner.resolve(entity.type_ref());
+    let object = rules.object(name)?;
+    let mut config = if let Some(record) = object.building_upgrade().power_up_art(slot) {
+        // PowerUp records belong to the retained BuildingType, including
+        // constructor defaults when no ART section was ever reached.
+        rules.art().building_power_up_config(slot, record)
+    } else if slot == 9 {
+        // Slot 9's record is read from the rules INI, not ART
+        // (`0x00464450..0x00464632`).
+        crate::rules::art_data::building_turret_anim_config(object)
+    } else {
+        rules
+            .art()
+            .resolve_metadata_entry(name, &object.image)?
+            .building_anims
+            .iter()
+            .find(|config| config.native_slot == slot)
+            .cloned()?
+    };
+    if let Some(normal_name) = building_upgrade_art_names.name(entity.type_ref(), slot) {
+        config.anim_type = normal_name.to_owned();
+    }
+    Some(config)
+}
+
+impl Simulation {
     /// PowerUp451420..4514EC restores normal occupied slots, retires recovered
     /// smoke, then fills missing ActiveAnim3..6 through the same slot owner.
     /// EstimatedHealth and Building's later House health sample stay unchanged.
@@ -747,7 +789,14 @@ impl Simulation {
         delay: u16,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let config = self.building_anim_config(id, slot, rules)?;
+        let config = building_anim_config(
+            &self.substrate.entities,
+            &self.interner,
+            &self.building_upgrade_art_names,
+            id,
+            slot,
+            rules,
+        )?;
         let name = if damaged {
             &config.damaged_variant.as_ref()?.anim_type
         } else if garrisoned {
@@ -779,7 +828,19 @@ impl Simulation {
             return;
         }
         let image = &object.image;
-        self.clear_building_anim_slot(id, 9);
+        clear_building_anim_slot(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+            9,
+        );
         if next == -1 {
             //45153A also skips the variant store (raw old=-2). Normal
             //constructor/cycling state stays in -1..=2.
@@ -829,7 +890,19 @@ impl Simulation {
         }
         let variant = entity.building_art.wall_tower_variant;
         if variant != -1 {
-            self.clear_building_anim_slot(id, 9);
+            clear_building_anim_slot(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.fog,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                id,
+                9,
+            );
             self.allocate_wall_tower_art(id, &object.image, variant, rules);
         } else if let Some(name) = object.turret_anim.as_deref() {
             self.allocate_building_anim_slot(id, 9, name, false, 0, None, rules);
@@ -912,7 +985,14 @@ impl Simulation {
         let config = match config {
             Some(config) => config,
             None => {
-                fetched = self.building_anim_config(id, slot, rules)?;
+                fetched = building_anim_config(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.building_upgrade_art_names,
+                    id,
+                    slot,
+                    rules,
+                )?;
                 &fetched
             }
         };
@@ -952,7 +1032,19 @@ impl Simulation {
                     "building {id} slot {slot} animation [{}] not shown: {error}",
                     name.to_ascii_uppercase()
                 );
-                self.clear_building_anim_slot(id, slot);
+                clear_building_anim_slot(
+                    &mut self.substrate,
+                    &mut self.terrain_objects,
+                    &mut self.fog,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
+                    id,
+                    slot,
+                );
                 return None;
             }
         };
@@ -973,7 +1065,19 @@ impl Simulation {
                 .expect("new slot animation")
                 .jump_to_frame(frame);
         }
-        self.clear_building_anim_slot(id, slot);
+        clear_building_anim_slot(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+            slot,
+        );
         if let Some(anim) = self.substrate.anims.get_mut(new_id) {
             anim.enter_building_slot(id, slot, config.z_adjust);
         }
@@ -1018,14 +1122,28 @@ impl Simulation {
         }
         Some(new_id)
     }
+}
 
-    /// Whether the building's type names an anim for `slot`, the first-byte
-    /// test of the anim name (`+0x11F4` for the SpecialAnim) the Ares Prism
-    /// charge makes before it swaps anims (`100169A0`, `10017970`).
-    pub(crate) fn building_has_anim(&self, id: u64, slot: u8, rules: &RuleSet) -> bool {
-        self.building_anim_config(id, slot, rules)
-            .is_some_and(|config| !config.anim_type.is_empty())
-    }
+/// Whether the building's type names an anim for `slot`, the first-byte
+/// test of the anim name (`+0x11F4` for the SpecialAnim) the Ares Prism
+/// charge makes before it swaps anims (`100169A0`, `10017970`).
+pub(crate) fn building_has_anim(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    id: u64,
+    slot: u8,
+    rules: &RuleSet,
+) -> bool {
+    building_anim_config(
+        entities,
+        interner,
+        building_upgrade_art_names,
+        id,
+        slot,
+        rules,
+    )
+    .is_some_and(|config| !config.anim_type.is_empty())
 }
 
 /// Ares firestorm walls (`BuildingExt::ExtData::UpdateFirewall @
@@ -1051,20 +1169,81 @@ pub(crate) fn install_ares_firewall_anim(
 
 impl Simulation {
     pub fn clear_building_anim_slot(&mut self, id: u64, slot: u8) {
-        let old = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.building_art.anim_slots[usize::from(slot)].take());
-        if let Some(old) = old {
-            self.scalar_delete_anim(old);
-        }
+        clear_building_anim_slot(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+            slot,
+        )
     }
+}
 
-    pub(crate) fn clear_all_building_anim_slots(&mut self, id: u64) {
-        for slot in 0..21 {
-            self.clear_building_anim_slot(id, slot);
-        }
+pub(crate) fn clear_building_anim_slot(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    slot: u8,
+) {
+    let old = substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.building_art.anim_slots[usize::from(slot)].take());
+    if let Some(old) = old {
+        scalar_delete_anim(
+            substrate,
+            terrain_objects,
+            fog,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            smudge_grid,
+            alpha_shapes,
+            old,
+        );
+    }
+}
+
+pub(crate) fn clear_all_building_anim_slots(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+) {
+    for slot in 0..21 {
+        clear_building_anim_slot(
+            substrate,
+            terrain_objects,
+            fog,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            smudge_grid,
+            alpha_shapes,
+            id,
+            slot,
+        );
     }
 }
 

@@ -18,6 +18,7 @@ use crate::sim::world::command_schedule::issue_local_command;
 use crate::sim::world::command_schedule::take_frame_commands_for_test;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::register_live_object;
+use crate::sim::world::network_commands::network_command_queues;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::planning::has_planning_path_for_test;
 #[cfg(any(test, feature = "test-support"))]
@@ -570,7 +571,19 @@ fn accepted_archive_keeps_its_tokens_after_capture_and_resolves_missing_target_t
             }
         )
     ));
-    let record = sim.network_command_queues().local_records().unwrap()[0].clone();
+    let record = network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    )
+    .local_records()
+    .unwrap()[0]
+        .clone();
     assert_eq!(
         ArchiveRecord::decode(&record).unwrap().target,
         MegaMissionTarget::Object { id: 43 }
@@ -1369,7 +1382,18 @@ fn installed_bunker_fixture() -> (Simulation, RuleSet) {
         10,
         10,
     );
-    crate::sim::docking::bunker_link::install_bunker_link(&mut sim, 2, 1, &rules);
+    crate::sim::docking::bunker_link::install_bunker_link(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.lifecycle_outputs,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        2,
+        1,
+        &rules,
+    );
     let unit = sim.substrate.entities.get_mut(1).unwrap();
     unit.seldom.radio_contacts.set_slot(0, 2);
     unit.navigation

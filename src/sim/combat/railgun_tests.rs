@@ -105,7 +105,14 @@ fn a_railgun_shot_strikes_the_line_and_holds_its_particle_system() {
         rules.particle_system_type(held.type_id()).behaves_like,
         ParticleSystemBehavesLike::Railgun
     );
-    let aim = super::world_fire::object_get_coords(&sim, target).unwrap();
+    let aim = super::world_fire::object_get_coords(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        target,
+    )
+    .unwrap();
     assert_eq!(held.target_coords().to_array(), [aim.x, aim.y, aim.z]);
 
     // The link holds while particles live (MaxEC 70 plus up to 9), so no

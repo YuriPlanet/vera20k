@@ -6,8 +6,8 @@ use crate::app::input::cursor::{capability_cursor_for_hover, cursor_id_for_feedb
 use crate::app::types::{CursorFeedbackKind, CursorId};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::Simulation;
 use crate::sim::world::UnitRepairAction;
-use crate::sim::world::{FrameEffects, Simulation};
 
 const OWNER: &str = "Americans";
 
@@ -851,30 +851,9 @@ fn issued_repair_attack_is_not_readmitted_when_health_or_cargo_changes() {
     );
     let (mut sim, ifv, tank) = repair_ifv(rules);
     let command = repair_click(&sim, rules, ifv, tank);
-    use crate::sim::passenger::{
-        DepartureRoute, depart_cargo_head, exit_cell_position, reveal_unloaded_passenger,
-    };
-    depart_cargo_head(
-        &mut sim,
-        rules,
-        ifv,
-        DepartureRoute::Vehicle,
-        |sim, passenger, _| {
-            let position = exit_cell_position(sim.entities(), passenger, 16, 15, 0);
-            reveal_unloaded_passenger(
-                sim,
-                rules,
-                ifv,
-                passenger,
-                position,
-                crate::sim::world::PlacementEvidence::MarkSucceeded,
-                None,
-                &mut FrameEffects::default(),
-            )
-        },
-        &mut FrameEffects::default(),
-    )
-    .unwrap();
+    use crate::sim::passenger::{DepartureRoute, depart_cargo_head_at_for_test};
+    depart_cargo_head_at_for_test(&mut sim, rules, ifv, DepartureRoute::Vehicle, 16, 15, 0)
+        .unwrap();
     assert_eq!(sim.entities().get(ifv).unwrap().current_weapon_number(), 0);
     assert!(sim.apply_command(OWNER, &command, Some(rules)));
     assert_eq!(

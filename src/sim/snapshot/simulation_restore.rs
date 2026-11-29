@@ -26,6 +26,7 @@ use crate::sim::superweapon::unit_delivery::UnitDeliveryState;
 use crate::sim::superweapon::validate_paid_super_weapon_selections;
 use crate::sim::superweapon::validate_paid_super_weapon_selections_for_load;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::validate_restored_trigger_runtime;
 use crate::sim::world::Simulation;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::rebuild_logic_membership;
@@ -167,7 +168,7 @@ impl Simulation {
             .validate_ares_launch_history()
             .map_err(SnapshotRestoreError::InvalidSuperWeaponLaunchHistory)?;
         self.unit_deliveries
-            .validate(self)
+            .validate(&self.interner, &self.houses)
             .map_err(SnapshotRestoreError::InvalidUnitDelivery)?;
         validate_restored_spotlights(
             &self.substrate.logic,
@@ -787,8 +788,25 @@ impl Simulation {
         // CellTag identities are meaningful only after the canonical Cell
         // allocation is restored. Keep their final owner validation in this
         // shared admission seam, before an app can publish the candidate.
-        self.validate_restored_trigger_runtime(rules.ares_form())
-            .map_err(|reason| SnapshotRestoreError::InvalidTriggerRuntime { reason })?;
+        validate_restored_trigger_runtime(
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.substrate.pending_delete,
+            &self.terrain_objects,
+            &self.projectiles,
+            &self.waves,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.smudge_grid.as_ref(),
+            &self.trigger_runtime,
+            rules.ares_form(),
+        )
+        .map_err(|reason| SnapshotRestoreError::InvalidTriggerRuntime { reason })?;
         Ok(SnapshotMapRestoreOutput {
             occupied_overlays,
             native_tiberium_stats,

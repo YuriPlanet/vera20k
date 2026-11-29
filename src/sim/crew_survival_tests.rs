@@ -1698,7 +1698,7 @@ struct PlanningMode(bool);
 impl crate::sim::world::LocalPlanningBoundary for PlanningMode {
     fn leave_planning(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         _: &RuleSet,
     ) -> Option<crate::sim::command::CommandEnvelope> {
         None

@@ -8,7 +8,10 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::events::has_occurred;
+use crate::sim::trigger_runtime::events::register_live_trigger_event;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::trigger_runtime::lifecycle::validate_restored_trigger_runtime;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
 use crate::sim::world::intern_rule_type_ids;
@@ -483,7 +486,16 @@ fn damage_event_predicates_match_original_discrete_controls() {
         install_rng_boundary(&mut sim, &corpus["predicate_rng"]["full_seed31"]);
         let mut persistence = integer(&case["initial_persistence"]) != 0;
         let mut predicate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["raised"]),
@@ -577,7 +589,17 @@ fn damage_event_single_register_history_matches_original() {
         );
         assert!(row["actor_owner"].is_null());
         let (result, draws) = crate::sim::rng::trace_draws(|| {
-            sim.register_live_trigger_event(
+            register_live_trigger_event(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 live,
                 TagEventInput {
                     kind: integer(&row["raised"]),
@@ -1137,16 +1159,50 @@ fn retail_all06_red_damage_runs_parliament_destroy_attached_synchronously() {
     assert_eq!(retained.refs, retained_refs);
     assert_eq!(retained.pending, integer(&native_tag["pending"]) != 0);
     assert!(sim.trigger_runtime.logic_tags.contains(&tag));
-    sim.validate_restored_trigger_runtime(rules.ares_form())
-        .unwrap();
+    validate_restored_trigger_runtime(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.substrate.pending_delete,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &sim.trigger_runtime,
+        rules.ares_form(),
+    )
+    .unwrap();
     let bytes = save_codec::serialize(&sim.trigger_runtime).unwrap();
     let mut restored: TriggerRuntime = save_codec::deserialize(&bytes).unwrap();
     assert_eq!(restored, *sim.trigger_runtime);
     restored.action_trace = std::mem::take(&mut sim.trigger_runtime.action_trace);
     restored.dispatch_trace = std::mem::take(&mut sim.trigger_runtime.dispatch_trace);
     *sim.trigger_runtime = restored;
-    sim.validate_restored_trigger_runtime(rules.ares_form())
-        .unwrap();
+    validate_restored_trigger_runtime(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.substrate.pending_delete,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &sim.trigger_runtime,
+        rules.ares_form(),
+    )
+    .unwrap();
     // A repeated direct hit or deferred retirement must not book another
     // death after the nested receiver already completed it.
     let hit = EntityDamageEvent::direct_receiver(

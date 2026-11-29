@@ -75,17 +75,26 @@ mod tests;
 
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::{AresParaDropOwner, SuperWeaponType, TechnoTypeReference};
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::edge_cell::{Edge, find_paradrop_edge_cell};
 use crate::sim::world::{PlacementEvidence, SimSoundEvent, Simulation};
@@ -150,7 +159,20 @@ pub(crate) fn launch(
         sw_type,
         world,
     });
-    let Some(cell) = drop_cell(sim, (target_rx, target_ry)) else {
+    let Some(cell) = drop_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        (target_rx, target_ry),
+    ) else {
         return true;
     };
     let general = &rules.general;
@@ -208,7 +230,20 @@ pub(super) fn ares_launch(
     if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
-    let Some(cell) = drop_cell(sim, target) else {
+    let Some(cell) = drop_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        target,
+    ) else {
         return false;
     };
     send_paradrop(sim, rules, owner, sw, cell, frame_effects);
@@ -340,8 +375,21 @@ fn listed_type(rules: &RuleSet, name: &str) -> TechnoTypeReference {
 ///
 /// [`ResolvedTerrainGrid::native_cell_is_water_set_tile`]:
 /// crate::map::resolved_terrain::ResolvedTerrainGrid::native_cell_is_water_set_tile
-fn drop_cell(sim: &Simulation, cell: (u16, u16)) -> Option<(u16, u16)> {
-    let terrain = sim.resolved_terrain.as_ref()?;
+fn drop_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    cell: (u16, u16),
+) -> Option<(u16, u16)> {
+    let terrain = resolved_terrain?;
     let cells = NativeCellQuery::canonical(terrain);
     let identity = cells.lookup((cell.0 as i16, cell.1 as i16));
     if identity == NativeCellIdentity::Dummy {
@@ -351,17 +399,17 @@ fn drop_cell(sim: &Simulation, cell: (u16, u16)) -> Option<(u16, u16)> {
         return Some(cell);
     }
     let nearby = nearby_passable_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        resolved_terrain,
+        overlays,
+        binary_frame,
         (i32::from(cell.0), i32::from(cell.1)),
         NearbyArgs::plain(
             PassabilityArgs {

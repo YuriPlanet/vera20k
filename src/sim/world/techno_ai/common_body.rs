@@ -16,6 +16,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -24,6 +25,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::foot_is_in_same_zone_as;
 use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::particles::spawn::update_damage_spark_after_ai;
 use crate::sim::radar_jammer::update_ares_radar_jammer;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -32,6 +34,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::lifecycle::shared_owned_by_current_house;
 use crate::sim::world::lifecycle::update_techno_discovery_from_shroud;
 use crate::sim::world::sim_frame_upkeep::record_unit_voice_visit;
@@ -1089,7 +1092,18 @@ pub(in crate::sim::world) fn target_reach_asks(
 ///
 /// Otherwise Assign_Target(NULL). No draw, no retarget.
 pub(super) fn allied_target_drop_step(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    if !allied_target_drops(sim, id, rules) {
+    if !allied_target_drops(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        id,
+        rules,
+    ) {
         return;
     }
     //6FA46C precedes the subsequent live target re-read and illegal test.
@@ -1101,12 +1115,19 @@ pub(super) fn allied_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
 /// Whether [`allied_target_drop_step`] lets `id`'s target go. It only reads,
 /// so a steady object's visit asks it too (`world::steady_ai`).
 pub(in crate::sim::world) fn allied_target_drops(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
 ) -> bool {
     use crate::sim::combat::{TargetKind, combat_weapon};
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return false;
     };
     // The target is read before the house only to spare an object without
@@ -1114,53 +1135,36 @@ pub(in crate::sim::world) fn allied_target_drops(
     let Some(target) = entity.attack_target.target() else {
         return false;
     };
-    let house = combat_weapon::controlled_transport_house(
-        &sim.substrate.entities,
-        rules,
-        &sim.interner,
-        entity,
-    )
-    .unwrap_or(entity.owner());
-    if owner_is_human(&sim.session, &sim.houses, house) {
+    let house = combat_weapon::controlled_transport_house(entities, rules, interner, entity)
+        .unwrap_or(entity.owner());
+    if owner_is_human(session, houses, house) {
         return false;
     }
-    let Some(obj) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
     // `0x004F9AF0` tests the target's Object flag first: a cell is never
     // allied.
     let target = match target {
-        TargetKind::Entity(target_id) => sim.substrate.entities.get(target_id),
+        TargetKind::Entity(target_id) => entities.get(target_id),
         _ => None,
     };
     let allied = target.is_some_and(|target| {
-        combat_weapon::is_ally_by_object(
-            Some(&sim.house_alliances),
-            &sim.interner,
-            house,
-            target.owner(),
-        )
+        combat_weapon::is_ally_by_object(Some(alliances), interner, house, target.owner())
     });
     // Ares 3.0 TechnoClass_Update_LoseTarget (1004E4C0, hook 0x6FA361): a
     // healer (`0x006F3970(-1) < 0`) keeps an allied target and takes a
     // non-allied one, a cell included, to the drop below (0x006FA39D);
     // anything else keeps the stock test.
     let drops = if rules.ares() {
-        allied
-            != (combat_weapon::weapon_damage_value(
-                entity,
-                obj,
-                &sim.substrate.entities,
-                rules,
-                &sim.interner,
-            ) < 0)
+        allied != (combat_weapon::weapon_damage_value(entity, obj, entities, rules, interner) < 0)
     } else {
         allied
     };
     if !drops {
         return false;
     }
-    let target_obj = target.and_then(|target| sim.interner.object_type(target.type_ref(), rules));
+    let target_obj = target.and_then(|target| interner.object_type(target.type_ref(), rules));
     if target.is_some() && target_obj.is_none() {
         return false;
     }
@@ -1177,12 +1181,17 @@ pub(in crate::sim::world) fn allied_target_drops(
                 target_obj,
                 target.passenger_role().occupants(),
                 rules,
-                sim,
+                playfield_bounds,
+                interner,
+                type_tech_levels,
+                alliances,
+                houses,
+                terrain,
             )
         });
     let engineer = infantry && obj.engineer;
     let overpowers = target_building.is_some_and(|(_, target_obj)| target_obj.overpowerable)
-        && target_scan::weapon_at_index(&sim.substrate.entities, &sim.interner, rules, id, 1)
+        && target_scan::weapon_at_index(entities, interner, rules, id, 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
     !(engineer || overpowers || occupiable || entity.berserk.is_active())
@@ -1564,9 +1573,9 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
             .get(id)
             .and_then(|entity| entity.attack_target.target())
     };
-    let allied = |sim: &Simulation, target: TargetKind| {
+    let allied = |sim: &Simulation, current: TargetKind| {
         let (Some(entity), TargetKind::Entity(target_id)) =
-            (sim.substrate.entities.get(id), target)
+            (sim.substrate.entities.get(id), current)
         else {
             return false;
         };
@@ -1669,7 +1678,21 @@ pub(super) fn techno_common_post(
     stage_step(&mut sim.substrate.entities, sim.session.binary_frame(), id);
     flash_step(&mut sim.substrate, id, sim.session.binary_frame());
 
-    sim.update_damage_spark_after_ai(id, rules);
+    update_damage_spark_after_ai(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        id,
+        rules,
+    );
     // Techno6FAF01..6FAF07 invokes virtual+4A0(0), after damage sparks and
     // before EMP. Its simulation discovery prelude is independent of radar
     // presentation, viewport admission and rendering cadence.

@@ -7,6 +7,7 @@ use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
+use crate::sim::team_script_vm::actions::team_leader;
 
 impl Simulation {
     /// 6EE81D..6EEAB7 chooses an unmarked House and one of its buildings;
@@ -28,7 +29,15 @@ impl Simulation {
         let mut completed = false;
         let mut mark = None;
         if let Some(peer) = selected {
-            if self.team_leader(team_id, rules).is_some_and(|leader| {
+            if team_leader(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            )
+            .is_some_and(|leader| {
                 self.substrate.entities.get(leader).is_some_and(|entity| {
                     entity.mission.current().raw() != MissionType::Move as i32
                         && entity.mission.queued().raw() != MissionType::Move as i32
@@ -89,11 +98,17 @@ impl Simulation {
                         i32::from((location.x / 256) as i16),
                         i32::from((location.y / 256) as i16),
                     );
-                    let speed = self
-                        .team_leader(team_id, rules)
-                        .and_then(|id| self.substrate.entities.get(id))
-                        .and_then(|entity| self.object_type(entity.type_ref(), rules))
-                        .map(|object| object.speed_type);
+                    let speed = team_leader(
+                        self.object_placement_scope_depth(),
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.team_script_vm,
+                        team_id,
+                        rules,
+                    )
+                    .and_then(|id| self.substrate.entities.get(id))
+                    .and_then(|entity| self.object_type(entity.type_ref(), rules))
+                    .map(|object| object.speed_type);
                     let cell = speed.and_then(|speed_type| {
                         nearby_passable_cell(
                             self.playfield_bounds(),

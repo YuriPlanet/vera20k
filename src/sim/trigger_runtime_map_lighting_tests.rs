@@ -7,6 +7,7 @@ use crate::sim::scenario_session::{ScenarioLightingProfile, ScenarioLightingStat
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::tick_scenario_lighting_transition;
 use serde_json::{Value, json};
 
 fn native() -> &'static Value {
@@ -158,7 +159,14 @@ fn retail_transylv_ambient_action_reaches_native_fade_and_large_flash_request() 
         sim.session
             .set_binary_frame_for_test(row["frame"].as_u64().unwrap() as u32);
         sim.lighting_sources.discard_pending();
-        sim.tick_scenario_lighting_transition(&rules);
+        tick_scenario_lighting_transition(
+            &mut sim.session,
+            &mut sim.lighting_sources,
+            &sim.lightning_storm,
+            &sim.psychic_dominator,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
         let light = sim.session.lighting();
         assert_eq!(
             light.current_ambient(),
@@ -593,7 +601,14 @@ fn ambient_rate_and_step_match_original_action_bits_and_due_logic_rung() {
         );
         assert!(sim.lighting_sources.pending().is_empty());
         sim.session.set_binary_frame_for_test(20);
-        sim.tick_scenario_lighting_transition(&rules);
+        tick_scenario_lighting_transition(
+            &mut sim.session,
+            &mut sim.lighting_sources,
+            &sim.lightning_storm,
+            &sim.psychic_dominator,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
         assert_eq!(
             sim.session.lighting().current_ambient(),
             current,
@@ -667,7 +682,14 @@ fn ambient_action_values_survive_save_and_transfer_to_retained_rules_at_retireme
         sim.session.lighting_mut().set_current_ambient_for_test(60);
         sim.session.lighting_mut().set_target_ambient_for_test(100);
         sim.session.set_binary_frame_for_test(20);
-        sim.tick_scenario_lighting_transition(&rules);
+        tick_scenario_lighting_transition(
+            &mut sim.session,
+            &mut sim.lighting_sources,
+            &sim.lightning_storm,
+            &sim.psychic_dominator,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
     }
     assert_eq!(restored.session.lighting(), sim.session.lighting());
     owner
@@ -747,7 +769,14 @@ fn ordered_timer_trigger_updates_live_ambient_inputs_before_the_next_fade() {
         *sim.session.lighting().transition_timer(),
         CdTimer::started(12, 8)
     );
-    sim.tick_scenario_lighting_transition(&rules);
+    tick_scenario_lighting_transition(
+        &mut sim.session,
+        &mut sim.lighting_sources,
+        &sim.lightning_storm,
+        &sim.psychic_dominator,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     assert_eq!(sim.session.lighting().current_ambient(), 80);
     assert_eq!(
         *sim.session.lighting().transition_timer(),
@@ -771,7 +800,14 @@ fn live_normal_rate_still_gates_nuke_fades_and_the_step_is_shared() {
         assert!(run(&mut sim, &rules, action(71, 1045220557)));
         assert!(run(&mut sim, &rules, action(72, bits)));
         sim.session.set_binary_frame_for_test(20);
-        sim.tick_scenario_lighting_transition(&rules);
+        tick_scenario_lighting_transition(
+            &mut sim.session,
+            &mut sim.lighting_sources,
+            &sim.lightning_storm,
+            &sim.psychic_dominator,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
         assert_eq!(
             sim.session.lighting().current_ambient(),
             if enabled { 80 } else { 60 }

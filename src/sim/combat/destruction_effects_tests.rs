@@ -1702,7 +1702,7 @@ fn kill_retail(sim: &mut Simulation, rules: &RuleSet, id: u64, ignore_defenses: 
 /// its copied-coordinate request, which also precedes the centre smudge.
 #[test]
 fn stock_oil_derrick_submits_nested_death_sound_before_building_crumble() {
-    use crate::sim::world::{FrameEffects, SimSoundEvent, SoundBoundary};
+    use crate::sim::world::{ClientWorld, FrameEffects, SimSoundEvent, SoundBoundary};
     use std::cell::{Cell, RefCell};
 
     #[derive(Default)]
@@ -1711,7 +1711,7 @@ fn stock_oil_derrick_submits_nested_death_sound_before_building_crumble() {
         cues: RefCell<Vec<SimSoundEvent>>,
     }
     impl SoundBoundary for Heard {
-        fn consume(&mut self, _: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, _: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 let name = match event {
                     SimSoundEvent::VocAt { sound_id, .. }
@@ -1779,7 +1779,7 @@ fn stock_oil_derrick_submits_nested_death_sound_before_building_crumble() {
     sim.commit_direct_damage_receiver(&rules, None, hit, &mut FrameEffects::for_sound(&mut heard));
     let inline = heard.cues.borrow().len();
     // The ordinary app suffix must neither supply a missing cue nor duplicate one.
-    heard.consume(&sim, &rules, sim.sound_events());
+    heard.consume(sim.client_world(), &rules, sim.sound_events());
     assert!(
         sim.entities()
             .get(victim)

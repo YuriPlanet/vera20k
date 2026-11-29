@@ -15,10 +15,14 @@ use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::world::Simulation;
 use crate::sim::world::building_operational_state;
@@ -64,17 +68,35 @@ impl RangedSite {
 }
 
 pub(super) fn prepare(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
 ) -> TargetingData {
     let mut data = TargetingData {
         sites: if rules.super_weapon_target_policy(&sw.id).is_some() {
-            launch_sites(sim, rules, owner, sw)
-                .into_iter()
-                .map(|(_, site)| site)
-                .collect()
+            launch_sites(
+                entities,
+                interner,
+                session,
+                houses,
+                terrain,
+                power_states,
+                super_weapons,
+                rules,
+                owner,
+                sw,
+            )
+            .into_iter()
+            .map(|(_, site)| site)
+            .collect()
         } else {
             Vec::new()
         },
@@ -100,7 +122,7 @@ pub(super) fn prepare(
     // both, plus Building IsPowerOnline4555D0 for inhibitors only.
     // Query XY is pure; coalescing the two scans draws no RNG and writes no
     // timer, detach, fog or cell state.
-    for entity in sim.substrate.entities.values() {
+    for entity in entities.values() {
         if !entity.is_object_alive()
             || entity.health.current() == 0
             || entity.lifecycle.in_limbo()
@@ -108,7 +130,7 @@ pub(super) fn prepare(
         {
             continue;
         }
-        let Some(ty) = sim.interner.object_type(entity.type_ref(), rules) else {
+        let Some(ty) = interner.object_type(entity.type_ref(), rules) else {
             continue;
         };
         let matches = |types: &[crate::rules::superweapon_type::TechnoTypeReference]| {
@@ -119,16 +141,14 @@ pub(super) fn prepare(
         let designator = entity.owner() == owner
             && (influence.any_designator || matches(&influence.designators));
         let inhibitor = entity.owner() != owner
-            && !sim
-                .house_alliances
-                .is_allied(&sim.interner, owner, entity.owner())
+            && !alliances.is_allied(interner, owner, entity.owner())
             && (influence.any_inhibitor || matches(&influence.inhibitors))
             && (entity.category() != EntityCategory::Structure
                 || building_operational_state(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.power_states,
-                    sim.session.binary_frame(),
+                    entities,
+                    interner,
+                    power_states,
+                    session.binary_frame(),
                     entity.stable_id(),
                     rules,
                 ) == Some(true));
@@ -189,15 +209,80 @@ impl Simulation {
         cell: (u16, u16),
         automatic: bool,
     ) -> Result<(), TargetReject> {
-        let sw = rules
-            .super_weapon(self.interner.resolve(sw_type))
-            .ok_or(TargetReject::InstanceNotFound)?;
-        check(self, rules, owner, sw, cell, automatic)
+        super_weapon_target_check(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.power_states,
+            &self.super_weapons,
+            rules,
+            owner,
+            sw_type,
+            cell,
+            automatic,
+        )
     }
 }
 
+/// Shared extension target gate, suitable for cursor preview and the final
+/// command transaction. Stock types retain their existing dispatch gates.
+/// A preview uses an isolated native-cell query, so even a projected fog
+/// lookup outside the grid cannot mutate the authoritative Dummy cell.
+pub fn super_weapon_target_check(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+    sw_type: InternedId,
+    cell: (u16, u16),
+    automatic: bool,
+) -> Result<(), TargetReject> {
+    let sw = rules
+        .super_weapon(interner.resolve(sw_type))
+        .ok_or(TargetReject::InstanceNotFound)?;
+    check(
+        occupancy,
+        entities,
+        interner,
+        session,
+        fog,
+        alliances,
+        houses,
+        terrain,
+        power_states,
+        super_weapons,
+        rules,
+        owner,
+        sw,
+        cell,
+        automatic,
+    )
+}
+
 pub(super) fn check(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
@@ -219,19 +304,21 @@ pub(super) fn check(
     if !automatic && sw.action.is_none() {
         return Ok(());
     }
-    let data = prepare(sim, rules, owner, sw);
-    check_with_data(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.fog,
-        &sim.house_alliances,
-        sim.resolved_terrain.as_ref(),
+    let data = prepare(
+        entities,
+        interner,
+        session,
+        alliances,
+        houses,
+        terrain,
+        power_states,
+        super_weapons,
         rules,
         owner,
         sw,
-        cell,
-        automatic,
+    );
+    check_with_data(
+        occupancy, entities, interner, fog, alliances, terrain, rules, owner, sw, cell, automatic,
         &data,
     )
 }
@@ -324,16 +411,37 @@ pub(super) fn check_with_data(
 /// building order and operational-state owner replace OOP/ECS bridge lookups.
 /// The House's buildings that are launch sites of the type ([`launch_site`]).
 pub(super) fn launch_sites(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
 ) -> Vec<(u64, LaunchSite)> {
-    sim.houses
+    houses
         .get(&owner)
         .into_iter()
         .flat_map(|house| house.base_projection().buildings())
-        .filter_map(|&id| launch_site(sim, rules, owner, sw, id).map(|site| (id, site)))
+        .filter_map(|&id| {
+            launch_site(
+                entities,
+                interner,
+                session,
+                houses,
+                terrain,
+                power_states,
+                super_weapons,
+                rules,
+                owner,
+                sw,
+                id,
+            )
+            .map(|site| (id, site))
+        })
         .collect()
 }
 
@@ -343,7 +451,13 @@ pub(super) fn launch_sites(
 /// providing `EMPulseCannon=` ones, and gives each its own range
 /// ([`emp_pulse_site_range`]).
 pub(super) fn launch_site(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
@@ -352,12 +466,23 @@ pub(super) fn launch_site(
     let emp_pulse = (sw.kind == crate::rules::superweapon_type::SuperWeaponKind::EMPulse)
         .then(|| rules.super_weapon_metadata(&sw.id))
         .flatten();
-    let entity = sim.substrate.entities.get(id)?;
-    let provides = || super::building_has_super_weapon(sim, rules, entity, &sw.id);
+    let entity = entities.get(id)?;
+    let provides = || {
+        super::building_has_super_weapon(
+            entities,
+            interner,
+            session,
+            houses,
+            super_weapons,
+            rules,
+            entity,
+            &sw.id,
+        )
+    };
     let site = match emp_pulse {
         Some(metadata) => {
             let cannons = &metadata.launch().emp_pulse().cannons;
-            let object = sim.object_type(entity.type_ref(), rules)?;
+            let object = interner.object_type(entity.type_ref(), rules)?;
             if cannons.is_empty() {
                 object.emp_pulse_cannon && provides()
             } else {
@@ -369,27 +494,19 @@ pub(super) fn launch_site(
     if !site {
         return None;
     }
-    let coord =
-        crate::sim::movement::ground_pose::object_get_coords(entity, sim.resolved_terrain.as_ref());
-    let range = emp_pulse.map(|metadata| {
-        emp_pulse_site_range(
-            &sim.substrate.entities,
-            &sim.interner,
-            rules,
-            metadata,
-            entity,
-        )
-    });
+    let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let range =
+        emp_pulse.map(|metadata| emp_pulse_site_range(entities, interner, rules, metadata, entity));
     Some(LaunchSite {
         center: (coord.x / 256, coord.y / 256),
         eligible: entity.owner() == owner
             && entity.is_object_alive()
             && !entity.lifecycle.in_limbo()
             && building_operational_state(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.power_states,
-                sim.session.binary_frame(),
+                entities,
+                interner,
+                power_states,
+                session.binary_frame(),
                 id,
                 rules,
             ) == Some(true),

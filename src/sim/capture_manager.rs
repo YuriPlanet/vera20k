@@ -91,6 +91,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
 use crate::sim::scenario_session::ScenarioSession;
@@ -719,11 +720,20 @@ impl CaptureControllerFacts {
     /// dereferences the manager unconditionally for a MindControl warhead
     /// (`0x006FCB3B`); a type whose weapon 0 is not MindControl but whose
     /// other weapon is would crash there, which no stock type authors.
-    pub(crate) fn of(world: &Simulation, controller: &GameEntity, rules: &RuleSet) -> Option<Self> {
+    pub(crate) fn of(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        controller: &GameEntity,
+        rules: &RuleSet,
+    ) -> Option<Self> {
+        #[cfg(not(feature = "phobos"))]
+        let _ = interner;
+        #[cfg(not(feature = "phobos"))]
+        let _ = entities;
         let manager = controller.capture_manager.as_ref()?;
         #[cfg(feature = "phobos")]
         let (ignore_size, release_victim) = {
-            let object = world.object_type(controller.type_ref(), rules)?;
+            let object = interner.object_type(controller.type_ref(), rules)?;
             (
                 rules.mind_control_ignore_size_for(object),
                 rules.multi_mind_control_release_victim_for(object),
@@ -731,7 +741,7 @@ impl CaptureControllerFacts {
         };
         #[cfg(not(feature = "phobos"))]
         let (ignore_size, release_victim) = {
-            let _ = (world, rules);
+            let _ = rules;
             (true, false)
         };
         // Phobos sums sizes only in CanCapture's finite multi-slot
@@ -741,7 +751,7 @@ impl CaptureControllerFacts {
             0
         } else {
             manager.controlled_total_size(|victim| {
-                mind_control_size_of(&world.substrate.entities, &world.interner, victim, rules)
+                mind_control_size_of(entities, interner, victim, rules)
             })
         };
         #[cfg(not(feature = "phobos"))]
@@ -760,7 +770,10 @@ impl CaptureControllerFacts {
 
 /// `CaptureManagerClass::CanCapture @ 0x00471C90` (gate 1, a null target, is
 /// the caller's). Allies are not refused: only the controller's own house is.
-pub(crate) fn can_capture(controller: CaptureControllerFacts, victim: CaptureVictimFacts) -> bool {
+pub(crate) fn can_capture_facts(
+    controller: CaptureControllerFacts,
+    victim: CaptureVictimFacts,
+) -> bool {
     victim.owner != controller.owner && victim.capturable && capacity_admits(controller, victim)
 }
 
@@ -1011,29 +1024,44 @@ impl Simulation {
     }
 
     /// CanCapture for the live pair.
+    #[cfg(test)]
     pub(crate) fn can_capture(&self, controller_id: u64, target_id: u64, rules: &RuleSet) -> bool {
-        let Some(controller) = self.substrate.entities.get(controller_id) else {
-            return false;
-        };
-        let Some(controller) = CaptureControllerFacts::of(self, controller, rules) else {
-            return false;
-        };
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return false;
-        };
-        let Some(target_obj) = self.object_type(target.type_ref(), rules) else {
-            return false;
-        };
         can_capture(
-            controller,
-            CaptureVictimFacts::of(
-                target,
-                target_obj,
-                self.session.binary_frame(),
-                rules.ares_form(),
-            ),
+            &self.substrate.entities,
+            &self.interner,
+            self.session.binary_frame(),
+            controller_id,
+            target_id,
+            rules,
         )
     }
+}
+
+/// CanCapture for the live pair.
+pub(crate) fn can_capture(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    binary_frame: u32,
+    controller_id: u64,
+    target_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(controller) = entities.get(controller_id) else {
+        return false;
+    };
+    let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
+        return false;
+    };
+    let Some(target) = entities.get(target_id) else {
+        return false;
+    };
+    let Some(target_obj) = interner.object_type(target.type_ref(), rules) else {
+        return false;
+    };
+    can_capture_facts(
+        controller,
+        CaptureVictimFacts::of(target, target_obj, binary_frame, rules.ares_form()),
+    )
 }
 
 /// The announce=1 that CaptureUnit (`0x00471DAE`) and FreeUnit
@@ -1165,7 +1193,14 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if !self.can_capture(controller_id, target_id, rules) {
+        if !can_capture(
+            &self.substrate.entities,
+            &self.interner,
+            self.session.binary_frame(),
+            controller_id,
+            target_id,
+            rules,
+        ) {
             return false;
         }
         #[cfg(feature = "phobos")]
@@ -2149,7 +2184,17 @@ impl Simulation {
             let dy = self.scenario_rng.next_range_i32_inclusive(-200, 200);
             let dx = self.scenario_rng.next_range_i32_inclusive(-200, 200);
             if let Some(system_type) = spark_type {
-                self.spawn_particle_system(
+                spawn_particle_system(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    self.resolved_terrain.as_ref(),
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
                     system_type,
                     glam::IVec3::new(
                         location.x.wrapping_add(dx),

@@ -1110,7 +1110,7 @@ fn mcv_preempt_grants_the_base_unit_with_bases_on() {
 /// house's Logic members, including buildings.
 #[test]
 fn heal_base_crate_restores_the_owners_buildings() {
-    use crate::sim::world::{FrameEffects, SoundBoundary};
+    use crate::sim::world::{ClientWorld, FrameEffects, SoundBoundary};
     use std::cell::{Cell, RefCell};
 
     struct Heard {
@@ -1120,7 +1120,7 @@ fn heal_base_crate_restores_the_owners_buildings() {
         health_at_sound: RefCell<Vec<(i32, i32)>>,
     }
     impl SoundBoundary for Heard {
-        fn consume(&mut self, sim: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 if matches!(event, SimSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(rules).eq_ignore_ascii_case("HealCrate"))
                 {

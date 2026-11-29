@@ -20,7 +20,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::mission::MissionType;
 use crate::sim::rng::trace_draws;
 use crate::sim::world::{
-    FrameEffects, SimFrameOutput, SimSoundEvent, Simulation, SoundBoundary, TickLane,
+    ClientWorld, FrameEffects, SimFrameOutput, SimSoundEvent, Simulation, SoundBoundary, TickLane,
 };
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
@@ -55,7 +55,7 @@ struct ObservingBoundary<'a, 'b> {
 }
 
 impl SoundBoundary for ObservingBoundary<'_, '_> {
-    fn consume(&mut self, sim: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+    fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
         self.copied
             .extend_from_slice(&events[self.client.delivered()..]);
         self.client.consume(sim, rules, events);
@@ -65,7 +65,7 @@ impl SoundBoundary for ObservingBoundary<'_, '_> {
         self.client.delivered()
     }
 
-    fn update_looping_sound(&mut self, sim: &Simulation, owner: u64, world: AnimWorldCoord) {
+    fn update_looping_sound(&mut self, sim: ClientWorld<'_>, owner: u64, world: AnimWorldCoord) {
         self.client.update_looping_sound(sim, owner, world);
     }
 }
@@ -110,7 +110,7 @@ fn frame(
     // Keep this frame's real delivered-prefix cursor: only the suffix passes
     // through the dispatcher/optional SoundPlaybackInputs, just as in sim_tick.
     observed.consume(
-        scene.sim(),
+        scene.sim().client_world(),
         &scene.runtime.resources.rules,
         &output.sound_events,
     );
@@ -927,7 +927,7 @@ fn a_staged_match_report_reads_back_as_its_rules_field() {
         let mut queue = SoundEventQueue::new();
         dispatch_sim_sound_events(
             output.sound_events.iter().cloned(),
-            &scene.runtime.simulation,
+            scene.runtime.simulation.client_world(),
             rules,
             Some(&local),
             &mut |_| false,

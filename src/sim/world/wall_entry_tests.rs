@@ -605,10 +605,11 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     impl crate::sim::world::SoundBoundary for CueBoundary {
         fn consume(
             &mut self,
-            sim: &Simulation,
+            sim: crate::sim::world::ClientWorld<'_>,
             rules: &RuleSet,
             events: &[crate::sim::world::SimSoundEvent],
         ) {
+            let sim = sim.world_for_test();
             for event in &events[self.delivered.get()..] {
                 if let crate::sim::world::SimSoundEvent::WallCrushed {
                     rx, ry, sound_id, ..

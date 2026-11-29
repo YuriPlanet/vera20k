@@ -10,8 +10,10 @@ use crate::sim::anim_class::lifecycle::anim_display_layer;
 use crate::sim::anim_class::lifecycle::anim_owner_coords;
 use crate::sim::anim_class::lifecycle::detach_anim_from_owner;
 use crate::sim::anim_class::lifecycle::presentation_anims;
+use crate::sim::anim_class::lifecycle::scalar_delete_anim;
 use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::anim_class::lifecycle::submit_anim_display;
+use crate::sim::anim_class::spawn::scalar_delete_load_terrain_anims;
 use crate::sim::anim_class::store::present_effect_anims;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
@@ -917,7 +919,18 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
     assert!(sim.substrate.entities.get(100).unwrap().is_parachuted());
     assert!(sim.substrate.entities.get(101).unwrap().is_parachuted());
 
-    sim.scalar_delete_anim(second);
+    scalar_delete_anim(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        second,
+    );
     assert!(sim.anim(second).is_none());
     assert!(!sim.substrate.entities.get(100).unwrap().is_parachuted());
     sim.substrate
@@ -933,7 +946,18 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
         "owner+60 ran before unlink"
     );
     assert!(owner.is_parachuted(), "PointerExpired retains Object+84");
-    sim.scalar_delete_anim(first);
+    scalar_delete_anim(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        first,
+    );
     assert!(sim.anim(first).is_none());
     assert!(
         sim.substrate.entities.get(101).unwrap().is_parachuted(),
@@ -1041,7 +1065,18 @@ fn the_last_anim_naming_an_owner_releases_it_through_writes_loads_and_removals()
         &rules
     ));
     assert!(sim.substrate.anims.remove(b).is_some());
-    sim.scalar_delete_anim(a);
+    scalar_delete_anim(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        a,
+    );
     assert!(
         !parachuted(&sim, 101),
         "a was the last stored Anim naming 101"
@@ -1899,7 +1934,20 @@ fn authored_load_anim_retains_native_id_and_final_scalar_delete_rechecks_compact
     assert_eq!(sim.anim(second_id).unwrap().native_unique_id, 1_010_002);
     assert!(sim.anim(first_id).unwrap().start_sound_active);
 
-    assert_eq!(sim.scalar_delete_load_terrain_anims(), 2);
+    assert_eq!(
+        scalar_delete_load_terrain_anims(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes
+        ),
+        2
+    );
     assert!(sim.anim(first_id).is_none());
     assert!(sim.anim(second_id).is_none());
     assert!(sim.anim(keep_id).is_some());

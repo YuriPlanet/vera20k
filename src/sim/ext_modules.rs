@@ -133,6 +133,8 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::world::entity_object_type;
+#[cfg(test)]
+pub(crate) use claims::claim_for_test;
 pub(crate) use claims::module_claims;
 pub(crate) use claims::seat_mod_ai_houses;
 pub(crate) use control::module_target_before;

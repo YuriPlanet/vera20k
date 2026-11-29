@@ -277,16 +277,21 @@ impl PollPhase {
 struct PhaseScans(Vec<(PollPhase, Vec<(u64, u32)>)>);
 
 impl PhaseScans {
-    fn objects(&mut self, sim: &Simulation, rules: &RuleSet, due: PollPhase) -> &[(u64, u32)] {
+    fn objects(
+        &mut self,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        due: PollPhase,
+    ) -> &[(u64, u32)] {
         let at = match self.0.iter().position(|(scanned, _)| *scanned == due) {
             Some(at) => at,
             None => {
-                let objects = sim
-                    .entities()
+                let objects = entities
                     .iter_sorted()
                     .filter(|(id, _)| due.holds(*id))
                     .filter_map(|(id, entity)| {
-                        let handle = sim.interner.type_handle(entity.type_ref(), rules)?;
+                        let handle = interner.type_handle(entity.type_ref(), rules)?;
                         Some((id, handle.0))
                     })
                     .collect();
@@ -312,6 +317,27 @@ fn stock_type_name<'r>(rules: &'r RuleSet, def: &EventDef) -> Option<&'r str> {
 }
 
 impl Host<'_, '_> {
+    /// The modifiers `source` put on `holder` in group `group` (appendix
+    /// 4.4); `None` once the holder is gone.
+    fn holder_modifier_count(
+        &self,
+        holder: u64,
+        source: super::ModuleSource,
+        group: i32,
+    ) -> Option<usize> {
+        Some(
+            self.sim
+                .entities()
+                .get(holder)?
+                .module_modifier_count(source, group),
+        )
+    }
+
+    /// The scope variable `var` was declared with.
+    fn var_scope(&self, var: i32) -> Result<VarScope, Invalid> {
+        variable_scope(&self.sim.ext_modules.vars, var)
+    }
+
     /// What `trigger_create` accepts of one event, and what it binds to:
     /// `Err(status)` for a kind this engine does not raise or a missing
     /// waypoint; invalid arguments are invalid.
@@ -721,7 +747,15 @@ impl Simulation {
                     continue;
                 };
                 let holders = if !global {
-                    self.due_poll_holders(rules, handle, due, &mut scans)
+                    due_poll_holders(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.trigger_runtime,
+                        rules,
+                        handle,
+                        due,
+                        &mut scans,
+                    )
                 } else if due.holds(0) {
                     vec![0]
                 } else {
@@ -759,38 +793,40 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// The live objects of `due` that an object poll of `handle` checks:
-    /// [`Self::module_poll_holders`] of that phase, selected without reading
-    /// any other object's type.
-    fn due_poll_holders(
-        &self,
-        rules: &RuleSet,
-        handle: u64,
-        due: PollPhase,
-        scans: &mut PhaseScans,
-    ) -> Vec<u64> {
-        let triggers = self.trigger_runtime.module_triggers();
-        let mut holders: BTreeSet<u64> = triggers
-            .bound_objects(handle)
-            .into_iter()
-            .filter(|&id| due.holds(id))
-            .collect();
-        let types = triggers.bound_types(handle);
-        if !types.is_empty() {
-            holders.extend(
-                scans
-                    .objects(self, rules, due)
-                    .iter()
-                    .filter(|(_, kind)| types.contains(kind))
-                    .map(|&(id, _)| id),
-            );
-        }
-        holders
-            .into_iter()
-            .filter(|id| self.entities().get(*id).is_some())
-            .collect()
+/// The live objects of `due` that an object poll of `handle` checks:
+/// [`Self::module_poll_holders`] of that phase, selected without reading
+/// any other object's type.
+fn due_poll_holders(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    trigger_runtime: &TriggerRuntime,
+    rules: &RuleSet,
+    handle: u64,
+    due: PollPhase,
+    scans: &mut PhaseScans,
+) -> Vec<u64> {
+    let triggers = trigger_runtime.module_triggers();
+    let mut holders: BTreeSet<u64> = triggers
+        .bound_objects(handle)
+        .into_iter()
+        .filter(|&id| due.holds(id))
+        .collect();
+    let types = triggers.bound_types(handle);
+    if !types.is_empty() {
+        holders.extend(
+            scans
+                .objects(entities, interner, rules, due)
+                .iter()
+                .filter(|(_, kind)| types.contains(kind))
+                .map(|&(id, _)| id),
+        );
     }
+    holders
+        .into_iter()
+        .filter(|id| entities.get(*id).is_some())
+        .collect()
 }
 
 /// The live objects an object poll or an object trigger's `Timer`
@@ -856,12 +892,9 @@ impl Simulation {
                     Some(get(house, "PowerOutput")? - get(house, "PowerDrain")?)
                 }
                 // The module's own modifiers in group `id` (appendix 4.4).
-                EVENT_MODIFIER_COUNT_POLL => Some(
-                    host.sim
-                        .entities()
-                        .get(holder)?
-                        .module_modifier_count(source, def.id) as i64,
-                ),
+                EVENT_MODIFIER_COUNT_POLL => {
+                    Some(host.holder_modifier_count(holder, source, def.id)? as i64)
+                }
                 // VERA's reading: the subject's `X`, `Y` to the cell's
                 // centre, by the shared lepton distance (Sqrt_Approx).
                 EVENT_DISTANCE_POLL => {
@@ -879,7 +912,7 @@ impl Simulation {
                     )))
                 }
                 EVENT_VARIABLE_POLL => {
-                    let scope = match variable_scope(&host.sim.ext_modules.vars, def.id) {
+                    let scope = match host.var_scope(def.id) {
                         Ok(VarScope::Object) => holder as i64,
                         Ok(VarScope::House) => house,
                         _ => 0,

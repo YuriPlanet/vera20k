@@ -4,8 +4,14 @@
 //! itself still commits through the parent's receivers.
 
 use super::*;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
 #[cfg(not(feature = "phobos"))]
 use crate::sim::radiation::RadiationState;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+#[cfg(not(feature = "phobos"))]
+use crate::sim::world::gated::ReceiverFixture;
 
 /// FootClass::AI `0x004DA554..0x004DA635`: after the whole Techno AI and
 /// before locomotor Process, read this Foot's current cell and synchronously
@@ -59,7 +65,13 @@ pub(crate) fn apply_foot_radiation(
     {
         return None;
     }
-    let cell = foot_radiation_cell(world, stable_id)?;
+    let cell = foot_radiation_cell(
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
+        stable_id,
+    )?;
     #[cfg(not(feature = "phobos"))]
     {
         let crate::sim::cell_rect::CellRef::Real(cell) = cell else {
@@ -184,7 +196,13 @@ pub(crate) fn apply_foot_radiation(
                 #[cfg(not(feature = "phobos"))]
                 let detonate = false;
                 if detonate {
-                    let Some(coord) = object_get_coords(world, stable_id) else {
+                    let Some(coord) = object_get_coords(
+                        &world.substrate.entities,
+                        &world.substrate.voxel_anims,
+                        &world.terrain_objects,
+                        world.resolved_terrain.as_ref(),
+                        stable_id,
+                    ) else {
                         continue;
                     };
                     let impact = ProjectileCoord::new(coord.x, coord.y, coord.z);
@@ -214,7 +232,12 @@ pub(crate) fn apply_foot_radiation(
                             .phobos_anim
                             .conventional_ignore_units(&rules.phobos_warhead_anim);
                         let land = crate::sim::combat::detonation_anim::bullet_land(
-                            world,
+                            &world.substrate.occupancy,
+                            &world.substrate.entities,
+                            &world.interner,
+                            &world.terrain_objects,
+                            world.resolved_terrain.as_ref(),
+                            &world.shared_cell_dummy,
                             rules,
                             impact,
                             false,
@@ -222,7 +245,11 @@ pub(crate) fn apply_foot_radiation(
                             ignore_units,
                         );
                         let selection = crate::sim::combat::detonation_anim::select_with_context(
-                            world,
+                            &mut world.interner,
+                            &mut world.scenario_rng,
+                            world.resolved_terrain.as_ref(),
+                            &world.shared_cell_dummy,
+                            &world.lightning_storm,
                             rules,
                             warhead,
                             damage,
@@ -482,13 +509,16 @@ fn radiation_delay_admits(binary_frame: u32, rules: &RuleSet) -> bool {
 /// The cell [`apply_foot_radiation`] reads (`0x004DA5EB`): GetCoords ->
 /// signed /256 -> packed CellStruct -> Map5657A0, through the canonical cell
 /// identity, including stride aliases and dummy stamping.
-fn foot_radiation_cell(
-    world: &Simulation,
+fn foot_radiation_cell<'w>(
+    entities: &'w EntityStore,
+    voxel_anims: &'w VoxelAnimStore,
+    terrain_objects: &'w TerrainObjectStore,
+    terrain: Option<&'w ResolvedTerrainGrid>,
     stable_id: u64,
-) -> Option<crate::sim::cell_rect::CellRef<'_>> {
-    let coord = object_get_coords(world, stable_id)?;
+) -> Option<crate::sim::cell_rect::CellRef<'w>> {
+    let coord = object_get_coords(entities, voxel_anims, terrain_objects, terrain, stable_id)?;
     Some(crate::sim::cell_rect::get_cellclass_fallback(
-        world.resolved_terrain.as_ref(),
+        terrain,
         coord.x / 256,
         coord.y / 256,
     ))
@@ -511,12 +541,22 @@ fn cell_radiation_level(
 /// (`world::idle_sleep`); the immunity terms it leaves out only wake one
 /// that would have ignored it.
 #[cfg(not(feature = "phobos"))]
-pub(crate) fn radiation_reaches_foot(world: &Simulation, rules: &RuleSet, stable_id: u64) -> bool {
-    radiation_enabled(&world.receiver_fixture)
-        && radiation_delay_admits(world.session.binary_frame(), rules)
+pub(crate) fn radiation_reaches_foot(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    receiver_fixture: &ReceiverFixture,
+    terrain: Option<&ResolvedTerrainGrid>,
+    radiation: &crate::sim::radiation::RadiationState,
+    binary_frame: u32,
+    rules: &RuleSet,
+    stable_id: u64,
+) -> bool {
+    radiation_enabled(receiver_fixture)
+        && radiation_delay_admits(binary_frame, rules)
         && matches!(
-            foot_radiation_cell(world, stable_id),
+            foot_radiation_cell(entities, voxel_anims, terrain_objects, terrain, stable_id),
             Some(crate::sim::cell_rect::CellRef::Real(cell))
-                if cell_radiation_level(&world.radiation, rules, cell) > 0
+                if cell_radiation_level(radiation, rules, cell) > 0
         )
 }

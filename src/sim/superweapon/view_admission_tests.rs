@@ -61,7 +61,16 @@ fn charged_super_held_by_low_power_stays_charged_but_cannot_fire() {
     let (mut sim, rules, owner, type_id) = nuke_scene();
 
     // House50B1D0 grant while powered starts the recharge.
-    grant_provided_supers(&mut sim, &rules, owner);
+    grant_provided_supers(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.power_states,
+        &mut sim.super_weapons,
+        &rules,
+        owner,
+    );
     let view = nuke_view(&sim, &rules, owner);
     assert!(!view.is_ready, "the grant starts the recharge");
     assert!(view.is_online);

@@ -65,6 +65,7 @@ use crate::sim::world::planning::initialize_planning_token;
 use crate::sim::world::sim_combat_commit::terrain_cell_level;
 use crate::sim::world::sim_frame_upkeep::move_unit_voice;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::spotlight::set_spotlight_behavior;
 use crate::sim::world::world_spawn::construction::construct_resolved_runtime_techno;
 use crate::sim::world::world_spawn::construction::construct_runtime_techno;
 use crate::util::fixed_math::SimFixed;
@@ -767,7 +768,7 @@ impl Simulation {
                         .get(stable_id)
                         .and_then(|entity| entity.building.building_light.light())
                     {
-                        sim.set_spotlight_behavior(
+                        set_spotlight_behavior(&sim.substrate.occupancy, &sim.substrate.entities, &mut sim.substrate.spotlights, &sim.interner, &sim.house_alliances, sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy,
                             light,
                             map_ent.structure_columns.light_behaviour,
                         );
@@ -2997,7 +2998,16 @@ impl Simulation {
                 .seldom
                 .mcv_deploy_pending
                 .clear();
-            crate::sim::mcv_deploy::queue_guard(self, stable_id, rules);
+            crate::sim::mcv_deploy::queue_guard(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                stable_id,
+                rules,
+            );
             return false;
         }
         // An admitted foundation lies on real cells, so the origin is on the map.
@@ -3035,7 +3045,16 @@ impl Simulation {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
             }
-            crate::sim::mcv_deploy::queue_guard(self, stable_id, rules);
+            crate::sim::mcv_deploy::queue_guard(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                stable_id,
+                rules,
+            );
             return false;
         }
 

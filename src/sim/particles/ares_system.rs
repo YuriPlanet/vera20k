@@ -45,6 +45,9 @@ use crate::rules::particle_system_type::{ParticleSystemBehavesLike, ParticleSyst
 use crate::rules::particle_type::{ParticleType, ParticleTypeId};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -52,6 +55,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LifecycleOutput;
+#[cfg(all(test, tests_sim_p_s))]
 use crate::sim::world::Simulation;
 use crate::sim::world::particle_rng;
 use crate::util::native_x87::{
@@ -335,31 +339,58 @@ impl AresParticleSystemExt {
 
 /// `ExtData::Update @ 10026C70`'s dispatch by mode. The caller keeps the
 /// lifetime count and the retirement that follow it.
-pub(super) fn update(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
+pub(super) fn update(
+    sys: &mut ParticleSystem,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    particle_systems: &mut ParticleSystemStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    combat_light_requests: &mut FrameChannel<crate::sim::combat::CombatLightRequest>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+) {
     let Some(mut ext) = sys.ares.take() else {
         return;
     };
     match ext.mode {
-        AresSystemMode::Spark => update_spark(&mut ext, sys, sim, rules),
+        AresSystemMode::Spark => update_spark(
+            &mut ext,
+            sys,
+            occupancy,
+            entities,
+            particle_systems,
+            interner,
+            rng,
+            combat_light_requests,
+            terrain,
+            overlays,
+            rules,
+        ),
         AresSystemMode::Railgun => update_railgun(
             &mut ext,
             sys,
-            &mut sim.substrate.particle_systems,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.lifecycle_outputs,
+            &mut *particle_systems,
+            session,
+            &mut *rng,
+            &mut *lifecycle_outputs,
             rules,
         ),
         AresSystemMode::Smoke => update_smoke(
             &mut ext,
             sys,
-            &sim.substrate.entities,
-            &sim.substrate.voxel_anims,
-            &mut sim.substrate.particle_systems,
-            &sim.terrain_objects,
-            &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            entities,
+            voxel_anims,
+            &mut *particle_systems,
+            terrain_objects,
+            &mut *rng,
+            terrain,
+            session.binary_frame(),
             rules,
         ),
     }
@@ -374,7 +405,14 @@ pub(super) fn update(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &Rul
 fn update_spark(
     ext: &mut AresParticleSystemExt,
     sys: &mut ParticleSystem,
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    particle_systems: &mut ParticleSystemStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    combat_light_requests: &mut FrameChannel<crate::sim::combat::CombatLightRequest>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
 ) {
     let pst = rules.particle_system_type(sys.type_id);
@@ -385,10 +423,7 @@ fn update_spark(
         if remaining < 1 {
             sys.mark_done_spawning();
         }
-        let jitter = unit_draw(particle_rng(
-            &mut sim.substrate.particle_systems,
-            &mut sim.scenario_rng,
-        ));
+        let jitter = unit_draw(particle_rng(&mut *particle_systems, &mut *rng));
         if greater(X::load_f64(RADIUS_STEP_DOWN), jitter) {
             sys.facing = (i32::from(sys.facing) - 3).max(0x11) as u8;
         } else if greater(X::load_f64(RADIUS_STEP_UP), jitter) {
@@ -397,15 +432,12 @@ fn update_spark(
         if remaining == 0
             || greater(
                 X::load_f64(pst.spawn_spark_percentage),
-                unit_draw(particle_rng(
-                    &mut sim.substrate.particle_systems,
-                    &mut sim.scenario_rng,
-                )),
+                unit_draw(particle_rng(&mut *particle_systems, &mut *rng)),
             )
         {
             let held = rules.particle_type(ext.held_type);
             let half = pst.particle_cap.max(0) / 2;
-            let count = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+            let count = particle_rng(&mut *particle_systems, &mut *rng)
                 .next_range_i32_inclusive(0, half)
                 .wrapping_add(half);
             for _ in 0..count.max(0) {
@@ -413,7 +445,7 @@ fn update_spark(
                     sys.coords,
                     pst,
                     held,
-                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+                    particle_rng(&mut *particle_systems, &mut *rng),
                 );
                 ext.particles.push(spark);
             }
@@ -421,25 +453,20 @@ fn update_spark(
             // client applies the Detail == 2 gate.
             if frames == pst.spark_spawn_frames as i32 && !pst.one_frame_light && pst.light_size > 0
             {
-                sim.combat_light_requests
-                    .emit(crate::sim::combat::CombatLightRequest::Spark {
-                        coord: crate::sim::projectile::ProjectileCoord::new(
-                            sys.coords.x,
-                            sys.coords.y,
-                            sys.coords.z,
-                        ),
-                        base_size: pst.light_size,
-                    });
+                combat_light_requests.emit(crate::sim::combat::CombatLightRequest::Spark {
+                    coord: crate::sim::projectile::ProjectileCoord::new(
+                        sys.coords.x,
+                        sys.coords.y,
+                        sys.coords.z,
+                    ),
+                    base_size: pst.light_size,
+                });
             }
         }
     }
-    spark_movement(ext, sim, rules);
+    spark_movement(ext, occupancy, entities, interner, terrain, overlays, rules);
     ext.remove_dead();
-    update_colors(
-        ext,
-        rules,
-        particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
-    );
+    update_colors(ext, rules, particle_rng(&mut *particle_systems, &mut *rng));
 }
 
 /// One spark of `10028370`'s burst (`100284E0..10028868`): a random speed
@@ -498,7 +525,15 @@ fn spawn_spark(
 /// otherwise gravity slows it (the Z step subtracts `Gravity` a second time,
 /// as the DLL does) and it dies on the world the cell query reports
 /// ([`super::spark_world::ares_spark_dies`]).
-fn spark_movement(ext: &mut AresParticleSystemExt, sim: &Simulation, rules: &RuleSet) {
+fn spark_movement(
+    ext: &mut AresParticleSystemExt,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+) {
     // cvtsi2ss of [General] Gravity.
     let gravity = X::load_f32(int_to_f32(rules.general.gravity));
     for spark in &mut ext.particles {
@@ -519,7 +554,16 @@ fn spark_movement(ext: &mut AresParticleSystemExt, sim: &Simulation, rules: &Rul
         let fall = X::store_f32_masked_chop(X::sub(X::load_f32(spark.velocity[2]), gravity));
         spark.position[2] =
             X::store_f32_masked_chop(X::add(X::load_f32(fall), X::load_f32(spark.position[2])));
-        match super::spark_world::ares_spark_dies(sim, rules, old, spark.coords()) {
+        match super::spark_world::ares_spark_dies(
+            occupancy,
+            entities,
+            interner,
+            terrain,
+            overlays,
+            rules,
+            old,
+            spark.coords(),
+        ) {
             Ok(dies) => spark.dead |= dies,
             Err(error) => {
                 // Native has no failure exit; VERA retires a spark whose

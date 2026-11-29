@@ -1350,7 +1350,10 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                 overlay_grid: sim.overlay_grid.as_ref(),
                 overlay_registry: self.context.registry(),
                 alliances: Some(&sim.house_alliances),
-                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(sim)),
+                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                )),
             },
         )
     }

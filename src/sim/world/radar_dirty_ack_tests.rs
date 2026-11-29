@@ -4,6 +4,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::overlay_grid::{OverlayGrid, WallPointerTarget};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 
 #[test]
 fn radar_dirty_drain_dedups_one_window_rearms_and_never_changes_hash() {
@@ -83,7 +84,12 @@ fn radar_dirty_batch_survives_action40_and_load_rebuild_needs_no_stale_batch() {
         local_height: 48,
     };
     let mut sim = Simulation::new();
-    sim.install_playfield_from_map_header(&header);
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &header,
+    );
     sim.dirty_cells.mark_radar([(20, 20)]);
     assert!(sim.change_visible_map_area(
         [4, 40, 54, 12],

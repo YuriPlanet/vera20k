@@ -6,6 +6,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::cloak_disguise::disguise_as;
 use crate::sim::cloak_disguise::forced_disguise_type;
 use crate::sim::intern::InternedId;
+use crate::sim::trigger_runtime::events::has_occurred;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::UninitContext;
 use crate::sim::world::intern_rule_type_ids;
@@ -141,7 +142,23 @@ fn spy_house_event_reads_forced_display_owner_and_first_country_house() {
             .as_u64()
             .map(|index| houses[index as usize]);
         let mut call = |sim: &mut Simulation| {
-            sim.has_occurred(0, input, incoming_house, &mut persistence, &rules, live)
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
+                0,
+                input,
+                incoming_house,
+                &mut persistence,
+                &rules,
+                live,
+            )
         };
         let actual = if row["inputs"]["scenario_init"].as_bool().unwrap() {
             sim.with_buildup_bypass(call)
@@ -193,7 +210,23 @@ fn network_spy_house_event_has_no_current_player_fallback() {
             actor: Some(actor),
             ..Default::default()
         };
-        sim.has_occurred(0, input, None, &mut false, &rules, live)
+        has_occurred(
+            sim.buildup_bypass_active(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &mut sim.trigger_runtime,
+            0,
+            input,
+            None,
+            &mut false,
+            &rules,
+            live,
+        )
     };
     assert!(occurs(&mut sim));
     sim.session
@@ -624,7 +657,16 @@ fn spy_type_event_uses_forced_identity_side_fallback_and_native_persistence_gate
         let before = rng(&sim);
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let mut call = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: raised,
@@ -650,7 +692,16 @@ fn spy_type_event_uses_forced_identity_side_fallback_and_native_persistence_gate
         assert_eq!(rng(&sim), before);
         assert_eq!(sim.trigger_runtime.trigger(live).unwrap().timer, timer);
         let mut persistence = false;
-        assert!(!sim.has_occurred(
+        assert!(!has_occurred(
+            sim.buildup_bypass_active(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &mut sim.trigger_runtime,
             0,
             TagEventInput {
                 kind: 54,
@@ -665,7 +716,16 @@ fn spy_type_event_uses_forced_identity_side_fallback_and_native_persistence_gate
         sim.trigger_runtime.definitions.trigger_types[typ].events[0]
             .condition
             .value = -1;
-        assert!(!sim.has_occurred(
+        assert!(!has_occurred(
+            sim.buildup_bypass_active(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &mut sim.trigger_runtime,
             0,
             TagEventInput {
                 kind: 54,

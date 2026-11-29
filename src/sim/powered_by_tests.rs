@@ -3,6 +3,7 @@
 //! ValidateThings invalidation and the Unit spark veto (hook736135).
 
 use super::*;
+use crate::sim::powered_unit::deactivated_unit_sparks;
 use crate::sim::world::ObjectAiCtx;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::intern_rule_type_ids;
@@ -121,7 +122,23 @@ fn ares_deactivated_units_spark_only_without_power() {
         for frame in 100..130 {
             sim.session.set_binary_frame_for_test(frame);
             let state = sim.scenario_rng.logical_state();
-            sim.deactivated_unit_sparks(drone, &rules);
+            deactivated_unit_sparks(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                sim.session.binary_frame(),
+                drone,
+                &rules,
+            );
             changes += usize::from(sim.scenario_rng.logical_state() != state);
         }
         (changes, sim.scenario_rng.logical_state() != before)

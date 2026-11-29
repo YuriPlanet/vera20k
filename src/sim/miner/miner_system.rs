@@ -1403,7 +1403,19 @@ fn scan_docking_type(
         // point the zone gate and the distance measure to, and the same point
         // the state-2 too-far test measures to.
         let centre = object_get_coords(entity, sim.resolved_terrain.as_ref());
-        if !aircraft && !dock_zone_reachable(sim, rules, requester, centre) {
+        if !aircraft
+            && !dock_zone_reachable(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.zone_grid.as_ref(),
+                sim.resolved_terrain.as_ref(),
+                rules,
+                requester,
+                centre,
+            )
+        {
             continue;
         }
         if crate::sim::radio::transmit(
@@ -1443,17 +1455,22 @@ fn scan_docking_type(
 ///
 /// [`harvest_reach`]: crate::sim::miner::ore_scan::harvest_reach
 fn dock_zone_reachable(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     requester: u64,
     building: crate::sim::components::DriveCoord,
 ) -> bool {
     let (Some(terrain), Some(reach)) = (
-        sim.resolved_terrain.as_ref(),
+        resolved_terrain,
         crate::sim::miner::ore_scan::harvest_reach(
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            entities,
+            interner,
+            resolved_terrain,
             rules,
             requester,
         ),
@@ -1464,7 +1481,9 @@ fn dock_zone_reachable(
     let cell = crate::util::lepton::lepton_to_cell_packed;
     reach
         .reaches(
-            sim,
+            playfield_bounds,
+            playfield_size_height,
+            zone_grid,
             &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
             (cell(building.x), cell(building.y)),
         )

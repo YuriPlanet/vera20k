@@ -59,6 +59,7 @@ use crate::sim::movement::air_movement::{
 use crate::sim::movement::ground_pose::{
     object_center_xy, object_get_coords, object_world_z_leptons,
 };
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -966,63 +967,85 @@ pub fn can_fire_at_target(
     )
 }
 
-impl crate::sim::world::Simulation {
-    /// `TechnoClass::Assign_Target`'s fire-particle teardown
-    /// (`0x006FCF61..0x006FCF86`) after an object or cell target was stored:
-    /// a live `+0x304` system is released unless CanFireAtTarget (vt+0x3AC)
-    /// accepts that target. The NULL case runs in the entity-local setter.
-    pub(crate) fn assign_target_fire_teardown(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) {
-        let Some(target) = self
-            .substrate
-            .entities
-            .get(id)
-            .filter(|entity| entity.seldom.fire_particle_system.system().is_some())
-            .and_then(|entity| entity.attack_target.target())
-        else {
-            return;
-        };
-        if !self.techno_can_fire_at_target(id, target, rules, registry)
-            && let Some(entity) = self.substrate.entities.get_mut(id)
-        {
-            entity.release_fire_particle_system();
-        }
+/// `TechnoClass::Assign_Target`'s fire-particle teardown
+/// (`0x006FCF61..0x006FCF86`) after an object or cell target was stored:
+/// a live `+0x304` system is released unless CanFireAtTarget (vt+0x3AC)
+/// accepts that target. The NULL case runs in the entity-local setter.
+pub(crate) fn assign_target_fire_teardown(
+    occupancy: &OccupancyGrid,
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) {
+    let Some(target) = entities
+        .get(id)
+        .filter(|entity| entity.seldom.fire_particle_system.system().is_some())
+        .and_then(|entity| entity.attack_target.target())
+    else {
+        return;
+    };
+    if !techno_can_fire_at_target(
+        occupancy,
+        &*entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        binary_frame,
+        id,
+        target,
+        rules,
+        registry,
+    ) && let Some(entity) = entities.get_mut(id)
+    {
+        entity.release_fire_particle_system();
     }
+}
 
-    /// [`can_fire_at_target`] for the object `id` against `target`, on the
-    /// live map with the house alliances; false without a map.
-    pub(crate) fn techno_can_fire_at_target(
-        &self,
-        id: u64,
-        target: TargetKind,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) -> bool {
-        self.resolved_terrain.as_ref().is_some_and(|terrain| {
-            can_fire_at_target(
-                &self.substrate.entities,
-                &self.terrain_objects,
-                self.overlay_grid.as_ref(),
-                self.session.binary_frame(),
-                rules,
-                &self.interner,
-                id,
-                &target,
-                terrain,
-                Some(&self.house_alliances),
-                &LineOfFireInputs {
-                    overlay_grid: self.overlay_grid.as_ref(),
-                    overlay_registry: registry,
-                    alliances: Some(&self.house_alliances),
-                    buildings: Some(line_of_fire::CellBuildings::of(self)),
-                },
-            )
-        })
-    }
+/// [`can_fire_at_target`] for the object `id` against `target`, on the
+/// live map with the house alliances; false without a map.
+pub(crate) fn techno_can_fire_at_target(
+    occupancy: &OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    target: TargetKind,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> bool {
+    resolved_terrain.is_some_and(|terrain| {
+        can_fire_at_target(
+            entities,
+            terrain_objects,
+            overlays,
+            binary_frame,
+            rules,
+            interner,
+            id,
+            &target,
+            terrain,
+            Some(alliances),
+            &LineOfFireInputs {
+                overlay_grid: overlays,
+                overlay_registry: registry,
+                alliances: Some(alliances),
+                buildings: Some(line_of_fire::CellBuildings::of(occupancy, entities)),
+            },
+        )
+    })
 }
 
 /// CanFireAtTarget6F7780 with an explicit native map-query identity. This is
@@ -2829,7 +2852,10 @@ mod tests {
                 &world.terrain_objects,
                 &terrain,
                 &LineOfFireInputs {
-                    buildings: Some(line_of_fire::CellBuildings::of(&world)),
+                    buildings: Some(line_of_fire::CellBuildings::of(
+                        &world.substrate.occupancy,
+                        &world.substrate.entities,
+                    )),
                     ..Default::default()
                 },
             )

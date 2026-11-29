@@ -463,10 +463,17 @@ mod shared_dummy_bridge_hash_tests {
         let clear_hash = sim.state_hash();
 
         dummy.set_level_slope(-3, 0);
-        let level_facts = SparkCollisionWorld::new(&sim, &rules)
-            .unwrap()
-            .query(spark_motion_at(320, 192, 300))
-            .unwrap();
+        let level_facts = SparkCollisionWorld::new(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+        )
+        .unwrap()
+        .query(spark_motion_at(320, 192, 300))
+        .unwrap();
         assert_eq!(level_facts.ground_z, -311);
         assert!(level_facts.slope_matrix.is_none());
         let level_only_hash = sim.state_hash();
@@ -479,10 +486,17 @@ mod shared_dummy_bridge_hash_tests {
         assert_eq!(clear_hash, sim.state_hash());
 
         dummy.set_level_slope(0, 9);
-        let slope_facts = SparkCollisionWorld::new(&sim, &rules)
-            .unwrap()
-            .query(spark_motion_at(320, 192, -100))
-            .unwrap();
+        let slope_facts = SparkCollisionWorld::new(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+        )
+        .unwrap()
+        .query(spark_motion_at(320, 192, -100))
+        .unwrap();
         assert_eq!(slope_facts.ground_z, 104);
         assert_eq!(slope_facts.slope_matrix, Some(slope_matrix(9).unwrap()));
         let slope_only_hash = sim.state_hash();

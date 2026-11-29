@@ -64,10 +64,34 @@ fn overflowed_authored_spotlight_motion_keeps_its_last_pose_and_cleanup() {
             .light()
             .unwrap();
         let before = sim.substrate.spotlights.get(id).unwrap().coord;
-        sim.set_spotlight_behavior(id, 2);
+        set_spotlight_behavior(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.spotlights,
+            &sim.interner,
+            &sim.house_alliances,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            id,
+            2,
+        );
         sim.visit_spotlight(id, &rules, UninitContext::new(&rules));
         assert_eq!(sim.substrate.spotlights.get(id).unwrap().coord, before);
-        assert!(sim.building_spotlight(id, None, &rules).is_some());
+        assert!(
+            building_spotlight(
+                &sim.substrate.entities,
+                &sim.substrate.spotlights,
+                &sim.interner,
+                &sim.fog,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                sim.session.binary_frame(),
+                id,
+                None,
+                &rules
+            )
+            .is_some()
+        );
         // Invalid authored motion must not bypass ordinary orphan cleanup.
         sim.substrate
             .spotlights_pointer_expired(p, true, rules.ares());
@@ -112,15 +136,67 @@ fn a_fogged_building_draws_no_spotlight() {
         .building_light
         .light()
         .unwrap();
-    sim.set_spotlight_behavior(id, 2);
+    set_spotlight_behavior(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &mut sim.substrate.spotlights,
+        &sim.interner,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        id,
+        2,
+    );
     let (player, other) = (
         sim.interner.intern("Americans"),
         sim.interner.intern("Russians"),
     );
-    assert!(sim.building_spotlight(id, Some(player), &rules).is_some());
+    assert!(
+        building_spotlight(
+            &sim.substrate.entities,
+            &sim.substrate.spotlights,
+            &sim.interner,
+            &sim.fog,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            sim.session.binary_frame(),
+            id,
+            Some(player),
+            &rules
+        )
+        .is_some()
+    );
     sim.fog.set_object_fogged_for_test(player, p, true);
-    assert!(sim.building_spotlight(id, Some(player), &rules).is_none());
-    assert!(sim.building_spotlight(id, Some(other), &rules).is_some());
+    assert!(
+        building_spotlight(
+            &sim.substrate.entities,
+            &sim.substrate.spotlights,
+            &sim.interner,
+            &sim.fog,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            sim.session.binary_frame(),
+            id,
+            Some(player),
+            &rules
+        )
+        .is_none()
+    );
+    assert!(
+        building_spotlight(
+            &sim.substrate.entities,
+            &sim.substrate.spotlights,
+            &sim.interner,
+            &sim.fog,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            sim.session.binary_frame(),
+            id,
+            Some(other),
+            &rules
+        )
+        .is_some()
+    );
 }
 fn parent(sim: &mut Simulation, category: EntityCategory) -> u64 {
     parent_id(sim, category, 1)
@@ -294,7 +370,17 @@ fn shared_ids_logic_snapshot_and_parent_limbo_retire_the_independent_child() {
         &sim.waves,
         sim.smudge_grid.as_ref(),
     );
-    sim.set_spotlight_behavior(id, 0x100);
+    set_spotlight_behavior(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &mut sim.substrate.spotlights,
+        &sim.interner,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        id,
+        0x100,
+    );
     let state = sim.substrate.spotlights.get(id).unwrap().clone();
     let bytes = GameSnapshot::save(&sim, 0, 0, "searchlight", 0);
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
@@ -520,7 +606,17 @@ fn spotlight_event35_uses_child_ground_lists_mode_gate_and_synchronous_tag_actio
             p,
             Some("TAG"),
         );
-        sim.set_spotlight_behavior(id, mode);
+        set_spotlight_behavior(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.spotlights,
+            &sim.interner,
+            &sim.house_alliances,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            id,
+            mode,
+        );
         sim.object_ai_visit_one(
             id,
             Some(&rules),
@@ -573,9 +669,19 @@ fn spotlight_cone_geometry_matches_original_before_projection() {
             .unwrap();
         sim.substrate.spotlights.get_mut(id).unwrap().coord =
             serde_json::from_value(row["coord"].clone()).unwrap();
-        let light = sim
-            .building_spotlight(id, None, &rules)
-            .expect("operational spotlight draws");
+        let light = building_spotlight(
+            &sim.substrate.entities,
+            &sim.substrate.spotlights,
+            &sim.interner,
+            &sim.fog,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            sim.session.binary_frame(),
+            id,
+            None,
+            &rules,
+        )
+        .expect("operational spotlight draws");
         assert_eq!(
             light.beam_origin,
             serde_json::from_value::<[i32; 3]>(row["origin"].clone()).unwrap()
@@ -627,7 +733,21 @@ fn spotlight_real_building_unlimbo_registers_the_child_and_limbo_cleans_both_own
             .object_tickets()
             .any(|i| i == id)
     );
-    assert!(sim.building_spotlight(id, None, &rules).is_none());
+    assert!(
+        building_spotlight(
+            &sim.substrate.entities,
+            &sim.substrate.spotlights,
+            &sim.interner,
+            &sim.fog,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            sim.session.binary_frame(),
+            id,
+            None,
+            &rules
+        )
+        .is_none()
+    );
     assert_eq!(
         sim.substrate
             .entities
@@ -732,9 +852,29 @@ fn spotlight_tracking_selects_first_nearest_enemy_and_expiry_clears_the_pointer(
         );
     }
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 6);
-    sim.set_spotlight_behavior(id, 3);
+    set_spotlight_behavior(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &mut sim.substrate.spotlights,
+        &sim.interner,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        id,
+        3,
+    );
     assert_eq!(sim.substrate.spotlights.get(id).unwrap().target, Some(4));
-    sim.set_spotlight_behavior(id, 2);
+    set_spotlight_behavior(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &mut sim.substrate.spotlights,
+        &sim.interner,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        id,
+        2,
+    );
     assert_eq!(sim.substrate.spotlights.get(id).unwrap().target, Some(4));
     sim.notify_pointer_expired(4, UninitContext::new(&rules));
     assert_eq!(sim.substrate.spotlights.get(id).unwrap().target, None);

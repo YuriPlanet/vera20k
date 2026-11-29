@@ -36,7 +36,7 @@ const ROF: [i32; 6] = [16, 16, 16, 8, 16, 4];
 #[test]
 fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
     use crate::sim::anim_class::AnimWorldCoord;
-    use crate::sim::world::{FrameEffects, SoundBoundary, TickLane};
+    use crate::sim::world::{ClientWorld, FrameEffects, SoundBoundary, TickLane};
     use std::cell::{Cell, RefCell};
 
     struct Heard {
@@ -45,7 +45,7 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         calls: RefCell<Vec<(&'static str, Option<AnimWorldCoord>)>>,
     }
     impl SoundBoundary for Heard {
-        fn consume(&mut self, _: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, _: ClientWorld<'_>, _: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 if matches!(event, SimSoundEvent::GattlingLoopRelease { owner } if *owner == self.owner)
                 {
@@ -57,7 +57,7 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         fn delivered(&self) -> usize {
             self.delivered.get()
         }
-        fn update_looping_sound(&mut self, _: &Simulation, owner: u64, world: AnimWorldCoord) {
+        fn update_looping_sound(&mut self, _: ClientWorld<'_>, owner: u64, world: AnimWorldCoord) {
             if owner == self.owner {
                 self.calls.borrow_mut().push(("position", Some(world)));
             }

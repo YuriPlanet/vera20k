@@ -195,31 +195,12 @@ pub(super) fn ares_launch(
         .map(|(w, h)| [(7, w + 5), (13, w + 11), (h + 13, w + h - 15)]);
     let mut context = crate::sim::world::UninitContext::new(rules);
     for final_pass in [false, true] {
-        let reveal = |sim: &mut Simulation,
-                      cell: (u16, u16),
-                      context: &mut crate::sim::world::UninitContext<'_>| {
-            let (x, y) = (i32::from(cell.0), i32::from(cell.1));
-            if size.is_some_and(|(w, h)| {
-                !crate::map::playfield::size_diamond_contains(w, h, (cell.0 as i16, cell.1 as i16))
-            }) || excluded.is_some_and(|cells| cells.contains(&(x, y)))
-            {
-                return;
-            }
-            for &(viewer, notify) in &viewers {
-                sim.apply_reveal_map_cell(
-                    viewer,
-                    cell,
-                    final_pass,
-                    vision::MapRevealProjection::Transient,
-                    notify,
-                    context.reborrow(),
-                );
-            }
-        };
         if width < 0.0 {
             // 10075024..100750CB uses the shared Reset/Next allocated-cell
             // cursor, so discoveries may affect its next step.
-            sim.for_each_allocated_map_cell(&mut context, reveal);
+            sim.for_each_allocated_map_cell(&mut context, |sim, cell, context| {
+                ares_reveal_cell(sim, cell, context, size, excluded, &viewers, final_pass);
+            });
         } else {
             let (cx, cy) = (i32::from(center.0), i32::from(center.1));
             // 10074E40: a positive truncated width and height form a
@@ -257,10 +238,48 @@ pub(super) fn ares_launch(
                     let dx = f64::from(i32::from(x) - cx);
                     let dy = f64::from(i32::from(y) - cy);
                     if height > 0 || dx * dx + dy * dy < radius_sq {
-                        reveal(sim, (x as u16, y as u16), &mut context);
+                        ares_reveal_cell(
+                            sim,
+                            (x as u16, y as u16),
+                            &mut context,
+                            size,
+                            excluded,
+                            &viewers,
+                            final_pass,
+                        );
                     }
                 }
             }
         }
+    }
+}
+
+/// One cell of [`ares_launch`]'s pass: each viewer's map reveals it unless
+/// the map's diamond leaves it out or it is one of the `excluded` cells.
+fn ares_reveal_cell(
+    sim: &mut Simulation,
+    cell: (u16, u16),
+    context: &mut crate::sim::world::UninitContext<'_>,
+    size: Option<(i32, i32)>,
+    excluded: Option<[(i32, i32); 3]>,
+    viewers: &[(InternedId, bool)],
+    final_pass: bool,
+) {
+    let (x, y) = (i32::from(cell.0), i32::from(cell.1));
+    if size.is_some_and(|(w, h)| {
+        !crate::map::playfield::size_diamond_contains(w, h, (cell.0 as i16, cell.1 as i16))
+    }) || excluded.is_some_and(|cells| cells.contains(&(x, y)))
+    {
+        return;
+    }
+    for &(viewer, notify) in viewers {
+        sim.apply_reveal_map_cell(
+            viewer,
+            cell,
+            final_pass,
+            vision::MapRevealProjection::Transient,
+            notify,
+            context.reborrow(),
+        );
     }
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
 
@@ -84,7 +85,24 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
     let pending = take_due_commands(&loaded.session, &mut loaded.pending_commands);
     assert_eq!(pending, [command]);
     let rng_before = (*loaded.scenario_rng).clone();
-    let checksum_before = loaded.compute_retail_multiplayer_checksum().unwrap().value;
+    let checksum_before = compute_retail_multiplayer_checksum(
+        &loaded.substrate.logic,
+        &loaded.substrate.display,
+        &loaded.substrate.entities,
+        &loaded.substrate.anims,
+        &loaded.substrate.voxel_anims,
+        &loaded.substrate.spotlights,
+        &loaded.substrate.particle_systems,
+        &loaded.terrain_objects,
+        &mut loaded.scenario_rng,
+        &loaded.projectiles,
+        &loaded.waves,
+        &loaded.houses,
+        loaded.smudge_grid.as_ref(),
+        loaded.session.binary_frame(),
+    )
+    .unwrap()
+    .value;
     *loaded.scenario_rng = rng_before;
     let hash_before = loaded.state_hash();
     assert_eq!(
@@ -104,7 +122,24 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
         "Group participates in replay state"
     );
     assert_eq!(
-        loaded.compute_retail_multiplayer_checksum().unwrap().value,
+        compute_retail_multiplayer_checksum(
+            &loaded.substrate.logic,
+            &loaded.substrate.display,
+            &loaded.substrate.entities,
+            &loaded.substrate.anims,
+            &loaded.substrate.voxel_anims,
+            &loaded.substrate.spotlights,
+            &loaded.substrate.particle_systems,
+            &loaded.terrain_objects,
+            &mut loaded.scenario_rng,
+            &loaded.projectiles,
+            &loaded.waves,
+            &loaded.houses,
+            loaded.smudge_grid.as_ref(),
+            loaded.session.binary_frame()
+        )
+        .unwrap()
+        .value,
         checksum_before,
         "native frame checksum excludes local Group"
     );

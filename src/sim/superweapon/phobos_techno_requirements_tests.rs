@@ -59,7 +59,16 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, name: &str, x: u16) {
 }
 
 fn allowed(sim: &Simulation, rules: &RuleSet) -> bool {
-    super_weapon_available(sim, rules, sim.interner.get(OWNER).unwrap(), SW)
+    super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        rules,
+        sim.interner.get(OWNER).unwrap(),
+        SW,
+    )
 }
 
 fn recheck(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
@@ -296,10 +305,28 @@ fn phobos_limbo_gates_survive_save_transfer_and_uninit() {
         allowed(&restored, &rules),
         "capture removes the old owner's limbo count"
     );
-    assert!(!super_weapon_available(&restored, &rules, other, SW));
+    assert!(!super_weapon_available(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &restored.houses,
+        &restored.super_weapons,
+        &rules,
+        other,
+        SW
+    ));
     restored.uninit_with_rules(id, &rules);
     assert!(
-        super_weapon_available(&restored, &rules, other, SW),
+        super_weapon_available(
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.session,
+            &restored.houses,
+            &restored.super_weapons,
+            &rules,
+            other,
+            SW
+        ),
         "UnInit removes limbo presence before the pending-delete drain"
     );
 }
@@ -330,7 +357,16 @@ fn phobos_techno_gates_count_installed_upgrade_on_its_host() {
         )
         .unwrap();
     assert!(!allowed(&sim, &rules), "producing upgrades are excluded");
-    assert!(super_weapon_available(&sim, &rules, owner, "BlockSpecial"));
+    assert!(super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        &rules,
+        owner,
+        "BlockSpecial"
+    ));
     assert!(sim.try_install_building_upgrade(
         temporary,
         host,
@@ -338,10 +374,28 @@ fn phobos_techno_gates_count_installed_upgrade_on_its_host() {
         crate::sim::world::UninitContext::new(&rules)
     ));
     assert!(allowed(&sim, &rules), "the host owns the installed upgrade");
-    assert!(!super_weapon_available(&sim, &rules, owner, "BlockSpecial"));
+    assert!(!super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        &rules,
+        owner,
+        "BlockSpecial"
+    ));
     sim.power_down_building_upgrade(host, &rules, &mut Default::default());
     assert!(!allowed(&sim, &rules));
-    assert!(super_weapon_available(&sim, &rules, owner, "BlockSpecial"));
+    assert!(super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        &rules,
+        owner,
+        "BlockSpecial"
+    ));
 }
 
 #[test]

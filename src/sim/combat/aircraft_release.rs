@@ -135,8 +135,8 @@ pub(super) fn visit(
         speed: crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed),
     };
     let mut host = CombatStrike {
-        fog_enabled: fog_enabled(world),
-        world,
+        fog_enabled: fog_enabled_in(&world.receiver_fixture),
+        world: &mut *world,
         run,
         rules,
         binary_frame,
@@ -146,7 +146,7 @@ pub(super) fn visit(
         id,
     };
     let visit = strike_visit(&facts, &mut host);
-    let entity = host.world.substrate.entities.get_mut(id).unwrap();
+    let entity = world.substrate.entities.get_mut(id).unwrap();
     entity.mission.set_handler_state(u32::from(visit.state));
     if let Some(latch) = visit.latch
         && entity.mission_leaf.as_aircraft().is_some()
@@ -353,8 +353,14 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
     }
 
     fn coords(&mut self) -> ProjectileCoord {
-        object_get_coords(self.strike.world, self.strike.id())
-            .unwrap_or(ProjectileCoord::new(0, 0, 0))
+        object_get_coords(
+            &self.strike.world.substrate.entities,
+            &self.strike.world.substrate.voxel_anims,
+            &self.strike.world.terrain_objects,
+            self.strike.world.resolved_terrain.as_ref(),
+            self.strike.id(),
+        )
+        .unwrap_or(ProjectileCoord::new(0, 0, 0))
     }
 
     fn target_coords(&mut self) -> ProjectileCoord {
@@ -626,7 +632,7 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
     }
 
     fn uncloak(&mut self) {
-        let sound = sound_enabled(self.world);
+        let sound = sound_enabled_in(&self.world.receiver_fixture);
         let id = self.id();
         uncloak_to_fire(
             &self.world.session,

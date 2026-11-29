@@ -122,14 +122,42 @@ fn an_idle_factory_refuses_a_type_its_house_is_at_the_limit_for() {
         .tracking_mut_for_test()
         .set_active_for_test(crate::map::entities::EntityCategory::Aircraft, parked, 1);
     assert!(
-        super::can_build::check_build_limit(&sim, &rules, owner, orca),
+        super::can_build::check_build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            orca
+        ),
         "one plane on one pad is at the limit"
     );
 
     // `CanBuild` does not see the docks: ORCA has no `BuildLimit=`, so the
     // ordinary admission answers yes and the request reaches the factory.
     assert_ne!(
-        super::can_build::can_build(&sim, &rules, owner, orca, true, true),
+        super::can_build::can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            orca,
+            true,
+            true
+        ),
         super::can_build::CanBuild::No,
         "the admission this request passes is the build limit alone"
     );
@@ -493,7 +521,8 @@ fn record_last_built_matches_native_class_slots_score_gate_and_rng() {
                     &mut crate::sim::world::FrameEffects::default(),
                 )
                 .expect("the comparison's supplied actor/type prior");
-            let object = super::factory_lifecycle::BuiltObject::capture(&sim, product);
+            let object =
+                super::factory_lifecycle::BuiltObject::capture(&sim.substrate.entities, product);
             for (slot, slot_name) in categories {
                 assert_eq!(
                     i64::from(sim.houses[&owner].last_built_type_index(slot)),
@@ -574,13 +603,41 @@ fn record_last_built_enforces_map_authored_negative_limit() {
     sim.houses
         .register(HouseState::new(owner, 1, None, true, 1000, 10));
     assert_eq!(
-        super::can_build::can_build(&sim, rules, owner, e2, true, true),
+        super::can_build::can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner,
+            e2,
+            true,
+            true
+        ),
         super::can_build::CanBuild::Yes
     );
     // Ares 10024F80 (hook 0x50B370) also wants a usable factory, and this
     // house owns none.
     assert_eq!(
-        super::can_build::check_build_limit(&sim, rules, owner, e2),
+        super::can_build::check_build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner,
+            e2
+        ),
         rules.ares_form()
     );
 
@@ -596,7 +653,7 @@ fn record_last_built_enforces_map_authored_negative_limit() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("supplied valid product for the shared Record call");
-    let object = super::factory_lifecycle::BuiltObject::capture(&sim, product);
+    let object = super::factory_lifecycle::BuiltObject::capture(&sim.substrate.entities, product);
     super::factory_lifecycle::record_last_built(
         &sim.interner,
         &mut sim.sound_events,
@@ -607,11 +664,39 @@ fn record_last_built_enforces_map_authored_negative_limit() {
     );
     assert_eq!(sim.houses[&owner].stats().built(), 1);
     assert_eq!(
-        super::can_build::can_build(&sim, rules, owner, e2, true, true),
+        super::can_build::can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner,
+            e2,
+            true,
+            true
+        ),
         super::can_build::CanBuild::No,
         "a successful produced item consumes the lifetime limit"
     );
-    assert!(super::can_build::check_build_limit(&sim, rules, owner, e2));
+    assert!(super::can_build::check_build_limit(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner,
+        e2
+    ));
 
     // The existing ownership and destruction owners move current tracking,
     // never this House's successful-production history. In particular the
@@ -628,11 +713,41 @@ fn record_last_built_enforces_map_authored_negative_limit() {
     );
     assert_eq!(sim.entities().get(product).unwrap().owner(), other);
     assert_eq!(
-        super::can_build::can_build(&sim, rules, owner, e2, true, true),
+        super::can_build::can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner,
+            e2,
+            true,
+            true
+        ),
         super::can_build::CanBuild::No
     );
     assert_eq!(
-        super::can_build::can_build(&sim, rules, other, e2, true, true),
+        super::can_build::can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            other,
+            e2,
+            true,
+            true
+        ),
         super::can_build::CanBuild::Yes
     );
     sim.discard_constructed_limbo(
@@ -644,7 +759,22 @@ fn record_last_built_enforces_map_authored_negative_limit() {
     assert_eq!(sim.houses[&owner].stats().built(), 1);
     assert_eq!(sim.houses[&other].stats().built(), 0);
     assert_eq!(
-        super::can_build::can_build(&sim, rules, owner, e2, true, true),
+        super::can_build::can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner,
+            e2,
+            true,
+            true
+        ),
         super::can_build::CanBuild::No
     );
 }
@@ -703,7 +833,8 @@ fn record_last_built_uses_class_fallbacks_type_overrides_and_the_existing_tech_o
                 .lifecycle
                 .in_limbo()
         );
-        let object = super::factory_lifecycle::BuiltObject::capture(&sim, product);
+        let object =
+            super::factory_lifecycle::BuiltObject::capture(&sim.substrate.entities, product);
         sim.sound_events.clear_for_test();
         let house = sim.houses.get_mut(&owner).unwrap();
         house.take_tech_recheck();
@@ -4118,7 +4249,15 @@ fn secret_lab_fallback_capture_paid_queue_snapshot_and_loss_share_the_existing_o
     // build limit, so the pre-capture gate belongs to the sidebar/Select owner.
     assert!(
         !super::production_tech::build_option_for_owner(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             sim.interner.get("Americans"),
             "E1"
@@ -4129,7 +4268,15 @@ fn secret_lab_fallback_capture_paid_queue_snapshot_and_loss_share_the_existing_o
     sim.change_owner_with_rules(lab, owner, &rules, None, &mut FrameEffects::default());
     assert!(
         super::production_tech::build_option_for_owner(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             sim.interner.get("Americans"),
             "E1"
@@ -4214,7 +4361,15 @@ fn secret_lab_fallback_capture_paid_queue_snapshot_and_loss_share_the_existing_o
     );
     assert!(
         super::production_tech::build_option_for_owner(
-            &restored,
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.type_tech_levels,
+            &restored.production,
+            &restored.session,
+            &restored.debug_tools,
+            &restored.houses,
+            &restored.trigger_runtime,
+            &restored.ext_modules,
             &rules,
             restored.interner.get("Americans"),
             "E1"
@@ -4246,7 +4401,15 @@ fn secret_lab_fallback_capture_paid_queue_snapshot_and_loss_share_the_existing_o
     );
     assert!(
         !super::production_tech::build_option_for_owner(
-            &restored,
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.type_tech_levels,
+            &restored.production,
+            &restored.session,
+            &restored.debug_tools,
+            &restored.houses,
+            &restored.trigger_runtime,
+            &restored.ext_modules,
             &rules,
             restored.interner.get("Americans"),
             "E1"

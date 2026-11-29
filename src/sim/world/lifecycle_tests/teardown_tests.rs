@@ -3,6 +3,7 @@
 //! dying structure performs.
 
 use super::*;
+use crate::sim::team_script_vm::create_team;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -77,7 +78,21 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
         );
         let team_type = sim.interner.get("TT").unwrap();
         let team = sim
-            .with_object_placement_scope(|sim| sim.create_team(team_type, Some(owner), &rules))
+            .with_object_placement_scope(|sim| {
+                create_team(
+                    sim.object_placement_scope_depth(),
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.trigger_runtime,
+                    team_type,
+                    Some(owner),
+                    &rules,
+                )
+            })
             .unwrap();
         let member = sim
             .with_object_placement_scope(|sim| {

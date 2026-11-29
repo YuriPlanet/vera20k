@@ -11,17 +11,19 @@ use crate::sim::combat::{
 };
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_content::cell_objects;
 
-fn members(sim: &Simulation, rx: u16, ry: u16) -> impl Iterator<Item = CellObjectMember> + '_ {
-    cell_objects(
-        &sim.substrate.occupancy,
-        &sim.terrain_objects,
-        (rx, ry),
-        MovementLayer::Ground,
-    )
+fn members<'w>(
+    occupancy: &'w OccupancyGrid,
+    terrain_objects: &'w TerrainObjectStore,
+    rx: u16,
+    ry: u16,
+) -> impl Iterator<Item = CellObjectMember> + 'w {
+    cell_objects(occupancy, terrain_objects, (rx, ry), MovementLayer::Ground)
 }
 
 /// `CellClass::BlowUpBridge @ 0x0047DD70`'s ground loop: each member's ReceiveDamage
@@ -35,13 +37,13 @@ pub(super) fn apply(
     frame_effects: &mut FrameEffects<'_>,
 ) {
     let warhead_ref = sim.interner.intern(&rules.bridge_warheads.c4_name);
-    let mut current = members(sim, rx, ry).next();
+    let mut current = members(&sim.substrate.occupancy, &sim.terrain_objects, rx, ry).next();
     while let Some(member) = current {
         // 0047DD96 captures NextObject BEFORE the virtual ReceiveDamage. A
         // captured successor removed by nested effects has no next link when
         // its own iteration begins; do not resume from a precollected vector.
         let next = {
-            let mut current_list = members(sim, rx, ry);
+            let mut current_list = members(&sim.substrate.occupancy, &sim.terrain_objects, rx, ry);
             current_list.find(|candidate| *candidate == member);
             current_list.next()
         };
@@ -188,7 +190,7 @@ mod tests {
         let gi = place(&mut sim, &rules, "E1", 4);
         let terror = place(&mut sim, &rules, "TERROR", 4);
         assert_eq!(
-            members(&sim, 4, 4).collect::<Vec<_>>(),
+            members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4).collect::<Vec<_>>(),
             vec![
                 CellObjectMember::Entity(terror),
                 CellObjectMember::Entity(gi),
@@ -338,7 +340,7 @@ mod tests {
         let mut sim = world(&rules);
         let hut = place(&mut sim, &rules, "CABHUT", 4);
         assert_eq!(
-            members(&sim, 4, 4).collect::<Vec<_>>(),
+            members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4).collect::<Vec<_>>(),
             vec![CellObjectMember::Entity(hut)]
         );
         apply(
@@ -374,7 +376,18 @@ mod tests {
         let mut sim = world(&rules);
         let bunker = place(&mut sim, &rules, "NATBNK", 3);
         let occupant = place(&mut sim, &rules, "TANK", 6);
-        crate::sim::docking::bunker_link::install_bunker_link(&mut sim, bunker, occupant, &rules);
+        crate::sim::docking::bunker_link::install_bunker_link(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            bunker,
+            occupant,
+            &rules,
+        );
         assert_eq!(
             sim.substrate
                 .entities
@@ -385,7 +398,7 @@ mod tests {
             Some(occupant)
         );
         assert_eq!(
-            members(&sim, 4, 4).collect::<Vec<_>>(),
+            members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4).collect::<Vec<_>>(),
             vec![CellObjectMember::Entity(bunker)]
         );
         apply(
@@ -428,7 +441,7 @@ mod tests {
             );
             let id = sim.terrain_objects.cell_index()[&(4, 4)];
             assert_eq!(
-                members(&sim, 4, 4).collect::<Vec<_>>(),
+                members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4).collect::<Vec<_>>(),
                 vec![CellObjectMember::Terrain(id)]
             );
             apply(
@@ -444,7 +457,11 @@ mod tests {
                 assert_eq!(tree.health(), 0);
                 assert_eq!(tree.lifecycle(), TerrainObjectLifecycle::Destroyed);
                 assert!(!tree.in_logic_vector());
-                assert!(members(&sim, 4, 4).next().is_none());
+                assert!(
+                    members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4)
+                        .next()
+                        .is_none()
+                );
                 assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0);
             } else {
                 assert_eq!(tree.health(), 100);
@@ -477,7 +494,7 @@ mod tests {
         let next = place(&mut sim, &rules, "NEXT", 4);
         let head = place(&mut sim, &rules, "HEAD", 4);
         assert_eq!(
-            members(&sim, 4, 4).collect::<Vec<_>>(),
+            members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4).collect::<Vec<_>>(),
             vec![
                 CellObjectMember::Entity(head),
                 CellObjectMember::Entity(next),
@@ -505,7 +522,7 @@ mod tests {
             100
         );
         assert_eq!(
-            members(&sim, 4, 4).collect::<Vec<_>>(),
+            members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4).collect::<Vec<_>>(),
             vec![CellObjectMember::Entity(tail)]
         );
     }
@@ -573,7 +590,7 @@ mod tests {
         let building = create("BIG", 3, true);
         let unmarked = create("E1", 4, false);
         assert_eq!(
-            members(&sim, 4, 4).collect::<Vec<_>>(),
+            members(&sim.substrate.occupancy, &sim.terrain_objects, 4, 4).collect::<Vec<_>>(),
             vec![
                 CellObjectMember::Entity(newer),
                 CellObjectMember::Entity(older),

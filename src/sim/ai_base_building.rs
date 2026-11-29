@@ -75,6 +75,7 @@ use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell, unpack_base_plan_
 use crate::sim::build_site::{Flush, can_place_building_at, flush_for_placement};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -84,13 +85,17 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::{PowerState, PowerStates};
+use crate::sim::production::ProductionState;
 use crate::sim::production::find_factory;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::cell_overlay;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::{PlacementEvidence, Simulation};
 
@@ -430,12 +435,42 @@ pub(crate) fn update_production_choices(
     }
     let choose_units = |sim: &mut Simulation, kinds: &[UnitChoiceKind]| {
         for &kind in kinds {
-            ai_unit_choice::choose(sim, rules, owner, kind);
+            ai_unit_choice::choose(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.team_script_vm,
+                &mut sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                owner,
+                kind,
+            );
             // NPSE 2.0 House::Update's C33AB0 wrapper (4F90F2/4F9252)
             // always asks land, then naval. Mode-2 admission below still
             // reads the original three choices only.
             if rules.npatch() && kind == UnitChoiceKind::Unit {
-                ai_unit_choice::choose(sim, rules, owner, UnitChoiceKind::NavalUnit);
+                ai_unit_choice::choose(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &sim.team_script_vm,
+                    &mut sim.houses,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    rules,
+                    owner,
+                    UnitChoiceKind::NavalUnit,
+                );
             }
         }
     };
@@ -628,7 +663,22 @@ pub(crate) fn choose_building(
     let Some(ty) = rules.building_type_at(node.type_or_control) else {
         return;
     };
-    if let Some(plant) = power_plant_to_splice(sim, rules, owner, ty) {
+    if let Some(plant) = power_plant_to_splice(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.houses,
+        &sim.power_states,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner,
+        ty,
+    ) {
         // `0x004FE893..0x004FE943`: the plant takes the node's index, the
         // node and the rest shift up.
         if let Some(house) = sim.houses.get_mut(&owner) {
@@ -884,14 +934,24 @@ fn append_perimeter_run(
 ///
 /// [`PowerState::power_surplus`]: crate::sim::power_system::PowerState::power_surplus
 fn power_plant_to_splice(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &Houses,
+    power_states: &PowerStates,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
 ) -> Option<i32> {
-    let side = sim.houses.get(&owner)?.side_index();
+    let side = houses.get(&owner)?.side_index();
     let unpowered = PowerState::default();
-    let power = sim.power_states.get(&owner).unwrap_or(&unpowered);
+    let power = power_states.get(&owner).unwrap_or(&unpowered);
     let drain = ty.power_drain();
     // `0x004FE6FC..0x004FE71D`: dword SUB, ADD and a signed compare.
     let output = power
@@ -901,13 +961,27 @@ fn power_plant_to_splice(
     if !short
         || ty.build_const_eligible()
         || drain <= 0
-        || power.blackout_remaining(sim.session.binary_frame()) > 0
+        || power.blackout_remaining(session.binary_frame()) > 0
         || power.has_drained_power_source()
     {
         return None;
     }
     if rules.ares_form() {
-        ares_power_plant(sim, rules, owner, side)
+        ares_power_plant(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            rng,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            side,
+        )
     } else {
         let plants = &rules.general.building_types;
         let index = |name: Option<&str>| name.and_then(|name| rules.building_type_index(name));
@@ -946,27 +1020,45 @@ fn power_plant_to_splice(
 ///
 /// [`owns_prerequisites`]: crate::sim::production::owns_prerequisites
 fn ares_power_plant(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     owner: InternedId,
     side: i32,
 ) -> Option<i32> {
     use crate::sim::production::{CanBuild, can_build, owns_prerequisites};
-    let house = sim.houses.get(&owner)?;
-    let candidates = rules.ares_power_plants(sim.interner.resolve(house.house_type_id()), side);
+    let house = houses.get(&owner)?;
+    let candidates = rules.ares_power_plants(interner.resolve(house.house_type_id()), side);
     let buildable: Vec<i32> = candidates
         .iter()
         .copied()
         .filter(|&index| {
             rules.building_type_at(index).is_some_and(|plant| {
-                can_build(sim, rules, owner, plant, false, true) == CanBuild::Yes
-                    && owns_prerequisites(
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        rules,
-                        house,
-                        plant,
-                    )
+                can_build(
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    session,
+                    debug_tools,
+                    houses,
+                    triggers,
+                    ext_modules,
+                    rules,
+                    owner,
+                    plant,
+                    false,
+                    true,
+                ) == CanBuild::Yes
+                    && owns_prerequisites(entities, interner, rules, house, plant)
             })
         })
         .collect();
@@ -976,7 +1068,7 @@ fn ares_power_plant(
         return candidates.first().copied();
     }
     let last = buildable.len() as i32 - 1;
-    let picked = sim.scenario_rng.next_range_i32_inclusive(0, last);
+    let picked = rng.next_range_i32_inclusive(0, last);
     buildable.get(picked as usize).copied()
 }
 

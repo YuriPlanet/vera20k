@@ -49,6 +49,8 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ares_prism_forwarding::PrismForwardingRules;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::building_has_anim;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::requested_damage_state;
 use crate::sim::combat::BuildingShot;
 use crate::sim::combat::combat_weapon::{self, WeaponSlot};
@@ -921,10 +923,29 @@ fn charge_delay_set(
 /// the SpecialAnim plays, its Damaged variant unless the building is green
 /// (`IsGreenHP`), its garrisoned one with occupants (vt+0x408).
 fn start_charge_anim(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    if !sim.building_has_anim(id, SPECIAL_ANIM_SLOT, rules) {
+    if !building_has_anim(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.building_upgrade_art_names,
+        id,
+        SPECIAL_ANIM_SLOT,
+        rules,
+    ) {
         return;
     }
-    sim.clear_building_anim_slot(id, ACTIVE_ANIM_SLOT);
+    clear_building_anim_slot(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        id,
+        ACTIVE_ANIM_SLOT,
+    );
     let Some((entity, object)) = sim
         .substrate
         .entities

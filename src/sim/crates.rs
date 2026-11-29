@@ -1554,20 +1554,26 @@ pub(crate) mod tests {
             sim.substrate
                 .raw_cell_occupation
                 .mark_ground(cell.0, cell.1, occupation);
-            let apply = |sim: &mut Simulation| {
+            let result = if initial_scope {
+                sim.with_object_placement_scope(|sim| {
+                    construct_runtime_overlay(
+                        sim,
+                        &rules.crate_rules,
+                        &rules,
+                        &registry,
+                        cell,
+                        incoming,
+                    )
+                })
+            } else {
                 construct_runtime_overlay(
-                    sim,
+                    &mut sim,
                     &rules.crate_rules,
                     &rules,
                     &registry,
                     cell,
                     incoming,
                 )
-            };
-            let result = if initial_scope {
-                sim.with_object_placement_scope(apply)
-            } else {
-                apply(&mut sim)
             };
             assert_eq!(
                 result,

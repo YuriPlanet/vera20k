@@ -14,6 +14,7 @@ use super::trigger_tests::{hit, memory, received, scenario, sturdy_object};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::ext_modules::write_module_var;
+use crate::sim::superweapon::super_weapon_target_check;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::intern_rule_type_ids;
@@ -252,10 +253,33 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
                         && instance.charge_start_tick() != -1
                 );
                 assert!(crate::sim::superweapon::super_weapon_available(
-                    sim, rules, owner, name
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &sim.super_weapons,
+                    rules,
+                    owner,
+                    name
                 ));
                 assert_eq!(
-                    sim.super_weapon_target_check(rules, owner, sw, cell, false),
+                    super_weapon_target_check(
+                        &sim.substrate.occupancy,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.session,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        &sim.power_states,
+                        &sim.super_weapons,
+                        rules,
+                        owner,
+                        sw,
+                        cell,
+                        false
+                    ),
                     Ok(())
                 );
             }

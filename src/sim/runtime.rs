@@ -14,6 +14,7 @@
 use crate::map::resolved_terrain::TerrainTileAnimation;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::scalar_delete_load_terrain_anims;
 use crate::sim::anim_class::{AnimDrawRuntime, AnimWorldCoord};
 use crate::sim::campaign_carry_over::restore_stage_carry_over;
 use crate::sim::components::AnimClassSpawnDescriptor;
@@ -1422,7 +1423,17 @@ where
         terrain.height(),
     ));
 
-    let removed = sim.scalar_delete_load_terrain_anims();
+    let removed = scalar_delete_load_terrain_anims(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+    );
     if removed > 0 {
         log::info!("Scalar-deleted {removed} first-sweep terrain animations");
     }

@@ -78,6 +78,7 @@ use crate::sim::vision::RevealViewers;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LogicVector;
 use crate::sim::world::house_type_is_civilian;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::local_player_defeated;
 use crate::sim::world::network_ai_alone;
 use crate::sim::world::{FrameEffects, ParanoidMaps, Simulation};
@@ -635,7 +636,16 @@ impl Simulation {
         mut paranoid: Option<&mut ParanoidMaps>,
     ) {
         // Keep the live and initialization arms in this same graph owner.
-        if !self.can_ally(owner, other, rules) {
+        if !can_ally(
+            self.object_placement_scope_depth(),
+            &self.interner,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            owner,
+            other,
+            rules,
+        ) {
             return;
         }
         let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
@@ -997,53 +1007,61 @@ fn announce_alliance(
     }
 }
 
-impl Simulation {
-    /// `HouseClass::Can_Ally @ 0x00501540`, including its initialization gate.
-    fn can_ally(&self, owner: InternedId, other: InternedId, rules: &RuleSet) -> bool {
-        // 0x00501548..0x00501579: itself, or an existing ally.
-        if is_ally_by_object(Some(&self.house_alliances), &self.interner, owner, other) {
-            return false;
-        }
-        let (Some(house), Some(_)) = (self.houses.get(&owner), self.houses.get(&other)) else {
-            return false;
-        };
-        // 0x0050157C..0x0050159E: a house type of the `Civilian` side, in a
-        // nonzero game mode.
-        if !self.session.rule_policy().uses_campaign_diplomacy()
-            && house_type_is_civilian(&self.interner, &self.houses, other, rules)
-        {
-            return false;
-        }
-        if self.object_placement_scope_active() {
-            // 0x005015A1..0x005015AE precedes the defeated/live-house-count gates.
-            return true;
-        }
-        // 0x005015B1..0x005015BF.
-        if house.is_defeated() {
-            return false;
-        }
-        // 0x005015C2..0x00501638: among the live houses whose type is not
-        // MultiplayPassive, an alliance that leaves no enemy is refused. The
-        // friends among them are the house itself and its allies; the new
-        // ally counts whatever its type (0x0050162F).
-        let mut live = 0;
-        let mut friends = 1;
-        for &peer in self.houses.order() {
-            if !self
-                .houses
-                .get(&peer)
-                .is_some_and(|peer| !peer.is_defeated() && !peer.multiplay_passive())
-            {
-                continue;
-            }
-            live += 1;
-            if is_ally_by_object(Some(&self.house_alliances), &self.interner, owner, peer) {
-                friends += 1;
-            }
-        }
-        live != friends
+/// `HouseClass::Can_Ally @ 0x00501540`, including its initialization gate.
+fn can_ally(
+    object_placement_scope_depth: u32,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &Houses,
+    owner: InternedId,
+    other: InternedId,
+    rules: &RuleSet,
+) -> bool {
+    // 0x00501548..0x00501579: itself, or an existing ally.
+    if is_ally_by_object(Some(alliances), interner, owner, other) {
+        return false;
     }
+    let (Some(house), Some(_)) = (houses.get(&owner), houses.get(&other)) else {
+        return false;
+    };
+    // 0x0050157C..0x0050159E: a house type of the `Civilian` side, in a
+    // nonzero game mode.
+    if !session.rule_policy().uses_campaign_diplomacy()
+        && house_type_is_civilian(interner, houses, other, rules)
+    {
+        return false;
+    }
+    if object_placement_scope_active(object_placement_scope_depth) {
+        // 0x005015A1..0x005015AE precedes the defeated/live-house-count gates.
+        return true;
+    }
+    // 0x005015B1..0x005015BF.
+    if house.is_defeated() {
+        return false;
+    }
+    // 0x005015C2..0x00501638: among the live houses whose type is not
+    // MultiplayPassive, an alliance that leaves no enemy is refused. The
+    // friends among them are the house itself and its allies; the new
+    // ally counts whatever its type (0x0050162F).
+    let mut live = 0;
+    let mut friends = 1;
+    for &peer in houses.order() {
+        if !houses
+            .get(&peer)
+            .is_some_and(|peer| !peer.is_defeated() && !peer.multiplay_passive())
+        {
+            continue;
+        }
+        live += 1;
+        if is_ally_by_object(Some(alliances), interner, owner, peer) {
+            friends += 1;
+        }
+    }
+    live != friends
+}
 
+impl Simulation {
     /// Write `owner`'s ally bit for `other`.
     fn set_ally_bit(
         interner: &StringInterner,

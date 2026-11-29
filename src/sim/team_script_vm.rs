@@ -52,9 +52,14 @@ mod team_ai;
 mod team_array;
 
 pub(crate) use actions::member_team_is_moving_outside_playfield;
+pub(crate) use actions::team_leader;
+#[cfg(test)]
+pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_has_entered_map;
 pub(crate) use membership::team_type_can_recruit;
+pub(crate) use reinforcements::create_team;
 pub(crate) use team_ai::team_stray;
+pub(crate) use team_ai::team_took_damage;
 use team_array::TeamArray;
 
 #[cfg(all(test, tests_sim_t_z))]

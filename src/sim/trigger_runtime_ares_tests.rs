@@ -245,7 +245,16 @@ fn superweapon_launch_and_deactivation_spring_the_owner_house_tags() {
         ),
     );
     sim.session.set_binary_frame_for_test(100);
-    crate::sim::superweapon::grant_provided_supers(&mut sim, &rules, owner);
+    crate::sim::superweapon::grant_provided_supers(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.power_states,
+        &mut sim.super_weapons,
+        &rules,
+        owner,
+    );
     crate::sim::superweapon::update_owned_supers(
         &mut sim,
         &rules,
@@ -316,7 +325,16 @@ fn battery_expiry_places_the_same_house_tag_crate_as_manual_deactivation() {
                 false,
             );
         }
-        superweapon::grant_provided_supers(&mut sim, &rules, owner);
+        superweapon::grant_provided_supers(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.power_states,
+            &mut sim.super_weapons,
+            &rules,
+            owner,
+        );
         let command = Command::LaunchSuperWeapon {
             sw_type_id: cell,
             target_rx: 15,

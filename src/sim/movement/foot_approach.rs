@@ -694,7 +694,10 @@ impl Simulation {
             overlay_grid: self.overlay_grid.as_ref(),
             overlay_registry: registry,
             alliances: Some(&self.house_alliances),
-            buildings: Some(combat::line_of_fire::CellBuildings::of(self)),
+            buildings: Some(combat::line_of_fire::CellBuildings::of(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+            )),
         };
         let can_fire = match (weapon, identity) {
             //0x006F7242: In_Range answers false ahead of any map query when
@@ -976,7 +979,14 @@ impl Simulation {
                 let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap());
                 point.z = in_range::native_ground_target_z(point.x, point.y, &cells)
                     .ok_or("Approach candidate surface failed")? as i32;
-                if !self.approach_accepts(
+                if !approach_accepts(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.house_alliances,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
                     id,
                     point,
                     &target,
@@ -1016,7 +1026,14 @@ impl Simulation {
                         );
                         //4D643D..671E: cumulative neighbors, Z0, no new bounds
                         // or ground lookup. Destination setting resolves Z later.
-                        if self.approach_accepts(
+                        if approach_accepts(
+                            &self.substrate.occupancy,
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.terrain_objects,
+                            &self.house_alliances,
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
                             id,
                             DriveCoord::from(cell_center(candidate.into(), 0)),
                             &target,
@@ -1350,61 +1367,61 @@ impl Simulation {
         self.foot_force_immediate_destination(id, spot, rules, registry, frame_effects)?;
         Ok(true)
     }
+}
 
-    /// Whether an Approach candidate point will do: In_Range of it
-    /// (`TechnoClass::In_Range @ 0x006F7220`, at `0x004D622C` and
-    /// `0x004D6550`) or, for a CloseRange= mover (`close_range_target`, the
-    /// Target's coordinate), an XY distance to the Target under 307.2
-    /// (`0x007E9230`; `0x004D61A4..0x004D625C`, `0x004D64C0..0x004D6580`).
-    /// No weapon (an empty slot) fails the In_Range half at its
-    /// `0x006F7242` test; the CloseRange half never asks the weapon.
-    fn approach_accepts(
-        &self,
-        id: u64,
-        point: DriveCoord,
-        target: &TargetKind,
-        weapon: Option<&crate::rules::weapon_type::WeaponType>,
-        close_range_target: Option<DriveCoord>,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Result<bool, String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Approach actor retired")?;
-        let cells = NativeCellQuery::canonical(
-            self.resolved_terrain
-                .as_ref()
-                .ok_or("Approach requires map cells")?,
-        );
-        let in_range = weapon.is_some_and(|weapon| {
-            in_range::compute_in_range_in_query(
-                actor,
-                (i64::from(point.x), i64::from(point.y), i64::from(point.z)),
-                target,
-                weapon,
-                rules,
-                &self.interner,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                &cells,
-                &combat::line_of_fire::LineOfFireInputs {
-                    overlay_grid: self.overlay_grid.as_ref(),
-                    overlay_registry: registry,
-                    alliances: Some(&self.house_alliances),
-                    buildings: Some(combat::line_of_fire::CellBuildings::of(self)),
-                },
-            )
-        });
-        // The ftol'd distance is an integer: under 307.2 is at most 307.
-        Ok(in_range
-            || close_range_target.is_some_and(|target| {
-                crate::sim::cell_kernel::native_xy_distance(point.x - target.x, point.y - target.y)
-                    <= 307
-            }))
-    }
+/// Whether an Approach candidate point will do: In_Range of it
+/// (`TechnoClass::In_Range @ 0x006F7220`, at `0x004D622C` and
+/// `0x004D6550`) or, for a CloseRange= mover (`close_range_target`, the
+/// Target's coordinate), an XY distance to the Target under 307.2
+/// (`0x007E9230`; `0x004D61A4..0x004D625C`, `0x004D64C0..0x004D6580`).
+/// No weapon (an empty slot) fails the In_Range half at its
+/// `0x006F7242` test; the CloseRange half never asks the weapon.
+fn approach_accepts(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    point: DriveCoord,
+    target: &TargetKind,
+    weapon: Option<&crate::rules::weapon_type::WeaponType>,
+    close_range_target: Option<DriveCoord>,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<bool, String> {
+    let actor = entities.get(id).ok_or("Approach actor retired")?;
+    let cells = NativeCellQuery::canonical(terrain.ok_or("Approach requires map cells")?);
+    let in_range = weapon.is_some_and(|weapon| {
+        in_range::compute_in_range_in_query(
+            actor,
+            (i64::from(point.x), i64::from(point.y), i64::from(point.z)),
+            target,
+            weapon,
+            rules,
+            interner,
+            entities,
+            terrain_objects,
+            &cells,
+            &combat::line_of_fire::LineOfFireInputs {
+                overlay_grid: overlays,
+                overlay_registry: registry,
+                alliances: Some(alliances),
+                buildings: Some(combat::line_of_fire::CellBuildings::of(occupancy, entities)),
+            },
+        )
+    });
+    // The ftol'd distance is an integer: under 307.2 is at most 307.
+    Ok(in_range
+        || close_range_target.is_some_and(|target| {
+            crate::sim::cell_kernel::native_xy_distance(point.x - target.x, point.y - target.y)
+                <= 307
+        }))
+}
 
+impl Simulation {
     /// [`Self::approach_cell_is_clear`] for an Approach candidate. A
     /// CloseRange= mover is picked up around it: Mark(UP) and Mark(DOWN)
     /// (vt+0x124(0) and vt+0x124(1), `0x004D62C0..0x004D637D` and

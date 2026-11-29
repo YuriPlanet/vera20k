@@ -17,35 +17,67 @@ use crate::sim::combat::{
     EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TerrainDamageEvent,
 };
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, adjust_for_z_standard};
 use glam::IVec3;
 
-impl Simulation {
-    /// Setup684FF0..68503B constructs the literal GasCloudSys once after
-    /// ClearScene. Constructor62DC50 and the ordinary store own its ID/Logic.
-    pub(crate) fn initialize_gas_cloud_system(&mut self, rules: &RuleSet) -> Option<u64> {
-        if let Some(id) = self.particle_systems().gas_cloud_system {
-            return Some(id);
-        }
-        let kind = rules.ps_type_id_by_name("GasCloudSys")?;
-        let id = self.spawn_particle_system(
-            kind,
-            IVec3::new(0xA80, 0xA80, 0),
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            rules,
-        )?;
-        self.substrate.particle_systems.gas_cloud_system = Some(id);
-        Some(id)
+/// Setup684FF0..68503B constructs the literal GasCloudSys once after
+/// ClearScene. Constructor62DC50 and the ordinary store own its ID/Logic.
+pub(crate) fn initialize_gas_cloud_system(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+) -> Option<u64> {
+    if let Some(id) = substrate.particle_systems.gas_cloud_system {
+        return Some(id);
     }
+    let kind = rules.ps_type_id_by_name("GasCloudSys")?;
+    let id = spawn_particle_system(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        terrain,
+        smudge_grid,
+        alpha_shapes,
+        kind,
+        IVec3::new(0xA80, 0xA80, 0),
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        rules,
+    )?;
+    substrate.particle_systems.gas_cloud_system = Some(id);
+    Some(id)
+}
 
+impl Simulation {
     /// ParticleSystem62E430: construct the explicit ParticleType and append.
     /// +C4 is DynamicVector capacity, not ParticleSystemType.ParticleCap.
     ///
@@ -61,7 +93,19 @@ impl Simulation {
         coords: IVec3,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let system = self.initialize_gas_cloud_system(rules)?;
+        let system = initialize_gas_cloud_system(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.resolved_terrain.as_ref(),
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            rules,
+        )?;
         let particle = Particle::new(kind, coords, IVec3::ZERO, rules, self);
         let id = particle.stable_id();
         self.substrate
@@ -216,7 +260,15 @@ pub(super) fn tick_particle(
                 persistent_velocity: p.motion,
                 probe_velocity: p.motion,
             };
-            let facts = SparkCollisionWorld::new(sim, rules)?.query(motion)?;
+            let facts = SparkCollisionWorld::new(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                rules,
+            )?
+            .query(motion)?;
             let collision = resolve_collision(motion, facts)?;
             if let Some(vector) = collision.transient_reflection {
                 p.motion = vector;

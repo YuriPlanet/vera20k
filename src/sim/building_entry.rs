@@ -75,6 +75,7 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::components::NavTargetRef;
 use crate::sim::docking::bunker_link::can_auto_deploy_here;
 use crate::sim::entity_store::EntityStore;
@@ -391,7 +392,19 @@ impl Simulation {
             //5198CE gates the animation switch on the existing Active3
             //instance, not on the presence of a SpecialAnim declaration.
             if let Some(damaged) = damaged {
-                self.clear_building_anim_slot(building_id, 3);
+                clear_building_anim_slot(
+                    &mut self.substrate,
+                    &mut self.terrain_objects,
+                    &mut self.fog,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
+                    building_id,
+                    3,
+                );
                 self.set_building_anim_slot(building_id, 10, damaged, false, 0, rules);
             }
         }
@@ -607,7 +620,18 @@ impl Simulation {
             ),
         );
         let best = pick_nearest_admitted(walk, |building| {
-            crate::sim::passenger::building_can_be_occupied_by(self, rules, building, id)
+            crate::sim::passenger::building_can_be_occupied_by(
+                self.playfield_bounds(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                rules,
+                building,
+                id,
+            )
         });
         let Some(foot) = self.substrate.entities.get_mut(id) else {
             return false;
@@ -669,7 +693,18 @@ impl Simulation {
         // objects.457CE0 owns admission; do not add an alive or limbo gate.
         for (building_id, building) in self.substrate.entities.iter_sorted().rev() {
             if building.category() != crate::map::entities::EntityCategory::Structure
-                || !crate::sim::passenger::building_can_be_occupied_by(self, rules, building_id, id)
+                || !crate::sim::passenger::building_can_be_occupied_by(
+                    self.playfield_bounds(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    rules,
+                    building_id,
+                    id,
+                )
             {
                 continue;
             }

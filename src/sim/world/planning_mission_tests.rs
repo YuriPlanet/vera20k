@@ -5,6 +5,7 @@ use crate::sim::world::command_schedule::issue_local_command;
 use crate::sim::world::command_schedule::pending_command_snapshot;
 use crate::sim::world::command_schedule::queue_commands;
 use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::network_commands::network_command_queues;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_frame_upkeep::hash_state_every;
@@ -329,7 +330,17 @@ fn retail_rate_one_plans_replay_with_the_same_publication_order_and_state() {
         sim.session.install_network_timing(10);
         sim.session
             .install_network_command_timing(1, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
-        sim.network_command_queues().configure_sequenced_clock(30);
+        network_command_queues(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+        )
+        .configure_sequenced_clock(30);
         hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
         for y in [12, 13] {
             let actor = sim

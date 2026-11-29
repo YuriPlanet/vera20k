@@ -19,6 +19,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
 use crate::sim::world::planning::reset_planning_after_player_load;
 use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use std::io::Write;
@@ -263,17 +264,22 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
     *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(
         HARNESS_CELL_SIDE,
     ));
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: u32::from(HARNESS_MAP_SIZE),
-        height: u32::from(HARNESS_MAP_SIZE),
-        local_left: 2,
-        local_top: 2,
-        local_width: 60,
-        local_height: 56,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: u32::from(HARNESS_MAP_SIZE),
+            height: u32::from(HARNESS_MAP_SIZE),
+            local_left: 2,
+            local_top: 2,
+            local_width: 60,
+            local_height: 56,
+        },
+    );
     *sim.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
             sim.resolved_terrain.as_ref().unwrap(),

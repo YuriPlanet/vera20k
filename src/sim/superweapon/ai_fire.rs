@@ -57,8 +57,11 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
+use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
+use crate::sim::team_script_vm::team_leader;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
@@ -227,7 +230,16 @@ pub(crate) fn try_fire(
         }
         // Reject extension-gated types before target search can consume RNG.
         if (ares || cfg!(feature = "phobos"))
-            && !super::super_weapon_available(sim, rules, owner, &sw.id)
+            && !super::super_weapon_available(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &sim.super_weapons,
+                rules,
+                owner,
+                &sw.id,
+            )
         {
             continue;
         }
@@ -274,7 +286,20 @@ pub(crate) fn try_fire(
                 rally_target(sim, rules, owner, registry)
             }
             AiFireArm::GroundRallyPoint => ground_rally_point(sim, rules, owner, registry),
-            AiFireArm::PsychicDominator => psychic_dominator_target(sim, rules, owner),
+            AiFireArm::PsychicDominator => psychic_dominator_target(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.psychic_dominator,
+                sim.session.binary_frame(),
+                rules,
+                owner,
+            ),
             AiFireArm::GeneticMutator => genetic_mutator_target(
                 sim.playfield_bounds(),
                 &sim.substrate.occupancy,
@@ -322,12 +347,16 @@ pub(crate) fn try_fire(
 ///
 /// [`TargetConstraints`]: crate::rules::superweapon_targeting::TargetConstraints
 fn extension_constraints(
-    sim: &Simulation,
+    houses: &crate::sim::houses::Houses,
+    power_states: &PowerStates,
+    lightning_storm: &crate::sim::superweapon::lightning_storm::LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+    binary_frame: u32,
     owner: InternedId,
     policy: crate::rules::superweapon_targeting::AresSuperWeaponTargetingState,
     manual: bool,
 ) -> bool {
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = houses.get(&owner) else {
         return false;
     };
     let constraints = policy.constraints();
@@ -335,14 +364,14 @@ fn extension_constraints(
     if manual {
         return constraints.allows_manual_fire(observations);
     }
-    let power = sim.power_states.get(&owner);
+    let power = power_states.get(&owner);
     constraints.allows_automatic_fire(
         observations,
         crate::rules::superweapon_targeting::AutomaticConstraintObservations {
-            lightning_storm_active: super::lightning_storm::raging(&sim.lightning_storm),
-            dominator_active: super::psychic_dominator::active(sim),
+            lightning_storm_active: super::lightning_storm::raging(lightning_storm),
+            dominator_active: super::psychic_dominator::active(psychic_dominator),
             last_building_attack_frame: house.strategy_emergency().last_building_attack_frame(),
-            frame: sim.session.binary_frame() as i32,
+            frame: binary_frame as i32,
             power_output: power.map_or(0, |power| power.total_output()),
             power_drain: power.map_or(0, |power| power.total_drain()),
         },
@@ -400,10 +429,28 @@ pub(super) fn fire_extension_automatic(
     if !super::money::can_afford(&sim.houses, owner, sw) {
         return false;
     }
-    if !super::super_weapon_available(sim, rules, owner, &sw.id) {
+    if !super::super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        rules,
+        owner,
+        &sw.id,
+    ) {
         return false;
     }
-    if !extension_constraints(sim, owner, policy, manual) {
+    if !extension_constraints(
+        &sim.houses,
+        &sim.power_states,
+        &sim.lightning_storm,
+        &sim.psychic_dominator,
+        sim.session.binary_frame(),
+        owner,
+        policy,
+        manual,
+    ) {
         return false;
     }
     let Some(cell) = extension_target(sim, rules, owner, sw, policy, registry) else {
@@ -437,7 +484,19 @@ fn extension_target(
     use crate::rules::superweapon_targeting::{AiTargetPreference as P, AiTargetingMode as M};
     // PickTarget10038640 prefers these cells without a CanFireAt call. It
     // constructs the same ephemeral data even when a preference wins.
-    let data = super::targeting::prepare(sim, rules, owner, sw);
+    let data = super::targeting::prepare(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &sim.super_weapons,
+        rules,
+        owner,
+        sw,
+    );
     let house = sim.houses.get(&owner)?;
     if policy.preference() == P::Offensive && house.preferred_super_weapon_target() != (0, 0) {
         return Some(house.preferred_super_weapon_target());
@@ -634,15 +693,23 @@ fn extension_target(
             .iter()
             .find_map(|&id| {
                 let building = sim.substrate.entities.get(id)?;
-                if !super::building_has_super_weapon(sim, rules, building, &sw.id)
-                    || building_operational_state(
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        &sim.power_states,
-                        sim.session.binary_frame(),
-                        id,
-                        rules,
-                    ) != Some(true)
+                if !super::building_has_super_weapon(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &sim.super_weapons,
+                    rules,
+                    building,
+                    &sw.id,
+                ) || building_operational_state(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.power_states,
+                    sim.session.binary_frame(),
+                    id,
+                    rules,
+                ) != Some(true)
                 {
                     return None;
                 }
@@ -770,7 +837,14 @@ fn find_team_target(
     else {
         return NO_CELL;
     };
-    let Some(leader) = sim.team_leader(team, rules) else {
+    let Some(leader) = team_leader(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.team_script_vm,
+        team,
+        rules,
+    ) else {
         return NO_CELL;
     };
     let Some(entity) = sim.substrate.entities.get(leader) else {
@@ -1467,19 +1541,28 @@ fn genetic_mutator_target(
 /// counts nothing), and counts each that passes [`hostile_and_low`] and
 /// CanBePermaMindControlled (`0x0053C450`). No random draws.
 fn psychic_dominator_target(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entity_store: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    houses: &crate::sim::houses::Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    psychic_dominator: &PsychicDominatorState,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
 ) -> Option<(u16, u16)> {
-    if super::psychic_dominator::active(sim) {
+    if super::psychic_dominator::active(psychic_dominator) {
         return None;
     }
-    sim.houses.get(&owner)?.enemy_house()?;
-    if sim.houses.get(&owner)?.preferred_super_weapon_target() != (0, 0) {
+    houses.get(&owner)?.enemy_house()?;
+    if houses.get(&owner)?.preferred_super_weapon_target() != (0, 0) {
         return None;
     }
-    let terrain = sim.resolved_terrain.as_ref()?;
-    let entities = &sim.substrate.entities;
+    let terrain = resolved_terrain?;
+    let entities = entity_store;
     let is_foot = |member: &CellObjectMember| match member {
         CellObjectMember::Entity(id) => entities
             .get(*id)
@@ -1491,31 +1574,25 @@ fn psychic_dominator_target(
         .filter(|object| object.category() != EntityCategory::Structure)
         .collect();
     densest_spread_cell(
-        sim.playfield_bounds(),
+        playfield_bounds,
         terrain,
         feet.into_iter().rev(),
         PSYCHIC_DOMINATOR_SPREAD_BAND,
         |_| MovementLayer::Ground,
         |cell, layer| {
-            cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer)
+            cell_objects(occupancy, terrain_objects, cell, layer)
                 .take_while(is_foot)
                 .filter(|member| {
-                    counted(&sim.substrate.entities, member, |object| {
-                        hostile_and_low(
-                            &sim.interner,
-                            &sim.house_alliances,
-                            rules,
-                            terrain,
-                            owner,
-                            object,
-                        ) && can_be_perma_mind_controlled(
-                            &sim.substrate.entities,
-                            &sim.interner,
-                            sim.resolved_terrain.as_ref(),
-                            sim.session.binary_frame(),
-                            object.stable_id(),
-                            rules,
-                        )
+                    counted(entity_store, member, |object| {
+                        hostile_and_low(interner, alliances, rules, terrain, owner, object)
+                            && can_be_perma_mind_controlled(
+                                entity_store,
+                                interner,
+                                resolved_terrain,
+                                binary_frame,
+                                object.stable_id(),
+                                rules,
+                            )
                     })
                 })
                 .count()

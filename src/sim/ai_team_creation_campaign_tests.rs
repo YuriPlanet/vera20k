@@ -7,6 +7,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::team_script_vm::create_team;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::house_by_country_index;
@@ -195,7 +196,20 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         .seldom
         .base_defense_response
         .author_recruitable(true, true);
-    let team = sim.create_team(team_type, Some(owner), &rules).unwrap();
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
     assert!(sim.team_add_member(team, member, false, &rules, &mut FrameEffects::default()));
     assert!(
         !admitted(&sim),

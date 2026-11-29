@@ -976,10 +976,15 @@ mod tests {
         CommandEnvelope::new(owner_id, tick, payload)
     }
 
-    fn house(sim: &mut Simulation, name: &str, human: bool, credits: i32) -> InternedId {
-        let id = sim.interner.intern(name);
-        sim.houses
-            .register(HouseState::new(id, 0, None, human, credits, 10));
+    fn house(
+        interner: &mut StringInterner,
+        houses: &mut Houses,
+        name: &str,
+        human: bool,
+        credits: i32,
+    ) -> InternedId {
+        let id = interner.intern(name);
+        houses.register(HouseState::new(id, 0, None, human, credits, 10));
         id
     }
 
@@ -1025,8 +1030,8 @@ mod tests {
         }
     }
 
-    fn credits(sim: &Simulation, owner: InternedId) -> i32 {
-        sim.houses[&owner].economy().credits()
+    fn credits(houses: &Houses, owner: InternedId) -> i32 {
+        houses[&owner].economy().credits()
     }
 
     /// Original 70FD8D/47C520 queries the actual ground list, not the enclosing
@@ -1132,13 +1137,13 @@ mod tests {
     fn derrick_capture_grant_then_twenty_per_ninety_nine_frames() {
         let rules = rules();
         let mut sim = Simulation::with_seed(0x0011_0901);
-        let neutral = house(&mut sim, "Neutral", false, 0);
+        let neutral = house(&mut sim.interner, &mut sim.houses, "Neutral", false, 0);
         sim.houses
             .get_mut(&neutral)
             .unwrap()
             .set_multiplay_passive_for_test(true);
-        let americans = house(&mut sim, "Americans", true, 5_000);
-        let soviets = house(&mut sim, "Soviet", true, 5_000);
+        let americans = house(&mut sim.interner, &mut sim.houses, "Americans", true, 5_000);
+        let soviets = house(&mut sim.interner, &mut sim.houses, "Soviet", true, 5_000);
         base(&mut sim, &rules, "Americans", 30, 30);
         base(&mut sim, &rules, "Soviet", 40, 40);
         let oil = sim
@@ -1151,7 +1156,7 @@ mod tests {
 
         // Owned by the passive house nothing is ever paid.
         run_ticks(&mut sim, &rules, 120);
-        assert_eq!(credits(&sim, neutral), 0);
+        assert_eq!(credits(&sim.houses, neutral), 0);
 
         sim.change_owner_with_rules(
             oil,
@@ -1161,7 +1166,7 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(
-            credits(&sim, americans),
+            credits(&sim.houses, americans),
             6_000,
             "ProduceCashStartup on capture"
         );
@@ -1178,10 +1183,10 @@ mod tests {
         // the period of `Delay - 1 = 99` frames.
         let start = armed.start_frame() as u32;
         let mut payments: Vec<(u32, u32)> = Vec::new();
-        let mut last = credits(&sim, americans);
+        let mut last = credits(&sim.houses, americans);
         for tick in 1..=400 {
             run_ticks(&mut sim, &rules, 1);
-            let now = credits(&sim, americans);
+            let now = credits(&sim.houses, americans);
             if now != last {
                 assert_eq!(now - last, 20, "one ProduceCashAmount per fire");
                 payments.push((tick, sim.session.binary_frame()));
@@ -1204,7 +1209,7 @@ mod tests {
 
         // Re-capture from a non-passive owner grants no startup cash.
         // Grand_Opening(captured) re-arms the delay for the new owner.
-        let before = credits(&sim, soviets);
+        let before = credits(&sim.houses, soviets);
         sim.change_owner_with_rules(
             oil,
             soviets,
@@ -1212,13 +1217,17 @@ mod tests {
             None,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert_eq!(credits(&sim, soviets), before);
+        assert_eq!(credits(&sim.houses, soviets), before);
         run_ticks(&mut sim, &rules, 99 * 2);
         assert!(
-            credits(&sim, soviets) > before,
+            credits(&sim.houses, soviets) > before,
             "income continues for the captor"
         );
-        assert_eq!(credits(&sim, americans), last, "old owner stops earning");
+        assert_eq!(
+            credits(&sim.houses, americans),
+            last,
+            "old owner stops earning"
+        );
     }
 
     /// §2.13 gate: `vtable+0x350` (`0x004555D0`) refuses an unpowered
@@ -1232,7 +1241,7 @@ mod tests {
             "[BuildingTypes]\n0=OIL\n[OIL]\nStrength=100\nPoweredSpecial=yes\nProduceCashAmount=20\nProduceCashDelay=100\n"
         )).unwrap();
         let mut sim = Simulation::new();
-        let owner = house(&mut sim, "A", true, 0);
+        let owner = house(&mut sim.interner, &mut sim.houses, "A", true, 0);
         let id = sim
             .spawn_object_at_height("OIL", "A", 10, 10, 0, 0, &rules)
             .unwrap();
@@ -1260,7 +1269,7 @@ mod tests {
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
             sim.session.set_binary_frame_for_test(99);
-            let before = credits(&sim, owner);
+            let before = credits(&sim.houses, owner);
             produce_cash_step(
                 &mut sim.substrate,
                 &sim.interner,
@@ -1270,7 +1279,10 @@ mod tests {
                 id,
                 &rules,
             );
-            assert_eq!(credits(&sim, owner) - before, if pays { 20 } else { 0 });
+            assert_eq!(
+                credits(&sim.houses, owner) - before,
+                if pays { 20 } else { 0 }
+            );
             assert_eq!(
                 sim.entities()
                     .get(id)
@@ -1291,8 +1303,14 @@ mod tests {
     fn disc_drain_uses_loaded_cadence_and_amount_capped_at_available() {
         let rules = rules_with_refinery_foundation("2x2", 17, 13);
         let mut sim = Simulation::with_seed(0x0011_0903);
-        let yuri = house(&mut sim, "YuriCountry", false, 500);
-        let americans = house(&mut sim, "Americans", true, 31);
+        let yuri = house(
+            &mut sim.interner,
+            &mut sim.houses,
+            "YuriCountry",
+            false,
+            500,
+        );
+        let americans = house(&mut sim.interner, &mut sim.houses, "Americans", true, 31);
         base(&mut sim, &rules, "YuriCountry", 40, 40);
         base(&mut sim, &rules, "Americans", 44, 44);
         let refinery = sim
@@ -1336,20 +1354,20 @@ mod tests {
         for _ in 0..68 {
             let frame = sim.session.binary_frame();
             run_ticks(&mut sim, &rules, 1);
-            let now = credits(&sim, americans);
+            let now = credits(&sim.houses, americans);
             if now != victim_last {
                 transfers.push((frame, victim_last - now));
                 victim_last = now;
             }
             assert_eq!(
-                credits(&sim, americans) + credits(&sim, yuri),
+                credits(&sim.houses, americans) + credits(&sim.houses, yuri),
                 531,
                 "money is moved, never created or destroyed"
             );
         }
         assert_eq!(transfers, vec![(17, 13), (34, 13), (51, 5)]);
-        assert_eq!(credits(&sim, americans), 0);
-        assert_eq!(credits(&sim, yuri), 531);
+        assert_eq!(credits(&sim.houses, americans), 0);
+        assert_eq!(credits(&sim.houses, yuri), 531);
         // The link survives an empty wallet (native keeps calling with 0).
         assert_eq!(
             sim.substrate.entities.get(disk).unwrap().drain.target,
@@ -1366,8 +1384,14 @@ mod tests {
         let rules = rules();
         let linked = |asker: &str, other: &str| {
             let mut sim = Simulation::with_seed(0x006F_A1CF);
-            house(&mut sim, "YuriCountry", false, 500);
-            house(&mut sim, "Americans", true, 75);
+            house(
+                &mut sim.interner,
+                &mut sim.houses,
+                "YuriCountry",
+                false,
+                500,
+            );
+            house(&mut sim.interner, &mut sim.houses, "Americans", true, 75);
             let plant = sim
                 .spawn_object("GAPOWR", "Americans", 20, 20, 0, &rules)
                 .expect("power plant spawns");
@@ -1401,8 +1425,14 @@ mod tests {
     fn drained_power_plant_keeps_the_link_but_moves_no_credits() {
         let rules = rules();
         let mut sim = Simulation::with_seed(0x0011_0906);
-        let yuri = house(&mut sim, "YuriCountry", false, 500);
-        let americans = house(&mut sim, "Americans", true, 75);
+        let yuri = house(
+            &mut sim.interner,
+            &mut sim.houses,
+            "YuriCountry",
+            false,
+            500,
+        );
+        let americans = house(&mut sim.interner, &mut sim.houses, "Americans", true, 75);
         base(&mut sim, &rules, "YuriCountry", 40, 40);
         let plant = sim
             .spawn_object("GAPOWR", "Americans", 20, 20, 0, &rules)
@@ -1419,8 +1449,12 @@ mod tests {
             rules.ares_form()
         ));
         run_ticks(&mut sim, &rules, 150);
-        assert_eq!(credits(&sim, americans), 75, "no credits leave a GAPOWR");
-        assert_eq!(credits(&sim, yuri), 500);
+        assert_eq!(
+            credits(&sim.houses, americans),
+            75,
+            "no credits leave a GAPOWR"
+        );
+        assert_eq!(credits(&sim.houses, yuri), 500);
         assert_eq!(
             sim.substrate.entities.get(disk).unwrap().drain.target,
             Some(plant),
@@ -1442,8 +1476,8 @@ mod tests {
     fn drain_shot_clears_the_attack_target_and_drops_the_attack_mission() {
         let rules = rules();
         let mut sim = Simulation::with_seed(0x0011_0907);
-        let _yuri = house(&mut sim, "YuriCountry", true, 500);
-        let americans = house(&mut sim, "Americans", true, 5_000);
+        let _yuri = house(&mut sim.interner, &mut sim.houses, "YuriCountry", true, 500);
+        let americans = house(&mut sim.interner, &mut sim.houses, "Americans", true, 5_000);
         base(&mut sim, &rules, "YuriCountry", 40, 40);
         base(&mut sim, &rules, "Americans", 44, 44);
         let refinery = sim
@@ -1540,7 +1574,7 @@ mod tests {
             anim
         ));
         assert!(
-            credits(&sim, americans) < 5_000,
+            credits(&sim.houses, americans) < 5_000,
             "the link keeps draining after the mission drops"
         );
     }
@@ -1573,8 +1607,8 @@ mod tests {
 
         let mut sim = Simulation::with_seed(0x70FD70);
         let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-        let yuri = house(&mut sim, "YuriCountry", true, 500);
-        house(&mut sim, "Americans", true, 5_000);
+        let yuri = house(&mut sim.interner, &mut sim.houses, "YuriCountry", true, 500);
+        house(&mut sim.interner, &mut sim.houses, "Americans", true, 5_000);
         crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.resolve_rule_animation_lists(&rules);
@@ -1687,8 +1721,14 @@ mod tests {
     fn a_warped_disc_still_drops_a_ray_with_no_link() {
         let rules = rules();
         let mut sim = Simulation::with_seed(0x0073_61A9);
-        let _yuri = house(&mut sim, "YuriCountry", false, 500);
-        let _americans = house(&mut sim, "Americans", true, 500);
+        let _yuri = house(
+            &mut sim.interner,
+            &mut sim.houses,
+            "YuriCountry",
+            false,
+            500,
+        );
+        let _americans = house(&mut sim.interner, &mut sim.houses, "Americans", true, 500);
         base(&mut sim, &rules, "YuriCountry", 40, 40);
         base(&mut sim, &rules, "Americans", 4, 4);
         let disk = sim
@@ -1726,8 +1766,14 @@ mod tests {
     fn disc_link_needs_the_cell_and_drops_when_the_disc_leaves() {
         let rules = rules();
         let mut sim = Simulation::with_seed(0x0011_0904);
-        let _yuri = house(&mut sim, "YuriCountry", false, 500);
-        let _americans = house(&mut sim, "Americans", true, 500);
+        let _yuri = house(
+            &mut sim.interner,
+            &mut sim.houses,
+            "YuriCountry",
+            false,
+            500,
+        );
+        let _americans = house(&mut sim.interner, &mut sim.houses, "Americans", true, 500);
         base(&mut sim, &rules, "YuriCountry", 40, 40);
         let plant = sim
             .spawn_object("GAPOWR", "Americans", 20, 20, 0, &rules)
@@ -1912,7 +1958,7 @@ mod tests {
         ))
         .unwrap();
         let mut sim = Simulation::new();
-        let owner = house(&mut sim, "A", true, 0);
+        let owner = house(&mut sim.interner, &mut sim.houses, "A", true, 0);
         let id = sim
             .spawn_object_at_height("OIL", "A", 10, 10, 0, 0, &rules)
             .unwrap();
@@ -1932,7 +1978,7 @@ mod tests {
         });
         let step = |sim: &mut Simulation, frame: u32| {
             sim.session.set_binary_frame_for_test(frame);
-            let before = credits(sim, owner);
+            let before = credits(&sim.houses, owner);
             produce_cash_step(
                 &mut sim.substrate,
                 &sim.interner,
@@ -1942,7 +1988,7 @@ mod tests {
                 id,
                 &rules,
             );
-            credits(sim, owner) - before
+            credits(&sim.houses, owner) - before
         };
         assert_eq!(step(&mut sim, 99), 20);
         let entity = sim.substrate.entities.get(id).unwrap();
@@ -1982,7 +2028,7 @@ mod tests {
         ))
         .unwrap();
         let mut sim = Simulation::new();
-        let owner = house(&mut sim, "A", true, 0);
+        let owner = house(&mut sim.interner, &mut sim.houses, "A", true, 0);
         let host = sim
             .spawn_object_at_height("OIL", "A", 10, 10, 0, 0, &rules)
             .unwrap();
@@ -2026,7 +2072,7 @@ mod tests {
             CdTimer::started(50, 10)
         );
         sim.session.set_binary_frame_for_test(59);
-        let before = credits(&sim, owner);
+        let before = credits(&sim.houses, owner);
         produce_cash_step(
             &mut sim.substrate,
             &sim.interner,
@@ -2036,6 +2082,6 @@ mod tests {
             host,
             &rules,
         );
-        assert_eq!(credits(&sim, owner) - before, 5);
+        assert_eq!(credits(&sim.houses, owner) - before, 5);
     }
 }

@@ -32,6 +32,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::control_projection;
@@ -1104,7 +1105,14 @@ fn infantry_exit_post(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) {
-    let Some(producer) = ExitProducer::of(sim, rules, producer_id) else {
+    let Some(producer) = ExitProducer::of(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        rules,
+        producer_id,
+    ) else {
         return;
     };
     if !producer.computer && !producer.hospital {
@@ -1147,16 +1155,22 @@ struct ExitProducer {
 }
 
 impl ExitProducer {
-    fn of(sim: &Simulation, rules: &RuleSet, producer_id: u64) -> Option<Self> {
-        let producer = sim.substrate.entities.get(producer_id)?;
+    fn of(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        houses: &Houses,
+        rules: &RuleSet,
+        producer_id: u64,
+    ) -> Option<Self> {
+        let producer = entities.get(producer_id)?;
         let house = producer.owner();
-        let object = entity_object_type(&sim.interner, producer, rules);
+        let object = entity_object_type(interner, producer, rules);
         Some(Self {
             house,
-            computer: sim
-                .houses
+            computer: houses
                 .get(&house)
-                .is_some_and(|house| !house.is_controlled_by_human(sim.session.rule_policy())),
+                .is_some_and(|house| !house.is_controlled_by_human(session.rule_policy())),
             // Ares 3.0 BuildingClass_KickOutUnit_ArmoryExitBug 10014100
             // (hook 0x00444D26) tests `Hospital= || Armory=` here, so an
             // Armory's trainee also takes the post.
@@ -1264,8 +1278,14 @@ fn generic_exit_tail(
     ) {
         log::debug!("{spawned} factory exit destination: {cause}");
     }
-    if let Some(producer) = ExitProducer::of(sim, rules, producer_id)
-        && producer.computer
+    if let Some(producer) = ExitProducer::of(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        rules,
+        producer_id,
+    ) && producer.computer
     {
         exit_post(
             sim.playfield_bounds(),
@@ -1329,21 +1349,28 @@ fn exit_aircraft(
         return BuildingExit::Failed;
     }
     sim.set_object_z(stable_id, 0, rules, overlay_registry, effects);
-    let dock_coordinate = |sim: &Simulation| {
+    let dock_coordinate = |entities: &EntityStore,
+                           terrain: Option<&ResolvedTerrainGrid>,
+                           interner: &StringInterner| {
         crate::sim::movement::building_dock_coordinate(
-            &sim.substrate.entities,
+            entities,
             producer_id,
             Some(stable_id),
-            sim.resolved_terrain.as_ref(),
+            terrain,
             rules,
-            &sim.interner,
+            interner,
         )
         .expect("an aircraft factory has a dock coordinate")
     };
     let placed = sim.with_object_placement_scope(|sim| {
+        let dock = dock_coordinate(
+            &sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            &sim.interner,
+        );
         let spawned = sim.reveal_constructed_object_at_coord_with_overlay_context(
             stable_id,
-            dock_coordinate(sim),
+            dock,
             rules.general.pose_dir as u8,
             crate::sim::world::PlacementEvidence::EvaluateMark,
             rules,
@@ -1361,7 +1388,11 @@ fn exit_aircraft(
                 effects,
             );
         }
-        let pad = dock_coordinate(sim);
+        let pad = dock_coordinate(
+            &sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            &sim.interner,
+        );
         sim.foot_set_location_marked(spawned, pad, rules, overlay_registry, effects);
         sim.substrate.set_aircraft_dock(spawned, Some(producer_id));
         let rally = sim

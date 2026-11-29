@@ -1693,7 +1693,20 @@ mod tests {
             ))
             .expect("particle rules");
         let mut sim = Simulation::with_seed(7);
-        let first = sim.initialize_gas_cloud_system(&rules).unwrap();
+        let first = crate::sim::particles::gas::initialize_gas_cloud_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            &rules,
+        )
+        .unwrap();
         sim.substrate
             .particle_systems
             .get_mut(first)

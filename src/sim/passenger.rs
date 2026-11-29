@@ -75,6 +75,8 @@
 mod departure;
 pub(crate) mod garrison_eject;
 pub(crate) use departure::DepartureFailure;
+#[cfg(any(test, feature = "test-support"))]
+pub use departure::depart_cargo_head_at_for_test;
 pub use departure::{
     DepartureRoute, depart_cargo_head, exit_cell_position, reveal_unloaded_passenger,
 };
@@ -82,8 +84,10 @@ pub use departure::{
 use vera20k_wasm_ext::triggers::{EVENT_PASSENGER_ADDED, EVENT_TRANSPORT_ENTERED};
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::refresh_spatial_threat;
@@ -93,6 +97,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation, UninitContext};
@@ -1052,7 +1057,12 @@ pub fn can_enter_transport(
             transport_obj,
             cargo,
             rules,
-            sim,
+            sim.playfield_bounds(),
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
         );
     }
     // The receiver asks its own alliance too (Building 0x0043C2D0, Unit
@@ -1076,6 +1086,34 @@ pub fn can_enter_transport(
         ) == crate::sim::radio::RadioResponse::Roger
 }
 
+impl Simulation {
+    /// [`can_dock_occupier_garrison`] for the client, which holds the world.
+    pub fn can_dock_occupier_garrison(
+        &self,
+        passenger: &GameEntity,
+        building: &GameEntity,
+        passenger_obj: &ObjectType,
+        building_obj: &ObjectType,
+        occupants: &BuildingOccupants,
+        rules: &RuleSet,
+    ) -> bool {
+        can_dock_occupier_garrison(
+            passenger,
+            building,
+            passenger_obj,
+            building_obj,
+            occupants,
+            rules,
+            self.playfield_bounds(),
+            &self.interner,
+            &self.type_tech_levels,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+        )
+    }
+}
+
 /// `BuildingClass::CanBeOccupiedBy @ 0x00457CE0` for an infantryman: the
 /// building's type is `CanBeOccupied=`, it is not under construction or
 /// being sold, it stands in the playfield and is not warped out; the
@@ -1092,14 +1130,19 @@ pub fn can_enter_transport(
 /// effective mission, so a building whose current mission is still -1 with
 /// either queued (its placement frame, a sale's queue frame) refuses one
 /// frame early.
-pub fn can_dock_occupier_garrison(
+pub(crate) fn can_dock_occupier_garrison(
     passenger: &GameEntity,
     building: &GameEntity,
     passenger_obj: &ObjectType,
     building_obj: &ObjectType,
     occupants: &BuildingOccupants,
     rules: &RuleSet,
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
 ) -> bool {
     if !building_obj.can_be_occupied {
         return false;
@@ -1107,14 +1150,11 @@ pub fn can_dock_occupier_garrison(
     if building.building_up() || building.building_down() {
         return false;
     }
-    let coord = crate::sim::movement::ground_pose::object_get_coords(
-        building,
-        sim.resolved_terrain.as_ref(),
-    );
+    let coord = crate::sim::movement::ground_pose::object_get_coords(building, terrain);
     if !crate::sim::cell_rect::cell_is_in_playfield_leptons(
         (coord.x, coord.y, coord.z),
-        sim.playfield_bounds(),
-        sim.resolved_terrain.as_ref(),
+        playfield_bounds,
+        terrain,
     ) {
         return false;
     }
@@ -1130,12 +1170,12 @@ pub fn can_dock_occupier_garrison(
             passenger_obj,
             building_obj,
             occupants,
-            &sim.interner,
-            &sim.house_alliances,
+            interner,
+            alliances,
             rules.ares_form(),
         );
     }
-    let passive = owner_is_multiplay_passive(building.owner(), &sim.houses);
+    let passive = owner_is_multiplay_passive(building.owner(), houses);
     let red_health = is_at_or_below_red_hp(
         building.health.current(),
         building_obj.strength,
@@ -1144,7 +1184,7 @@ pub fn can_dock_occupier_garrison(
     // Ares 3.0 10017060 (hook 0x457D58) replaces the occupier arm.
     if rules.ares_form() {
         crate::sim::ares_garrison::occupier_admitted(
-            sim,
+            type_tech_levels,
             passenger,
             building,
             passenger_obj,
@@ -1217,18 +1257,20 @@ fn assaulter_admitted(
 /// pass `this` when it is infantry and NULL otherwise (which it refuses):
 /// `FootClass::EnterBattleBunker` and `InfantryClass::PerCellProcess`.
 pub(crate) fn building_can_be_occupied_by(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     building_id: u64,
     infantry_id: u64,
 ) -> bool {
-    let Some((infantry, building, infantry_obj, building_obj, cargo)) = garrison_parts(
-        &sim.substrate.entities,
-        &sim.interner,
-        rules,
-        infantry_id,
-        building_id,
-    ) else {
+    let Some((infantry, building, infantry_obj, building_obj, cargo)) =
+        garrison_parts(entities, interner, rules, infantry_id, building_id)
+    else {
         return false;
     };
     if infantry.category() != EntityCategory::Infantry {
@@ -1241,7 +1283,12 @@ pub(crate) fn building_can_be_occupied_by(
         building_obj,
         cargo,
         rules,
-        sim,
+        playfield_bounds,
+        interner,
+        type_tech_levels,
+        alliances,
+        houses,
+        terrain,
     )
 }
 

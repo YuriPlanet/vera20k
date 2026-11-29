@@ -106,7 +106,18 @@ fn an_occupier_raids_an_empty_raidable_building_until_it_empties() {
     let gi = spawn(&mut sim, &rules, "GI", "Americans", 12, 10);
     let e2 = spawn(&mut sim, &rules, "E2", "Americans", 12, 12);
     let admits = |sim: &Simulation, id| {
-        crate::sim::passenger::building_can_be_occupied_by(sim, &rules, bunker, id)
+        crate::sim::passenger::building_can_be_occupied_by(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &rules,
+            bunker,
+            id,
+        )
     };
     assert!(!admits(&sim, e2), "CanBeOccupiedBy");
     assert!(admits(&sim, gi), "an empty raidable building");

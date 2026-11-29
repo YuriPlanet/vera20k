@@ -621,7 +621,14 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
         {
             continue;
         }
-        let from = super::world_fire::object_get_coords(&sim, source).unwrap();
+        let from = super::world_fire::object_get_coords(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            source,
+        )
+        .unwrap();
         let births: Vec<_> = sim
             .lifecycle_outputs
             .iter()
@@ -678,7 +685,18 @@ fn native_eruption_births_and_main_draws_match_the_original() {
         *sim.main_rng =
             SimRng::from_native_state_hex_for_test(row["main_rng_before"].as_str().unwrap());
         sim.lifecycle_outputs.clear_for_test();
-        super::radiation_beam::erupted(&mut sim, rules, source, weapon);
+        super::radiation_beam::erupted(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            &mut sim.main_rng,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            source,
+            weapon,
+        );
         let births: Vec<_> = sim
             .lifecycle_outputs
             .iter()

@@ -187,6 +187,7 @@ pub(crate) use infantry_scatter::infantry_setter_receiver;
 pub(crate) use movement_tick::tick_movement_with_grids;
 pub(crate) use track_fresh::find_blocking_object;
 pub(crate) use track_path::unit_setter_receiver;
+pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
 
 // ---------------------------------------------------------------------------
 // Types — shared across movement submodules

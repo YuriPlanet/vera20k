@@ -307,60 +307,72 @@ impl Simulation {
     pub(super) fn offline_player_map(&self) -> Option<InternedId> {
         self.session.current_house()
     }
+}
 
-    /// The movement step that drops another house's object from the player's
-    /// selection over the player's shroud: a selected object (`+0x83`) whose
-    /// owner fails the locomotor's owner test is deselected (vt+0x150) when
-    /// its Location is shrouded on the player's map (`MapClass::IsShrouded @
-    /// 0x00586360`, [`vision::point_is_shrouded`]). The fog arm's
-    /// `MapClass::IsFogged @ 0x005865E0` is `xor al, al; ret 4`, so it never
-    /// deselects. Without a player house or map nothing is asked.
-    ///
-    /// Four movement steps run it, each with its own owner test:
-    /// - Foot's `PerCellProcess` (`0x004D8DA7..0x004D8DF5`), on every Unit
-    ///   and Infantry cell arrival, and Fly's `Horizontal_Step`
-    ///   (`0x004CF55D..0x004CF5EC`) ask `0x0050B6F0`
-    ///   ([`Self::house_is_human_player`]), as does Tunnel's `Process`
-    ///   (`0x007290F6..0x0072918F`);
-    /// - Jumpjet's `Process` (`0x0054B07D..0x0054B10C`) compares the owner
-    ///   with PlayerPtr (`0x00A83D4C`).
-    ///
-    /// In skirmish both tests answer alike.
-    pub(crate) fn deselect_over_player_shroud(
-        &mut self,
-        id: u64,
-        player_owned: impl FnOnce(&Self, InternedId) -> bool,
+/// The movement step that drops another house's object from the player's
+/// selection over the player's shroud: a selected object (`+0x83`) whose
+/// owner fails the locomotor's owner test is deselected (vt+0x150) when
+/// its Location is shrouded on the player's map (`MapClass::IsShrouded @
+/// 0x00586360`, [`vision::point_is_shrouded`]). The fog arm's
+/// `MapClass::IsFogged @ 0x005865E0` is `xor al, al; ret 4`, so it never
+/// deselects. Without a player house or map nothing is asked.
+///
+/// Four movement steps run it, each with its own owner test:
+/// - Foot's `PerCellProcess` (`0x004D8DA7..0x004D8DF5`), on every Unit
+///   and Infantry cell arrival, and Fly's `Horizontal_Step`
+///   (`0x004CF55D..0x004CF5EC`) ask `0x0050B6F0`
+///   ([`Self::house_is_human_player`]), as does Tunnel's `Process`
+///   (`0x007290F6..0x0072918F`);
+/// - Jumpjet's `Process` (`0x0054B07D..0x0054B10C`) compares the owner
+///   with PlayerPtr (`0x00A83D4C`).
+///
+/// In skirmish both tests answer alike.
+pub(crate) fn deselect_over_player_shroud(
+    entities: &mut EntityStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    player_owned: impl FnOnce(
+        &EntityStore,
+        &ScenarioSession,
+        &FogState,
+        &FrameChannel<LifecycleOutput>,
+        Option<&ResolvedTerrainGrid>,
+        InternedId,
+    ) -> bool,
+) {
+    let (Some(player), Some(terrain)) = (session.current_house(), resolved_terrain) else {
+        return;
+    };
+    let Some(entity) = entities
+        .get(id)
+        .filter(|entity| entity.seldom.selection.is_selected())
+    else {
+        return;
+    };
+    if player_owned(
+        &*entities,
+        session,
+        fog,
+        &*lifecycle_outputs,
+        resolved_terrain,
+        entity.owner(),
     ) {
-        let (Some(player), Some(terrain)) =
-            (self.session.current_house(), self.resolved_terrain.as_ref())
-        else {
-            return;
-        };
-        let Some(entity) = self
-            .substrate
-            .entities
-            .get(id)
-            .filter(|entity| entity.seldom.selection.is_selected())
-        else {
-            return;
-        };
-        if player_owned(self, entity.owner()) {
-            return;
-        }
-        let location = crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
-        let cells = crate::map::resolved_terrain::NativeCellQuery::for_local_input(
-            terrain,
-            self.session.execution_topology().is_lockstep(),
-        );
-        if vision::point_is_shrouded(&self.fog, &cells, player, location) {
-            object_deselect(
-                &mut self.substrate.entities,
-                &mut self.lifecycle_outputs,
-                id,
-            );
-        }
+        return;
     }
+    let location = crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
+    let cells = crate::map::resolved_terrain::NativeCellQuery::for_local_input(
+        terrain,
+        session.execution_topology().is_lockstep(),
+    );
+    if vision::point_is_shrouded(fog, &cells, player, location) {
+        object_deselect(&mut *entities, &mut *lifecycle_outputs, id);
+    }
+}
 
+impl Simulation {
     /// Original Execute1016DE8B7 ->6E1A70 ->567F70 ->578100. Action+90
     /// names the waypoint; current Player+240 gates both local conceal and
     /// the immediate whole-map update independently of the Trigger House.

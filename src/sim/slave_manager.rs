@@ -92,18 +92,24 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::authority::queue_entity_mission_deferred;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::civilian_side_house;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::{
     PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, SimSoundEvent, Simulation,
@@ -764,7 +770,23 @@ impl Simulation {
         });
         if cell == drop && nav_com.is_none() {
             // 0x006AFBCC: pay, go inside and reload.
-            self.slave_deposit(slave, master, rules);
+            slave_deposit(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &self.session,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                self.resolved_terrain.as_ref(),
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                slave,
+                master,
+                rules,
+            );
             self.limbo_slave(slave, rules, frame_effects);
             let reload =
                 slave_manager(&self.substrate.entities, master).map_or(0, |m| m.reload_rate);
@@ -1800,46 +1822,75 @@ impl Simulation {
             log::debug!("slave {slave} Do_Action({action}): {cause}");
         }
     }
+}
 
-    /// The slave's deposit (`InfantryClass 0x00522D50` with the master as its
-    /// argument): each non-empty Storage slot in native type order leaves
-    /// whole and is paid to the master's house, the base amount and then the
-    /// purifier bonus ([`crate::sim::miner::pay_refinery_owner`]); any payment
-    /// ends with the master's `vt+0x468` (a building's refinery smoke).
-    pub(crate) fn slave_deposit(&mut self, slave: u64, master: u64, rules: &RuleSet) {
-        let Some(mut cargo) = self
-            .substrate
-            .entities
-            .get_mut(slave)
-            .map(|entity| std::mem::take(&mut entity.seldom.slave.cargo))
-        else {
-            return;
-        };
-        let mut paid = false;
-        while let Some((slot, bales)) = crate::sim::miner::drain_first_slot(&mut cargo) {
-            crate::sim::miner::pay_refinery_owner(
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &mut self.houses,
-                rules,
-                master,
-                slot,
-                bales,
-            );
-            paid = true;
-        }
-        if paid
-            && self
-                .substrate
-                .entities
-                .get(master)
-                .is_some_and(|owner| owner.category() == EntityCategory::Structure)
-        {
-            crate::sim::world::building_anim::emit_refinery_smoke(self, rules, master);
-        }
+/// The slave's deposit (`InfantryClass 0x00522D50` with the master as its
+/// argument): each non-empty Storage slot in native type order leaves
+/// whole and is paid to the master's house, the base amount and then the
+/// purifier bonus ([`crate::sim::miner::pay_refinery_owner`]); any payment
+/// ends with the master's `vt+0x468` (a building's refinery smoke).
+pub(crate) fn slave_deposit(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    slave: u64,
+    master: u64,
+    rules: &RuleSet,
+) {
+    let Some(mut cargo) = substrate
+        .entities
+        .get_mut(slave)
+        .map(|entity| std::mem::take(&mut entity.seldom.slave.cargo))
+    else {
+        return;
+    };
+    let mut paid = false;
+    while let Some((slot, bales)) = crate::sim::miner::drain_first_slot(&mut cargo) {
+        crate::sim::miner::pay_refinery_owner(
+            &substrate.entities,
+            interner,
+            session,
+            &mut *houses,
+            rules,
+            master,
+            slot,
+            bales,
+        );
+        paid = true;
     }
+    if paid
+        && substrate
+            .entities
+            .get(master)
+            .is_some_and(|owner| owner.category() == EntityCategory::Structure)
+    {
+        crate::sim::world::building_anim::emit_refinery_smoke(
+            substrate,
+            interner,
+            terrain_objects,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            projectiles,
+            waves,
+            terrain,
+            smudge_grid,
+            alpha_shapes,
+            rules,
+            master,
+        );
+    }
+}
 
+impl Simulation {
     /// RemoveSlave (`0x006B0A20`), from the dying slave's receiver
     /// (`0x0051808E`) and destructor (`0x00517E22`): the last node holding it
     /// loses it and waits `SlaveRegenRate` frames (state 6).

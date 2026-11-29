@@ -44,6 +44,7 @@ use crate::sim::cell_kernel::{native_xy_distance, native_xyz_distance};
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
@@ -55,9 +56,12 @@ use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::movement_tick::FootPathRequest;
 use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::movement::track_host::track_survives;
+use crate::sim::movement::track_path::foot_can_fire_at_target;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
@@ -832,32 +836,52 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    /// 0x005163B0: an object NavCom (Unit or Infantry) within 24 cells cuts
-    /// the path there; else a TarCom the Foot can fire at drops the head.
-    fn hover_trim_path(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !runtime(entity).is_some_and(HoverRuntime::is_moving) || path_word(entity, 0).is_none() {
-            return;
-        }
-        let destination = null_coord(runtime(entity).and_then(|hover| hover.destination));
-        if self.substrate.trim_path_for_object_navcom(id, destination) {
-            return;
-        }
-        if self.foot_can_fire_at_target(id, rules, registry) == Some(true)
-            && let Some(entity) = self.substrate.entities.get_mut(id)
-        {
-            entity.navigation.path_replay_mut().clear_live_head();
-        }
+/// 0x005163B0: an object NavCom (Unit or Infantry) within 24 cells cuts
+/// the path there; else a TarCom the Foot can fire at drops the head.
+fn hover_trim_path(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if !runtime(entity).is_some_and(HoverRuntime::is_moving) || path_word(entity, 0).is_none() {
+        return;
     }
+    let destination = null_coord(runtime(entity).and_then(|hover| hover.destination));
+    if substrate.trim_path_for_object_navcom(id, destination) {
+        return;
+    }
+    if foot_can_fire_at_target(
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        binary_frame,
+        id,
+        rules,
+        registry,
+    ) == Some(true)
+        && let Some(entity) = substrate.entities.get_mut(id)
+    {
+        entity.navigation.path_replay_mut().clear_live_head();
+    }
+}
 
+impl Simulation {
     /// `Path_And_Arrival` 0x005164D0; `urgency` is Find_Path's third
     /// argument.
     fn hover_path_and_arrival(
@@ -869,7 +893,18 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> Result<(), FrameAdvanceError> {
         let frame = self.session.binary_frame();
-        self.hover_trim_path(id, rules, registry);
+        hover_trim_path(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+            registry,
+        );
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(());
         };

@@ -586,7 +586,18 @@ fn ignore_defenses_skips_the_shield_stage() {
         target.phobos_armor_multiplier(),
     );
     assert!(
-        pre_receive_damage(&mut sim, &rules, &event, input, &divisors).is_none(),
+        pre_receive_damage(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &rules,
+            &event,
+            input,
+            &divisors
+        )
+        .is_none(),
         "the installed hook sits inside `if (!IgnoreDefenses)`"
     );
     assert_eq!(shield(&sim).hp(), 100);
@@ -618,8 +629,18 @@ fn pre_stage_absorbs_before_the_receiver() {
         &sim.houses,
         target.phobos_armor_multiplier(),
     );
-    let receipt = pre_receive_damage(&mut sim, &rules, &event, input, &divisors)
-        .expect("a shield owns the hit");
+    let receipt = pre_receive_damage(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &rules,
+        &event,
+        input,
+        &divisors,
+    )
+    .expect("a shield owns the hit");
     assert_eq!(receipt.remaining, 0);
     assert_eq!(shield(&sim).hp(), 60);
 }
@@ -663,8 +684,22 @@ fn a_warhead_that_cannot_target_the_owners_house_skips_absorption() {
     let enemy = sim.interner.intern("Other");
     let warhead = rules.warhead("WH").unwrap();
 
-    assert!(!can_target_house(warhead, Some(owner), owner, &sim));
-    assert!(can_target_house(warhead, Some(enemy), owner, &sim));
+    assert!(!can_target_house(
+        warhead,
+        Some(owner),
+        owner,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses
+    ));
+    assert!(can_target_house(
+        warhead,
+        Some(enemy),
+        owner,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses
+    ));
 }
 
 #[test]

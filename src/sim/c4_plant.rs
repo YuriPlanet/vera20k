@@ -390,7 +390,15 @@ impl Simulation {
         if let Some(infantry) = self.substrate.entities.get_mut(id) {
             infantry.navigation.stop_moving();
         }
-        crate::sim::combat::world_fire::start_uncloaking_to_fire(self, rules, id);
+        crate::sim::combat::world_fire::start_uncloaking_to_fire(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.receiver_fixture,
+            &mut self.sound_events,
+            rules,
+            id,
+        );
         Self::rearm_c4_planter(
             &self.interner,
             &self.session,
@@ -442,7 +450,15 @@ impl Simulation {
             if let Some(infantry) = self.substrate.entities.get_mut(id) {
                 infantry.navigation.stop_moving();
             }
-            crate::sim::combat::world_fire::start_uncloaking_to_fire(self, rules, id);
+            crate::sim::combat::world_fire::start_uncloaking_to_fire(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.receiver_fixture,
+                &mut self.sound_events,
+                rules,
+                id,
+            );
         } else if target.building.pending_c4_detonation.pending().is_none() {
             let fuse = rules.c4_delay_frames();
             self.substrate.flash_building(building, fuse / 2, frame);

@@ -330,7 +330,16 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
         .as_ref()
         .unwrap()
         .native_cell_identity(no_driver);
-    assert!(damage_dispatch::select_driver(&mut LiveCells::new(driver.sim), cell).is_none());
+    assert!(
+        damage_dispatch::select_driver(
+            &mut LiveCells::new(
+                driver.sim.resolved_terrain.as_ref(),
+                driver.sim.overlay_grid.as_ref()
+            ),
+            cell
+        )
+        .is_none()
+    );
     assert!(!driver.apply_damage_to_cell(no_driver));
     assert_eq!(runtime.simulation.pending_bridge_collapses.at(0), None);
     assert_eq!(
@@ -370,9 +379,15 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
                 .then_some(id)
         })
         .expect("actual physical Hills CABHUT73,73");
-    let (anchor, _) = ramp_repair::hut_anchor(&mut LiveCells::new(&runtime.simulation), (73, 73))
-        .unwrap()
-        .expect("native hut starter admission");
+    let (anchor, _) = ramp_repair::hut_anchor(
+        &mut LiveCells::new(
+            runtime.simulation.resolved_terrain.as_ref(),
+            runtime.simulation.overlay_grid.as_ref(),
+        ),
+        (73, 73),
+    )
+    .unwrap()
+    .expect("native hut starter admission");
     assert_eq!(anchor, (76, 75));
     let health = runtime
         .simulation

@@ -46,9 +46,12 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::credit_income;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::NativeF32Bits;
@@ -395,7 +398,18 @@ impl Simulation {
             arms.undo_reverse_engineer = true;
         }
         if spy.reset_super_weapons {
-            arms.supers_reset = self.reset_infiltrated_supers(building_id, owner, object, rules);
+            arms.supers_reset = reset_infiltrated_supers(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.sound_events,
+                &self.houses,
+                &mut self.super_weapons,
+                building_id,
+                owner,
+                object,
+                rules,
+            );
         }
         if let Some(type_id) = spy
             .super_weapon
@@ -472,48 +486,61 @@ impl Simulation {
         }
         arms
     }
+}
 
-    /// `SpyEffect.ResetSuperweapons`: [`crate::sim::superweapon::reset_super`]
-    /// of each Super of the building's type and its upgrade slots (`+0x5EC`)
-    /// that `owner` has available. Answers whether one was reset.
-    fn reset_infiltrated_supers(
-        &mut self,
-        building_id: u64,
-        owner: InternedId,
-        object: &crate::rules::object_type::ObjectType,
-        rules: &RuleSet,
-    ) -> bool {
-        let upgrades = self
-            .substrate
-            .entities
-            .get(building_id)
-            .map(|building| *building.building_upgrades().types())
-            .unwrap_or_default();
-        let supers: Vec<String> = std::iter::once(Some(object))
-            .chain(
-                upgrades
-                    .into_iter()
-                    .map(|upgrade| upgrade.and_then(|id| self.object_type(id, rules))),
-            )
-            .flatten()
-            .flat_map(crate::sim::superweapon::type_super_weapons)
-            .filter(|name| {
-                crate::sim::superweapon::super_weapon_available(self, rules, owner, name)
-            })
-            .map(str::to_owned)
-            .collect();
-        for name in &supers {
-            crate::sim::superweapon::reset_super(
-                &self.interner,
-                &self.session,
-                &mut self.substrate,
-                &mut self.sound_events,
-                &mut self.super_weapons,
+/// `SpyEffect.ResetSuperweapons`: [`crate::sim::superweapon::reset_super`]
+/// of each Super of the building's type and its upgrade slots (`+0x5EC`)
+/// that `owner` has available. Answers whether one was reset.
+fn reset_infiltrated_supers(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    super_weapons: &mut SuperWeapons,
+    building_id: u64,
+    owner: InternedId,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    let upgrades = substrate
+        .entities
+        .get(building_id)
+        .map(|building| *building.building_upgrades().types())
+        .unwrap_or_default();
+    let supers: Vec<String> = std::iter::once(Some(object))
+        .chain(
+            upgrades
+                .into_iter()
+                .map(|upgrade| upgrade.and_then(|id| interner.object_type(id, rules))),
+        )
+        .flatten()
+        .flat_map(crate::sim::superweapon::type_super_weapons)
+        .filter(|name| {
+            crate::sim::superweapon::super_weapon_available(
+                &substrate.entities,
+                interner,
+                session,
+                houses,
+                &*super_weapons,
                 rules,
                 owner,
                 name,
-            );
-        }
-        !supers.is_empty()
+            )
+        })
+        .map(str::to_owned)
+        .collect();
+    for name in &supers {
+        crate::sim::superweapon::reset_super(
+            interner,
+            session,
+            &mut *substrate,
+            &mut *sounds,
+            &mut *super_weapons,
+            rules,
+            owner,
+            name,
+        );
     }
+    !supers.is_empty()
 }

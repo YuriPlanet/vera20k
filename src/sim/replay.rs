@@ -717,7 +717,12 @@ impl ScenarioServiceInput {
             Self::StepChronoScreen => {
                 // These write the world outside a frame step.
                 sim.note_revision();
-                sim.step_chrono_screen()
+                step_chrono_screen(
+                    &mut sim.session,
+                    &mut sim.lighting_sources,
+                    &sim.lightning_storm,
+                    &sim.psychic_dominator,
+                )
             }
         }
     }
@@ -828,6 +833,7 @@ use crate::sim::campaign_carry_over::restore_campaign_carry_over;
 use crate::sim::movement::path_batch::batch_path_searches;
 use crate::sim::movement::path_batch::path_batch_stats;
 use crate::sim::native_identity::native_identity_prefix_checkpoint;
+use crate::sim::superweapon::chrono_screen::step_chrono_screen;
 use crate::sim::world::batch_target_scans;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;

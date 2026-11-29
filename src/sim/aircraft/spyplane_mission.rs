@@ -25,6 +25,8 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::aircraft_edge_cell;
@@ -73,7 +75,7 @@ pub(super) fn approach(
         id,
         target,
     );
-    let range = weapon(sim, id, rules).map(|(range, _)| range);
+    let range = weapon(&sim.substrate.entities, &sim.interner, id, rules).map(|(range, _)| range);
     match target {
         None => {
             sim.assign_aircraft_destination(id, None, rules, frame_effects);
@@ -120,7 +122,9 @@ pub(super) fn overfly(
         id,
         target,
     );
-    if weapon(sim, id, rules).is_some_and(|(range, _)| distance <= range) {
+    if weapon(&sim.substrate.entities, &sim.interner, id, rules)
+        .is_some_and(|(range, _)| distance <= range)
+    {
         snapshot(sim, id, rules, false, frame_effects);
     }
     if super::nav_com_absent(&sim.substrate.entities, id) {
@@ -132,13 +136,18 @@ pub(super) fn overfly(
 /// GetWeapon(0) (vt+0x3F8 = `0x0070E140`) at the plane's veterancy: its
 /// `Range=` in leptons (`+0xB4`) and `Damage=` (`+0xA4`). Native reads the
 /// weapon without a NULL test; no retail Spy Plane lacks one.
-fn weapon(sim: &Simulation, id: u64, rules: &RuleSet) -> Option<(i32, i32)> {
-    let plane = sim.substrate.entities.get(id)?;
-    let object = sim.interner.object_type(plane.type_ref(), rules)?;
-    let weapon =
+fn weapon(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(i32, i32)> {
+    let plane = entities.get(id)?;
+    let object = interner.object_type(plane.type_ref(), rules)?;
+    let primary =
         crate::sim::combat::combat_weapon::primary_for_tier(object, plane.veterancy.rank())
-            .and_then(|weapon| rules.weapon(weapon))?;
-    Some((weapon.range_leptons, weapon.damage))
+            .and_then(|name| rules.weapon(name))?;
+    Some((primary.range_leptons, primary.damage))
 }
 
 /// The opposite edge (`HouseClass @ 0x0050DAC0`), a cell on it
@@ -187,7 +196,7 @@ fn snapshot(
     sound: bool,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    let Some((_, damage)) = weapon(sim, id, rules) else {
+    let Some((_, damage)) = weapon(&sim.substrate.entities, &sim.interner, id, rules) else {
         return;
     };
     sim.refresh_object_sight(id, rules, damage, frame_effects);

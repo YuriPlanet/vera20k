@@ -12,6 +12,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 use super::LifecycleTestEvent;
 use super::{LifecycleOutput, UninitContext};
 use crate::sim::anim_class::AnimStore;
+use crate::sim::building_art::clear_all_building_anim_slots;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::forget_ext_module_object;
 #[cfg(feature = "phobos")]
@@ -499,7 +500,15 @@ impl Simulation {
                 .flatten()
                 .filter(|object| {
                     crate::sim::production::can_build(
-                        self,
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &self.production,
+                        &self.session,
+                        &self.debug_tools,
+                        &self.houses,
+                        &self.trigger_runtime,
+                        &self.ext_modules,
                         rules,
                         entity.owner(),
                         object,
@@ -642,7 +651,18 @@ impl Simulation {
             // Anims, before Techno tracking removal43BF34. Whole original
             // UnInit/drain control: building_death_anims joined evidence,
             // gamemd.
-            self.clear_all_building_anim_slots(stable_id);
+            clear_all_building_anim_slots(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.fog,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                stable_id,
+            );
             self.clear_building_damage_fire_slots(stable_id, context.rules());
             // Building43BE47..43BEF0 rechecks existing grants when one of its
             // actual457630/457690 providers departs. This is a destructor
@@ -654,9 +674,18 @@ impl Simulation {
                     .entities
                     .get(stable_id)
                     .filter(|entity| {
-                        crate::sim::superweapon::provided_supers(self, rules, entity, false)
-                            .next()
-                            .is_some()
+                        crate::sim::superweapon::provided_supers(
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.session,
+                            &self.houses,
+                            &self.super_weapons,
+                            rules,
+                            entity,
+                            false,
+                        )
+                        .next()
+                        .is_some()
                     })
                     .map(|entity| entity.owner())
             {

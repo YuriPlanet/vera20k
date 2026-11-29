@@ -30,16 +30,25 @@ use crate::sim::world::Simulation;
 
 use super::{TeamScriptState, TeamTarget, script_action_at};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_claims;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::object_distance_to;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::actions::patrol_scan_due;
+use crate::sim::team_script_vm::actions::team_leader;
+use crate::sim::team_script_vm::follow_friendlies::team_follow_friendly_center;
 use crate::sim::team_script_vm::orders::team_member_queue_mission;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::ScanBatch;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::finish_batched_scans;
 use crate::sim::world::owner_is_human;
 
@@ -262,14 +271,22 @@ impl Simulation {
             .unfilled_team_timeout(rules.general.dissolve_unfilled_team_delay);
         let teams: Vec<u64> = self.team_script_vm.teams.keys().copied().collect();
         if self.target_scans_batched() {
-            let leaders = self.due_patrol_leaders(rules);
+            let leaders = due_patrol_leaders(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                &self.scan_batch,
+                self.session.binary_frame(),
+                rules,
+            );
             self.answer_batched_direct_scans(&leaders, ScanMission::Guard, rules, registry);
         }
         for team_id in teams {
             let Some(team) = self.team_script_vm.teams.get(&team_id) else {
                 continue;
             };
-            if self.team_own_turn(team_id)
+            if team_own_turn(&self.scan_batch, self.session.binary_frame(), team_id)
                 || !team_update_can_wait(&self.session, &self.team_script_vm, &self.houses, team)
             {
                 self.team_ai(
@@ -283,24 +300,26 @@ impl Simulation {
         }
         finish_batched_scans(&mut self.scan_batch);
     }
+}
 
-    /// The frames between a team's own turns ([`Self::run_team_ai_pass`]):
-    /// `None`, every frame as natively, unless target scans are batched.
-    pub(super) fn team_update_period(&self) -> Option<u32> {
-        self.target_scans_batched().then_some(TEAM_UPDATE_PERIOD)
-    }
+/// The frames between a team's own turns ([`Self::run_team_ai_pass`]):
+/// `None`, every frame as natively, unless target scans are batched.
+pub(super) fn team_update_period(scan_batch_slot: &Option<ScanBatch>) -> Option<u32> {
+    scan_batch_slot.is_some().then_some(TEAM_UPDATE_PERIOD)
+}
 
-    /// Whether this frame is team `team_id`'s own turn: the frame plus its
-    /// phase, its id modulo the period, is a multiple of the period; every
-    /// frame is without one. Team ids rise with construction and are saved,
-    /// so the phase keeps no state of its own.
-    pub(super) fn team_own_turn(&self, team_id: u64) -> bool {
-        self.team_update_period().is_none_or(|period| {
-            (u64::from(self.session.binary_frame()) + team_id % u64::from(period))
-                % u64::from(period)
-                == 0
-        })
-    }
+/// Whether this frame is team `team_id`'s own turn: the frame plus its
+/// phase, its id modulo the period, is a multiple of the period; every
+/// frame is without one. Team ids rise with construction and are saved,
+/// so the phase keeps no state of its own.
+pub(super) fn team_own_turn(
+    scan_batch_slot: &Option<ScanBatch>,
+    binary_frame: u32,
+    team_id: u64,
+) -> bool {
+    team_update_period(scan_batch_slot).is_none_or(|period| {
+        (u64::from(binary_frame) + team_id % u64::from(period)) % u64::from(period) == 0
+    })
 }
 
 /// Whether `team`'s update may wait for its own turn this frame
@@ -364,32 +383,49 @@ fn team_update_can_wait(
     }
 }
 
-impl Simulation {
-    /// The leaders whose patrol scan (Script16's, mask 1) this step reaches
-    /// as the teams stand before its first update: of a formed team neither
-    /// reforming nor under strength nor waiting out a suspension, which
-    /// [`Self::team_ai`] lets reach its script, on action 16 with no step
-    /// pending, whose scan is due ([`Self::patrol_scan_due`]): only on the
-    /// team's own turn, which always runs. An earlier update can still
-    /// change that; an answer no scan takes is dropped.
-    pub(super) fn due_patrol_leaders(&self, rules: &RuleSet) -> Vec<u64> {
-        let frame = self.session.binary_frame() as i32;
-        let vm = &self.team_script_vm;
-        vm.teams
-            .iter()
-            .filter(|&(&id, team)| {
-                team.formed
-                    && !team.reforming
-                    && !team.under_strength
-                    && !team.waits_out_suspension(frame)
-                    && !team.advance_pending
-                    && team.current_action(vm) == 16
-                    && self.patrol_scan_due(id, rules) == Some(true)
-            })
-            .filter_map(|(&id, _)| self.team_leader(id, rules))
-            .collect()
-    }
+/// The leaders whose patrol scan (Script16's, mask 1) this step reaches
+/// as the teams stand before its first update: of a formed team neither
+/// reforming nor under strength nor waiting out a suspension, which
+/// [`Self::team_ai`] lets reach its script, on action 16 with no step
+/// pending, whose scan is due ([`Self::patrol_scan_due`]): only on the
+/// team's own turn, which always runs. An earlier update can still
+/// change that; an answer no scan takes is dropped.
+pub(super) fn due_patrol_leaders(
+    object_placement_scope_depth: u32,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    teams: &crate::sim::team_script_vm::TeamScriptVm,
+    scan_batch_slot: &Option<ScanBatch>,
+    binary_frame: u32,
+    rules: &RuleSet,
+) -> Vec<u64> {
+    let frame = binary_frame as i32;
+    let vm = teams;
+    vm.teams
+        .iter()
+        .filter(|&(&id, team)| {
+            team.formed
+                && !team.reforming
+                && !team.under_strength
+                && !team.waits_out_suspension(frame)
+                && !team.advance_pending
+                && team.current_action(vm) == 16
+                && patrol_scan_due(scan_batch_slot, binary_frame, id, rules) == Some(true)
+        })
+        .filter_map(|(&id, _)| {
+            team_leader(
+                object_placement_scope_depth,
+                entities,
+                interner,
+                teams,
+                id,
+                rules,
+            )
+        })
+        .collect()
+}
 
+impl Simulation {
     /// `TeamClass::AI @ 0x006E9140` up to its action dispatch.
     fn team_ai(
         &mut self,
@@ -634,7 +670,17 @@ impl Simulation {
         // also applies to callers outside the action handler (formation,
         // regroup and the team's ordinary AI pass).
         if team.current_action(vm) == 10 {
-            let (zone, closest) = self.team_follow_friendly_center(team_id);
+            let (zone, closest) = team_follow_friendly_center(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &self.team_script_vm,
+                self.resolved_terrain.as_ref(),
+                team_id,
+            );
             if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
                 team.zone = zone;
                 team.closest_member = closest;
@@ -662,7 +708,8 @@ impl Simulation {
             center_sample(
                 entity,
                 member.initiated,
-                guard_slower && self.guard_slower_weight(entity, rules),
+                guard_slower
+                    && guard_slower_weight(&self.interner, &self.type_tech_levels, entity, rules),
                 naval_transport,
                 self.object_placement_scope_active(),
             )
@@ -705,24 +752,32 @@ impl Simulation {
             team.closest_member = closest;
         }
     }
+}
 
-    /// `FootClass vt+0x4E0` (`0x004DBFD0`), which a `GuardSlower=` team's
-    /// centre weights twice: a type of `TechLevel=-1`, or `DeploysInto=` a
-    /// building, or of converted speed 13 leptons/frame or less
-    /// (`TechnoTypeClass::Read_INI @ 0x0071465F`). Its first test, a NULL
-    /// `GetWeapon(0)` (`0x004DBFD7..0x004DBFE1`), never passes: GetWeapon
-    /// `0x0070E140` returns NULL only for index -1 and otherwise the address
-    /// of a weapon slot (`0x007177C0`/`0x007177E0`), so an unarmed member is
-    /// weighted by those three tests alone.
-    fn guard_slower_weight(&self, entity: &GameEntity, rules: &RuleSet) -> bool {
-        self.object_type(entity.type_ref(), rules)
-            .is_some_and(|object| {
-                self.object_tech_level(object) == -1
-                    || object.deploys_into.is_some()
-                    || crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed) <= 13
-            })
-    }
+/// `FootClass vt+0x4E0` (`0x004DBFD0`), which a `GuardSlower=` team's
+/// centre weights twice: a type of `TechLevel=-1`, or `DeploysInto=` a
+/// building, or of converted speed 13 leptons/frame or less
+/// (`TechnoTypeClass::Read_INI @ 0x0071465F`). Its first test, a NULL
+/// `GetWeapon(0)` (`0x004DBFD7..0x004DBFE1`), never passes: GetWeapon
+/// `0x0070E140` returns NULL only for index -1 and otherwise the address
+/// of a weapon slot (`0x007177C0`/`0x007177E0`), so an unarmed member is
+/// weighted by those three tests alone.
+fn guard_slower_weight(
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    entity: &GameEntity,
+    rules: &RuleSet,
+) -> bool {
+    interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| {
+            type_tech_levels.get(object) == -1
+                || object.deploys_into.is_some()
+                || crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed) <= 13
+        })
+}
 
+impl Simulation {
     /// `vt+0x1AC Can_Enter_Cell(cell, -1, -1, NULL, 1)` is not "move ok"
     /// (non-zero) for `member`, by its class's own answer
     /// ([`Simulation::mover_can_enter`]). An answer VERA cannot read admits.
@@ -953,7 +1008,14 @@ impl Simulation {
                 }
                 // Inline GetLeader6EA2E5..341 has the same owner as Script16,
                 // Script54 and House50D170: highest live joined LeadershipRating.
-                let Some(leader) = self.team_leader(team_id, rules) else {
+                let Some(leader) = team_leader(
+                    self.object_placement_scope_depth(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.team_script_vm,
+                    team_id,
+                    rules,
+                ) else {
                     continue;
                 };
                 let from = ((source.x / 256) as i16, (source.y / 256) as i16);
@@ -979,152 +1041,205 @@ impl Simulation {
         }
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
     }
+}
 
-    /// `TeamClass::Took_Damage @ 0x006EB380`, from `FootClass::ReceiveDamage
-    /// @ 0x004D7453` when member `member` took damage from `source` with a
-    /// result other than none (0) and gone (5): unless the TeamType is
-    /// `Suicide=`, a forming team loses its centre and reforms; a formed one
-    /// does too for an `Annoyance=` TeamType, unless `source` is a member,
-    /// the head is an aircraft or unarmed (`GetWeapon(0)`), or `source` is
-    /// the team's move target. Nothing after those writes has an effect in
-    /// stock gamemd (`0x006EB432..0x006EB477` ends in a discarded `WhatAmI`);
-    /// Ares replaces that tail ([`Self::ares_team_retaliate`]).
-    pub(crate) fn team_took_damage(
-        &mut self,
-        member: u64,
-        source: Option<u64>,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        let ares = rules.ares_form();
-        let Some(source) = source else {
-            return;
-        };
-        let Some(team_id) = self.team_script_vm.member_team.get(&member).copied() else {
-            return;
-        };
-        let vm = &self.team_script_vm;
-        let Some(team) = vm.teams.get(&team_id) else {
-            return;
-        };
-        let definition = team.team_type_id.and_then(|id| vm.team_types.get(&id));
-        if definition.is_some_and(|definition| definition.suicide) {
-            return;
-        }
-        let formed = team.formed;
-        if formed {
-            if team.members.iter().any(|member| member.id == source) {
-                return;
-            }
-            let Some(head) = team
-                .members
-                .first()
-                .and_then(|head| self.substrate.entities.get(head.id))
-            else {
-                return;
-            };
-            if head.category() == EntityCategory::Aircraft
-                || !first_weapon_armed(&self.interner, head, rules)
-                || team.focus == Some(TeamTarget::Object(source))
-            {
-                return;
-            }
-            let annoyance = team
-                .team_type_id
-                .and_then(|id| vm.team_type_ini.get(&id))
-                .is_some_and(|metadata| metadata.annoyance);
-            if !annoyance {
-                if ares {
-                    self.ares_team_retaliate(team_id, source, rules, registry);
-                }
-                return;
-            }
-        }
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
-            team.zone = None;
-            team.reforming = true;
-        }
-        if ares && formed {
-            self.ares_team_retaliate(team_id, source, rules, registry);
-        }
+/// `TeamClass::Took_Damage @ 0x006EB380`, from `FootClass::ReceiveDamage
+/// @ 0x004D7453` when member `member` took damage from `source` with a
+/// result other than none (0) and gone (5): unless the TeamType is
+/// `Suicide=`, a forming team loses its centre and reforms; a formed one
+/// does too for an `Annoyance=` TeamType, unless `source` is a member,
+/// the head is an aircraft or unarmed (`GetWeapon(0)`), or `source` is
+/// the team's move target. Nothing after those writes has an effect in
+/// stock gamemd (`0x006EB432..0x006EB477` ends in a discarded `WhatAmI`);
+/// Ares replaces that tail ([`Self::ares_team_retaliate`]).
+pub(crate) fn team_took_damage(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    teams: &mut crate::sim::team_script_vm::TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    member: u64,
+    source: Option<u64>,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let ares = rules.ares_form();
+    let Some(source) = source else {
+        return;
+    };
+    let Some(team_id) = teams.member_team.get(&member).copied() else {
+        return;
+    };
+    let vm = &*teams;
+    let Some(team) = vm.teams.get(&team_id) else {
+        return;
+    };
+    let definition = team.team_type_id.and_then(|id| vm.team_types.get(&id));
+    if definition.is_some_and(|definition| definition.suicide) {
+        return;
     }
-
-    /// Ares TeamClass_AttackedBy_Retaliate (1003A180, hook 0x6EB432), the
-    /// formed team's tail under `[General] TeamRetaliate=yes`. An armed
-    /// Techno focus (`+0x40`, `GetWeapon(0)`) is kept unless the team has a
-    /// centre (`+0x34`) that the focus is close enough to attack:
-    /// IsCloseEnoughToAttackCoords (vt+0x3B0, `0x006F7930`) is CanFireAt of
-    /// the cell at the centre's GetCoords with the weapon SelectWeapon picks
-    /// against that cell. Otherwise an attacker that is no Aircraft, of no
-    /// House the team's owner is allied with (IsAlliedWith, inlined) and, for
-    /// a Foot, neither in limbo nor `ConsideredAircraft=` becomes the focus.
-    fn ares_team_retaliate(
-        &mut self,
-        team_id: u64,
-        attacker: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        if !rules.ares_general().team_retaliate() {
+    let formed = team.formed;
+    if formed {
+        if team.members.iter().any(|member| member.id == source) {
             return;
         }
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(head) = team.members.first().and_then(|head| entities.get(head.id)) else {
             return;
         };
-        let (focus, zone, owner) = (team.focus, team.zone, team.owner);
-        if let Some(TeamTarget::Object(focus)) = focus
-            && self
-                .substrate
-                .entities
-                .get(focus)
-                .is_some_and(|entity| first_weapon_armed(&self.interner, entity, rules))
-        {
-            let Some(zone) = zone else {
-                return;
-            };
-            let cells = self
-                .resolved_terrain
-                .as_ref()
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-            let Some(centre) = crate::sim::movement::ground_pose::target_get_coords(
-                zone.target_kind(),
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.terrain_objects,
-                cells.as_ref(),
-            ) else {
-                return;
-            };
-            let (x, y) = crate::sim::movement::coord_cell(centre);
-            let cell = crate::sim::combat::TargetKind::Cell(x as u16, y as u16);
-            if !self.techno_can_fire_at_target(focus, cell, rules, registry) {
-                return;
-            }
-        }
-        let Some(attacker_entity) = self.substrate.entities.get(attacker) else {
-            return;
-        };
-        if attacker_entity.category() == EntityCategory::Aircraft
-            || crate::sim::combat::combat_weapon::is_ally_by_object(
-                Some(&self.house_alliances),
-                &self.interner,
-                owner,
-                attacker_entity.owner(),
-            )
-            || (attacker_entity.category().is_foot()
-                && (attacker_entity.lifecycle.in_limbo()
-                    || self
-                        .interner
-                        .object_type(attacker_entity.type_ref(), rules)
-                        .is_some_and(|object| object.considered_aircraft)))
+        if head.category() == EntityCategory::Aircraft
+            || !first_weapon_armed(interner, head, rules)
+            || team.focus == Some(TeamTarget::Object(source))
         {
             return;
         }
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
-            team.focus = Some(TeamTarget::Object(attacker));
+        let annoyance = team
+            .team_type_id
+            .and_then(|id| vm.team_type_ini.get(&id))
+            .is_some_and(|metadata| metadata.annoyance);
+        if !annoyance {
+            if ares {
+                ares_team_retaliate(
+                    occupancy,
+                    entities,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    alliances,
+                    teams,
+                    terrain,
+                    overlays,
+                    binary_frame,
+                    team_id,
+                    source,
+                    rules,
+                    registry,
+                );
+            }
+            return;
         }
     }
+    if let Some(team) = teams.teams.get_mut(&team_id) {
+        team.zone = None;
+        team.reforming = true;
+    }
+    if ares && formed {
+        ares_team_retaliate(
+            occupancy,
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            alliances,
+            teams,
+            terrain,
+            overlays,
+            binary_frame,
+            team_id,
+            source,
+            rules,
+            registry,
+        );
+    }
+}
 
+/// Ares TeamClass_AttackedBy_Retaliate (1003A180, hook 0x6EB432), the
+/// formed team's tail under `[General] TeamRetaliate=yes`. An armed
+/// Techno focus (`+0x40`, `GetWeapon(0)`) is kept unless the team has a
+/// centre (`+0x34`) that the focus is close enough to attack:
+/// IsCloseEnoughToAttackCoords (vt+0x3B0, `0x006F7930`) is CanFireAt of
+/// the cell at the centre's GetCoords with the weapon SelectWeapon picks
+/// against that cell. Otherwise an attacker that is no Aircraft, of no
+/// House the team's owner is allied with (IsAlliedWith, inlined) and, for
+/// a Foot, neither in limbo nor `ConsideredAircraft=` becomes the focus.
+fn ares_team_retaliate(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    teams: &mut crate::sim::team_script_vm::TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    team_id: u64,
+    attacker: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if !rules.ares_general().team_retaliate() {
+        return;
+    }
+    let Some(team) = teams.teams.get(&team_id) else {
+        return;
+    };
+    let (focus, zone, owner) = (team.focus, team.zone, team.owner);
+    if let Some(TeamTarget::Object(focus)) = focus
+        && entities
+            .get(focus)
+            .is_some_and(|entity| first_weapon_armed(interner, entity, rules))
+    {
+        let Some(zone) = zone else {
+            return;
+        };
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let Some(centre) = crate::sim::movement::ground_pose::target_get_coords(
+            zone.target_kind(),
+            entities,
+            voxel_anims,
+            terrain_objects,
+            cells.as_ref(),
+        ) else {
+            return;
+        };
+        let (x, y) = crate::sim::movement::coord_cell(centre);
+        let cell = crate::sim::combat::TargetKind::Cell(x as u16, y as u16);
+        if !techno_can_fire_at_target(
+            occupancy,
+            entities,
+            interner,
+            terrain_objects,
+            alliances,
+            terrain,
+            overlays,
+            binary_frame,
+            focus,
+            cell,
+            rules,
+            registry,
+        ) {
+            return;
+        }
+    }
+    let Some(attacker_entity) = entities.get(attacker) else {
+        return;
+    };
+    if attacker_entity.category() == EntityCategory::Aircraft
+        || crate::sim::combat::combat_weapon::is_ally_by_object(
+            Some(alliances),
+            interner,
+            owner,
+            attacker_entity.owner(),
+        )
+        || (attacker_entity.category().is_foot()
+            && (attacker_entity.lifecycle.in_limbo()
+                || interner
+                    .object_type(attacker_entity.type_ref(), rules)
+                    .is_some_and(|object| object.considered_aircraft)))
+    {
+        return;
+    }
+    if let Some(team) = teams.teams.get_mut(&team_id) {
+        team.focus = Some(TeamTarget::Object(attacker));
+    }
+}
+
+impl Simulation {
     /// The join-up step `Regroup`, `Coordinate_Move`, `Coordinate_Attack`
     /// and action 11 inline for each member: a live member not yet joined
     /// (`+0x689`) joins when within stray of the centre (`Distance @
@@ -1384,7 +1499,22 @@ mod tests {
             let state = sim.team_script_vm.teams.get_mut(&team).expect("team");
             state.formed = true;
             state.focus = None;
-            sim.team_took_damage(member, Some(attacker), &rules, None);
+            crate::sim::team_script_vm::team_ai::team_took_damage(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.team_script_vm,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                member,
+                Some(attacker),
+                &rules,
+                None,
+            );
             let focus = sim.team_script_vm.teams.get(&team).expect("team").focus;
             assert_eq!(
                 focus == Some(TeamTarget::Object(attacker)),

@@ -111,10 +111,13 @@ use std::collections::BTreeMap;
 use vera20k_wasm_ext::{DOMAIN_ALL, DOMAIN_PRODUCTION, Invalid, Status};
 
 use super::{Host, ModuleSource};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::Simulation;
 
 /// One house's claimed bits, by owner.
@@ -250,36 +253,73 @@ pub(crate) fn module_claims(
             .is_some_and(|index| claims.mask(index) & domain != 0)
 }
 
-impl Simulation {
-    /// `source` holds exactly `bits` on house `owner` (array index `index`;
-    /// [`DomainClaims::write`]). A claim that newly covers `Production`
-    /// turns the house AI's MCV Hunt into Guard
-    /// ([`crate::sim::mcv_deploy::yield_base_hunts`]).
-    fn write_claim(
-        &mut self,
-        owner: InternedId,
-        index: u32,
-        source: ModuleSource,
-        bits: u8,
-        rules: &RuleSet,
-    ) -> Status {
-        let claims = &mut self.ext_modules.claims;
-        let had_production = claims.mask(index as usize) & DOMAIN_PRODUCTION != 0;
-        let status = claims.write(index, source, bits);
-        if !had_production && claims.mask(index as usize) & DOMAIN_PRODUCTION != 0 {
-            crate::sim::mcv_deploy::yield_base_hunts(self, owner, rules);
-        }
-        status
+/// `source` holds exactly `bits` on house `owner` (array index `index`;
+/// [`DomainClaims::write`]). A claim that newly covers `Production`
+/// turns the house AI's MCV Hunt into Guard
+/// ([`crate::sim::mcv_deploy::yield_base_hunts`]).
+fn write_claim(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    binary_frame: u32,
+    owner: InternedId,
+    index: u32,
+    source: ModuleSource,
+    bits: u8,
+    rules: &RuleSet,
+) -> Status {
+    let claims = &mut ext_modules.claims;
+    let had_production = claims.mask(index as usize) & DOMAIN_PRODUCTION != 0;
+    let status = claims.write(index, source, bits);
+    if !had_production && claims.mask(index as usize) & DOMAIN_PRODUCTION != 0 {
+        crate::sim::mcv_deploy::yield_base_hunts(
+            occupancy,
+            entities,
+            interner,
+            houses,
+            terrain,
+            binary_frame,
+            owner,
+            rules,
+        );
     }
+    status
+}
 
-    /// The mod module claims `bits` of house `name`, as its `ControlDomains`
-    /// write does.
-    #[cfg(test)]
-    pub(crate) fn claim_for_test(&mut self, name: &str, bits: u8, rules: &RuleSet) -> Status {
-        let owner = self.interner.get(name).expect("house");
-        let index = self.houses.index_of(owner).expect("house index") as u32;
-        self.write_claim(owner, index, ModuleSource::Mod, bits, rules)
-    }
+/// The mod module claims `bits` of house `name`, as its `ControlDomains`
+/// write does.
+#[cfg(test)]
+pub(crate) fn claim_for_test(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    binary_frame: u32,
+    name: &str,
+    bits: u8,
+    rules: &RuleSet,
+) -> Status {
+    let owner = interner.get(name).expect("house");
+    let index = houses.index_of(owner).expect("house index") as u32;
+    write_claim(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        ext_modules,
+        binary_frame,
+        owner,
+        index,
+        ModuleSource::Mod,
+        bits,
+        rules,
+    )
 }
 
 /// "Mod AI" seats (module docs): each house named in `houses` starts
@@ -351,8 +391,19 @@ impl Host<'_, '_> {
         let Ok(index) = u32::try_from(index) else {
             return Ok(Status::Gone);
         };
-        Ok(self
-            .sim
-            .write_claim(owner, index, self.source, value as u8, self.rules))
+        Ok(write_claim(
+            &self.sim.substrate.occupancy,
+            &mut self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            &mut self.sim.ext_modules,
+            self.sim.session.binary_frame(),
+            owner,
+            index,
+            self.source,
+            value as u8,
+            self.rules,
+        ))
     }
 }

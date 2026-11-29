@@ -90,11 +90,12 @@ pub use self::production_types::*;
 // Re-exports for external consumers (files outside production/ that previously
 // imported private submodules directly).
 pub(crate) use self::can_build::ares_build_limit_remaining;
+pub(crate) use self::can_build::can_build;
 pub use self::can_build::{
     AresObjectFactory, ares_object_factory, can_select_factory_primary, find_factory,
     object_find_factory,
 };
-pub use self::can_build::{CanBuild, can_build, primary_factory_category};
+pub use self::can_build::{CanBuild, primary_factory_category};
 pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub(crate) use self::can_build::{buildable_by_player, owns_prerequisites};
 pub(crate) use self::can_build::{initialize_factory_primary, toggle_factory_primary};

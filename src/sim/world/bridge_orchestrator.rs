@@ -491,9 +491,13 @@ fn run_hut_fallback(
     let center = (hut_center.0 as i16, hut_center.1 as i16);
     // Err is a 0x100 starter without 0x80 or +0x2C, which faults natively;
     // stamped structural cells always carry +0x2C.
-    let Ok(Some((anchor, forward))) =
-        ramp_repair::hut_anchor(&mut LiveCells::new(host.sim), center)
-    else {
+    let Ok(Some((anchor, forward))) = ramp_repair::hut_anchor(
+        &mut LiveCells::new(
+            host.sim.resolved_terrain.as_ref(),
+            host.sim.overlay_grid.as_ref(),
+        ),
+        center,
+    ) else {
         return HutFallbackExecution::default();
     };
     let sim: &Simulation = host.sim;
@@ -1523,8 +1527,11 @@ mod tests {
         let hut_fallback_anchor = |terrain: ResolvedTerrainGrid, hut| {
             let mut sim = Simulation::new();
             *sim.resolved_terrain = Some(terrain);
-            ramp_repair::hut_anchor(&mut LiveCells::new(&sim), hut)
-                .expect("stamped structural starters carry +0x2C")
+            ramp_repair::hut_anchor(
+                &mut LiveCells::new(sim.resolved_terrain.as_ref(), sim.overlay_grid.as_ref()),
+                hut,
+            )
+            .expect("stamped structural starters carry +0x2C")
         };
         let ramp = BRIDGE_FLAG_DESTROYED_OR_RAMP;
 
@@ -1677,11 +1684,13 @@ mod tests {
                 None,
                 "{map}: the overlay scan finds no seed"
             );
-            let (anchor, _) =
-                ramp_repair::hut_anchor(&mut LiveCells::new(sim), (hut.0 as i16, hut.1 as i16))
-                    .ok()
-                    .flatten()
-                    .unwrap_or_else(|| panic!("{map}: a fallback anchor"));
+            let (anchor, _) = ramp_repair::hut_anchor(
+                &mut LiveCells::new(sim.resolved_terrain.as_ref(), sim.overlay_grid.as_ref()),
+                (hut.0 as i16, hut.1 as i16),
+            )
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("{map}: a fallback anchor"));
             let flags = |sim: &Simulation| {
                 let terrain = sim.resolved_terrain.as_ref().unwrap();
                 terrain.native_cell_flags(terrain.native_cell_identity(anchor))

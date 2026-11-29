@@ -26,10 +26,12 @@ use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::object_has_trigger_tag;
+use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::LogicVector;
 use crate::sim::world::gap_generator::building_operational_state;
@@ -138,8 +140,11 @@ fn raw(entity: &crate::sim::game_entity::GameEntity) -> [i32; 3] {
     let c = ground_pose::position_world_coord(&entity.position);
     [c.x, c.y, c.z]
 }
-fn coords(entity: &crate::sim::game_entity::GameEntity, sim: &Simulation) -> [i32; 3] {
-    let c = ground_pose::object_get_coords(entity, sim.resolved_terrain.as_ref());
+fn coords(
+    entity: &crate::sim::game_entity::GameEntity,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> [i32; 3] {
+    let c = ground_pose::object_get_coords(entity, terrain);
     [c.x, c.y, c.z]
 }
 /// BuildingLightClass::Constructor @ 0x00435820's BeamCoords/PivotCoords.
@@ -274,107 +279,137 @@ impl Simulation {
         viewer: Option<crate::sim::intern::InternedId>,
         rules: &RuleSet,
     ) -> Option<BuildingSpotlight> {
-        let light = self.substrate.spotlights.get(id)?;
-        let parent = light.parent.and_then(|p| self.substrate.entities.get(p))?;
-        if !light.alive
-            || light.mode == 0
-            || !parent.lifecycle.object_alive()
-            || (parent.category() != EntityCategory::Structure && !rules.ares())
-            || (parent.category() == EntityCategory::Structure
-                && building_operational_state(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.power_states,
-                    self.session.binary_frame(),
-                    parent.stable_id(),
-                    rules,
-                ) != Some(true))
-            || viewer.is_some_and(|viewer| self.fog.is_object_fogged(viewer, parent.stable_id()))
-        {
-            return None;
-        }
-        if rules.ares()
-            && (parent
-                .cloak
-                .as_ref()
-                .is_some_and(|cloak| cloak.state() >= 2)
-                || parent.deactivated.is_offline()
-                || parent.is_warped_out()
-                || crate::sim::movement::air_movement::current_fly_height(
-                    parent,
-                    self.resolved_terrain.as_ref(),
-                ) < -10)
-        {
-            // BuildingLightDraw_Start1004EB42..1004EB96 (hook 0x435BFA) hides the beam,
-            // retaining its child through cloak, EMP and underground travel.
-            return None;
-        }
-        let (start_height, middle_height, edge_height, glow_flags) = (430, 400, 250, 0);
-        // Ares BuildingLightClass_Draw_430/_400/_250 (1004EAA0, 1004EA70,
-        // 1004EA40; hooks 0x436072, 0x4360D8, 0x4360FF) offset the three
-        // heights from `Spotlight.StartHeight`; Draw_Spotlight (1004EAC0,
-        // hook 0x435CD3) sets the colour flags.
-        let (start_height, middle_height, edge_height, glow_flags) = if rules.ares() {
-            entity_object_type(&self.interner, parent, rules).map_or(
-                (start_height, middle_height, edge_height, glow_flags),
-                |object| {
-                    let options = object.spotlight_rules();
-                    let height = options.start_height();
-                    (
-                        height.max(0),
-                        height.wrapping_sub(30).max(400),
-                        height.wrapping_sub(180).max(250),
-                        options.glow_flags(),
-                    )
-                },
-            )
-        } else {
-            (start_height, middle_height, edge_height, glow_flags)
-        };
-        let p = coords(parent, self);
-        let coord = light.coord;
-        let params = rules.general.spotlight;
-        let distance = crate::util::native_x87::distance_3d_leptons(p, coord);
-        let b = bucket(p, coord, params);
-        let stage = if light.mode == 3 && distance > params.location_radius {
-            80_i32.wrapping_add(b).clamp(0, 89)
-        } else {
-            80
-        };
-        let width = params.radius.wrapping_add(integer(X::mul(
-            X::load_i32(b),
-            d(NativeF64Bits::from_bits(0x4017e4b17e4b17e4)),
-        )));
-        let beam_edges = if distance >= width && distance > 0 && width >= 0 {
-            let ratio = X::div(X::load_i32(width), X::load_i32(distance)).unwrap();
-            let angle = save(
-                crate::util::retail_trig::AcosTable::retail()
-                    .asin_lookup(ratio)
-                    .1,
-            );
-            Some([
-                rotate(coord, p, angle)?,
-                rotate(coord, p, save(X::neg(d(angle))))?,
-            ])
-        } else {
-            None
-        };
-        Some(BuildingSpotlight {
-            coord,
-            glow_stage: stage as u8,
-            glow_flags,
-            beam_origin: [p[0], p[1], p[2].wrapping_add(start_height)],
-            beam_edges,
-            beam_z_adjust: [
-                crate::util::native_x87::adjust_for_z_standard(p[2].wrapping_add(middle_height))
-                    .wrapping_neg(),
-                crate::util::native_x87::adjust_for_z_standard(coord[2].wrapping_add(edge_height))
-                    .wrapping_neg(),
-            ],
-            beam_amount: 75_i32.wrapping_sub(6_i32.wrapping_mul(b)),
-        })
+        building_spotlight(
+            &self.substrate.entities,
+            &self.substrate.spotlights,
+            &self.interner,
+            &self.fog,
+            self.resolved_terrain.as_ref(),
+            &self.power_states,
+            self.session.binary_frame(),
+            id,
+            viewer,
+            rules,
+        )
     }
+}
 
+/// BuildingLightDraw435BE0 uses the child's coordinates, the parent's
+/// virtual center/operational state, and the retained rules. No draw query
+/// mutates gameplay, RNG or timers. `viewer` is the player whose map draws
+/// it: a parent the FoggedObject constructor (`0x004D10D5`) fogged on that
+/// map (`+0x6E7`) draws nothing (`0x00435C44..0x00435C4C`).
+pub fn building_spotlight(
+    entities: &EntityStore,
+    spotlights: &crate::sim::world::SpotlightStore,
+    interner: &StringInterner,
+    fog: &FogState,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    viewer: Option<crate::sim::intern::InternedId>,
+    rules: &RuleSet,
+) -> Option<BuildingSpotlight> {
+    let light = spotlights.get(id)?;
+    let parent = light.parent.and_then(|p| entities.get(p))?;
+    if !light.alive
+        || light.mode == 0
+        || !parent.lifecycle.object_alive()
+        || (parent.category() != EntityCategory::Structure && !rules.ares())
+        || (parent.category() == EntityCategory::Structure
+            && building_operational_state(
+                entities,
+                interner,
+                power_states,
+                binary_frame,
+                parent.stable_id(),
+                rules,
+            ) != Some(true))
+        || viewer.is_some_and(|viewer| fog.is_object_fogged(viewer, parent.stable_id()))
+    {
+        return None;
+    }
+    if rules.ares()
+        && (parent
+            .cloak
+            .as_ref()
+            .is_some_and(|cloak| cloak.state() >= 2)
+            || parent.deactivated.is_offline()
+            || parent.is_warped_out()
+            || crate::sim::movement::air_movement::current_fly_height(parent, terrain) < -10)
+    {
+        // BuildingLightDraw_Start1004EB42..1004EB96 (hook 0x435BFA) hides the beam,
+        // retaining its child through cloak, EMP and underground travel.
+        return None;
+    }
+    let (start_height, middle_height, edge_height, glow_flags) = (430, 400, 250, 0);
+    // Ares BuildingLightClass_Draw_430/_400/_250 (1004EAA0, 1004EA70,
+    // 1004EA40; hooks 0x436072, 0x4360D8, 0x4360FF) offset the three
+    // heights from `Spotlight.StartHeight`; Draw_Spotlight (1004EAC0,
+    // hook 0x435CD3) sets the colour flags.
+    let (start_height, middle_height, edge_height, glow_flags) = if rules.ares() {
+        entity_object_type(interner, parent, rules).map_or(
+            (start_height, middle_height, edge_height, glow_flags),
+            |object| {
+                let options = object.spotlight_rules();
+                let height = options.start_height();
+                (
+                    height.max(0),
+                    height.wrapping_sub(30).max(400),
+                    height.wrapping_sub(180).max(250),
+                    options.glow_flags(),
+                )
+            },
+        )
+    } else {
+        (start_height, middle_height, edge_height, glow_flags)
+    };
+    let p = coords(parent, terrain);
+    let coord = light.coord;
+    let params = rules.general.spotlight;
+    let distance = crate::util::native_x87::distance_3d_leptons(p, coord);
+    let b = bucket(p, coord, params);
+    let stage = if light.mode == 3 && distance > params.location_radius {
+        80_i32.wrapping_add(b).clamp(0, 89)
+    } else {
+        80
+    };
+    let width = params.radius.wrapping_add(integer(X::mul(
+        X::load_i32(b),
+        d(NativeF64Bits::from_bits(0x4017e4b17e4b17e4)),
+    )));
+    let beam_edges = if distance >= width && distance > 0 && width >= 0 {
+        let ratio = X::div(X::load_i32(width), X::load_i32(distance)).unwrap();
+        let angle = save(
+            crate::util::retail_trig::AcosTable::retail()
+                .asin_lookup(ratio)
+                .1,
+        );
+        Some([
+            rotate(coord, p, angle)?,
+            rotate(coord, p, save(X::neg(d(angle))))?,
+        ])
+    } else {
+        None
+    };
+    Some(BuildingSpotlight {
+        coord,
+        glow_stage: stage as u8,
+        glow_flags,
+        beam_origin: [p[0], p[1], p[2].wrapping_add(start_height)],
+        beam_edges,
+        beam_z_adjust: [
+            crate::util::native_x87::adjust_for_z_standard(p[2].wrapping_add(middle_height))
+                .wrapping_neg(),
+            crate::util::native_x87::adjust_for_z_standard(coord[2].wrapping_add(edge_height))
+                .wrapping_neg(),
+        ],
+        beam_amount: 75_i32.wrapping_sub(6_i32.wrapping_mul(b)),
+    })
+}
+
+impl Simulation {
     /// Every stored spotlight's id, ascending: what
     /// [`Self::building_spotlight`] answers.
     pub fn spotlight_ids(&self) -> impl Iterator<Item = u64> + '_ {
@@ -702,50 +737,58 @@ pub(crate) fn spotlight_object_coord(
     spotlights.get(id).map(|l| l.coord)
 }
 
-impl Simulation {
-    /// BuildingLightClass::SetBehaviour @ 0x00436BE0.
-    pub(crate) fn set_spotlight_behavior(&mut self, id: u64, mode: i32) {
-        let Some(light) = self.substrate.spotlights.get_mut(id) else {
-            return;
-        };
-        light.angle = NativeF64Bits::from_bits(0);
-        light.mode = mode;
-        if mode != 3 {
-            return;
-        }
-        let coord = light.coord;
-        let parent = light.parent;
-        let Some(owner) = parent
-            .and_then(|p| self.substrate.entities.get(p))
-            .map(|e| e.owner())
-        else {
-            return;
-        };
-        let mut best = 9_999_999;
-        let mut target = None;
-        for id in spotlight_candidates(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.house_alliances,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+/// BuildingLightClass::SetBehaviour @ 0x00436BE0.
+pub(crate) fn set_spotlight_behavior(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    spotlights: &mut crate::sim::world::SpotlightStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    id: u64,
+    mode: i32,
+) {
+    let Some(light) = spotlights.get_mut(id) else {
+        return;
+    };
+    light.angle = NativeF64Bits::from_bits(0);
+    light.mode = mode;
+    if mode != 3 {
+        return;
+    }
+    let coord = light.coord;
+    let parent = light.parent;
+    let Some(owner) = parent.and_then(|p| entities.get(p)).map(|e| e.owner()) else {
+        return;
+    };
+    let mut best = 9_999_999;
+    let mut target = None;
+    for id in spotlight_candidates(
+        occupancy,
+        entities,
+        interner,
+        alliances,
+        terrain,
+        shared_cell_dummy,
+        coord,
+        owner,
+    ) {
+        let dist = crate::util::native_x87::distance_3d_leptons(
             coord,
-            owner,
-        ) {
-            let dist = crate::util::native_x87::distance_3d_leptons(
-                coord,
-                coords(self.substrate.entities.get(id).unwrap(), self),
-            );
-            if dist < best {
-                best = dist;
-                target = Some(id);
-            }
-        }
-        if target.is_some() {
-            self.substrate.spotlights.get_mut(id).unwrap().target = target;
+            coords(entities.get(id).unwrap(), terrain),
+        );
+        if dist < best {
+            best = dist;
+            target = Some(id);
         }
     }
+    if target.is_some() {
+        spotlights.get_mut(id).unwrap().target = target;
+    }
+}
+
+impl Simulation {
     /// BuildingLightClass::AI @ 0x004361D0.
     pub(super) fn visit_spotlight(
         &mut self,
@@ -769,7 +812,7 @@ impl Simulation {
         };
         let parent_id = parent.stable_id();
         let parent_raw = raw(parent);
-        let parent_coord = coords(parent, self);
+        let parent_coord = coords(parent, self.resolved_terrain.as_ref());
         let owner = parent.owner();
         let params = rules.general.spotlight;
         let mut lost_target = false;
@@ -836,8 +879,10 @@ impl Simulation {
                     .and_then(|t| self.substrate.entities.get(t))
                     .filter(|t| t.lifecycle.object_alive())
                     .filter(|t| {
-                        crate::util::native_x87::distance_3d_leptons(parent_coord, coords(t, self))
-                            < params.movement_radius
+                        crate::util::native_x87::distance_3d_leptons(
+                            parent_coord,
+                            coords(t, self.resolved_terrain.as_ref()),
+                        ) < params.movement_radius
                     })
                 {
                     light.coord = crate::util::native_coord::interpolate(
@@ -869,7 +914,17 @@ impl Simulation {
         self.substrate.spotlights.objects.insert(id, light);
         if lost_target {
             //436321: SetBehaviour(1), so the scan below sees behaviour 1.
-            self.set_spotlight_behavior(id, 1);
+            set_spotlight_behavior(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &mut self.substrate.spotlights,
+                &self.interner,
+                &self.house_alliances,
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                id,
+                1,
+            );
         }
         if scan {
             let b = bucket(parent_coord, coord, params);
@@ -891,7 +946,10 @@ impl Simulation {
             .any(|candidate| {
                 crate::util::native_x87::distance_3d_leptons(
                     coord,
-                    coords(self.substrate.entities.get(candidate).unwrap(), self),
+                    coords(
+                        self.substrate.entities.get(candidate).unwrap(),
+                        self.resolved_terrain.as_ref(),
+                    ),
                 ) < threshold
             });
             if seen {

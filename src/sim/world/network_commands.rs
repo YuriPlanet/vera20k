@@ -7,13 +7,16 @@ use crate::sim::command::CommandRecord;
 use crate::sim::command_queue::DoList;
 use crate::sim::command_queue::LocalCommandStage;
 use crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY;
+use crate::sim::command_queue::NativeCommandOccupancy;
 use crate::sim::command_queue::{
     NETWORK_COMMAND_CAPACITY, NETWORK_LOCAL_MIRROR_LIMIT, NETWORK_SOURCE_DOLIST_CAPACITY,
 };
+use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::command_schedule::admit_native_command_record;
 use crate::sim::world::command_schedule::admit_queued_command;
+use crate::sim::world::command_schedule::issue_local_command;
 use crate::sim::world::command_schedule::local_command_source;
 
 /// The immutable post-Logic values of the frame being exchanged. A resumed
@@ -78,7 +81,20 @@ pub enum NetworkQueueError {
 /// a prefix and commit its encoder's result, but cannot keep or replace either
 /// queue. Admission and replay recording stay with Simulation's existing owner.
 pub struct NetworkCommandQueues<'a> {
-    sim: &'a mut Simulation,
+    entities: &'a EntityStore,
+    session: &'a mut ScenarioSession,
+    houses: &'a Houses,
+    pending_commands: &'a mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &'a mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &'a NativeCommandOccupancy,
+    frame_command_admissions: &'a mut Vec<crate::sim::command::CommandEnvelope>,
+    replaying_recorded_commands: bool,
 }
 
 impl Simulation {
@@ -140,9 +156,51 @@ impl Simulation {
     /// The caller cannot replace their owners or retain the borrow across a
     /// simulation visit.
     pub fn network_command_queues(&mut self) -> NetworkCommandQueues<'_> {
-        NetworkCommandQueues::new(self)
+        network_command_queues(
+            &self.substrate.entities,
+            &mut self.session,
+            &self.houses,
+            &mut self.pending_commands,
+            &mut self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+        )
     }
+}
 
+/// Borrow the existing EventClass queues for a post-Logic network pass.
+/// The caller cannot replace their owners or retain the borrow across a
+/// simulation visit.
+pub fn network_command_queues<'w>(
+    entities: &'w EntityStore,
+    session: &'w mut ScenarioSession,
+    houses: &'w Houses,
+    pending_commands: &'w mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &'w mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &'w NativeCommandOccupancy,
+    frame_command_admissions: &'w mut Vec<crate::sim::command::CommandEnvelope>,
+    replaying_recorded_commands: bool,
+) -> NetworkCommandQueues<'w> {
+    NetworkCommandQueues::new(
+        entities,
+        session,
+        houses,
+        pending_commands,
+        local_commands,
+        dispatch_reserved_slots,
+        frame_command_admissions,
+        replaying_recorded_commands,
+    )
+}
+
+impl Simulation {
     pub fn synchronized_network_command_count(&self) -> usize {
         self.pending_commands.native_len()
     }
@@ -186,25 +244,49 @@ pub fn network_mirror_allowance(
 }
 
 impl<'a> NetworkCommandQueues<'a> {
-    pub(super) fn new(sim: &'a mut Simulation) -> Self {
-        Self { sim }
+    pub(super) fn new(
+        entities: &'a EntityStore,
+        session: &'a mut ScenarioSession,
+        houses: &'a Houses,
+        pending_commands: &'a mut DoList<
+            crate::sim::world::queued_command::QueuedCommand,
+            { NETWORK_COMMAND_CAPACITY },
+        >,
+        local_commands: &'a mut LocalCommandStage<
+            crate::sim::world::queued_command::QueuedCommand,
+            { NETWORK_SOURCE_COMMAND_CAPACITY },
+        >,
+        dispatch_reserved_slots: &'a NativeCommandOccupancy,
+        frame_command_admissions: &'a mut Vec<crate::sim::command::CommandEnvelope>,
+        replaying_recorded_commands: bool,
+    ) -> Self {
+        Self {
+            entities,
+            session: &mut *session,
+            houses,
+            pending_commands: &mut *pending_commands,
+            local_commands: &mut *local_commands,
+            dispatch_reserved_slots,
+            frame_command_admissions: &mut *frame_command_admissions,
+            replaying_recorded_commands,
+        }
     }
 
     pub fn local_len(&self) -> usize {
-        self.sim.local_commands.len()
+        self.local_commands.len()
     }
 
     pub fn max_ahead_frames(&self) -> Option<i32> {
-        self.sim.session.network_max_ahead_frames()
+        self.session.network_max_ahead_frames()
     }
 
     pub fn timing(&self) -> Option<&crate::sim::command_queue::NetworkCommandTiming> {
-        self.sim.session.network_command_timing()
+        self.session.network_command_timing()
     }
 
     /// The same canonical publisher used when accepting EVENT_TIMING.
     pub fn timing_host_house(&self) -> Option<i8> {
-        network_timing_host_house(&self.sim.session, &self.sim.houses)
+        network_timing_host_house(&*self.session, self.houses)
     }
 
     pub fn install_timing(
@@ -213,49 +295,52 @@ impl<'a> NetworkCommandQueues<'a> {
         frame_send_rate: std::num::NonZeroU8,
         houses: impl IntoIterator<Item = i8>,
     ) {
-        self.sim
-            .session
+        self.session
             .install_network_command_timing(host_house, frame_send_rate, houses);
         // Main__PrepareSession52DAC7 resets the prior match's retime window.
-        self.sim.pending_commands.set_retime_window(0, 0);
+        self.pending_commands.set_retime_window(0, 0);
     }
 
     pub fn game_speed(&self) -> i32 {
-        self.sim.session.game_options().game_speed
+        self.session.game_options().game_speed
     }
 
     /// Modern relay policy: freeze the lobby-certified cadence before the
     /// initial world agreement. Native LAN and solo online keep their existing
     /// TIMING/PROCESS_TIME path; no later local process sample changes this clock.
     pub fn configure_sequenced_clock(&mut self, frames_per_second: u16) {
-        self.sim
-            .session
-            .configure_sequenced_clock(frames_per_second);
+        self.session.configure_sequenced_clock(frames_per_second);
     }
     pub fn fog_of_war(&self) -> bool {
-        self.sim.session.game_options().fog_of_war
+        self.session.game_options().fog_of_war
     }
 
     /// ProcessNetwork647767 / 647DB3 / 647E85 append into the same OutList as
     /// player commands. Capacity refusal never creates a second pending queue.
     pub fn issue_timing_record(&mut self, record: CommandRecord) -> bool {
-        self.sim
-            .issue_local_command(crate::sim::command::CommandEnvelope::synchronized(
-                record,
-                self.sim.session.tick(),
-            ))
+        issue_local_command(
+            self.entities,
+            &*self.session,
+            self.houses,
+            &mut *self.pending_commands,
+            &mut *self.local_commands,
+            self.dispatch_reserved_slots,
+            &mut *self.frame_command_admissions,
+            self.replaying_recorded_commands,
+            crate::sim::command::CommandEnvelope::synchronized(record, self.session.tick()),
+        )
     }
 
     pub fn synchronized_len(&self) -> usize {
-        self.sim.synchronized_network_command_count()
+        self.pending_commands.native_len()
     }
 
     pub fn mirror_allowance(&self) -> usize {
         network_mirror_allowance(
-            &self.sim.session,
-            &self.sim.houses,
-            &self.sim.pending_commands,
-            &self.sim.local_commands,
+            &*self.session,
+            self.houses,
+            &*self.pending_commands,
+            &*self.local_commands,
         )
     }
 
@@ -274,7 +359,7 @@ impl<'a> NetworkCommandQueues<'a> {
         &self,
         reserved: impl IntoIterator<Item = &'r CommandRecord>,
     ) -> Result<Vec<&CommandRecord>, NetworkQueueError> {
-        let mut sources = self.sim.local_commands.iter();
+        let mut sources = self.local_commands.iter();
         let mut reserved_count = 0;
         for retained in reserved {
             let source = sources
@@ -326,7 +411,7 @@ impl<'a> NetworkCommandQueues<'a> {
         mirrors: &[CommandRecord],
     ) -> Result<(), NetworkQueueError> {
         self.validate_local_prefix(mirrors)?;
-        let sources: Vec<_> = self.sim.local_commands.take_prefix(mirrors.len()).collect();
+        let sources: Vec<_> = self.local_commands.take_prefix(mirrors.len()).collect();
         for (source, mirror) in sources.into_iter().zip(mirrors) {
             let QueuedCommand::Native {
                 diagnostic_issue_tick,
@@ -336,11 +421,11 @@ impl<'a> NetworkCommandQueues<'a> {
                 unreachable!("validated the complete prefix before removal")
             };
             let accepted = admit_queued_command(
-                &self.sim.session,
-                &mut self.sim.pending_commands,
-                &self.sim.local_commands,
-                &self.sim.dispatch_reserved_slots,
-                &mut self.sim.frame_command_admissions,
+                &*self.session,
+                &mut *self.pending_commands,
+                &*self.local_commands,
+                self.dispatch_reserved_slots,
+                &mut *self.frame_command_admissions,
                 QueuedCommand::Native {
                     record: mirror.clone(),
                     diagnostic_issue_tick,
@@ -365,8 +450,7 @@ impl<'a> NetworkCommandQueues<'a> {
         records: &[CommandRecord],
     ) -> Result<(), NetworkQueueError> {
         self.validate_local_prefix(records)?;
-        self.sim
-            .local_commands
+        self.local_commands
             .take_prefix(records.len())
             .for_each(drop);
         Ok(())
@@ -380,7 +464,7 @@ impl<'a> NetworkCommandQueues<'a> {
                 allowance,
             });
         }
-        for (index, (source, mirror)) in self.sim.local_commands.iter().zip(mirrors).enumerate() {
+        for (index, (source, mirror)) in self.local_commands.iter().zip(mirrors).enumerate() {
             let source = source
                 .record()
                 .ok_or(NetworkQueueError::UnencodedLocalEvent { index })?;
@@ -404,11 +488,11 @@ impl<'a> NetworkCommandQueues<'a> {
             return true;
         }
         admit_native_command_record(
-            &self.sim.session,
-            &mut self.sim.pending_commands,
-            &self.sim.local_commands,
-            &self.sim.dispatch_reserved_slots,
-            &mut self.sim.frame_command_admissions,
+            &*self.session,
+            &mut *self.pending_commands,
+            &*self.local_commands,
+            self.dispatch_reserved_slots,
+            &mut *self.frame_command_admissions,
             record,
         )
     }
@@ -472,7 +556,16 @@ mod tests {
             )
         ));
         {
-            let queues = sim.network_command_queues();
+            let queues = network_command_queues(
+                &sim.substrate.entities,
+                &mut sim.session,
+                &sim.houses,
+                &mut sim.pending_commands,
+                &mut sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+            );
             let records = queues
                 .local_records()
                 .expect("rally must be a native wire event");
@@ -589,7 +682,16 @@ mod tests {
         }
         let mut mirror = records[0].clone();
         mirror.set_issue_header(mirror.opcode(), 2, 25);
-        let mut queues = NetworkCommandQueues::new(&mut sim);
+        let mut queues = NetworkCommandQueues::new(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+        );
         assert_eq!(
             queues.local_records().unwrap(),
             records.iter().collect::<Vec<_>>()
@@ -648,7 +750,16 @@ mod tests {
         }
         .encode()
         .unwrap();
-        let mut queues = NetworkCommandQueues::new(&mut sim);
+        let mut queues = NetworkCommandQueues::new(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+        );
         assert_eq!(
             queues.commit_local_mirrors(&[bad]),
             Err(NetworkQueueError::ChangedLocalEvent { index: 0 })
@@ -667,7 +778,16 @@ mod tests {
         }
         .encode()
         .unwrap();
-        let mut queues = NetworkCommandQueues::new(&mut sim);
+        let mut queues = NetworkCommandQueues::new(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+        );
         let capacity = crate::sim::command_queue::SINGLE_PLAYER_DOLIST_CAPACITY;
         for _ in 0..capacity {
             assert!(queues.admit_received(record.clone()));
@@ -690,7 +810,16 @@ mod tests {
         let mut record =
             CommandRecord::encode(crate::sim::command::MEGAMISSION_OPCODE, 0, 7, &[]).unwrap();
         record.payload_mut()[22] = 2;
-        let mut queues = NetworkCommandQueues::new(&mut sim);
+        let mut queues = NetworkCommandQueues::new(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+        );
         assert!(queues.admit_received(record.clone()));
         assert_eq!(queues.synchronized_len(), 0);
         record.payload_mut()[22] = 1;

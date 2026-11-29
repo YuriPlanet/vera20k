@@ -7,6 +7,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
+use crate::sim::trigger_runtime::events::has_occurred;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
@@ -536,7 +537,16 @@ fn crate_predicates_match_all_original_controls_and_registration_classes() {
         let mut persistence = integer(&case["inputs"]["initial_persistence"]) != 0;
         supply_rng(&mut sim, &native["predicate_rng_seed31"]);
         let mut predicate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["inputs"]["raised"]),

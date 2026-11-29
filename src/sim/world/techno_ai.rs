@@ -471,28 +471,55 @@ pub(crate) fn object_ai_post_movement_promote_one(
     substrate.aircraft_ammo_after_commence(id);
 }
 
+/// `BounceClass::Update @ 0x00439B00` for an `AnimClass` chunk's body over
+/// the live terrain. A body that leaves the verified x87 domain lands.
+pub(crate) fn anim_bounce_update(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    body: &mut crate::sim::bounce::BounceState,
+    rules: &RuleSet,
+) -> crate::sim::bounce::BounceOutcome {
+    let terrain = bounce_terrain::ResolvedBounceTerrain {
+        occupancy,
+        entities,
+        interner,
+        terrain: resolved_terrain,
+        overlays,
+        rules,
+    };
+    body.update(&terrain).unwrap_or_else(|error| {
+        log::warn!("bouncing anim left the verified x87 domain: {error}");
+        crate::sim::bounce::BounceOutcome::Stopped
+    })
+}
+
+/// The water test a landing chunk makes: the cell's LandType is Water
+/// (`CellClass+0xEC == 2`, `AnimClass::AI 0x00423C75`).
+pub(crate) fn bounce_cell_is_water(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    coord: glam::IVec3,
+    rules: &RuleSet,
+) -> bool {
+    use crate::sim::bounce::BounceTerrain;
+    bounce_terrain::ResolvedBounceTerrain {
+        occupancy,
+        entities,
+        interner,
+        terrain,
+        overlays,
+        rules,
+    }
+    .is_water(coord)
+}
+
 impl Simulation {
-    /// `BounceClass::Update @ 0x00439B00` for an `AnimClass` chunk's body over
-    /// the live terrain. A body that leaves the verified x87 domain lands.
-    pub(crate) fn anim_bounce_update(
-        &self,
-        body: &mut crate::sim::bounce::BounceState,
-        rules: &RuleSet,
-    ) -> crate::sim::bounce::BounceOutcome {
-        let terrain = bounce_terrain::ResolvedBounceTerrain { sim: self, rules };
-        body.update(&terrain).unwrap_or_else(|error| {
-            log::warn!("bouncing anim left the verified x87 domain: {error}");
-            crate::sim::bounce::BounceOutcome::Stopped
-        })
-    }
-
-    /// The water test a landing chunk makes: the cell's LandType is Water
-    /// (`CellClass+0xEC == 2`, `AnimClass::AI 0x00423C75`).
-    pub(crate) fn bounce_cell_is_water(&self, coord: glam::IVec3, rules: &RuleSet) -> bool {
-        use crate::sim::bounce::BounceTerrain;
-        bounce_terrain::ResolvedBounceTerrain { sim: self, rules }.is_water(coord)
-    }
-
     /// One Bullet LogicVector slot.
     fn visit_logic_bullet(
         &mut self,
@@ -981,7 +1008,23 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.category() == EntityCategory::Unit)
         {
-            self.deactivated_unit_sparks(id, rules);
+            deactivated_unit_sparks(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                self.session.binary_frame(),
+                id,
+                rules,
+            );
             // `0x007361A9..0x00736204`, right after the sparks and ahead of
             // Temporal, the tube test and FootClass::AI: a draining Floating
             // Disc re-checks the building under it every 16th frame and drops
@@ -1212,7 +1255,17 @@ fn techno_ai_shell(
         // `UnitClass::AI`'s Hunt queue (`0x007363DE..0x0073645B`) comes right
         // before its Ready/Commence.
         if category == EntityCategory::Unit {
-            crate::sim::mcv_deploy::ai_queue_hunt(sim, id, rules);
+            crate::sim::mcv_deploy::ai_queue_hunt(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ext_modules,
+                id,
+                rules,
+            );
         }
         sim.mission_host_promote(id, sim.session.binary_frame(), rules);
     }
@@ -1610,10 +1663,14 @@ mod mirage_disguise_tests;
 use super::bridge_test_evidence;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::anim_class::anim_absolute_coord;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::projectiles::module_flight_active;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::powered_unit::deactivated_unit_sparks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
 use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;

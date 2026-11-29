@@ -42,6 +42,7 @@ use crate::sim::trigger_runtime::trace_placement_refused;
 use crate::sim::world::aircraft_edge_cell;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::house_by_trigger_selector;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 use crate::util::native_x87::NativeF64Bits;
@@ -120,49 +121,62 @@ impl Simulation {
     /// and sole6E8A90 constructor; the Simulation resolves House and the
     /// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
     /// while House AI supplies itself, as4F8AAD does.
+    #[cfg(test)]
     pub(crate) fn create_team(
         &mut self,
         team_type: InternedId,
         explicit_owner: Option<InternedId>,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let owner = explicit_owner.or_else(|| {
-            team_type_house(
-                &self.interner,
-                &self.session,
-                &self.team_script_vm,
-                &self.houses,
-                team_type,
-                rules,
-            )
-        })?;
-        let zone = team_initial_zone(
-            &self.session,
-            &self.team_script_vm,
-            self.resolved_terrain.as_ref(),
-            team_type,
-        );
-        let placement_scope_active = self.object_placement_scope_active();
-        let id = self.team_script_vm.construct_team(
-            team_type,
-            owner,
-            self.session.rule_policy().team_creation_limit_scope(),
-            self.session.binary_frame() as i32,
-            placement_scope_active,
-            zone,
-        )?;
-        // The trigger definition owner retains the actual6F1341-resolved
-        // TagType ordinal; never re-find it through a copied raw name.
-        attach_team_trigger_tag(
+        create_team(
+            self.object_placement_scope_depth(),
             &self.interner,
             &self.session,
             &mut self.scenario_rng,
+            &mut self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
             &mut self.trigger_runtime,
-            id,
             team_type,
-        );
-        Some(id)
+            explicit_owner,
+            rules,
+        )
     }
+}
+
+/// Original CreateTeam6F09C0 owner. The VM performs its shared Max gate
+/// and sole6E8A90 constructor; the Simulation resolves House and the
+/// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
+/// while House AI supplies itself, as4F8AAD does.
+pub(crate) fn create_team(
+    object_placement_scope_depth: u32,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    triggers: &mut TriggerRuntime,
+    team_type: InternedId,
+    explicit_owner: Option<InternedId>,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let owner = explicit_owner
+        .or_else(|| team_type_house(interner, session, &*teams, houses, team_type, rules))?;
+    let zone = team_initial_zone(session, &*teams, terrain, team_type);
+    let placement_scope_active = object_placement_scope_active(object_placement_scope_depth);
+    let id = teams.construct_team(
+        team_type,
+        owner,
+        session.rule_policy().team_creation_limit_scope(),
+        session.binary_frame() as i32,
+        placement_scope_active,
+        zone,
+    )?;
+    // The trigger definition owner retains the actual6F1341-resolved
+    // TagType ordinal; never re-find it through a copied raw name.
+    attach_team_trigger_tag(interner, session, &mut *rng, &mut *triggers, id, team_type);
+    Some(id)
 }
 
 /// `TeamClass::TeamClass @ 0x006E8A90` called directly, with no `Max=`
@@ -195,7 +209,21 @@ impl Simulation {
         _registry: Option<&OverlayTypeRegistry>,
         _effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
-        self.with_object_placement_scope(|sim| sim.create_team(team_type, None, rules))
+        self.with_object_placement_scope(|sim| {
+            create_team(
+                sim.object_placement_scope_depth(),
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.trigger_runtime,
+                team_type,
+                None,
+                rules,
+            )
+        })
     }
 
     /// Normal SpawnReinforcements65D8E0. The action's native override is -1;

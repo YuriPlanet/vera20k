@@ -29,6 +29,7 @@ use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::foot_range_stop::foot_per_cell_range_stop;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
@@ -39,6 +40,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::apply_wall_damage;
 use crate::sim::world::cell_overlay;
+use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::each_represented_player_map;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_return_cell;
@@ -46,6 +48,7 @@ use crate::sim::world::promote_entity_playfield_membership_after_move;
 use crate::sim::world::refresh_object_sight_border;
 use crate::sim::world::represented_player_maps;
 use crate::sim::world::techno_discovered_by_viewer;
+use crate::sim::world::world_orders::house_is_human_player;
 use crate::sim::world::{
     FrameAdvanceError, FrameEffects, SimSoundEvent, Simulation, UninitContext,
 };
@@ -342,9 +345,24 @@ impl Simulation {
         };
         let warhead_ref = self.interner.intern(&warhead.id);
         let at = crate::sim::projectile::ProjectileCoord::new(location.x, location.y, location.z);
-        let land = crate::sim::combat::detonation_anim::land_at(self, at);
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            self, rules, warhead, strength, land, at, at, false,
+        let land = crate::sim::combat::detonation_anim::land_at(
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            at,
+        );
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut self.interner,
+            &mut self.scenario_rng,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            &self.lightning_storm,
+            rules,
+            warhead,
+            strength,
+            land,
+            at,
+            at,
+            false,
         ) {
             crate::sim::world::damage_consequences::admit_explosion_effect(self, rules, effect);
         }
@@ -1826,7 +1844,18 @@ impl Simulation {
         {
             return Ok(false);
         }
-        if crate::sim::passenger::building_can_be_occupied_by(self, rules, building, id) {
+        if crate::sim::passenger::building_can_be_occupied_by(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            rules,
+            building,
+            id,
+        ) {
             let context = UninitContext::new(rules).with_effects(effects);
             self.dispatch_object_tag_event(building, 1, Some(id), None, context);
             crate::sim::passenger::add_garrison_occupant(
@@ -2067,7 +2096,15 @@ impl Simulation {
         }
         // 0x004D8DA7..0x004D8DF5: another house's object arriving over the
         // player's shroud leaves the selection.
-        self.deselect_over_player_shroud(id, Self::house_is_human_player);
+        deselect_over_player_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            self.resolved_terrain.as_ref(),
+            id,
+            |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
+        );
         // `0x006F5090`'s head lets a held Temporal target go, then caches the
         // Cell of its GetCoords (`0x006F50B9..0x006F50F6`) for the tail.
         Self::temporal_release_if_warping(
@@ -2171,7 +2208,19 @@ impl Simulation {
         else {
             return;
         };
-        if !self.foot_per_cell_range_stop(id, rules, registry) {
+        if !foot_per_cell_range_stop(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+            registry,
+        ) {
             return;
         }
         match category {

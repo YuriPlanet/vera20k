@@ -1788,7 +1788,12 @@ impl Simulation {
                 origin,
                 None,
                 None,
-                Some(&crate::sim::build_site::LiftedUnit::read(self, id)),
+                Some(&crate::sim::build_site::LiftedUnit::read(
+                    &self.substrate,
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    id,
+                )),
             );
         }
         let Some(object) = self.object_type(entity.type_ref(), rules) else {

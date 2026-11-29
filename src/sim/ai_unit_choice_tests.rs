@@ -12,6 +12,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::sim::ai_team_creation::tests::{Draws, events, index};
 use crate::sim::ai_team_creation::tests::{dword, flag, native_draws, rows};
 use crate::sim::house_state::HouseState;
+use crate::sim::team_script_vm::create_team;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::path_grid_snapshot;
@@ -70,7 +71,20 @@ fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
     }
     // Physical AIMD: Allied Base Guard - Refine needs three E1 and three GGI.
     let team_type = sim.interner.get("06175EFC-G").unwrap();
-    sim.create_team(team_type, Some(owner), &rules).unwrap();
+    create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
     let mut victim = None;
     for (index, type_name) in ["E1", "E1", "E1", "GGI", "GGI", "GGI"]
         .into_iter()
@@ -203,8 +217,20 @@ fn a_class_no_team_needs_still_draws_once() {
     sim.houses
         .register(HouseState::new(owner, 0, None, false, 0, 10));
     let team_type = sim.interner.get("TT").expect("TT interned");
-    sim.create_team(team_type, Some(owner), &rules)
-        .expect("no Max= limit");
+    create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        Some(owner),
+        &rules,
+    )
+    .expect("no Max= limit");
     let mut expected = sim.scenario_rng.clone();
     // Ares 100216A0 draws `RandomRanged(0, 99)` instead.
     if rules.ares_form() {
@@ -213,7 +239,22 @@ fn a_class_no_team_needs_still_draws_once() {
         expected.next_range_i32_inclusive(0, 0x7FFF_FFFE);
     }
 
-    choose(&mut sim, &rules, owner, UnitChoiceKind::Aircraft);
+    choose(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        UnitChoiceKind::Aircraft,
+    );
 
     assert_eq!(
         sim.houses[&owner]

@@ -7,6 +7,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::ParticleSystem;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(any(test, feature = "test-support"))]
@@ -301,19 +302,28 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
                 .raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
         }
         let before = rng(&sim);
-        let id = sim
-            .spawn_particle_system(
-                rules
-                    .ps_type_id_by_name(input["system_type"].as_str().unwrap())
-                    .unwrap(),
-                xyz(&input["position"]),
-                target(&roles, &input["supplied_target"]),
-                input["owner"].as_str().map(|role| roles[role]),
-                xyz(&input["fifth"]),
-                None,
-                rules,
-            )
-            .unwrap();
+        let id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            rules
+                .ps_type_id_by_name(input["system_type"].as_str().unwrap())
+                .unwrap(),
+            xyz(&input["position"]),
+            target(&roles, &input["supplied_target"]),
+            input["owner"].as_str().map(|role| roles[role]),
+            xyz(&input["fifth"]),
+            None,
+            rules,
+        )
+        .unwrap();
         assert_eq!(
             system_state(sim.particle_systems().get(id).unwrap(), &roles),
             row["state"],
@@ -339,17 +349,26 @@ fn birth(rules: &RuleSet, row: &Value) -> (Simulation, Roles, u64) {
         .unwrap()
         .attack_target
         .set_for_test(Some(TargetKind::Entity(roles["target"])));
-    let id = sim
-        .spawn_particle_system(
-            rules.ps_type_id_by_name("WeldingSys").unwrap(),
-            xyz(&row["supplied_muzzle"]),
-            Some(TargetKind::Entity(roles["target"])),
-            Some(owner),
-            IVec3::ZERO,
-            None,
-            rules,
-        )
-        .unwrap();
+    let id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules.ps_type_id_by_name("WeldingSys").unwrap(),
+        xyz(&row["supplied_muzzle"]),
+        Some(TargetKind::Entity(roles["target"])),
+        Some(owner),
+        IVec3::ZERO,
+        None,
+        rules,
+    )
+    .unwrap();
     sim.substrate
         .entities
         .get_mut(owner)

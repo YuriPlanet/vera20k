@@ -148,8 +148,32 @@ impl Simulation {
             rules.general.condition_yellow,
         );
         self.set_building_anim_slot(id, 12, damaged, false, 0, rules);
-        self.clear_building_anim_slot(id, 8);
-        self.clear_building_anim_slot(id, 11);
+        clear_building_anim_slot(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+            8,
+        );
+        clear_building_anim_slot(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+            11,
+        );
     }
 
     /// Original450B34..450CB7: absorbed cargo selects Active/ActiveTwo before
@@ -176,7 +200,19 @@ impl Simulation {
             .cargo()
             .is_some_and(|cargo| cargo.total_size() > 0);
         let (remove, keep) = if occupied { (3, 4) } else { (4, 3) };
-        self.clear_building_anim_slot(id, remove);
+        clear_building_anim_slot(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+            remove,
+        );
         if self
             .substrate
             .entities

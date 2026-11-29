@@ -2652,7 +2652,15 @@ fn a_held_build_at_its_build_limit_resumes_on_produce() {
         BuildQueueState::Paused
     );
     let option = super::production_tech::build_option_for_owner(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
         &rules,
         sim.interner.get("Americans"),
         "AMCV",

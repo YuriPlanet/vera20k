@@ -75,6 +75,7 @@
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::combat::TargetKind;
@@ -1349,14 +1350,62 @@ fn idle_service_art(sim: &mut Simulation, rules: &RuleSet, depot: u64, clear_fir
         })
     }) != Some(crate::util::native_x87::MaskedX87Ordering::Greater);
     if clear_first {
-        sim.clear_building_anim_slot(depot, 8);
-        sim.clear_building_anim_slot(depot, 11);
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            depot,
+            8,
+        );
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            depot,
+            11,
+        );
     }
     sim.set_building_anim_slot(depot, 12, damaged, false, 0, rules);
     sim.set_building_anim_slot(depot, 3, damaged, false, 0, rules);
     if !clear_first {
-        sim.clear_building_anim_slot(depot, 8);
-        sim.clear_building_anim_slot(depot, 11);
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            depot,
+            8,
+        );
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            depot,
+            11,
+        );
     }
 }
 
@@ -1487,7 +1536,19 @@ fn construction_yard_repair(sim: &mut Simulation, rules: &RuleSet, yard: u64) ->
                 now,
                 &LiveReadyInputProvider { rules },
             );
-            sim.clear_building_anim_slot(yard, 7);
+            clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                yard,
+                7,
+            );
         }
         _ => {}
     }
@@ -1750,8 +1811,32 @@ pub(crate) fn mission_repair(
                 })
             }) != Some(Ordering::Greater);
             sim.set_building_anim_slot(depot, 10, damaged, false, 0, rules);
-            sim.clear_building_anim_slot(depot, 3);
-            sim.clear_building_anim_slot(depot, 18);
+            clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                depot,
+                3,
+            );
+            clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                depot,
+                18,
+            );
             let building = sim.substrate.entities.get_mut(depot)?;
             building.mission_leaf.set_building_ready_latch(0);
             building
@@ -3647,7 +3732,19 @@ mod tests {
         };
         assert_eq!(visit(&mut sim), Some(1));
         assert!(!asked_for_guard(&sim), "the arm is still rising");
-        sim.clear_building_anim_slot(DEPOT, 12);
+        crate::sim::building_art::clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            DEPOT,
+            12,
+        );
         assert_eq!(visit(&mut sim), Some(1));
         assert!(asked_for_guard(&sim));
     }

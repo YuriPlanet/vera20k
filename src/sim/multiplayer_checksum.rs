@@ -11,10 +11,23 @@
 use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
 use crate::sim::particles::Particle;
-use crate::sim::world::Simulation;
+use crate::sim::particles::ParticleSystemStore;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::LogicVector;
+use crate::sim::world::SpotlightStore;
 use crate::sim::world::classify_object;
+use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::spotlight_object_coord;
 use crate::util::direction_tables::round_facing16_to_8;
 
@@ -192,267 +205,346 @@ fn entity_rtti(category: EntityCategory) -> i32 {
     }
 }
 
-impl Simulation {
-    /// Compute one active-retail multiplayer checksum.
-    ///
-    /// gamemd-derived: `Compute_Game_Sync_Checksum @ 0x0064DAB0` folds the
-    /// Infantry, Unit and Building class arrays, every House's MapIsClear
-    /// byte, the five DisplayClass layer vectors (`0x008A0360`, stride 24) in
-    /// stored order, the LogicClass vector, and one Scenario RNG sample, then
-    /// `FUN_00650A90` consumes a second sample for its diagnostic snapshot.
-    ///
-    /// Its only per-frame caller is `Queue_AI_Multiplayer @ 0x006475F0`
-    /// (`0x00647684`), which `Queue_AI @ 0x00647260` selects for GameMode
-    /// 1..=4 (jump table `0x006475D8`). Campaign and skirmish frames never
-    /// call it, so the two RNG draws must never run offline or for a
-    /// diagnostic-only `state_hash()` request.
-    pub(crate) fn compute_retail_multiplayer_checksum(
-        &mut self,
-    ) -> Result<MultiplayerChecksumFrame, MultiplayerChecksumError> {
-        let objects = self.fold_checksum_objects();
-        // Native has no error exit: both Scenario samples are drawn even when
-        // VERA cannot resolve an entry, so the stream stays in native step.
-        let checksum_rng_sample = self.scenario_rng.next_u32();
-        let diagnostic_rng_sample = self.scenario_rng.next_u32();
-        let mut checksum = objects?;
-        checksum.fold_value(checksum_rng_sample);
-        Ok(MultiplayerChecksumFrame {
-            value: checksum.value(),
-            diagnostic_rng_sample,
-        })
+/// Compute one active-retail multiplayer checksum.
+///
+/// gamemd-derived: `Compute_Game_Sync_Checksum @ 0x0064DAB0` folds the
+/// Infantry, Unit and Building class arrays, every House's MapIsClear
+/// byte, the five DisplayClass layer vectors (`0x008A0360`, stride 24) in
+/// stored order, the LogicClass vector, and one Scenario RNG sample, then
+/// `FUN_00650A90` consumes a second sample for its diagnostic snapshot.
+///
+/// Its only per-frame caller is `Queue_AI_Multiplayer @ 0x006475F0`
+/// (`0x00647684`), which `Queue_AI @ 0x00647260` selects for GameMode
+/// 1..=4 (jump table `0x006475D8`). Campaign and skirmish frames never
+/// call it, so the two RNG draws must never run offline or for a
+/// diagnostic-only `state_hash()` request.
+pub(crate) fn compute_retail_multiplayer_checksum(
+    logic: &LogicVector,
+    display: &DisplayLayers,
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut crate::sim::rng::SimRng,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    houses: &Houses,
+    smudge_grid: Option<&SmudgeGrid>,
+    binary_frame: u32,
+) -> Result<MultiplayerChecksumFrame, MultiplayerChecksumError> {
+    let objects = fold_checksum_objects(
+        logic,
+        display,
+        entities,
+        anims,
+        voxel_anims,
+        spotlights,
+        particle_systems,
+        terrain_objects,
+        projectiles,
+        waves,
+        houses,
+        smudge_grid,
+        binary_frame,
+    );
+    // Native has no error exit: both Scenario samples are drawn even when
+    // VERA cannot resolve an entry, so the stream stays in native step.
+    let checksum_rng_sample = rng.next_u32();
+    let diagnostic_rng_sample = rng.next_u32();
+    let mut checksum = objects?;
+    checksum.fold_value(checksum_rng_sample);
+    Ok(MultiplayerChecksumFrame {
+        value: checksum.value(),
+        diagnostic_rng_sample,
+    })
+}
+
+/// The checksum a multiplayer frame stores and its FRAMEINFO carries:
+/// the retail fold ([`Self::compute_retail_multiplayer_checksum`]) and
+/// its two Scenario samples, then VERA's own coverage terms, folded
+/// the same way after the retail ones.
+///
+/// VERA-only: `0x0064DAB0` folds no money, health or trigger state, so
+/// retail sees such a divergence only once it moves an object or shifts
+/// the Scenario RNG. Native folds them only in the per-class CRC bodies
+/// (AbstractClass vt+0x34): `HouseClass::ComputeCRC @ 0x00502D60`
+/// (Balance), `ObjectClass::ComputeCRC @ 0x005F6250` (Health `+0x6C`)
+/// and `TriggerClass::ComputeCRC @ 0x00726790`, whose aggregate
+/// `0x0067C6E0` has no static reference. Matches are VERA-to-VERA, so every
+/// client folds these alike: each House's balance in registration
+/// order, each Techno's health in stable-ID order (one pass, beside the
+/// retail fold's three), then
+/// [`TriggerRuntime::fold_match_checksum`](crate::sim::trigger_runtime::TriggerRuntime::fold_match_checksum).
+/// A world without Houses, Technos, triggers or set variables folds
+/// nothing more.
+pub(crate) fn compute_multiplayer_frame_checksum(
+    logic: &LogicVector,
+    display: &DisplayLayers,
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut crate::sim::rng::SimRng,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    houses: &Houses,
+    smudge_grid: Option<&SmudgeGrid>,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    binary_frame: u32,
+) -> Result<MultiplayerChecksumFrame, MultiplayerChecksumError> {
+    let frame = compute_retail_multiplayer_checksum(
+        logic,
+        display,
+        entities,
+        anims,
+        voxel_anims,
+        spotlights,
+        particle_systems,
+        terrain_objects,
+        rng,
+        projectiles,
+        waves,
+        houses,
+        smudge_grid,
+        binary_frame,
+    )?;
+    let mut checksum = RetailChecksumAccumulator { value: frame.value };
+    for house in houses.in_order() {
+        checksum.fold_value(house.economy().credits() as u32);
+    }
+    for entity in entities.values_sorted() {
+        checksum.fold_value(entity.health.current() as u32);
+    }
+    triggers.fold_match_checksum(binary_frame as i32, &mut checksum);
+    // Wasm extension modules (RFC 0001 section 15.1, item 7); none in
+    // stock play, so the stock checksum is unchanged.
+    for digest in ext_modules.checksum_digests() {
+        checksum.fold_value(digest);
+    }
+    Ok(MultiplayerChecksumFrame {
+        value: checksum.value(),
+        ..frame
+    })
+}
+
+/// Every fold before the Scenario sample, in native order.
+fn fold_checksum_objects(
+    logic: &LogicVector,
+    display: &DisplayLayers,
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    houses: &Houses,
+    smudge_grid: Option<&SmudgeGrid>,
+    binary_frame: u32,
+) -> Result<RetailChecksumAccumulator, MultiplayerChecksumError> {
+    let frame = binary_frame;
+    let mut checksum = RetailChecksumAccumulator::new();
+
+    // Native class-array order is constructor/registration order. Stable
+    // object IDs are monotonic construction IDs, so filtering the ordered
+    // store preserves each class array's order without a second registry.
+    // Each walk picks its class from the store's category column and loads
+    // only that class's records, as native walks only that class's array.
+    for entity in entities.values_of_category(EntityCategory::Infantry) {
+        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+        checksum.fold_infantry(x, y, entity.body_facing_current(frame));
+    }
+    for entity in entities.values_of_category(EntityCategory::Unit) {
+        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+        checksum.fold_unit(
+            x,
+            y,
+            entity.body_facing_current(frame),
+            secondary_facing(entity, frame),
+        );
+    }
+    for entity in entities.values_of_category(EntityCategory::Structure) {
+        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+        checksum.fold_building(x, y, entity.body_facing_current(frame));
     }
 
-    /// The checksum a multiplayer frame stores and its FRAMEINFO carries:
-    /// the retail fold ([`Self::compute_retail_multiplayer_checksum`]) and
-    /// its two Scenario samples, then VERA's own coverage terms, folded
-    /// the same way after the retail ones.
-    ///
-    /// VERA-only: `0x0064DAB0` folds no money, health or trigger state, so
-    /// retail sees such a divergence only once it moves an object or shifts
-    /// the Scenario RNG. Native folds them only in the per-class CRC bodies
-    /// (AbstractClass vt+0x34): `HouseClass::ComputeCRC @ 0x00502D60`
-    /// (Balance), `ObjectClass::ComputeCRC @ 0x005F6250` (Health `+0x6C`)
-    /// and `TriggerClass::ComputeCRC @ 0x00726790`, whose aggregate
-    /// `0x0067C6E0` has no static reference. Matches are VERA-to-VERA, so every
-    /// client folds these alike: each House's balance in registration
-    /// order, each Techno's health in stable-ID order (one pass, beside the
-    /// retail fold's three), then
-    /// [`TriggerRuntime::fold_match_checksum`](crate::sim::trigger_runtime::TriggerRuntime::fold_match_checksum).
-    /// A world without Houses, Technos, triggers or set variables folds
-    /// nothing more.
-    pub(crate) fn compute_multiplayer_frame_checksum(
-        &mut self,
-    ) -> Result<MultiplayerChecksumFrame, MultiplayerChecksumError> {
-        let frame = self.compute_retail_multiplayer_checksum()?;
-        let mut checksum = RetailChecksumAccumulator { value: frame.value };
-        for house in self.houses.in_order() {
-            checksum.fold_value(house.economy().credits() as u32);
+    if houses.order().len() != houses.len() {
+        return Err(MultiplayerChecksumError::HouseOrderCoverage {
+            registered: houses.order().len(),
+            stored: houses.len(),
+        });
+    }
+    for (index, owner) in houses.order().iter().copied().enumerate() {
+        if houses.order()[..index].contains(&owner) {
+            return Err(MultiplayerChecksumError::DuplicateHouse(owner));
         }
-        for entity in self.substrate.entities.values_sorted() {
-            checksum.fold_value(entity.health.current() as u32);
-        }
-        self.trigger_runtime
-            .fold_match_checksum(self.session.binary_frame() as i32, &mut checksum);
-        // Wasm extension modules (RFC 0001 section 15.1, item 7); none in
-        // stock play, so the stock checksum is unchanged.
-        for digest in self.ext_modules.checksum_digests() {
-            checksum.fold_value(digest);
-        }
-        Ok(MultiplayerChecksumFrame {
-            value: checksum.value(),
-            ..frame
-        })
+        let house = houses
+            .get(&owner)
+            .ok_or(MultiplayerChecksumError::MissingHouse(owner))?;
+        checksum.fold_house(u8::from(house.map_is_clear()));
     }
 
-    /// Every fold before the Scenario sample, in native order.
-    fn fold_checksum_objects(&self) -> Result<RetailChecksumAccumulator, MultiplayerChecksumError> {
-        let frame = self.session.binary_frame();
-        let mut checksum = RetailChecksumAccumulator::new();
-
-        // Native class-array order is constructor/registration order. Stable
-        // object IDs are monotonic construction IDs, so filtering the ordered
-        // store preserves each class array's order without a second registry.
-        // Each walk picks its class from the store's category column and loads
-        // only that class's records, as native walks only that class's array.
-        for entity in self
-            .substrate
-            .entities
-            .values_of_category(EntityCategory::Infantry)
-        {
-            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-            checksum.fold_infantry(x, y, entity.body_facing_current(frame));
-        }
-        for entity in self
-            .substrate
-            .entities
-            .values_of_category(EntityCategory::Unit)
-        {
-            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-            checksum.fold_unit(
-                x,
-                y,
-                entity.body_facing_current(frame),
-                secondary_facing(entity, frame),
-            );
-        }
-        for entity in self
-            .substrate
-            .entities
-            .values_of_category(EntityCategory::Structure)
-        {
-            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-            checksum.fold_building(x, y, entity.body_facing_current(frame));
-        }
-
-        if self.houses.order().len() != self.houses.len() {
-            return Err(MultiplayerChecksumError::HouseOrderCoverage {
-                registered: self.houses.order().len(),
-                stored: self.houses.len(),
-            });
-        }
-        for (index, owner) in self.houses.order().iter().copied().enumerate() {
-            if self.houses.order()[..index].contains(&owner) {
-                return Err(MultiplayerChecksumError::DuplicateHouse(owner));
-            }
-            let house = self
-                .houses
-                .get(&owner)
-                .ok_or(MultiplayerChecksumError::MissingHouse(owner))?;
-            checksum.fold_house(u8::from(house.map_is_clear()));
-        }
-
-        // Finding a particle walks the systems, so index them once here
-        // rather than once per Air-layer entry.
-        let particles: BTreeMap<u64, &Particle> = self
-            .substrate
-            .particle_systems
-            .all_particles()
-            .map(|particle| (particle.stable_id(), particle))
-            .collect();
-        // Layers 0..4 in index order, each in its stored member order.
-        for &stable_id in self.display_layers().ordered_ids() {
-            checksum.fold_object(self.checksum_object(stable_id, &particles)?);
-        }
-        for &stable_id in self.substrate.logic.as_slice() {
-            checksum.fold_object(self.checksum_object(stable_id, &particles)?);
-        }
-        Ok(checksum)
+    // Finding a particle walks the systems, so index them once here
+    // rather than once per Air-layer entry.
+    let particles: BTreeMap<u64, &Particle> = particle_systems
+        .all_particles()
+        .map(|particle| (particle.stable_id(), particle))
+        .collect();
+    // Layers 0..4 in index order, each in its stored member order.
+    for &stable_id in display.ordered_ids() {
+        checksum.fold_object(checksum_object(
+            logic,
+            entities,
+            anims,
+            voxel_anims,
+            spotlights,
+            particle_systems,
+            terrain_objects,
+            projectiles,
+            waves,
+            smudge_grid,
+            stable_id,
+            &particles,
+        )?);
     }
+    for &stable_id in logic.as_slice() {
+        checksum.fold_object(checksum_object(
+            logic,
+            entities,
+            anims,
+            voxel_anims,
+            spotlights,
+            particle_systems,
+            terrain_objects,
+            projectiles,
+            waves,
+            smudge_grid,
+            stable_id,
+            &particles,
+        )?);
+    }
+    Ok(checksum)
+}
 
-    /// The ObjectClass view both the display-layer and LogicClass folds read.
-    ///
-    /// gamemd-derived: `0x0064DAB0` reads ObjectClass +0x9c/+0xa0 directly
-    /// and folds the full virtual WhatAmI value (vt+0x2c).
-    /// `particles` indexes every particle by ID ([`Self::fold_checksum_objects`]).
-    fn checksum_object(
-        &self,
-        stable_id: u64,
-        particles: &BTreeMap<u64, &Particle>,
-    ) -> Result<ChecksumObject, MultiplayerChecksumError> {
-        use crate::sim::world::ObjectKind;
-        let missing = MultiplayerChecksumError::MissingObject(stable_id);
-        // IDs are unique across stores, so the index answers for a particle
-        // without `classify_object`'s walk.
-        let kind = if particles.contains_key(&stable_id) {
-            Some(ObjectKind::Particle)
-        } else {
-            classify_object(
-                &self.substrate.logic,
-                &self.substrate.entities,
-                &self.substrate.anims,
-                &self.substrate.voxel_anims,
-                &self.substrate.spotlights,
-                &self.substrate.particle_systems,
-                &self.terrain_objects,
-                &self.projectiles,
-                &self.waves,
-                self.smudge_grid.as_ref(),
-                stable_id,
+/// The ObjectClass view both the display-layer and LogicClass folds read.
+///
+/// gamemd-derived: `0x0064DAB0` reads ObjectClass +0x9c/+0xa0 directly
+/// and folds the full virtual WhatAmI value (vt+0x2c).
+/// `particles` indexes every particle by ID ([`Self::fold_checksum_objects`]).
+fn checksum_object(
+    logic: &LogicVector,
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+    particles: &BTreeMap<u64, &Particle>,
+) -> Result<ChecksumObject, MultiplayerChecksumError> {
+    use crate::sim::world::ObjectKind;
+    let missing = MultiplayerChecksumError::MissingObject(stable_id);
+    // IDs are unique across stores, so the index answers for a particle
+    // without `classify_object`'s walk.
+    let kind = if particles.contains_key(&stable_id) {
+        Some(ObjectKind::Particle)
+    } else {
+        classify_object(
+            logic,
+            entities,
+            anims,
+            voxel_anims,
+            spotlights,
+            particle_systems,
+            terrain_objects,
+            projectiles,
+            waves,
+            smudge_grid,
+            stable_id,
+        )
+    };
+    let object = match kind.ok_or(missing)? {
+        ObjectKind::Entity => {
+            let entity = entities.get(stable_id).ok_or(missing)?;
+            let [world_x, world_y] =
+                crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+            ChecksumObject::new(world_x, world_y, entity_rtti(entity.category()), 0)
+        }
+        ObjectKind::Anim => {
+            let anim = anims.get(stable_id).ok_or(missing)?;
+            ChecksumObject::new(
+                anim.world_coord().x,
+                anim.world_coord().y,
+                RTTI_ANIM,
+                anim.native_unique_id(),
             )
-        };
-        let object = match kind.ok_or(missing)? {
-            ObjectKind::Entity => {
-                let entity = self.substrate.entities.get(stable_id).ok_or(missing)?;
-                let [world_x, world_y] =
-                    crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-                ChecksumObject::new(world_x, world_y, entity_rtti(entity.category()), 0)
-            }
-            ObjectKind::Anim => {
-                let anim = self.substrate.anims.get(stable_id).ok_or(missing)?;
-                ChecksumObject::new(
-                    anim.world_coord().x,
-                    anim.world_coord().y,
-                    RTTI_ANIM,
-                    anim.native_unique_id(),
-                )
-            }
-            ObjectKind::Spotlight => {
-                let [x, y, _] =
-                    spotlight_object_coord(&self.substrate.spotlights, stable_id).ok_or(missing)?;
-                //64DAB0 folds raw XY and RTTI19 (original4370B0).
-                ChecksumObject::new(x, y, 19, 0)
-            }
-            ObjectKind::VoxelAnim => {
-                // `VoxelAnimClass::AI` refreshes ObjectClass +0x9c from the
-                // bounce body every visit; `world_coord` is that conversion.
-                let piece = self.substrate.voxel_anims.get(stable_id).ok_or(missing)?;
-                let coord = piece.world_coord();
-                ChecksumObject::new(coord.x, coord.y, RTTI_VOXEL_ANIM, 0)
-            }
-            ObjectKind::ParticleSystem => {
-                let system = self
-                    .substrate
-                    .particle_systems
-                    .get(stable_id)
-                    .ok_or(missing)?;
-                ChecksumObject::new(
-                    system.coords().x,
-                    system.coords().y,
-                    RTTI_PARTICLE_SYSTEM,
-                    0,
-                )
-            }
-            // The Display Air layer holds each particle (`reveal_particle`).
-            // Its Location (`+0x9C`, read by Move at `0x0062D2B3`) is `coords`.
-            ObjectKind::Particle => {
-                let particle = particles.get(&stable_id).ok_or(missing)?;
-                ChecksumObject::new(particle.coords().x, particle.coords().y, RTTI_PARTICLE, 0)
-            }
-            ObjectKind::Terrain => {
-                let terrain = self
-                    .terrain_objects
-                    .objects()
-                    .get(&stable_id)
-                    .ok_or(missing)?;
-                // Compute_Game_Sync_Checksum64DD1B..64DD5D reads retained
-                // Object Location, not the packed cell or a recentered alias.
-                let coord = terrain.world_coord();
-                ChecksumObject::new(coord.x, coord.y, RTTI_TERRAIN, 0)
-            }
-            ObjectKind::Projectile => {
-                let projectile = self.projectiles.get(stable_id).ok_or(missing)?;
-                ChecksumObject::new(
-                    projectile.position().x,
-                    projectile.position().y,
-                    RTTI_BULLET,
-                    0,
-                )
-            }
-            ObjectKind::Wave => {
-                let wave = self.waves.get(stable_id).ok_or(missing)?;
-                let (world_x, world_y) =
-                    wave_world_xy(wave).ok_or(MultiplayerChecksumError::InvalidWaveType {
-                        id: stable_id,
-                        wave_type: wave.wave_type(),
-                    })?;
-                ChecksumObject::new(world_x, world_y, RTTI_WAVE, 0)
-            }
-            // SmudgeClass never joins Logic or a display layer (lifecycle
-            // asserts it), so a smudge id here is a registry defect.
-            ObjectKind::Smudge => return Err(missing),
-        };
-        Ok(object)
-    }
+        }
+        ObjectKind::Spotlight => {
+            let [x, y, _] = spotlight_object_coord(spotlights, stable_id).ok_or(missing)?;
+            //64DAB0 folds raw XY and RTTI19 (original4370B0).
+            ChecksumObject::new(x, y, 19, 0)
+        }
+        ObjectKind::VoxelAnim => {
+            // `VoxelAnimClass::AI` refreshes ObjectClass +0x9c from the
+            // bounce body every visit; `world_coord` is that conversion.
+            let piece = voxel_anims.get(stable_id).ok_or(missing)?;
+            let coord = piece.world_coord();
+            ChecksumObject::new(coord.x, coord.y, RTTI_VOXEL_ANIM, 0)
+        }
+        ObjectKind::ParticleSystem => {
+            let system = particle_systems.get(stable_id).ok_or(missing)?;
+            ChecksumObject::new(
+                system.coords().x,
+                system.coords().y,
+                RTTI_PARTICLE_SYSTEM,
+                0,
+            )
+        }
+        // The Display Air layer holds each particle (`reveal_particle`).
+        // Its Location (`+0x9C`, read by Move at `0x0062D2B3`) is `coords`.
+        ObjectKind::Particle => {
+            let particle = particles.get(&stable_id).ok_or(missing)?;
+            ChecksumObject::new(particle.coords().x, particle.coords().y, RTTI_PARTICLE, 0)
+        }
+        ObjectKind::Terrain => {
+            let terrain = terrain_objects.objects().get(&stable_id).ok_or(missing)?;
+            // Compute_Game_Sync_Checksum64DD1B..64DD5D reads retained
+            // Object Location, not the packed cell or a recentered alias.
+            let coord = terrain.world_coord();
+            ChecksumObject::new(coord.x, coord.y, RTTI_TERRAIN, 0)
+        }
+        ObjectKind::Projectile => {
+            let projectile = projectiles.get(stable_id).ok_or(missing)?;
+            ChecksumObject::new(
+                projectile.position().x,
+                projectile.position().y,
+                RTTI_BULLET,
+                0,
+            )
+        }
+        ObjectKind::Wave => {
+            let wave = waves.get(stable_id).ok_or(missing)?;
+            let (world_x, world_y) =
+                wave_world_xy(wave).ok_or(MultiplayerChecksumError::InvalidWaveType {
+                    id: stable_id,
+                    wave_type: wave.wave_type(),
+                })?;
+            ChecksumObject::new(world_x, world_y, RTTI_WAVE, 0)
+        }
+        // SmudgeClass never joins Logic or a display layer (lifecycle
+        // asserts it), so a smudge id here is a registry defect.
+        ObjectKind::Smudge => return Err(missing),
+    };
+    Ok(object)
 }
 
 #[cfg(all(test, tests_sim_h_o))]
@@ -657,8 +749,40 @@ mod tests {
         let checksum_sample = reference.next_u32();
         let diagnostic_sample = reference.next_u32();
 
-        let first_frame = first.compute_retail_multiplayer_checksum().unwrap();
-        let second_frame = second.compute_retail_multiplayer_checksum().unwrap();
+        let first_frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+            &first.substrate.logic,
+            &first.substrate.display,
+            &first.substrate.entities,
+            &first.substrate.anims,
+            &first.substrate.voxel_anims,
+            &first.substrate.spotlights,
+            &first.substrate.particle_systems,
+            &first.terrain_objects,
+            &mut first.scenario_rng,
+            &first.projectiles,
+            &first.waves,
+            &first.houses,
+            first.smudge_grid.as_ref(),
+            first.session.binary_frame(),
+        )
+        .unwrap();
+        let second_frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+            &second.substrate.logic,
+            &second.substrate.display,
+            &second.substrate.entities,
+            &second.substrate.anims,
+            &second.substrate.voxel_anims,
+            &second.substrate.spotlights,
+            &second.substrate.particle_systems,
+            &second.terrain_objects,
+            &mut second.scenario_rng,
+            &second.projectiles,
+            &second.waves,
+            &second.houses,
+            second.smudge_grid.as_ref(),
+            second.session.binary_frame(),
+        )
+        .unwrap();
 
         assert_eq!(
             first_frame.value,
@@ -686,7 +810,23 @@ mod tests {
         let checksum_sample = reference.next_u32();
         let diagnostic_sample = reference.next_u32();
 
-        let frame = sim.compute_retail_multiplayer_checksum().unwrap();
+        let frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+            &sim.substrate.logic,
+            &sim.substrate.display,
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.substrate.voxel_anims,
+            &sim.substrate.spotlights,
+            &sim.substrate.particle_systems,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.projectiles,
+            &sim.waves,
+            &sim.houses,
+            sim.smudge_grid.as_ref(),
+            sim.session.binary_frame(),
+        )
+        .unwrap();
 
         assert_eq!(frame.value, checksum_sample);
         assert_eq!(frame.diagnostic_rng_sample, diagnostic_sample);
@@ -714,7 +854,23 @@ mod tests {
         let mut reference = sim.scenario_rng.clone();
         let checksum_sample = reference.next_u32();
 
-        let frame = sim.compute_retail_multiplayer_checksum().unwrap();
+        let frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+            &sim.substrate.logic,
+            &sim.substrate.display,
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.substrate.voxel_anims,
+            &sim.substrate.spotlights,
+            &sim.substrate.particle_systems,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.projectiles,
+            &sim.waves,
+            &sim.houses,
+            sim.smudge_grid.as_ref(),
+            sim.session.binary_frame(),
+        )
+        .unwrap();
 
         let mut expected = RetailChecksumAccumulator::new();
         expected.fold_object(ChecksumObject::new(70, 80, 4, 6));
@@ -733,7 +889,22 @@ mod tests {
         ));
 
         assert_eq!(
-            sim.compute_retail_multiplayer_checksum(),
+            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+                &sim.substrate.logic,
+                &sim.substrate.display,
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.substrate.voxel_anims,
+                &sim.substrate.spotlights,
+                &sim.substrate.particle_systems,
+                &sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &sim.projectiles,
+                &sim.waves,
+                &sim.houses,
+                sim.smudge_grid.as_ref(),
+                sim.session.binary_frame()
+            ),
             Err(MultiplayerChecksumError::MissingObject(92))
         );
     }
@@ -840,7 +1011,25 @@ mod tests {
                 .expect("the frame completes");
             output.multiplayer_checksum.unwrap().checksum.unwrap().value
         };
-        let retail = |sim: &mut Simulation| sim.compute_retail_multiplayer_checksum().unwrap();
+        let retail = |sim: &mut Simulation| {
+            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+                &sim.substrate.logic,
+                &sim.substrate.display,
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.substrate.voxel_anims,
+                &sim.substrate.spotlights,
+                &sim.substrate.particle_systems,
+                &sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &sim.projectiles,
+                &sim.waves,
+                &sim.houses,
+                sim.smudge_grid.as_ref(),
+                sim.session.binary_frame(),
+            )
+            .unwrap()
+        };
         let divergences: [fn(&mut Simulation); 3] = [
             |sim| {
                 let owner = sim.intern("Americans");
@@ -899,7 +1088,23 @@ mod tests {
         assert!(sim.reveal_voxel_anim(id));
         let mut reference = sim.scenario_rng.clone();
 
-        let frame = sim.compute_retail_multiplayer_checksum().unwrap();
+        let frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+            &sim.substrate.logic,
+            &sim.substrate.display,
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.substrate.voxel_anims,
+            &sim.substrate.spotlights,
+            &sim.substrate.particle_systems,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.projectiles,
+            &sim.waves,
+            &sim.houses,
+            sim.smudge_grid.as_ref(),
+            sim.session.binary_frame(),
+        )
+        .unwrap();
 
         let object = ChecksumObject::new(coord.x, coord.y, 0x29, 0);
         let mut expected = RetailChecksumAccumulator::new();
@@ -942,7 +1147,23 @@ mod tests {
         let rng = (*sim.scenario_rng).clone();
         let mut reference = rng.clone();
 
-        let frame = sim.compute_retail_multiplayer_checksum().unwrap();
+        let frame = crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+            &sim.substrate.logic,
+            &sim.substrate.display,
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.substrate.voxel_anims,
+            &sim.substrate.spotlights,
+            &sim.substrate.particle_systems,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.projectiles,
+            &sim.waves,
+            &sim.houses,
+            sim.smudge_grid.as_ref(),
+            sim.session.binary_frame(),
+        )
+        .unwrap();
 
         // Ground, then Air, then Logic.
         let system = ChecksumObject::new(64, 32, 0x18, 0);
@@ -958,7 +1179,25 @@ mod tests {
         restored.restore_after_snapshot_load().unwrap();
         // The loader reseeds Scenario; continue the saved stream.
         *restored.scenario_rng = rng;
-        assert_eq!(restored.compute_retail_multiplayer_checksum(), Ok(frame));
+        assert_eq!(
+            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+                &restored.substrate.logic,
+                &restored.substrate.display,
+                &restored.substrate.entities,
+                &restored.substrate.anims,
+                &restored.substrate.voxel_anims,
+                &restored.substrate.spotlights,
+                &restored.substrate.particle_systems,
+                &restored.terrain_objects,
+                &mut restored.scenario_rng,
+                &restored.projectiles,
+                &restored.waves,
+                &restored.houses,
+                restored.smudge_grid.as_ref(),
+                restored.session.binary_frame()
+            ),
+            Ok(frame)
+        );
     }
 
     /// The app's Network menu starts a LAN match (`install_startup_session_mode`),
@@ -1010,7 +1249,25 @@ mod tests {
         reference.next_u32();
         reference.next_u32();
 
-        assert!(sim.compute_retail_multiplayer_checksum().is_err());
+        assert!(
+            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+                &sim.substrate.logic,
+                &sim.substrate.display,
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.substrate.voxel_anims,
+                &sim.substrate.spotlights,
+                &sim.substrate.particle_systems,
+                &sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &sim.projectiles,
+                &sim.waves,
+                &sim.houses,
+                sim.smudge_grid.as_ref(),
+                sim.session.binary_frame()
+            )
+            .is_err()
+        );
         assert_eq!(sim.scenario_rng.next_u32(), reference.next_u32());
     }
 }

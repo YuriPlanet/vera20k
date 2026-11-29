@@ -49,6 +49,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::house_defeat::flag_house_to_die;
 use crate::sim::world::house_defeat::other_undefeated_humans;
 use crate::sim::world::planning::PlanningState;
+use crate::sim::world::planning::apply_planning_record;
 use crate::sim::world::planning::planning_acknowledge;
 use crate::sim::world::planning::planning_acknowledge_generated;
 use crate::sim::world::planning::planning_detach_actor;
@@ -587,8 +588,25 @@ impl Simulation {
                     frame_effects,
                 )
                 .result(),
-            Command::PlanningRecord { record } => CommandRefusal::Other
-                .unless(self.apply_planning_record(sender, command_owner, record, rules)),
+            Command::PlanningRecord { record } => {
+                CommandRefusal::Other.unless(apply_planning_record(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &mut self.lifecycle_outputs,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.planning,
+                    sender,
+                    command_owner,
+                    record,
+                    rules,
+                ))
+            }
             Command::SynchronizedRecord { record } => {
                 if let Some((owner, command)) = superweapon_command_from_record(
                     self.playfield_bounds(),
@@ -1097,7 +1115,20 @@ impl Simulation {
                 if house_order
                     && let Some(owner) = self.interner.key_id(command_owner)
                     && let Some(object) = self.interner.object_type(*type_id, rules)
-                    && !production::buildable_by_player(self, rules, owner, object)
+                    && !production::buildable_by_player(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &self.production,
+                        &self.session,
+                        &self.debug_tools,
+                        &self.houses,
+                        &self.trigger_runtime,
+                        &self.ext_modules,
+                        rules,
+                        owner,
+                        object,
+                    )
                 {
                     return Err(CommandRefusal::Prerequisite);
                 }

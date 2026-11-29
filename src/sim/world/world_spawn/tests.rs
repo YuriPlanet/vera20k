@@ -10,6 +10,7 @@ use crate::sim::light_sources::light_building;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::movement_tick::MovementPassCache;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ice::CrackedIce;
 #[cfg(any(test, feature = "test-support"))]
@@ -19,6 +20,7 @@ use crate::sim::world::planning::reset_planning_after_player_load;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::spotlight::building_spotlight;
 use crate::sim::world::world_spawn::construction::construct_runtime_techno;
 
 const CONSTRUCTOR_RULES: &str = "[InfantryTypes]\n0=E1\n1=SLAV\n\n\
@@ -643,7 +645,7 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
             );
         };
         let mut sim = Simulation::with_seed(row["input"]["seed"].as_u64().unwrap());
-        install_constructor_test_playfield(&mut sim);
+        install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
         install_constructor_flat_terrain(
             &mut sim.terrain_objects,
             &mut sim.houses,
@@ -708,7 +710,7 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
             .unwrap();
         check(sim.substrate.entities.get(held).unwrap());
         let mut authored = Simulation::with_seed(1);
-        install_constructor_test_playfield(&mut authored);
+        install_constructor_test_playfield(&mut authored.playfield_bounds, &mut authored.session);
         install_constructor_flat_terrain(
             &mut authored.terrain_objects,
             &mut authored.houses,
@@ -808,7 +810,7 @@ fn signed_rot_reaches_spawn_combat_turn_and_snapshot_restore() {
         )))
         .unwrap();
         let mut sim = Simulation::with_seed(0);
-        install_constructor_test_playfield(&mut sim);
+        install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
         install_constructor_flat_terrain(
             &mut sim.terrain_objects,
             &mut sim.houses,
@@ -916,7 +918,7 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
         )))
         .unwrap();
         let mut sim = Simulation::with_seed(17);
-        install_constructor_test_playfield(&mut sim);
+        install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
         install_constructor_flat_terrain(
             &mut sim.terrain_objects,
             &mut sim.houses,
@@ -1087,7 +1089,7 @@ fn outside_reentry_clears_current_discovery_only_after_successful_alive_mark() {
         ))
         .unwrap();
         let mut sim = Simulation::with_seed(0);
-        install_constructor_test_playfield(&mut sim);
+        install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
         install_constructor_flat_terrain(
             &mut sim.terrain_objects,
             &mut sim.houses,
@@ -1186,7 +1188,7 @@ fn first_nonhuman_owner_entry_queues_hunt_from_ambush_but_repeat_does_not() {
     ))
     .unwrap();
     let mut sim = Simulation::with_seed(0);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_constructor_flat_terrain(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -1291,7 +1293,7 @@ fn exact_sight_zero_survives_save_and_rules_less_reentry() {
         )))
         .unwrap();
         let mut sim = Simulation::with_seed(19);
-        install_constructor_test_playfield(&mut sim);
+        install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
         install_constructor_flat_terrain(
             &mut sim.terrain_objects,
             &mut sim.houses,
@@ -1404,7 +1406,7 @@ fn infantry_owner_discovery_leaves_building_power_radar_and_spysat_inputs_unchan
     ))
     .unwrap();
     let mut sim = Simulation::with_seed(18);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_constructor_flat_terrain(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -1469,7 +1471,7 @@ fn building_light_allocates_only_after_authored_or_held_placement_succeeds() {
     ))
     .unwrap();
     let mut authored = Simulation::with_seed(0x1a41);
-    install_constructor_test_playfield(&mut authored);
+    install_constructor_test_playfield(&mut authored.playfield_bounds, &mut authored.session);
     assert_eq!(
         authored.spawn_from_map(
             &[map_entity("GALITE", EntityCategory::Structure, (6, 5))],
@@ -1506,7 +1508,7 @@ fn building_light_allocates_only_after_authored_or_held_placement_succeeds() {
     assert_eq!(authored.lighting_sources.pending().len(), 2);
 
     let mut held = Simulation::with_seed(0x1a42);
-    install_constructor_test_playfield(&mut held);
+    install_constructor_test_playfield(&mut held.playfield_bounds, &mut held.session);
     let held_id = held
         .construct_object_limbo_at_height(
             "GALITE",
@@ -1556,7 +1558,7 @@ fn building_light_allocates_only_after_authored_or_held_placement_succeeds() {
 
     // Is_Clear_To_Build (`0x0047C620`) refuses (1,1), outside the playfield.
     let mut failed_new = Simulation::with_seed(0x1a43);
-    install_constructor_test_playfield(&mut failed_new);
+    install_constructor_test_playfield(&mut failed_new.playfield_bounds, &mut failed_new.session);
     install_constructor_flat_terrain(
         &mut failed_new.terrain_objects,
         &mut failed_new.houses,
@@ -1589,7 +1591,7 @@ fn campaign_unlimbo_discovers_a_building_on_open_ground_instead_of_lighting_it()
     ))
     .unwrap();
     let mut sim = Simulation::with_seed(0x1a44);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_constructor_flat_terrain(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -1623,10 +1625,13 @@ fn campaign_unlimbo_discovers_a_building_on_open_ground_instead_of_lighting_it()
     assert!(lamp.building_art.actually_placed());
 }
 
-fn install_constructor_test_playfield(sim: &mut Simulation) {
-    sim.session.set_map_width_for_test(10);
-    sim.session.set_map_height_for_test(10);
-    *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+fn install_constructor_test_playfield(
+    playfield_bounds: &mut Option<crate::sim::cell_rect::PlayfieldBounds>,
+    session: &mut ScenarioSession,
+) {
+    session.set_map_width_for_test(10);
+    session.set_map_height_for_test(10);
+    *playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
         base: 10,
         off_fc: 0,
         off_100: 0,
@@ -1671,7 +1676,7 @@ fn an_aircraft_unlimbo_asks_the_aircraft_entry_query() {
     let rules = constructor_rules();
     let reveal = |game_mode_nonzero: bool, mapped: bool| {
         let mut sim = Simulation::with_seed(0x1a44);
-        install_constructor_test_playfield(&mut sim);
+        install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
         install_constructor_flat_terrain(
             &mut sim.terrain_objects,
             &mut sim.houses,
@@ -1738,7 +1743,7 @@ fn an_aircraft_unlimbo_asks_the_aircraft_entry_query() {
 fn an_admitted_aircraft_takes_no_playfield_gate() {
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(0x1a45);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_constructor_flat_terrain(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -1810,7 +1815,7 @@ fn an_admitted_aircraft_takes_no_playfield_gate() {
 fn a_place_anywhere_building_is_placed_just_outside_the_playfield() {
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(0x2393);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_constructor_flat_terrain(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -1923,7 +1928,7 @@ fn techno_constructor_live_overlay_context_admits_ore_and_structural_bridge() {
     let rules = constructor_overlay_rules();
     let registry = rules.overlay_registry();
     let mut sim = Simulation::with_seed(seed);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
         base: 0,
         off_fc: -100,
@@ -2036,7 +2041,7 @@ fn techno_constructor_wall_rejection_precedes_mutation_and_keeps_graph_draws_spe
     let rules = constructor_overlay_rules();
     let registry = rules.overlay_registry();
     let mut sim = Simulation::with_seed(seed);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_constructor_flat_terrain(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -2215,7 +2220,7 @@ fn techno_constructor_runtime_fresh_paths_draw_once_after_type_resolution() {
     let seed = 0xC701_0001;
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(seed);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     // BASE fails at (1,1), outside the playfield: Is_Clear_To_Build
     // (`0x0047C620`) refuses it.
     install_constructor_flat_terrain(
@@ -2389,7 +2394,7 @@ fn techno_constructor_manager_pools_survive_delivery_without_reconstruction() {
         (0xC701_0013, "SMIN", 2usize),
     ] {
         let mut sim = Simulation::with_seed(seed);
-        install_constructor_test_playfield(&mut sim);
+        install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
         let parent_id = sim
             .construct_object_limbo_at_height(
                 parent_type,
@@ -2477,7 +2482,7 @@ fn techno_constructor_failed_parent_placement_discards_both_manager_pool_kinds_w
         (0xC701_0015, "SMIN", 3usize),
     ] {
         let mut sim = Simulation::with_seed(seed);
-        install_constructor_test_playfield(&mut sim);
+        install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
         install_constructor_flat_terrain(
             &mut sim.terrain_objects,
             &mut sim.houses,
@@ -2516,7 +2521,7 @@ fn techno_constructor_unit_can_enter_rejection_discards_eager_pool_without_refun
     let seed = 0xC701_0016;
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(seed);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_constructor_flat_terrain(
         &mut sim.terrain_objects,
         &mut sim.houses,
@@ -2578,7 +2583,7 @@ fn techno_constructor_fixed_map_uses_native_category_order_after_prior_mark_draw
     let seed = 0xC701_0002;
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(seed);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_american_house(&mut sim.interner, &mut sim.houses);
     let mut expected = SimRng::new(seed);
     assert_eq!(sim.scenario_rng.next_u32(), expected.next_u32());
@@ -3637,7 +3642,7 @@ fn a_building_s_ai_sale_byte_follows_its_buildup_or_its_map_line() {
     };
 
     let mut built = Simulation::with_seed(0x6DC);
-    install_constructor_test_playfield(&mut built);
+    install_constructor_test_playfield(&mut built.playfield_bounds, &mut built.session);
     let base = built
         .spawn_object("BASE", "Americans", 9, 5, 0, &rules)
         .expect("BASE");
@@ -3648,7 +3653,7 @@ fn a_building_s_ai_sale_byte_follows_its_buildup_or_its_map_line() {
     assert!(!byte(&built, bare), "no Buildup clears it");
 
     let mut authored = Simulation::with_seed(0x6DD);
-    install_constructor_test_playfield(&mut authored);
+    install_constructor_test_playfield(&mut authored.playfield_bounds, &mut authored.session);
     let mut sellable = map_entity("UP1", EntityCategory::Structure, (6, 5));
     sellable.structure_ai_sellable = true;
     let unsellable = map_entity("BASE", EntityCategory::Structure, (9, 5));
@@ -3683,7 +3688,7 @@ fn a_building_s_ai_repair_byte_follows_its_map_line_or_its_computer_owner() {
         (false, "Computer", true, true),
     ] {
         let mut sim = Simulation::with_seed(0x6CB);
-        install_constructor_test_playfield(&mut sim);
+        install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(game_mode_nonzero),
         );
@@ -3822,7 +3827,7 @@ fn structures_field_11_sets_the_building_lights_behaviour() {
         4,
     );
     let mut sim = Simulation::with_seed(0xC701_0008);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_american_house(&mut sim.interner, &mut sim.houses);
 
     assert_eq!(sim.spawn_from_map(&entities, Some(&rules)), 2);
@@ -3836,7 +3841,19 @@ fn structures_field_11_sets_the_building_lights_behaviour() {
                 .find(|entity| (entity.position.rx(), entity.position.ry()) == cell)
                 .and_then(|entity| entity.building.building_light.light())
                 .expect("HasSpotlight building owns a light");
-            sim.building_spotlight(light, None, &rules).is_some()
+            building_spotlight(
+                &sim.substrate.entities,
+                &sim.substrate.spotlights,
+                &sim.interner,
+                &sim.fog,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                sim.session.binary_frame(),
+                light,
+                None,
+                &rules,
+            )
+            .is_some()
         })
         .collect();
     assert_eq!(drawn, [false, true]);
@@ -3852,7 +3869,7 @@ fn ares_turret_rot_sets_the_secondary_rate() {
     ))
     .unwrap();
     let mut sim = Simulation::with_seed(0);
-    install_constructor_test_playfield(&mut sim);
+    install_constructor_test_playfield(&mut sim.playfield_bounds, &mut sim.session);
     install_constructor_flat_terrain(
         &mut sim.terrain_objects,
         &mut sim.houses,

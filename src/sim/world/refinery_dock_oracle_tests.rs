@@ -35,6 +35,7 @@ use crate::sim::movement::FacingClass;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
+use crate::sim::slave_manager::slave_deposit;
 use crate::sim::world::Simulation;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -186,7 +187,23 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     .seldom
                     .slave =
                     crate::sim::slave_manager::SlaveLink::for_test(Some(scene.refinery), cargo);
-                scene.sim.slave_deposit(id, scene.refinery, &scene.rules);
+                slave_deposit(
+                    &mut scene.sim.substrate,
+                    &scene.sim.interner,
+                    &mut scene.sim.terrain_objects,
+                    &scene.sim.session,
+                    &mut scene.sim.native_unique_ids,
+                    &mut scene.sim.lifecycle_test_events,
+                    &mut scene.sim.projectiles,
+                    &mut scene.sim.waves,
+                    &mut scene.sim.houses,
+                    scene.sim.resolved_terrain.as_ref(),
+                    scene.sim.smudge_grid.as_ref(),
+                    &mut scene.sim.alpha_shapes,
+                    id,
+                    scene.refinery,
+                    &scene.rules,
+                );
                 assert!(
                     scene
                         .sim

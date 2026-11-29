@@ -609,7 +609,14 @@ mod tests {
         let controller = sim
             .spawn_object_at_height("CONTROLLER", "French", 14, 16, 0, 0, &rules)
             .unwrap();
-        assert!(sim.can_capture(controller, host, &rules));
+        assert!(crate::sim::capture_manager::can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            controller,
+            host,
+            &rules
+        ));
         assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
             &sim.substrate.entities,
             &sim.interner,
@@ -686,7 +693,14 @@ mod tests {
             !passenger.lifecycle.in_limbo() && !passenger.passenger_role().is_inside_transport(),
             "{operator_rule} ejects the other matching passenger alive"
         );
-        assert!(!sim.can_capture(controller, host, &rules));
+        assert!(!crate::sim::capture_manager::can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            controller,
+            host,
+            &rules
+        ));
         assert!(!crate::sim::capture_manager::can_be_perma_mind_controlled(
             &sim.substrate.entities,
             &sim.interner,
@@ -742,7 +756,14 @@ mod tests {
         assert!(!vehicle.driver_killed());
         assert_eq!(vehicle.passenger_role().passenger_count(), 1);
         assert!(sim.entities().get(driver).unwrap().lifecycle.in_limbo());
-        assert!(sim.can_capture(controller, host, &rules));
+        assert!(crate::sim::capture_manager::can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            controller,
+            host,
+            &rules
+        ));
         assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
             &sim.substrate.entities,
             &sim.interner,

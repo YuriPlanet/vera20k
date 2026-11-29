@@ -4,6 +4,7 @@
 use super::*;
 use crate::map::map_file::MapFile;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::light_sources::palette_constructor_rgb;
 use crate::sim::light_sources::{LightingEvent, PaletteUpdate};
 use crate::sim::scenario_session::{ScenarioLightingProfile, ScenarioLightingState};
 use crate::sim::snapshot::GameSnapshot;
@@ -229,7 +230,7 @@ fn palette_constructor_priority_matches_eight_original_suffix_controls() {
                 None,
             );
         assert_eq!(
-            sim.palette_constructor_rgb(),
+            palette_constructor_rgb(&sim.session, &sim.lightning_storm, &sim.psychic_dominator),
             expected,
             "{storm}/{nuke}/{chrono}/{dom}"
         );

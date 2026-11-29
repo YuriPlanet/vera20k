@@ -4,6 +4,8 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
 use crate::sim::deploy::can_deploy_slash_unload;
+#[cfg(test)]
+use crate::sim::ext_modules::claim_for_test;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::movement::FacingClass;
 use crate::sim::world::TickResult;
@@ -491,7 +493,13 @@ fn continuation_result_and_rotation_edge_match_original_blocks() {
             .set_handler_state(if kind == "initial" { 1 } else { 2 });
         if kind == "initial" {
             finish_initial_attempt(
-                &mut sim,
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ext_modules,
                 id,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
             );
@@ -1076,7 +1084,17 @@ fn mcv_deploy_hunt_follows_admitted_rules_and_house_control() {
         sim.substrate
             .mission_assign_exact(id, MissionId::from_known(MissionType::Guard), 0)
             .unwrap();
-        ai_queue_hunt(&mut sim, id, &rules);
+        ai_queue_hunt(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ext_modules,
+            id,
+            &rules,
+        );
         let queued = |sim: &Simulation| sim.substrate.entities.get(id).unwrap().mission.queued();
         let hunt = MissionId::from_known(MissionType::Hunt);
         let guard = MissionId::from_known(MissionType::Guard);
@@ -1091,7 +1109,17 @@ fn mcv_deploy_hunt_follows_admitted_rules_and_house_control() {
             .unwrap()
             .mission
             .set_handler_state(1);
-        finish_initial_attempt(&mut sim, id, &rules);
+        finish_initial_attempt(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ext_modules,
+            id,
+            &rules,
+        );
         assert_eq!(queued(&sim), if hunts { hunt } else { guard });
         assert!(sim.scenario_rng.logical_state() == rng);
     }
@@ -1816,13 +1844,35 @@ fn a_production_claim_takes_the_mcv_off_the_house_ai_hunt() {
     assert_eq!(queued(&sim), MissionId::NONE);
 
     assert_eq!(
-        sim.claim_for_test("Americans", vera20k_wasm_ext::DOMAIN_FORCES as u8, &rules),
+        claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            "Americans",
+            vera20k_wasm_ext::DOMAIN_FORCES as u8,
+            &rules
+        ),
         vera20k_wasm_ext::Status::Ok
     );
     assert_eq!(queued(&sim), MissionId::NONE, "Forces leaves the MCV be");
     let all = vera20k_wasm_ext::DOMAIN_ALL as u8;
     assert_eq!(
-        sim.claim_for_test("Americans", all, &rules),
+        claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            "Americans",
+            all,
+            &rules
+        ),
         vera20k_wasm_ext::Status::Ok
     );
     assert_eq!(queued(&sim), guard);
@@ -1836,6 +1886,16 @@ fn a_production_claim_takes_the_mcv_off_the_house_ai_hunt() {
         .unwrap()
         .mission
         .set_handler_state(1);
-    finish_initial_attempt(&mut sim, id, &rules);
+    finish_initial_attempt(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.ext_modules,
+        id,
+        &rules,
+    );
     assert_eq!(queued(&sim), guard);
 }

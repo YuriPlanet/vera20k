@@ -79,6 +79,7 @@ pub(crate) use lifecycle::anim_owner_coords;
 pub(crate) use lifecycle::presentation_anim_orphaned;
 #[cfg(test)]
 pub(crate) use lifecycle::presentation_anims;
+pub(crate) use lifecycle::scalar_delete_anim;
 pub(crate) use lifecycle::set_anim_owner_object;
 pub(crate) use lifecycle::submit_anim_display;
 #[cfg(test)]
@@ -91,6 +92,7 @@ pub(crate) use spawn::effect_anim_constructor;
 #[cfg(test)]
 pub(crate) use spawn::psi_warning_detected_by;
 pub(crate) use spawn::refresh_animated_tiberium_after_load;
+pub(crate) use spawn::scalar_delete_load_terrain_anims;
 pub(crate) use spawn::{AnimConstructorInput, anim_constructor_draws};
 pub use store::AnimStore;
 pub(crate) use store::effect_anims_presented;

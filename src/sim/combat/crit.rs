@@ -65,6 +65,7 @@ use crate::rules::terrain_rules::LandType;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::combat::veterancy::{VeterancyRank, has_weapon_ability};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -169,7 +170,18 @@ pub(crate) fn detonate(
         intended_target,
         receivers,
     ) {
-        if !can_detonate_on(world, rules, warhead, house, target_id) {
+        if !can_detonate_on(
+            &world.substrate.entities,
+            &world.interner,
+            &world.session,
+            &world.house_alliances,
+            &world.houses,
+            world.resolved_terrain.as_ref(),
+            rules,
+            warhead,
+            house,
+            target_id,
+        ) {
             continue;
         }
         if attach {
@@ -209,13 +221,18 @@ pub(crate) fn detonate(
 /// `WarheadTypeExt::CanTargetHouse` and `CanAffectTarget`.
 #[cfg(feature = "phobos")]
 fn can_detonate_on(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     warhead: &WarheadType,
     house: Option<InternedId>,
     target_id: u64,
 ) -> bool {
-    let Some(target) = world.substrate.entities.get(target_id) else {
+    let Some(target) = entities.get(target_id) else {
         return false;
     };
     if target.lifecycle.in_limbo()
@@ -226,17 +243,17 @@ fn can_detonate_on(
     {
         return false;
     }
-    if !crate::sim::shield::can_target_house(warhead, house, target.owner(), world) {
+    if !crate::sim::shield::can_target_house(
+        warhead,
+        house,
+        target.owner(),
+        interner,
+        alliances,
+        houses,
+    ) {
         return false;
     }
-    can_affect_target(
-        &world.interner,
-        &world.session,
-        world.resolved_terrain.as_ref(),
-        rules,
-        warhead,
-        target,
-    )
+    can_affect_target(interner, session, terrain, rules, warhead, target)
 }
 
 /// `WarheadTypeExt::CanAffectTarget` (`WarheadType/Body.cpp:37..57`) past

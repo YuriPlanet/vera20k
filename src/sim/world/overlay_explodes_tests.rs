@@ -359,7 +359,18 @@ fn a_tire_bouncing_onto_an_ammo_crate_hits_without_a_warhead() {
     *sim.scenario_rng = crate::sim::rng::SimRng::new(2906);
     // Native constructor 7494EE..749824 launches at (6, 0, 32).
     // On visit 45 its 74A8A9 contact reaches the neighbouring crate's exact XY.
-    sim.emit_debris_voxel(
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
         tire,
         rules.voxel_anim_type(tire),
         None,
@@ -440,8 +451,27 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
         sim.resolved_terrain(),
     );
     let position = glam::IVec3::new(coord.x, coord.y, coord.z);
-    sim.emit_debris_voxel(type_id, kind, None, position, true, &mut Vec::new(), &rules)
-        .unwrap();
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        type_id,
+        kind,
+        None,
+        position,
+        true,
+        &mut Vec::new(),
+        &rules,
+    )
+    .unwrap();
     let piece = sim.voxel_anims().ids()[0];
     let warhead = sim.interner.intern("TankOGas");
     // Voxel74A884..929's shared contact walk and concrete Object receiver.

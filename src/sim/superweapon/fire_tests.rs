@@ -10,6 +10,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::snapshot::validate_ares_state_for_load;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::cell_receiver_tests::{test_playfield_bounds, test_terrain_cell};
+use crate::sim::superweapon::targeting::super_weapon_target_check;
 use crate::sim::superweapon::two_stage::next_paid_super_weapon_selection;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -135,7 +136,26 @@ fn click_fire_matches_native() {
         }
         if flag(&row["deferment"]) {
             // A storm already counts down.
-            super::super::lightning_storm::start(&mut sim, &rules, 180, 250, (3, 3), Some(owner));
+            super::super::lightning_storm::start(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.interner,
+                &mut sim.session,
+                &mut sim.scenario_rng,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.power_states,
+                &mut sim.lightning_storm,
+                &sim.psychic_dominator,
+                &rules,
+                180,
+                250,
+                (3, 3),
+                Some(owner),
+            );
         }
         let launched = click_fire(
             &mut sim,
@@ -455,7 +475,23 @@ fn default_build_refuses_forged_extension_launches_before_mutation_or_ai_rng() {
         let (mut sim, rules, owner, sw_type) = default_build_scene(kind);
         let before = sim.state_hash();
         assert_eq!(
-            sim.super_weapon_target_check(&rules, owner, sw_type, (20, 20), false),
+            super_weapon_target_check(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &sim.super_weapons,
+                &rules,
+                owner,
+                sw_type,
+                (20, 20),
+                false
+            ),
             Err(TargetReject::InvalidPayload)
         );
         assert!(!sim.fire_super_weapon(
@@ -508,7 +544,11 @@ fn default_build_stock_launch_ignores_extension_money_and_building_tags() {
         negative: Vec::new(),
     });
     assert!(crate::sim::superweapon::super_weapon_available(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
         &rules,
         owner,
         "SpyPlaneSpecial"
@@ -538,7 +578,11 @@ fn default_build_stock_launch_ignores_extension_money_and_building_tags() {
         .unwrap()
         .aux_building = Some("YARD".into());
     assert!(!crate::sim::superweapon::super_weapon_available(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
         &rules,
         owner,
         "SpyPlaneSpecial"

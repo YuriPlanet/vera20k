@@ -11,12 +11,21 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_fire::terrain_finish_fire_death;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::conceal_anim;
+use crate::sim::world::delete_anim_alpha_shape;
+use crate::sim::world::notify_anim_pointer_expired;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 impl Simulation {
@@ -109,39 +118,58 @@ impl Simulation {
             self.substrate.pending_delete.queue_object(id);
         }
     }
+}
 
-    /// Building451A2C, ClearAnimSlot451E40 and Infantry5185C3 use scalar
-    /// deletion: the old object is gone before the caller continues. Keep this
-    /// separate from an animation's ordinary deferred Destroy operation.
-    pub(crate) fn scalar_delete_anim(&mut self, id: AnimId) {
-        // Anim VT7E3354+20 ->426590 ->4228E0 releases sound handles but
-        // never reaches UnInit4255B0 or its StopSound playback. The slot was
-        // cleared by the caller before these synchronous destructor effects.
-        let sound_active = self.anim(id).is_some_and(|anim| anim.start_sound_active);
-        self.notify_anim_pointer_expired(id);
-        self.substrate.clear_damage_fire_anim_reference(id);
-        self.substrate.release_last_anim_owner_flag(id);
-        self.substrate.release_anim_owner_reference(id);
-        self.substrate.clear_building_anim_reference(id);
-        if sound_active {
-            self.sound_events
-                .emit(SimSoundEvent::ObjectSoundReleased { owner: id });
-        }
-        conceal_anim(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.smudge_grid.as_ref(),
-            id,
-        );
-        self.substrate.pending_delete.remove_object(id);
-        // Scalar slot deletion451A2C ends its inherited FoggedOut199 flag;
-        // the immutable FoggedObject record does not retain this Anim pointer.
-        self.fog.forget_fogged_live_object(id);
-        self.delete_anim_alpha_shape(id);
-        self.substrate.anims.remove(id);
+/// Building451A2C, ClearAnimSlot451E40 and Infantry5185C3 use scalar
+/// deletion: the old object is gone before the caller continues. Keep this
+/// separate from an animation's ordinary deferred Destroy operation.
+pub(crate) fn scalar_delete_anim(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    id: AnimId,
+) {
+    // Anim VT7E3354+20 ->426590 ->4228E0 releases sound handles but
+    // never reaches UnInit4255B0 or its StopSound playback. The slot was
+    // cleared by the caller before these synchronous destructor effects.
+    let sound_active = substrate
+        .anims
+        .get(id)
+        .is_some_and(|anim| anim.start_sound_active);
+    notify_anim_pointer_expired(
+        &mut *substrate,
+        &mut *projectiles,
+        &mut *expiry_listeners,
+        &mut *alpha_shapes,
+        id,
+    );
+    substrate.clear_damage_fire_anim_reference(id);
+    substrate.release_last_anim_owner_flag(id);
+    substrate.release_anim_owner_reference(id);
+    substrate.clear_building_anim_reference(id);
+    if sound_active {
+        sounds.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
     }
+    conceal_anim(
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *projectiles,
+        &mut *waves,
+        smudge_grid,
+        id,
+    );
+    substrate.pending_delete.remove_object(id);
+    // Scalar slot deletion451A2C ends its inherited FoggedOut199 flag;
+    // the immutable FoggedObject record does not retain this Anim pointer.
+    fog.forget_fogged_live_object(id);
+    delete_anim_alpha_shape(&mut *alpha_shapes, id);
+    substrate.anims.remove(id);
 }
 
 /// AnimClass::SetOwnerObject424B50. Normal detach preserves absolute

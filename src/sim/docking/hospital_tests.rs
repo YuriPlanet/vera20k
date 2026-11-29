@@ -7,7 +7,7 @@ use crate::sim::passenger::{BoardingArm, board_passenger};
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::intern_rule_type_ids;
-use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, SoundBoundary};
+use crate::sim::world::{ClientWorld, FrameEffects, SimSoundEvent, Simulation, SoundBoundary};
 
 #[derive(Default)]
 struct Heard {
@@ -18,7 +18,7 @@ struct Heard {
 }
 
 impl SoundBoundary for Heard {
-    fn consume(&mut self, sim: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+    fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
         for event in &events[self.delivered.get()..] {
             if let SimSoundEvent::UnitRepaired { owner_admitted, .. } = event {
                 assert!(*owner_admitted, "hospital already passed House50B6F0");

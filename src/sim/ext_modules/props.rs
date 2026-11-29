@@ -424,7 +424,18 @@ impl Reader<'_> {
         Ok(match self.viewpoint(view) {
             Ok(house) => (
                 i64::from(crate::sim::production::buildable_by_player(
-                    self.sim, self.rules, house, object,
+                    &self.sim.substrate.entities,
+                    &self.sim.interner,
+                    &self.sim.type_tech_levels,
+                    &self.sim.production,
+                    &self.sim.session,
+                    &self.sim.debug_tools,
+                    &self.sim.houses,
+                    &self.sim.trigger_runtime,
+                    &self.sim.ext_modules,
+                    self.rules,
+                    house,
+                    object,
                 )),
                 Status::Ok,
             ),

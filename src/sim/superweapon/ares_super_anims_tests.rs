@@ -4,6 +4,7 @@
 use super::*;
 use crate::map::resolved_terrain::{test_flat_cell, test_grid};
 use crate::rules::ini_parser::IniFile;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
@@ -67,7 +68,19 @@ fn fixture(extra: &str) -> (Simulation, RuleSet, InternedId, u64) {
 
 fn clear(sim: &mut Simulation, building: u64) {
     for slot in 14..=17 {
-        sim.clear_building_anim_slot(building, slot);
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            building,
+            slot,
+        );
     }
 }
 
@@ -85,8 +98,15 @@ fn timers(sim: &mut Simulation, owner: InternedId, left: i32) {
 }
 
 fn selected(sim: &Simulation, rules: &RuleSet, building: u64) -> Option<usize> {
-    let instance =
-        first_available_building_super(sim, rules, sim.entities().get(building).unwrap())?;
+    let instance = first_available_building_super(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        rules,
+        sim.entities().get(building).unwrap(),
+    )?;
     let name = sim.interner.resolve(instance.type_id());
     rules.super_weapon_index(name)
 }

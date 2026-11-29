@@ -50,6 +50,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::rng::SimRng;
+use crate::sim::slave_manager::slave_deposit;
 use crate::sim::slave_manager::{DeployCellSearch, ManagerState, SlaveLink, SlaveNode, SlaveState};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::{
@@ -849,7 +850,23 @@ fn slave_deposit_matches_the_original_payment() {
     for (row, name) in rows(&corpus, "deposit") {
         let mut s = row_scene(&row["input"]);
         let slave = s.slaves[&0];
-        s.scene.sim.slave_deposit(slave, s.master, &s.scene.rules);
+        slave_deposit(
+            &mut s.scene.sim.substrate,
+            &s.scene.sim.interner,
+            &mut s.scene.sim.terrain_objects,
+            &s.scene.sim.session,
+            &mut s.scene.sim.native_unique_ids,
+            &mut s.scene.sim.lifecycle_test_events,
+            &mut s.scene.sim.projectiles,
+            &mut s.scene.sim.waves,
+            &mut s.scene.sim.houses,
+            s.scene.sim.resolved_terrain.as_ref(),
+            s.scene.sim.smudge_grid.as_ref(),
+            &mut s.scene.sim.alpha_shapes,
+            slave,
+            s.master,
+            &s.scene.rules,
+        );
         compare_state(&s, row, &name);
     }
 }

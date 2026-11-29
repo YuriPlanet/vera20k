@@ -704,16 +704,18 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/docking/hospital.rs", 2),
                 ("sim/flashing.rs", 1),
                 ("sim/infantry.rs", 2),
-                ("sim/movement/per_cell.rs", 1),
+                ("sim/movement/per_cell.rs", 2),
                 // Process's deselect over the player's shroud (0x007290F6).
-                ("sim/movement/tunnel_process.rs", 1),
+                ("sim/movement/tunnel_process.rs", 2),
                 ("sim/passenger.rs", 2),
                 ("sim/production/can_build.rs", 2),
                 ("sim/production/production_repair.rs", 2),
                 ("sim/production/production_sell.rs", 2),
                 ("sim/reverse_engineering.rs", 2),
                 ("sim/world/camera_home.rs", 2),
-                ("sim/world/fly_process.rs", 1),
+                ("sim/world/fly_process.rs", 2),
+                // The client boundaries' view (`ClientWorld`).
+                ("sim/world/frame_effects.rs", 2),
                 ("sim/world/lifecycle/detach.rs", 2),
                 // The re-export of the converted function.
                 ("sim/world/mod.rs", 1),
@@ -776,6 +778,8 @@ fn engine_per_client_reads_have_pinned_callers() {
             &[
                 ("sim/house_diplomacy.rs", 2),
                 ("sim/superweapon/lightning_storm.rs", 3),
+                // The client boundaries' view (`ClientWorld`).
+                ("sim/world/frame_effects.rs", 2),
                 ("sim/world/house_defeat.rs", 3),
                 // The re-export of the converted function.
                 ("sim/world/mod.rs", 1),
@@ -1712,6 +1716,7 @@ fn composition_root_slots_are_owner_types() {
         ("Simulation", "receiver_fixture", GATED),
         ("Simulation", "bale_events", GATED),
         ("Simulation", "bunker_wall_events", GATED),
+        ("Simulation", "lifecycle_test_events", GATED),
         (
             "GameEntity",
             "damage_fires",

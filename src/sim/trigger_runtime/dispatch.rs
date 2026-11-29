@@ -15,6 +15,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::events::register_live_trigger_event;
 #[cfg(any(test, feature = "dev-overlays"))]
 use crate::sim::trigger_runtime::trace::trace_spring;
 use crate::sim::world::map_size_diamond;
@@ -859,7 +860,22 @@ impl Simulation {
             .and_then(|tag| tag.triggers.get(position))
         {
             position += 1;
-            if !self.register_live_trigger_event(trigger, input, repeat == 2, rules) {
+            if !register_live_trigger_event(
+                self.buildup_bypass_active(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &mut self.scenario_rng,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.power_states,
+                &mut self.trigger_runtime,
+                trigger,
+                input,
+                repeat == 2,
+                rules,
+            ) {
                 continue;
             }
             match repeat {

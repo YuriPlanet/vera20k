@@ -3,6 +3,7 @@
 //! drain removes entities and anims together.
 
 use super::*;
+use crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum;
 use crate::sim::world::lifecycle::conceal_particle_system;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::register_live_object;
@@ -503,7 +504,25 @@ fn destructor_takes_a_dead_open_topped_rider_out_of_logic() {
 
     assert!(!sim.substrate.entities.contains(1));
     assert_eq!(sim.live_object_order_snapshot(), vec![2]);
-    assert!(sim.compute_retail_multiplayer_checksum().is_ok());
+    assert!(
+        compute_retail_multiplayer_checksum(
+            &sim.substrate.logic,
+            &sim.substrate.display,
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.substrate.voxel_anims,
+            &sim.substrate.spotlights,
+            &sim.substrate.particle_systems,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.projectiles,
+            &sim.waves,
+            &sim.houses,
+            sim.smudge_grid.as_ref(),
+            sim.session.binary_frame()
+        )
+        .is_ok()
+    );
 }
 
 /// The Logic walk can reach a rider that died earlier in the frame: it is past

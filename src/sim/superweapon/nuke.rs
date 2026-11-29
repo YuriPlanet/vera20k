@@ -546,17 +546,28 @@ pub(super) fn ares_launch(
     let mut fired = false;
     if !one_time_grant && nuke.silo_launch {
         let range = metadata.targeting().range();
-        let silo = super::targeting::launch_sites(sim, rules, owner, sw)
-            .into_iter()
-            .find(|(id, site)| {
-                sim.substrate
-                    .entities
-                    .get(*id)
-                    .and_then(|building| sim.object_type(building.type_ref(), rules))
-                    .is_some_and(|object| object.nuke_silo)
-                    && site.admits((i32::from(cell.0), i32::from(cell.1)), range)
-            })
-            .map(|(id, _)| id);
+        let silo = super::targeting::launch_sites(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            rules,
+            owner,
+            sw,
+        )
+        .into_iter()
+        .find(|(id, site)| {
+            sim.substrate
+                .entities
+                .get(*id)
+                .and_then(|building| sim.object_type(building.type_ref(), rules))
+                .is_some_and(|object| object.nuke_silo)
+                && site.admits((i32::from(cell.0), i32::from(cell.1)), range)
+        })
+        .map(|(id, _)| id);
         if let (Some(silo), Some(index)) = (silo, rules.super_weapon_index(&sw.id)) {
             if let Some(entity) = sim.substrate.entities.get_mut(silo) {
                 entity

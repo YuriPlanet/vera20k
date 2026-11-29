@@ -7,6 +7,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
+use crate::sim::team_script_vm::reinforcements::create_team;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 
 #[test]
@@ -177,7 +178,20 @@ impl Fixture {
         // Recruit/form while clustered, so earlier formation orders cannot hide
         // the later Regroup destination. No Team flags or script cursor are set.
         sim.session.set_binary_frame_for_test(100);
-        let team = sim.create_team(team_type, Some(owner), &rules).unwrap();
+        let team = create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(owner),
+            &rules,
+        )
+        .unwrap();
         for frame in 100..110 {
             sim.session.set_binary_frame_for_test(frame);
             sim.run_team_ai_pass(&rules, Some(&overlays), &mut FrameEffects::default());

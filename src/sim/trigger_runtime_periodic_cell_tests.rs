@@ -7,6 +7,7 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::trigger_runtime::dispatch::global_variables;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::trigger_runtime::dispatch::tag_dispatch_trace_for_test;
+use crate::sim::trigger_runtime::events::register_live_trigger_event;
 use crate::sim::world::UninitContext;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use crate::sim::world::rng_state;
@@ -38,7 +39,17 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
     // Event13 timer, so a detach/refcount repair or timer reset is detectable.
     let triggers: Vec<_> = sim.trigger_runtime.trigger_order.clone();
     for trigger in triggers {
-        assert!(!sim.register_live_trigger_event(
+        assert!(!register_live_trigger_event(
+            sim.buildup_bypass_active(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &mut sim.trigger_runtime,
             trigger,
             TagEventInput {
                 kind: 4,
