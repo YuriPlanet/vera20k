@@ -783,9 +783,9 @@ def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
 
     On 2026-11-29 the live caches held 40 GiB, almost none of it incremental, while
     free space sat at 11.6 GiB: a pass found the reserve short and nothing it could
-    remove, so builds waited below it. Seeded files share blocks with their source,
-    so this reclaims less than it unlinks: clearing ten profiles idle 1.5-4 days by
-    hand unlinked 9.2 GiB and freed 3.5 GiB.
+    remove, so the runner refused builds below it. Seeded files share blocks with
+    their source, so this reclaims less than it unlinks: clearing ten profiles idle
+    1.5-4 days by hand unlinked 9.2 GiB and freed 3.5 GiB.
 
     Returns each idle profile's files and the checkouts whose held lock alone kept
     an idle profile's files; a run holds that lock while its tests may still run.
