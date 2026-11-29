@@ -352,6 +352,10 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeMouseEvent(
     scroll: jni::sys::jfloat,
     event_time: jni::sys::jlong,
     tool: jni::sys::jint,
+    pressure: jni::sys::jfloat,
+    tilt: jni::sys::jfloat,
+    orientation: jni::sys::jfloat,
+    pencil: jni::sys::jboolean,
 ) {
     let wake = vera20k::app::android_mouse::push(vera20k::app::android_mouse::PointerEvent {
         device_id,
@@ -365,8 +369,42 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeMouseEvent(
         scroll,
         event_time,
         tool,
+        pressure,
+        tilt,
+        orientation,
+        pencil: pencil != 0,
     });
     if wake && let Some(proxy) = POINTER_WAKE.get() {
+        let _ = proxy.send_event(());
+    }
+}
+
+/// The OPPO/OnePlus Pencil double-click broadcast.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilAssist(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+    event_time: jni::sys::jlong,
+) {
+    if vera20k::app::android_stylus::pencil_assist(event_time)
+        && let Some(proxy) = POINTER_WAKE.get()
+    {
+        let _ = proxy.send_event(());
+    }
+}
+
+/// A heavy stylus press held still for the touch mapper's 400 ms long press.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilHold(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+    x: jni::sys::jfloat,
+    y: jni::sys::jfloat,
+    event_time: jni::sys::jlong,
+) {
+    if vera20k::app::android_stylus::pencil_hold(x, y, event_time)
+        && let Some(proxy) = POINTER_WAKE.get()
+    {
         let _ = proxy.send_event(());
     }
 }
