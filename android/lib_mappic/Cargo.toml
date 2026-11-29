@@ -1,0 +1,30 @@
+[package]
+name = "vera20k-mappic"
+version = "0.4.4"
+edition = "2024"
+description = "Android map-picture helper: draws one HD map preview in its own process"
+publish = false
+build = "build.rs"
+
+# A second library Android loads in the helper process (`:mappic`). It links the
+# client with the features a picture needs and none of the app's shell, so the
+# helper is smaller than the game's own library.
+[lib]
+name = "vera20k_mappic"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+# Kept so the app's feature set can be mirrored when needed.
+ui-modules = ["vera20k/ui-modules"]
+ui-fonts = ["vera20k/ui-fonts"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+vera20k = { path = "../..", default-features = false }
+android-activity = { version = "=0.6.0", default-features = false, features = ["game-activity"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "android-game-activity"] }
+log = { workspace = true }
+libc = "0.2"
+
+[lints]
+workspace = true

@@ -8,6 +8,13 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[features]
+# The Wasm engine (`wasmtime`). On by default; the Android map-picture helper
+# turns it off, because it never runs a module and the engine is megabytes of
+# compiler code. With it off a module load fails with a plain message.
+default = ["engine"]
+engine = ["dep:wasmtime"]
+
 [dependencies]
 # Saved module state (memory pages, globals) travels in the game snapshot.
 serde = { workspace = true }
@@ -18,11 +25,11 @@ wasm-encoder = { version = "0.245", default-features = false, features = ["std",
 
 # Desktop runs the rewritten module with Wasmtime.
 [target.'cfg(not(any(target_os = "wasi", all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
-wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
 
 # The hardened macOS game interprets Cranelift's Pulley bytecode.
 [target.'cfg(target_os = "macos")'.dependencies]
-wasmtime = { version = "51", default-features = false, features = ["pulley"] }
+wasmtime = { version = "51", default-features = false, features = ["pulley"], optional = true }
 
 # WASI tools run standalone without executable memory or JavaScript bindings.
 [target.'cfg(target_os = "wasi")'.dependencies]

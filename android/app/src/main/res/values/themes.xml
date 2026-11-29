@@ -13,6 +13,15 @@
 
     <!-- One theme per launcher entry. Before Android 12 the launch window is the
          same for both; from 12 the system splash can carry the chosen icon. -->
+    <!-- The map-picture helper draws offscreen: its activity must never show
+         a window or take focus from the game. -->
+    <style name="Theme.Vera20k.MapPicture" parent="Theme.Vera20k">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+
     <style name="Theme.Vera20k.RetailSplash" parent="Theme.Vera20k" />
     <style name="Theme.Vera20k.VeraSplash" parent="Theme.Vera20k" />
 </resources>

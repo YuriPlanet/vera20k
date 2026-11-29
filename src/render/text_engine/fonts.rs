@@ -47,6 +47,15 @@ pub(crate) struct BundledFont {
     pub(crate) baseline_shift: f32,
 }
 
+/// One embedded font file, as a `static` so the bytes exist once however many
+/// codegen units inline the function that asks for them.
+macro_rules! font_data {
+    ($file:literal) => {{
+        static DATA: &[u8] = include_bytes!(concat!("../fonts/", $file));
+        DATA
+    }};
+}
+
 macro_rules! font {
     ($file:literal) => {
         font!($file, 0.0)
@@ -61,7 +70,7 @@ macro_rules! font {
                 )),
                 feature = "ui-fonts"
             ))]
-            data: Some(include_bytes!(concat!("../fonts/", $file))),
+            data: Some(font_data!($file)),
             #[cfg(any(
                 language_folder,
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
@@ -87,7 +96,22 @@ pub(crate) fn noto_sans() -> &'static [u8] {
         )),
         feature = "ui-fonts"
     ))]
-    return include_bytes!("../fonts/NotoSans-VF.ttf");
+    #[cfg(all(
+        not(any(
+            language_folder,
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        feature = "ui-fonts"
+    ))]
+    static DATA: &[u8] = include_bytes!("../fonts/NotoSans-VF.ttf");
+    #[cfg(all(
+        not(any(
+            language_folder,
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        feature = "ui-fonts"
+    ))]
+    return DATA;
     #[cfg(any(
         language_folder,
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),

@@ -4,8 +4,10 @@
 movie, reaches the shell, imports a retail installation, and takes text from the
 platform's keyboard everywhere the game has an edit; the LAN lobby and the LAN room
 send chat from a key of their own, and the in-match chat opens with a long press.
-All of it was exercised on an Android 16 arm64 tablet (OnePlus Pad 2 Pro). The open
-items at the bottom still separate this from a release.
+HD map previews are drawn in a helper process of their own, so the map list fills
+with pictures the way the desktop's does. All of it was exercised on an Android 16
+arm64 tablet (OnePlus Pad 2 Pro) and a OnePlus 13. The open items at the bottom
+still separate this from a release.
 
 ## Layout
 
@@ -14,17 +16,19 @@ Everything Android-specific lives in `android/`: it is both the
 
 | Path | What it is |
 |---|---|
-| `android/Cargo.toml`, `android/src/lib.rs` | The `vera20k-android` cdylib: `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity and the Wi-Fi binding — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. |
+| `android/lib_main/` | The `vera20k-android` cdylib (`libvera20k_android.so`): `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity, the Wi-Fi binding and the map-picture start — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. `build.rs` links `-Wl,--wrap=pthread_create`, which raises the game's threads to an 8 MiB stack. |
+| `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): the `:mappic` helper's `android_main`, which reads the request the menus wrote, calls `entry::run_map_picture`, and leaves with `libc::_exit`. It links the client with `ui-fonts` and `wasm-engine` off, so it neither embeds the fallback fonts nor carries Wasmtime. |
 | `android/app/` | The only Gradle module: `VeraActivity`, `hasCode="true"`. |
 | `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker and reads the selected tree through Android's `ContentResolver`. |
 | `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths and atomic publication of the completed copy. Its filesystem tests run on the JVM. |
-| `android/app/src/main/jniLibs/` | Where `cargo ndk -o` writes `libvera20k_android.so`. Generated, git-ignored. |
+| `android/app/src/main/jniLibs/` | Where `cargo ndk -o` writes both libraries, `libvera20k_android.so` and `libvera20k_mappic.so`. Generated, git-ignored. |
 | `src/entry.rs` | Start-up shared with the desktop binary: logging, panic hook, banner, event loop, exit status. `main.rs` is now just the CLI switches plus a call into it. |
 | `src/util/display_insets.rs` | The screen's top-left cutout and rounded-corner inset. The activity measures both from the window insets in screen pixels; `frame_offset` converts them to render-frame units, and the message lane plus the performance panels move in by them. |
 
 The library name must stay in sync: the crate is `vera20k-android`, so the
-artifact is `libvera20k_android.so`, and the manifest's
-`android.app.lib_name` is `vera20k_android`.
+artifact is `libvera20k_android.so`. GameActivity carries no
+`android.app.lib_name` metadata, so `VeraActivity`'s companion loads that library
+itself, and `MapPictureActivity` loads `libvera20k_mappic.so` the same way.
 
 ## Building
 
@@ -59,7 +63,13 @@ rustup target add aarch64-linux-android
 #    "ld.lld: error: unable to find library -laaudio".
 $env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
 cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
-  --profile shipping -p vera20k-android --no-default-features
+  --profile shipping -p vera20k-android --no-default-features `
+  --features ui-modules,ui-fonts,wasm-engine
+
+# 1b. The map-picture helper library. Its default feature set is empty: no
+#     fallback fonts and no Wasm engine, which is most of its size.
+cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
+  --profile shipping -p vera20k-mappic
 
 # 2. Package. Point android\local.properties at the SDK first:
 #    sdk.dir=D\:\\Programming\\android-sdk
@@ -109,6 +119,48 @@ Reclaiming space: delete `target/owned-worktrees/<hash>` for a retired checkout,
 `target/aarch64-linux-android` (the `cargo ndk` default target, regenerated on
 the next native build) and `target/debug`; the `fast` profile used for device
 builds stays small.
+
+## HD map previews
+
+The map list draws its own thumbnail until a sharper picture of the selected map
+arrives, as on the desktop. On Android the hidden `--map-picture` run cannot be
+started the desktop way: `current_exe()` is `/system/bin/app_process64`, and a
+bare app_process aborts with `Error changing dalvik-cache ownership`. The run
+therefore lives in a process of its own.
+
+1. The menus write `files/tmp/mappic-request`: the map, its SHA-256 and the PNG
+   path (`MapPictureRequest::write_request_file`).
+2. `util::mappic::start` reaches `VeraActivity.startMapPicture`, which starts
+   `MapPictureActivity` in the `:mappic` process. Its window is translucent,
+   unfocusable and fully transparent, so entering Skirmish neither flashes a
+   black activity nor takes the game's focus.
+3. That activity loads `libvera20k_mappic.so`; its `android_main` adopts the app
+   data directory, logs to `files/logs/map-picture.log`, and calls
+   `entry::run_map_picture` with the request. It runs the same session the desktop
+   run does — real renderer, the map's own preview place, start markers — and
+   exits with `libc::_exit` so bionic's process-wide destructors cannot abort on
+   a thread-bound `DeleteGlobalRef`.
+4. The menus poll for the PNG (`app::map_picture::pictures::poll_helper`) and
+   drop the cached thumbnail when it lands. A helper that dies is timed out like
+   a desktop run, and the map is remembered as failed. While the request is in
+   flight the preview box says `VERA:MapPictureRendering` ("Rendering the HD map
+   picture..."), in the shell's yellow on a half-transparent plate.
+
+The helper is a second copy of the client, so what it does not need is compiled
+out, and each piece is a Cargo feature that stays on for the game:
+
+| Feature | Off in the helper | Saves |
+|---|---|---|
+| `ui-fonts` | No Noto/Unifont fallback data; the loading screen's text still comes from retail GAME.FNT | 27.3 MB |
+| `wasm-engine` | `wasm-ext`'s `engine` feature off: `native_stub` answers module loads instead of Wasmtime; the hidden run loads no module | 12.2 MB |
+
+Measured on arm64 with `--profile fast`: `libvera20k_android.so` 117.99 MB,
+`libvera20k_mappic.so` 77.92 MB, APK 149.91 MB. On the OnePlus 13 and the Pad 2
+Pro the map list filled `MapPreviews` with pictures (`Wrote the 1152x611 picture
+of XAMAZON01.MAP in 3.2s`, `Wrote the 1152x351 picture of XLostlake.MAP in
+3.7s`), each helper exited with `The map-picture helper finished`, and no
+`.vera20k:mappic` crash was recorded; the game's own mod UI kept its engine. The
+desktop keeps its own path: it starts a child process and shows no waiting line.
 
 ## The Mods page on Android
 
@@ -258,6 +310,11 @@ A guest also needs the host's map in its own map library.
   the same process cannot work — winit builds one event loop per process — so
   `android_main` ends the process rather than leaving the new activity on its
   splash.
+- **A second library for map pictures.** The hidden run needs a live GPU and the
+  engine's asset pipeline, so it cannot be a bare executable; a second
+  `GameActivity` in its own process (`:mappic`) is the carrier. That process
+  loads its own library, which is the client without the shell features it never
+  uses, and the menus talk to it through a file rather than an Intent extra.
 - **System folder picker.** The importer requests read access to the selected
   tree and writes only to app-private storage. It needs no all-files permission.
 - **Import before switching installations.** Each copy goes into a new
@@ -290,7 +347,8 @@ Run the import regression tests with `./android/gradlew -p android :app:testDebu
 5. **One process, one game.** Exiting from the menu ends the process on purpose:
    winit cannot build a second event loop, so a cached process would serve the
    launcher's next tap nothing but a splash. A future multi-activity design would
-   have to rework the entry around that constraint.
+   have to rework the entry around that constraint. The `:mappic` helper is the
+   one exception: it is a separate process on purpose and exits after one picture.
 
 ## Contributor-reported results before review fixes
 

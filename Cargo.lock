@@ -3832,6 +3832,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-mappic"
+version = "0.4.4"
+dependencies = [
+ "android-activity",
+ "libc",
+ "log",
+ "vera20k",
+ "winit",
+]
+
+[[package]]
 name = "vera20k-relay"
 version = "0.1.0"
 dependencies = [

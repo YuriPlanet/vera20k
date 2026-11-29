@@ -27,7 +27,16 @@ mod client_module;
 mod host;
 mod instrument;
 mod module;
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(all(
+    not(all(target_arch = "wasm32", target_os = "unknown")),
+    feature = "engine"
+))]
+mod native;
+#[cfg(all(
+    not(all(target_arch = "wasm32", target_os = "unknown")),
+    not(feature = "engine")
+))]
+#[path = "native_stub.rs"]
 mod native;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod browser;
@@ -964,23 +973,23 @@ impl std::fmt::Display for Fault {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "engine"))]
 mod sandbox_tests;
 
 #[cfg(test)]
 mod sdk_props_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "engine"))]
 mod trigger_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "engine"))]
 mod decide_tests;
 
 #[cfg(test)]
 mod rewrite_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "engine"))]
 mod client_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "engine"))]
 mod message_tests;

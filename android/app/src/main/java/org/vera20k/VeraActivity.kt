@@ -76,6 +76,19 @@ class VeraActivity : GameActivity() {
      * password field would keep the previous field's mode and the other way
      * round.
      */
+    /**
+     * Starts the map-picture helper (`MapPictureActivity`, in the `:mappic`
+     * process) with the request file the menus wrote. Android cannot re-execute
+     * the game binary for a hidden map-picture run, so the helper loads a
+     * library built without the app's shell and draws the picture there.
+     */
+    fun startMapPicture(request: String) {
+        val intent = Intent(this, MapPictureActivity::class.java)
+            .putExtra(EXTRA_MAPPIC_REQUEST, request)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        startActivity(intent)
+    }
+
     fun setImeKind(secret: Boolean) {
         val inputType = if (secret) {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -172,6 +185,9 @@ class VeraActivity : GameActivity() {
 
         /** The intent extra a pinned shortcut carries (`docs/android.md`). */
         const val EXTRA_ENTRY = "org.vera20k.ENTRY"
+
+        /** The request file a `:mappic` helper start carries. */
+        const val EXTRA_MAPPIC_REQUEST = "org.vera20k.MAPPIC_REQUEST"
 
         /** The folders under `tmp/` that hold what Add Mod's pickers copied in. */
         const val PICKED_PREFIX = "mod-import-"

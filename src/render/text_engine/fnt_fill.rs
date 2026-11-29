@@ -108,7 +108,16 @@ fn unifont_cjk() -> &'static [u8] {
         not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
         feature = "ui-fonts"
     ))]
-    return include_bytes!("../fonts/Unifont-CJK-15.bin");
+    #[cfg(all(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        feature = "ui-fonts"
+    ))]
+    static DATA: &[u8] = include_bytes!("../fonts/Unifont-CJK-15.bin");
+    #[cfg(all(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        feature = "ui-fonts"
+    ))]
+    return DATA;
     #[cfg(any(
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
         not(feature = "ui-fonts")
@@ -125,7 +134,7 @@ const CJK_DESCENT: i32 = 3;
 /// `tools/language_assets.py`: records like [`unifont_cjk`]'s, of
 /// [`VIETNAMESE_ROWS`] rows.
 #[cfg(feature = "ui-fonts")]
-const VIETNAMESE_LETTERS: &[u8] = include_bytes!("../../i18n/vera20k.vi.letters");
+static VIETNAMESE_LETTERS: &[u8] = include_bytes!("../../i18n/vera20k.vi.letters");
 #[cfg(not(feature = "ui-fonts"))]
 const VIETNAMESE_LETTERS: &[u8] = &[];
 const VIETNAMESE_ROWS: usize = 16;

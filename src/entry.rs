@@ -160,6 +160,18 @@ pub fn run_with_loop(
     run_with(launch_mode, app_bundle, event_loop, None)
 }
 
+/// Android: run one hidden map-picture request (the `:mappic` helper process).
+///
+/// The helper cannot pass command-line arguments, so the menus write the
+/// request to a file the helper reads and hand it to this entry instead of the
+/// desktop binary's `--map-picture` switch.
+pub fn run_map_picture(
+    request: crate::app::map_picture::MapPictureRequest,
+    event_loop: EventLoop<()>,
+) -> Result<i32> {
+    run_with_loop(AppLaunchMode::MapPicture(request), false, event_loop)
+}
+
 /// [`run_with_loop`] for a launcher that hands over an entry, such as an
 /// Android shortcut's `mod:<folder>` (`app::mods::launch_entry_switch`).
 pub fn run_with_loop_and_entry(

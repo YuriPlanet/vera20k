@@ -30,7 +30,12 @@ mod pictures;
 mod placement;
 pub(crate) mod session;
 
-pub(crate) use pictures::{MapPictures, picture_for_map, poll, stop_for_exit};
+pub(crate) use pictures::{MapPictures, picture_for_map, stop_for_exit};
+#[cfg(not(target_os = "android"))]
+pub(crate) use pictures::poll;
+#[cfg(target_os = "android")]
+pub(crate) use pictures::poll_helper;
+pub(crate) use pictures::drawing_map;
 
 /// The switch that starts a hidden map-picture run.
 const FLAG: &str = "--map-picture";
@@ -89,6 +94,61 @@ impl MapPictureRequest {
             markers: None,
             prepared_mod: None,
         }
+    }
+}
+
+impl MapPictureRequest {
+    /// The map as the menus name it.
+    pub fn map(&self) -> &str {
+        &self.map
+    }
+
+    /// Writes this request for the Android helper process: one `key=value`
+    /// line each for the map, its SHA-256 and the PNG's path.
+    pub fn write_request_file(&self, path: &Path) -> Result<()> {
+        let text = format!(
+            "map={}\nsha256={}\noutput={}\n",
+            self.map,
+            self.sha256,
+            self.output.display()
+        );
+        std::fs::write(path, text).with_context(|| format!("write {}", path.display()))
+    }
+
+    /// Reads a request the menus wrote for the helper process.
+    pub fn read_request_file(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("read {}", path.display()))?;
+        let field = |key: &str| -> Option<&str> {
+            text.lines()
+                .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+        };
+        let map = field("map").context("the request has no map")?.to_owned();
+        let sha256 = field("sha256").context("the request has no sha256")?.to_owned();
+        ensure!(
+            crate::map::source::valid_source_sha256(&sha256),
+            "the request's sha256 is not a SHA-256"
+        );
+        let output = PathBuf::from(field("output").context("the request has no output")?);
+        Ok(Self::for_menus(map, sha256, output))
+    }
+
+    /// Android: draw this request with the `:mappic` helper process, which
+    /// runs the hidden map-picture run. The request file is `tmp/mappic-request`
+    /// under the app's folder, which both processes use as their working
+    /// directory.
+    pub fn start_helper(&self) -> Result<()> {
+        let path = PathBuf::from("tmp/mappic-request");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create {}", parent.display()))?;
+        }
+        self.write_request_file(&path)?;
+        ensure!(
+            crate::util::mappic::start(&path.to_string_lossy()),
+            "the map-picture helper could not be started"
+        );
+        Ok(())
     }
 }
 

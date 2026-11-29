@@ -44,6 +44,23 @@ fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> R) -> Option<R
         .ok()
 }
 
+/// Start the `:mappic` helper activity with `request`'s path.
+fn mappic_start(request: &str) -> bool {
+    with_activity(|env, activity| {
+        let Ok(text) = env.new_string(request) else {
+            return false;
+        };
+        env.call_method(
+            activity,
+            "startMapPicture",
+            "(Ljava/lang/String;)V",
+            &[(&text).into()],
+        )
+        .is_ok()
+    })
+    .unwrap_or(false)
+}
+
 /// Display-inset hook for `vera20k::util::display_insets`.
 ///
 /// The activity measures the cutout and the top-left rounded corner from the
@@ -646,6 +663,9 @@ fn android_main(app: AndroidApp) {
         take_picked: mod_take_picked,
         clear_picked: mod_clear_picked,
     });
+    // Android cannot re-execute the game for a hidden map-picture run, so the
+    // menus ask the activity to start the `:mappic` helper process instead.
+    vera20k::util::mappic::install(vera20k::util::mappic::Hooks { start: mappic_start });
     // The launcher icon is a compiled resource, so the VERA Icon box's choice
     // reaches the two activity aliases only through PackageManager.
     vera20k::util::app_icon::install(apply_app_icon);
