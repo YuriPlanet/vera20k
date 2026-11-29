@@ -19,12 +19,62 @@ pub(crate) const BROWSER_PAGE_SIDE: u32 = 2048;
 /// Big source canvases can crop to a handful of texels. Keep their small
 /// frames together until there is roughly a page to upload, so the number
 /// of decode batches does not consume the atlas's page IDs.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 #[derive(Default)]
 pub(crate) struct BufferedPictureFrames {
     frames: Vec<(PictureFrameId, PictureFrame)>,
     texels: u64,
 }
 
+/// The browser build's buffer: [`HouseApartFrames`].
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) type BufferedPictureFrames = HouseApartFrames;
+
+/// The browser build's [`BufferedPictureFrames`]: the same buffering, a page
+/// of texels at a time, with the frames that carry a house layer buffered
+/// apart from the rest (empty layers dropped first,
+/// `drop_empty_house_layer`). `pack_picture_pages` packs the two kinds onto
+/// pages of their own, so that only house-coloured frames' pages upload a
+/// house layer; buffered together, each page of frames would make two
+/// pages, each half used, and use up the atlas's page IDs twice as fast.
+#[cfg(any(
+    all(test, tests_render_a_r),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[derive(Default)]
+pub(crate) struct HouseApartFrames {
+    /// Frames without a house layer, then frames with one, and the texels
+    /// each kind's frames take on a page.
+    kinds: [(Vec<(PictureFrameId, PictureFrame)>, u64); 2],
+}
+
+#[cfg(any(
+    all(test, tests_render_a_r),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+impl HouseApartFrames {
+    pub(crate) fn coalesce(&mut self, drawn: &mut PreparedPictures, last: bool) {
+        for (id, mut frame) in drawn.frames.drain(..) {
+            drop_empty_house_layer(&mut frame.sprite);
+            let (frames, texels) = &mut self.kinds[usize::from(frame.sprite.house.is_some())];
+            // Base atlas frames have one texel per game pixel.
+            let [w, h] = frame
+                .sprite
+                .size
+                .map(|side| u64::from(side) + u64::from(2 * PAGE_GAP));
+            *texels = texels.saturating_add(w * h);
+            frames.push((id, frame));
+        }
+        for (frames, texels) in &mut self.kinds {
+            if last || *texels >= u64::from(BROWSER_PAGE_SIDE).pow(2) {
+                drawn.frames.append(frames);
+                *texels = 0;
+            }
+        }
+    }
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 impl BufferedPictureFrames {
     pub(crate) fn coalesce(&mut self, drawn: &mut PreparedPictures, last: bool) {
         for (_, frame) in &drawn.frames {

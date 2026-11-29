@@ -765,6 +765,10 @@ pub struct SpriteAtlas {
     /// once as an HD page, `render::picture_zoom`), the streamed pictures'
     /// HD pages (`render::picture_stream`) and the model page.
     picture_pages: HashSet<usize>,
+    /// The browser build's: the texture bytes its picture pages have
+    /// uploaded so far, logged with each page.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    picture_page_bytes: u64,
     /// VERA-only, experimental (`docs/zoom-one-pass.md`): VERA's HD art
     /// pages of SHP frames ([`Self::bind_hd_art`]); `Some(None)` once a look
     /// found no pack. Their pages are among `pages`.
@@ -855,6 +859,8 @@ impl SpriteAtlas {
             growth_indices: HashMap::new(),
             palettes,
             picture_pages: HashSet::new(),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            picture_page_bytes: 0,
             hd: None,
             picture_frames: HashMap::new(),
             picture_stream: Default::default(),
@@ -953,6 +959,23 @@ impl SpriteAtlas {
                 page.page.size[1],
                 page.page.scale
             );
+            // What the tab's GPU memory holds of it: on a phone that memory
+            // counts towards the tab's limit.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            {
+                const MIB: f64 = (1u64 << 20) as f64;
+                let bytes = page.page.gpu_bytes();
+                self.picture_page_bytes += bytes.total();
+                log::info!(
+                    "Sprite atlas picture page {index}: {:.1} MiB on the GPU (colour {:.1}, \
+                     indices {:.1}, house layer {:.1}; total {:.1} MiB)",
+                    bytes.total() as f64 / MIB,
+                    bytes.color as f64 / MIB,
+                    bytes.indices as f64 / MIB,
+                    bytes.house as f64 / MIB,
+                    self.picture_page_bytes as f64 / MIB
+                );
+            }
         }
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         crate::util::memory_stage::log("the sprite atlas picture pages");
