@@ -1669,6 +1669,27 @@ fn receive_gunner(
 /// Gunner caller dispatch to UnitClass +4D8 (7464E0). RemoveGunner always
 /// selects mode0 after optional temporal return/LetGo, even with no gunner.
 impl Simulation {
+    /// Raw CargoClass::RemoveFirstPassenger drain; each callback finishes before the next pop.
+    pub(crate) fn drain_cargo_with(
+        &mut self,
+        transport_id: u64,
+        mut dispose: impl FnMut(&mut Self, u64),
+    ) {
+        loop {
+            let Some(passenger) = self
+                .substrate
+                .entities
+                .get_mut(transport_id)
+                .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+                .and_then(|cargo| cargo.unload_first())
+                .map(|(id, _)| id)
+            else {
+                break;
+            };
+            dispose(self, passenger);
+        }
+    }
+
     /// FootClass::RemovePassenger4DE670: the named Cargo4734B0 removal,
     /// optional LeaveTransportSound and empty-hold virtual RemoveGunner.
     /// The caller retains ownership of the passenger's carrier link until

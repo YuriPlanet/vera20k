@@ -339,23 +339,13 @@ impl Simulation {
         if self.object_placement_scope_active() {
             return;
         }
-        loop {
-            // CargoClass::RemoveFirstPassenger (0x00473430) pops one head.
-            // Its destructor's callbacks finish before71A9D6 rereads the head.
-            let passenger = self
-                .substrate
-                .entities
-                .get_mut(building_id)
-                .and_then(|entity| entity.passenger_role_mut().cargo_mut())
-                .and_then(|cargo| cargo.unload_first())
-                .map(|(id, _)| id);
-            let Some(passenger) = passenger else {
-                break;
-            };
-            if self.substrate.entities.contains(passenger) {
-                self.finalize_and_remove_common(passenger, context.reborrow(), game_state);
+        // CargoClass::RemoveFirstPassenger (0x00473430) pops one head.
+        // Its destructor's callbacks finish before71A9D6 rereads the head.
+        self.drain_cargo_with(building_id, |sim, passenger| {
+            if sim.substrate.entities.contains(passenger) {
+                sim.finalize_and_remove_common(passenger, context.reborrow(), game_state);
             }
-        }
+        });
     }
 
     /// Shared physical destructor owner for deferred retirement, direct Cargo
@@ -723,21 +713,11 @@ impl Simulation {
                 .get(stable_id)
                 .is_some_and(|entity| entity.category() == EntityCategory::Unit)
         {
-            loop {
-                let passenger = self
-                    .substrate
-                    .entities
-                    .get_mut(stable_id)
-                    .and_then(|entity| entity.passenger_role_mut().cargo_mut())
-                    .and_then(|cargo| cargo.unload_first())
-                    .map(|(id, _)| id);
-                let Some(passenger) = passenger else {
-                    break;
-                };
-                if self.substrate.entities.contains(passenger) {
-                    self.finalize_and_remove_common(passenger, context.reborrow(), game_state);
+            self.drain_cargo_with(stable_id, |sim, passenger| {
+                if sim.substrate.entities.contains(passenger) {
+                    sim.finalize_and_remove_common(passenger, context.reborrow(), game_state);
                 }
-            }
+            });
         }
         // Unit73584D..73584F then calls FootLimbo4DB260, inside the GameState
         // gate and whatever A8E7AC holds. Residual: the flag it carries
