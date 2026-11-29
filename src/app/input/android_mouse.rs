@@ -8,21 +8,24 @@ use winit::event::{
     DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
 };
 
-const DOWN: i32 = 0;
-const UP: i32 = 1;
-const MOVE: i32 = 2;
-const CANCEL: i32 = 3;
-const POINTER_DOWN: i32 = 5;
-const POINTER_UP: i32 = 6;
-const HOVER_MOVE: i32 = 7;
-const SCROLL: i32 = 8;
-const HOVER_ENTER: i32 = 9;
-const HOVER_EXIT: i32 = 10;
-const BUTTON_PRESS: i32 = 11;
-const BUTTON_RELEASE: i32 = 12;
-const TOOL_FINGER: i32 = 1;
+use super::android_stylus::{
+    STYLUS_HOLD, TOOL_ERASER, TOOL_STYLUS, translate_stylus, translate_stylus_hold,
+};
 
-const BUTTONS: [(i32, MouseButton); 5] = [
+pub(super) const DOWN: i32 = 0;
+pub(super) const UP: i32 = 1;
+pub(super) const MOVE: i32 = 2;
+pub(super) const CANCEL: i32 = 3;
+pub(super) const POINTER_DOWN: i32 = 5;
+pub(super) const POINTER_UP: i32 = 6;
+pub(super) const HOVER_MOVE: i32 = 7;
+pub(super) const SCROLL: i32 = 8;
+pub(super) const HOVER_ENTER: i32 = 9;
+pub(super) const HOVER_EXIT: i32 = 10;
+pub(super) const BUTTON_PRESS: i32 = 11;
+pub(super) const BUTTON_RELEASE: i32 = 12;
+pub(super) const TOOL_FINGER: i32 = 1;
+pub(super) const BUTTONS: [(i32, MouseButton); 5] = [
     (1, MouseButton::Left),
     (2, MouseButton::Right),
     (4, MouseButton::Middle),
@@ -45,6 +48,12 @@ pub struct PointerEvent {
     pub hscroll: f32,
     pub scroll: f32,
     pub tool: i32,
+    pub pressure: f32,
+    pub tilt: f32,
+    pub orientation: f32,
+    /// True for the OnePlus Pencil's own mouse device; its side button is a
+    /// wheel pulse rather than `BUTTON_STYLUS_PRIMARY`.
+    pub pencil: bool,
 }
 
 static QUEUE: Mutex<Vec<PointerEvent>> = Mutex::new(Vec::new());
@@ -75,15 +84,18 @@ pub(crate) fn take() -> Vec<PointerEvent> {
 }
 
 #[derive(Default)]
-struct Device {
-    held: i32,
+pub(super) struct Device {
+    pub(super) held: i32,
     scroll_sample: Option<(i64, f32, f32)>,
+    pub(super) stylus: super::android_stylus::StylusState,
 }
 
 /// Button transitions and zero-axis touchpad samples belong to each device.
 #[derive(Default)]
 pub(crate) struct PointerTracker {
     devices: HashMap<i32, Device>,
+    /// A pencil side-button pulse turns the next stylus contact into a map pan.
+    pen_pan_until: Option<i64>,
 }
 
 impl PointerTracker {
@@ -95,10 +107,36 @@ impl PointerTracker {
     ) {
         let device = self.devices.entry(event.device_id).or_default();
         let id = DeviceId::dummy();
+        if event.pencil && event.action == SCROLL && in_game {
+            self.pen_pan_until = Some(event.event_time.saturating_add(3000));
+            return;
+        }
         let cursor = || WindowEvent::CursorMoved {
             device_id: id,
             position: PhysicalPosition::new(f64::from(event.x), f64::from(event.y)),
         };
+        if event.action == STYLUS_HOLD && matches!(event.tool, TOOL_STYLUS | TOOL_ERASER) {
+            let assist = self
+                .pen_pan_until
+                .is_some_and(|until| event.event_time <= until);
+            if in_game && !assist && !device.stylus.pan_only && !device.stylus.side {
+                translate_stylus_hold(device, event, out);
+            } else {
+                device.stylus.pending = None;
+                device.stylus.tap = None;
+            }
+            return;
+        }
+        if matches!(event.tool, TOOL_STYLUS | TOOL_ERASER) {
+            let assist = self
+                .pen_pan_until
+                .is_some_and(|until| event.event_time <= until);
+            translate_stylus(device, event, in_game, out, assist);
+            if matches!(event.action, UP | POINTER_UP | CANCEL) {
+                self.pen_pan_until = None;
+            }
+            return;
+        }
         let mut held = device.held;
         match event.action {
             SCROLL => {
@@ -179,23 +217,32 @@ impl PointerTracker {
             }
             _ => return,
         }
-        for (bit, button) in BUTTONS {
-            if (held ^ device.held) & bit != 0 {
-                let state = if held & bit == 0 {
-                    ElementState::Released
-                } else {
-                    ElementState::Pressed
-                };
-                out.push(WindowEvent::MouseInput {
-                    device_id: id,
-                    state,
-                    button,
-                });
-            }
-        }
+        push_button_edges(id, held, device.held, out);
         device.held = held;
         if held == 0 && device.scroll_sample.is_none() {
             self.devices.remove(&event.device_id);
+        }
+    }
+}
+
+pub(super) fn push_button_edges(
+    id: DeviceId,
+    held: i32,
+    previous: i32,
+    out: &mut Vec<WindowEvent>,
+) {
+    for (bit, button) in BUTTONS {
+        if (held ^ previous) & bit != 0 {
+            let state = if held & bit == 0 {
+                ElementState::Released
+            } else {
+                ElementState::Pressed
+            };
+            out.push(WindowEvent::MouseInput {
+                device_id: id,
+                state,
+                button,
+            });
         }
     }
 }

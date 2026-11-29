@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- OPPO/OnePlus Pencil double-click (side-key) broadcast. -->
+    <uses-permission android:name="com.oplus.ipemanager.permission.receiver.DOUBLE_CLICK" />
+
     <!-- Vulkan is the shipping renderer baseline, so a device without it cannot
          run the game. GLES-only devices are not supported yet (P4 decision). -->
     <uses-feature
