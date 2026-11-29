@@ -151,8 +151,8 @@ cargo run --release --bin vera20k
 </p>
 
 <p>
-  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="Final Alert 2"></a>
-  <a href="https://play.thaira2.com/fa2/">Final Alert 2: Enhanced Edition</a> من THAI RA2 LOVERS<br>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> من THAI RA2 LOVERS<br>
   أنشئ خرائط Yuri’s Revenge في متصفحك باستخدام ملفات لعبتك.<br clear="all">
 </p>
 

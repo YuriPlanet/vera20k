@@ -133,8 +133,8 @@ VERA20K は標準で Yuri's Revenge オリジナル版のルールを使いま�
 </p>
 
 <p>
-  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="Final Alert 2"></a>
-  <a href="https://play.thaira2.com/fa2/">Final Alert 2: Enhanced Edition</a>（THAI RA2 LOVERS 制作）<br>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a>（THAI RA2 LOVERS 制作）<br>
   ご自身のゲームファイルを使って、ブラウザーで「Yuri’s Revenge」のマップを作成できます。<br clear="all">
 </p>
 

@@ -139,8 +139,8 @@ VERA20K ใช้กติกาของ Yuri's Revenge ภาคต้นฉ�
 </p>
 
 <p>
-  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="Final Alert 2"></a>
-  <a href="https://play.thaira2.com/fa2/">Final Alert 2: Enhanced Edition</a> โดย THAI RA2 LOVERS<br>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> โดย THAI RA2 LOVERS<br>
   สร้างแผนที่สำหรับ Yuri’s Revenge ในเบราว์เซอร์ด้วยไฟล์เกมของคุณเอง<br clear="all">
 </p>
 

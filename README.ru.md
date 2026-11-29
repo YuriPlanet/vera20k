@@ -152,8 +152,8 @@ Phobos по-прежнему нужна версия игры, собранна�
 </p>
 
 <p>
-  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="Final Alert 2"></a>
-  <a href="https://play.thaira2.com/fa2/">Final Alert 2: Enhanced Edition</a> от THAI RA2 LOVERS<br>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> от THAI RA2 LOVERS<br>
   Создавайте карты для Yuri’s Revenge в браузере с помощью своих файлов игры.<br clear="all">
 </p>
 

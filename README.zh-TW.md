@@ -146,8 +146,8 @@ VERA20K 預設使用《尤里的復仇》原版規則。你可以在 **Options**
 </p>
 
 <p>
-  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="Final Alert 2"></a>
-  <a href="https://play.thaira2.com/fa2/">Final Alert 2: Enhanced Edition</a>（THAI RA2 LOVERS 製作）<br>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a>（THAI RA2 LOVERS 製作）<br>
   在瀏覽器中用你自己的遊戲檔案製作《尤里的復仇》地圖。<br clear="all">
 </p>
 
