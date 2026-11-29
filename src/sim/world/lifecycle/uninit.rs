@@ -372,6 +372,28 @@ impl Simulation {
             self.destroy_spotlight(stable_id, context);
             return;
         }
+        let (foot, infantry) =
+            self.run_common_destructor_pre_tracking(stable_id, &mut context, game_state, kind);
+        self.run_building_destructor_hooks(stable_id, &mut context, game_state);
+        self.run_common_destructor_tracking_and_class_teardown(
+            stable_id,
+            &mut context,
+            game_state,
+            foot,
+            infantry,
+        );
+        self.run_common_destructor_shared_teardown(stable_id, &mut context, kind);
+        let removed = self.remove_finalized_object(stable_id, &mut context, kind);
+        self.finish_common_object_removal(stable_id, &context, kind, removed);
+    }
+
+    fn run_common_destructor_pre_tracking(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        game_state: i32,
+        kind: Option<ObjectKind>,
+    ) -> (bool, bool) {
         self.destroy_spotlight_for_parent(stable_id, context.reborrow());
         let foot = self
             .substrate
@@ -503,6 +525,15 @@ impl Simulation {
             // fields or leaving its registry, including never-Fired bullets.
             self.notify_pointer_expired(stable_id, context.reborrow());
         }
+        (foot, infantry)
+    }
+
+    fn run_building_destructor_hooks(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        game_state: i32,
+    ) {
         if self
             .substrate
             .entities
@@ -572,6 +603,16 @@ impl Simulation {
                 Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
             }
         }
+    }
+
+    fn run_common_destructor_tracking_and_class_teardown(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        game_state: i32,
+        foot: bool,
+        infantry: bool,
+    ) {
         // The Techno destructors (`0x0041410B`, `0x0043BF34`, `0x00517E2E`,
         // `0x00735816`) call Remove_Tracking under GameState's low-byte gate.
         // The admitted entity store contains constructor-complete concrete
@@ -666,6 +707,14 @@ impl Simulation {
         if infantry && let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.lifecycle.object_alive = false;
         }
+    }
+
+    fn run_common_destructor_shared_teardown(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        kind: Option<ObjectKind>,
+    ) {
         // The ObjectClass destructor's defensive Defuse (`0x005F3BA6`).
         Self::bomb_defuse(
             &mut self.substrate,
@@ -782,7 +831,15 @@ impl Simulation {
         // already in limbo, so Limbo returned at its entry guard
         // (`0x005F4D45`) and this is the only removal.
         self.unregister_logic_object(stable_id);
-        let removed = match kind {
+    }
+
+    fn remove_finalized_object(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        kind: Option<ObjectKind>,
+    ) -> bool {
+        match kind {
             Some(ObjectKind::Entity) => {
                 let entity = self.substrate.entities.remove(stable_id);
                 if entity
@@ -850,7 +907,16 @@ impl Simulation {
             // removed its object (`discard_constructed_limbo` keeps a queued
             // constructor-owned child's ticket).
             None => false,
-        };
+        }
+    }
+
+    fn finish_common_object_removal(
+        &mut self,
+        stable_id: u64,
+        context: &UninitContext<'_>,
+        kind: Option<ObjectKind>,
+        removed: bool,
+    ) {
         // Ares `ObjectClass_DTOR` (hook `0x005F3D65`, `Ares.dll 100476E0`).
         if removed {
             self.delete_alpha_shape(stable_id, context.rules());
