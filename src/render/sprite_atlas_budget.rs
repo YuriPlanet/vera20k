@@ -48,8 +48,9 @@ use {
 };
 
 /// The pages' GPU bytes without a `picture_budget_mb=` query parameter:
-/// about a dozen pages.
-const DEFAULT_BUDGET_MB: u64 = 384;
+/// five or six pages, which the screen of a phone at one render pixel per
+/// CSS pixel draws from (wasm and GPU memory share an iPhone tab's 2 GiB).
+const DEFAULT_BUDGET_MB: u64 = 160;
 /// A page's side in texels (game pixels): 24 MiB without a house layer,
 /// 34 MiB with one (mips and index plane included), so an eviction frees a
 /// small part of the budget. A larger frame draws nothing.
