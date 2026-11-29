@@ -605,17 +605,13 @@ impl Simulation {
             // A mismatch dirties power only, without publishing a sample or
             // touching radar, before Remove_Tracking43BF34. Original joined
             // building_death_anims: normal fatal0/38 versus direct0/0.
-            let unsampled_owner = self.substrate.entities.get(stable_id).and_then(|entity| {
-                entity
-                    .building_power_health_sample()
-                    .filter(|sample| *sample != entity.health.current())
-                    .map(|_| entity.owner())
-            });
-            if (game_state as u8) != 0
-                && let Some(owner) = unsampled_owner
-            {
-                Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
-            }
+            Self::invalidate_unsampled_building_power(
+                &self.substrate,
+                &self.houses,
+                &mut self.power_states,
+                stable_id,
+                (game_state as u8) != 0,
+            );
         }
     }
 
