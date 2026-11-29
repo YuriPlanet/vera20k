@@ -9,6 +9,14 @@ use crate::rules::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+// The browser build's declared models, decoded when first drawn (and its
+// host tests').
+#[cfg(any(
+    all(test, feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub mod lazy_model;
+
 #[derive(Debug, Clone)]
 pub struct VoxelPart {
     vxl: Arc<VxlFile>,
@@ -133,7 +141,13 @@ pub struct DeclaredModel {
     /// The art section that declares it.
     pub section: String,
     pub decl: crate::rules::art_data::ModelDecl,
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub model: Arc<crate::assets::model_file::Model>,
+    /// The browser build's: the same model, decoded when first drawn
+    /// ([`lazy_model`]), so the types a match never draws hold none of their
+    /// geometry and textures in wasm memory.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub model: Arc<lazy_model::LazyModel>,
     /// The tilt half sizes the simulation takes: `ModelVoxels=`'s as a VXL's
     /// ([`voxel_tilt_half_sizes`]), else [`model_tilt_half_sizes`].
     pub half_sizes: [f32; 2],
@@ -164,7 +178,10 @@ impl DeclaredModel {
                 size,
                 voxels: None,
             },
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             model,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            model: Arc::new(lazy_model::LazyModel::decoded(model)),
             half_sizes,
             digest: 0,
             no_spawn_alt: None,
@@ -192,7 +209,10 @@ fn admit_declared_model(
     object: Option<&crate::rules::object_type::ObjectType>,
     section: &str,
     decl: &crate::rules::art_data::ModelDecl,
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     decoded: &mut BTreeMap<String, Option<(Arc<crate::assets::model_file::Model>, u64)>>,
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    decoded: &mut BTreeMap<String, Option<(Arc<lazy_model::LazyModel>, u64)>>,
     assets: &AssetManager,
 ) -> Option<DeclaredModel> {
     use crate::assets::model_file::{Model, ModelPart};
@@ -206,6 +226,9 @@ fn admit_declared_model(
             let shared = assets.get_shared(&decl.file);
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             let found = shared.as_deref();
+            // ... and reads it again when it is first drawn.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let source = assets.get_reread(&decl.file);
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             let found = assets.get_ref(&decl.file);
             let Some(bytes) = found else {
@@ -222,7 +245,19 @@ fn admit_declared_model(
                 return None;
             };
             match Model::from_glb(bytes) {
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 Ok(model) => Some((Arc::new(model), fnv1a64(bytes))),
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                Ok(model) => {
+                    let digest = fnv1a64(bytes);
+                    let lazy = lazy_model::LazyModel::admitting(
+                        decl.file.clone(),
+                        source,
+                        digest,
+                        model,
+                    );
+                    Some((Arc::new(lazy), digest))
+                }
                 Err(error) => {
                     log::warn!(
                         "[{section}] Model={} cannot be read ({error}); it draws nothing",
@@ -239,6 +274,12 @@ fn admit_declared_model(
             }
         })
         .clone()?;
+    // The browser build checks the binding's skeleton of the model, the
+    // nodes and positions the checks below read (`lazy_model`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let lazy = model;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let model = lazy.admission();
     // `ModelVoxels=` gives the VXL's own section sizes; else they follow
     // the model's body at `ModelSize=`.
     let Some(half_sizes) = model.body_bounds().and_then(|bounds| match decl.voxels {
@@ -292,7 +333,10 @@ fn admit_declared_model(
     Some(DeclaredModel {
         section: section.to_owned(),
         decl: decl.clone(),
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         model,
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        model: lazy,
         half_sizes,
         digest,
         no_spawn_alt,
@@ -319,6 +363,8 @@ fn no_spawn_alt_model(
     let shared = assets.get_shared(&file)?;
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     let bytes = &*shared;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let source = assets.get_reread(&file);
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let bytes = assets.get_ref(&file)?;
     let model = match crate::assets::model_file::Model::from_glb(bytes) {
@@ -344,6 +390,8 @@ fn no_spawn_alt_model(
             return None;
         }
     };
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let lazy = lazy_model::LazyModel::released(file.clone(), source, fnv1a64(bytes), &model);
     Some(DeclaredModel {
         section: section.to_owned(),
         decl: crate::rules::art_data::ModelDecl {
@@ -351,7 +399,10 @@ fn no_spawn_alt_model(
             size: decl.size,
             voxels: decl.voxels,
         },
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         model: Arc::new(model),
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        model: Arc::new(lazy),
         half_sizes,
         digest: fnv1a64(bytes),
         no_spawn_alt: None,
@@ -366,7 +417,10 @@ fn admit_section_model(
     section: &str,
     decl: &crate::rules::art_data::ModelDecl,
     by_section: &mut BTreeMap<String, Option<Arc<DeclaredModel>>>,
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     decoded: &mut BTreeMap<String, Option<(Arc<crate::assets::model_file::Model>, u64)>>,
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    decoded: &mut BTreeMap<String, Option<(Arc<lazy_model::LazyModel>, u64)>>,
     assets: &AssetManager,
 ) -> Option<Arc<DeclaredModel>> {
     by_section
@@ -778,6 +832,23 @@ impl VoxelAssetCatalog {
             let admitted =
                 admit_section_model(section, decl, &mut by_section, &mut decoded, assets);
             projectiles.insert(kind.id.to_ascii_uppercase(), admitted);
+        }
+        // The browser build's admissions are over: their skeletons go, and
+        // each model decodes when first drawn.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            let alternates = declared
+                .values()
+                .flatten()
+                .filter_map(|admitted| admitted.no_spawn_alt.as_ref())
+                .map(|alt| &alt.model);
+            lazy_model::end_binding(
+                decoded
+                    .values()
+                    .flatten()
+                    .map(|(model, _)| model)
+                    .chain(alternates),
+            );
         }
         let unopened: BTreeSet<LibraryRequest> =
             if declared.is_empty() && building_guns.is_empty() && voxel_anim_models.is_empty() {
