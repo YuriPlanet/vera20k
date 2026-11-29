@@ -27,6 +27,8 @@ VERA20K はゲーマーによる、ゲーマーのためのプロジェクトで
 
 うまくいかないときは[ヘルプページ](https://vera20k.org/help)（英語）をご覧ください。
 
+Nintendo Switch をお使いの方は、chumenzuoguai による非公式の[homebrew 移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)をお試しください。
+
 ## プロジェクトの目標
 
 1. オリジナルの Red Alert 2: Yuri's Revenge のゲームプレイ、ビジュアル、雰囲気を守る。

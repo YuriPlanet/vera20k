@@ -31,6 +31,8 @@ ska gå.
 
 Fastnat? Läs [hjälpsidan](https://vera20k.org/sv/help).
 
+Spelar du på en Nintendo Switch? Testa den inofficiella [homebrew-porten](https://gitee.com/chumenzuoguai/vera20k-switch/releases) av chumenzuoguai.
+
 ## Projektets mål
 
 1. Bevara spelmekaniken, utseendet och stämningen i originalversionen av Red Alert 2: Yuri's Revenge.

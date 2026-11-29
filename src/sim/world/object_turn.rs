@@ -1518,9 +1518,14 @@ impl Simulation {
         // Aircraft414DA8..414DB0 rereads Object+90 after the complete Foot
         // tail. A dead aircraft returns before descent, wake draws and the
         // remaining class suffix, regardless of which callback cleared Alive.
-        if sim.substrate.entities.get(stable_id).is_some_and(|entity| {
-            entity.category() == EntityCategory::Aircraft && !entity.lifecycle.object_alive()
-        }) {
+        let category = sim.substrate.entities.category_of(stable_id);
+        if category == Some(EntityCategory::Aircraft)
+            && sim
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| !entity.lifecycle.object_alive())
+        {
             return Ok(outcome);
         }
         if sim.tick_ship_sinking(stable_id, rules, overlay_registry, &mut object_ctx.effects) {
@@ -1528,22 +1533,20 @@ impl Simulation {
         }
         // Aircraft414ED0..414F42 emits after sinking, before the off-map
         // removal below. Its independent child survives that removal.
-        sim.emit_aircraft_trailer(stable_id, rules, &mut object_ctx.effects)
-            .map_err(|cause| super::FrameAdvanceError {
-                tick: sim.session.tick(),
-                binary_frame: sim.session.binary_frame(),
-                entity_id: stable_id,
-                cause,
-            })?;
+        if category == Some(EntityCategory::Aircraft) {
+            sim.emit_aircraft_trailer(stable_id, rules, &mut object_ctx.effects)
+                .map_err(|cause| super::FrameAdvanceError {
+                    tick: sim.session.tick(),
+                    binary_frame: sim.session.binary_frame(),
+                    entity_id: stable_id,
+                    cause,
+                })?;
+        }
         // Infantry51BDE7..51BF80 follows the Foot tail: rate-zero fire
         // cancellation, its second Ready/Commence, Fear, firing51BF59,
         // sequencer51BF6A and locomotion actions51BF7B. Inline FireAt
         // consequences join the dynamic Logic suffix before its next slot.
-        let infantry = sim
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+        let infantry = category == Some(EntityCategory::Infantry);
         if infantry {
             // Installed Ares InfantryClass_Update_Reload10047980 replaces
             // gamemd51BCB2: out of limbo, Reload(+424) before idle Scatter.
@@ -1594,11 +1597,13 @@ impl Simulation {
         }
         // AircraftClass::AI after FootClass::AI: past the map's edge the
         // aircraft may be removed (`0x00414F47..0x00414FDE`), ending its AI.
-        if sim.remove_aircraft_off_map(stable_id, rules, &mut object_ctx.effects) {
-            return Ok(outcome);
+        if category == Some(EntityCategory::Aircraft) {
+            if sim.remove_aircraft_off_map(stable_id, rules, &mut object_ctx.effects) {
+                return Ok(outcome);
+            }
+            // Aircraft414FDF..415046 follows removal, before its Ready/Commence.
+            sim.cleanup_aircraft_dummy_cells(stable_id, rules, &mut object_ctx.effects);
         }
-        // Aircraft414FDF..415046 follows removal, before its Ready/Commence.
-        sim.cleanup_aircraft_dummy_cells(stable_id, rules, &mut object_ctx.effects);
         // UnitClass::AI after FootClass::AI, before its second Ready/Commence.
         crate::sim::miner::miner_system::unit_ai_clear_harvesting(&mut sim.substrate, stable_id);
         // Unit7365E1 Fire_At_Target then7365E8 Facing_Update precede
@@ -1656,9 +1661,11 @@ impl Simulation {
                 &mut object_ctx.effects,
             );
         }
-        sim.aircraft_crash_smoke(stable_id, rules);
-        // Aircraft415136..415184, the last block of AircraftClass::AI.
-        sim.carryall_carry_cargo(stable_id, rules, overlay_registry, &mut object_ctx.effects);
+        if category == Some(EntityCategory::Aircraft) {
+            sim.aircraft_crash_smoke(stable_id, rules);
+            // Aircraft415136..415184, the last block of AircraftClass::AI.
+            sim.carryall_carry_cargo(stable_id, rules, overlay_registry, &mut object_ctx.effects);
+        }
         Ok(outcome)
     }
 }
