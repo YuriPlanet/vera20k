@@ -19,4 +19,37 @@ pub fn log(stage: &str) {
         read.shared_reads,
         read.shared_bytes >> 20
     );
+    // Which entries this stage kept: what a borrowed lookup (`get_ref`,
+    // `get_with_source_ref`, ...) keeps for the page's life, where a
+    // one-shot reader could take a share instead.
+    let since = crate::assets::mix_archive::take_kept_since(10);
+    if since.entries == 0 {
+        return;
+    }
+    let mib = |bytes: usize| bytes as f64 / f64::from(1 << 20);
+    let join = |parts: Vec<String>| parts.join(", ");
+    log::info!(
+        "Archive entries kept during {stage}: {} ({:.1} MiB); by kind: {}",
+        since.entries,
+        mib(since.bytes),
+        join(
+            since
+                .by_extension
+                .iter()
+                .map(|(extension, entries, bytes)| {
+                    format!("{extension} {entries} ({:.1} MiB)", mib(*bytes))
+                })
+                .collect()
+        )
+    );
+    log::info!(
+        "Largest entries kept during {stage}: {}",
+        join(
+            since
+                .largest
+                .iter()
+                .map(|(name, bytes)| format!("{name} {:.2} MiB", mib(*bytes)))
+                .collect()
+        )
+    );
 }
