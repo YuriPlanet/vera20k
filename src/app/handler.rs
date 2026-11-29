@@ -1659,7 +1659,7 @@ impl ApplicationHandler for App {
             }
         };
         let result = Self::initialize(
-            event_loop,
+            super::initialize::WindowHost::Loop(event_loop),
             capture_dimensions,
             self.startup_options,
             self.spawn_request.is_some() || self.replay_request.is_some(),

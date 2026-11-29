@@ -3835,11 +3835,11 @@ dependencies = [
 name = "vera20k-mappic"
 version = "0.4.4"
 dependencies = [
- "android-activity",
- "libc",
+ "anyhow",
+ "jni 0.21.1",
  "log",
+ "ndk-context",
  "vera20k",
- "winit",
 ]
 
 [[package]]

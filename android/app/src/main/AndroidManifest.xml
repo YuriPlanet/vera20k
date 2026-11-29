@@ -56,18 +56,12 @@
         </activity>
 
         <!-- The map-picture helper: its own process (`:mappic`), its own
-             library without the app's shell (`libvera20k_mappic.so`), started
-             for one picture and then gone. No history, no recents entry. -->
-        <activity
-            android:name="org.vera20k.MapPictureActivity"
-            android:theme="@style/Theme.Vera20k.MapPicture"
+             library without the app's shell (`libvera20k_mappic.so`). A service
+             rather than an activity, so starting it never pauses the game. -->
+        <service
+            android:name="org.vera20k.MapPictureService"
             android:exported="false"
-            android:process=":mappic"
-            android:noHistory="true"
-            android:excludeFromRecents="true"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|fontScale|locale|layoutDirection">
-        </activity>
+            android:process=":mappic" />
 
         <!-- Two launcher entries, one enabled at a time. A launcher icon is a
              resource compiled into the package, so the VERA Icon box cannot

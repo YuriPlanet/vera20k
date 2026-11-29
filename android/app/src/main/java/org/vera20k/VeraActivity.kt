@@ -83,10 +83,11 @@ class VeraActivity : GameActivity() {
      * library built without the app's shell and draws the picture there.
      */
     fun startMapPicture(request: String) {
-        val intent = Intent(this, MapPictureActivity::class.java)
+        // A service, not an activity: an activity would pause this one and the
+        // game would freeze for the picture's few seconds.
+        val intent = Intent(this, MapPictureService::class.java)
             .putExtra(EXTRA_MAPPIC_REQUEST, request)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-        startActivity(intent)
+        startService(intent)
     }
 
     fun setImeKind(secret: Boolean) {

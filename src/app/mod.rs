@@ -68,6 +68,7 @@ mod game_data_check;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod graphics_lost;
 mod handler;
+mod headless;
 mod hidden_run;
 mod in_game;
 mod initialize;
@@ -111,6 +112,17 @@ pub(crate) mod radar_movie;
 pub(crate) mod random_map_file;
 #[cfg(all(test, tests_app))]
 mod random_map_lifecycle_tests;
+/// Android: draw one map picture with no window (the `:mappic` service).
+///
+/// The service has no activity, so winit has no window to build: this runs the
+/// same renderer into an offscreen frame and writes the same PNG.
+#[cfg(target_os = "android")]
+pub fn run_map_picture_headless(
+    request: crate::app::map_picture::MapPictureRequest,
+) -> anyhow::Result<()> {
+    App::run_map_picture_headless(request)
+}
+
 pub(crate) mod renderer_state;
 
 /// What a frame render may ask of the run driving it: exit. The game runs on

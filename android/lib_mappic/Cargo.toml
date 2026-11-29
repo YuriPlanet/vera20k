@@ -21,10 +21,12 @@ ui-fonts = ["vera20k/ui-fonts"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 vera20k = { path = "../..", default-features = false }
-android-activity = { version = "=0.6.0", default-features = false, features = ["game-activity"] }
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "android-game-activity"] }
+# The service's JNI entry: its folder, and the Java context `ndk_context` needs
+# for the engine's own JNI helpers.
+jni = "0.21"
+ndk-context = "0.1"
+anyhow = { workspace = true }
 log = { workspace = true }
-libc = "0.2"
 
 [lints]
 workspace = true

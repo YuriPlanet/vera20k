@@ -6,129 +6,108 @@
 //! process loads it, reads the request the menus wrote, and draws one picture
 //! into the same `MapPreviews` folder the menus read.
 //!
-//! The process runs one picture and exits. Loading a map changes process-wide
-//! tables a live game must not see, which is why this is a process of its own.
+//! It is hosted by a service, not an activity. Starting an activity would pause
+//! the game's own and winit drops its surface and audio; with none, the picture
+//! renders offscreen and the menus keep running.
 
 #![cfg(target_os = "android")]
 
-use android_activity::AndroidApp;
 use std::path::Path;
-use winit::platform::android::EventLoopBuilderExtAndroid;
 
-use std::ffi::{c_int, c_void};
+use jni::JNIEnv;
+use jni::objects::JObject;
+use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean};
 
-unsafe extern "C" {
-    fn __real_pthread_create(
-        thread: *mut *mut c_void,
-        attr: *const c_void,
-        start_routine: extern "C" fn(*mut c_void) -> *mut c_void,
-        arg: *mut c_void,
-    ) -> c_int;
-}
-
-/// The game's threads need an 8 MiB stack (the loader's starts at 2 MiB); the
-/// helper links the same `pthread_create` wrap the app library does.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __wrap_pthread_create(
-    thread: *mut *mut c_void,
-    attr: *const c_void,
-    start_routine: extern "C" fn(*mut c_void) -> *mut c_void,
-    arg: *mut c_void,
-) -> c_int {
-    use std::mem::MaybeUninit;
-    let mut attr_copy: MaybeUninit<libc::pthread_attr_t> = MaybeUninit::uninit();
-    let mut attr_ptr = attr;
-
-    // SAFETY: `attr` is either null or an initialised `pthread_attr_t` the
-    // caller owns, and `attr_copy` is a local of that same type.
-    unsafe {
-        if !attr.is_null() {
-            std::ptr::copy_nonoverlapping(
-                attr as *const libc::pthread_attr_t,
-                attr_copy.as_mut_ptr(),
-                1,
-            );
-        } else {
-            libc::pthread_attr_init(attr_copy.as_mut_ptr());
-        }
-        attr_ptr = attr_copy.as_ptr() as *const c_void;
-        let mut caller_stack: *mut c_void = std::ptr::null_mut();
-        let mut caller_len: usize = 0;
-        let caller_owns = libc::pthread_attr_getstack(
-            attr_copy.as_ptr(),
-            &mut caller_stack,
-            &mut caller_len,
-        ) == 0
-            && !caller_stack.is_null();
-        let mut size: usize = 0;
-        let read = libc::pthread_attr_getstacksize(attr_copy.as_ptr(), &mut size) == 0;
-        let requested = if read { size } else { 0 };
-        if let Some(wanted) = vera20k::util::thread_stack::android_stack(requested, caller_owns) {
-            libc::pthread_attr_setstacksize(attr_copy.as_mut_ptr(), wanted);
-            log::info!("android: thread stack {requested} -> {wanted} bytes");
-        }
-        __real_pthread_create(thread, attr_ptr, start_routine, arg)
-    }
-}
-
-/// Where the menus leave the request, relative to the app's folder, which is
-/// both processes' working directory (`VeraActivity`'s start-up sets it).
+/// Where the menus leave the request, relative to the app's folder, which
+/// [`adopt_files_dir`] makes the working directory.
 const REQUEST: &str = "tmp/mappic-request";
 
-/// Resolved by `android-activity`'s loader trampoline; the name is the ABI.
+/// `MapPictureService.nativeRun`: draw the request, then report whether the
+/// session finished without a failure.
 #[unsafe(no_mangle)]
-fn android_main(app: AndroidApp) {
-    // The app's private folder is the working directory and the settings
-    // folder for this process too; the engine refuses to start without it.
-    if let Some(dir) = app.internal_data_path() {
-        if let Err(error) = vera20k::entry::adopt_android_data_dir(&dir) {
-            eprintln!("cannot use the app data directory: {error:#}");
+pub extern "system" fn Java_org_vera20k_MapPictureService_nativeRun(
+    mut env: JNIEnv,
+    service: JObject,
+) -> jboolean {
+    // The service owns no AndroidApp; hand the context to `ndk_context` so the
+    // engine's JNI helpers see the same process state an activity gives them.
+    if let Ok(vm) = env.get_java_vm() {
+        unsafe {
+            ndk_context::initialize_android_context(
+                vm.get_java_vm_pointer() as *mut std::ffi::c_void,
+                service.as_raw() as *mut std::ffi::c_void,
+            );
         }
     }
-    // A log of its own: the menus' ra2.log stays readable while a helper runs.
-    let log_path = match vera20k::util::logging::init_file_logger("map-picture") {
+    let Some(files_dir) = files_dir(&mut env, &service) else {
+        eprintln!("The map-picture service has no files directory");
+        return JNI_FALSE;
+    };
+    if let Err(error) = vera20k::entry::adopt_android_data_dir(Path::new(&files_dir)) {
+        eprintln!("The map-picture service cannot use its folder: {error:#}");
+        return JNI_FALSE;
+    }
+    match vera20k::util::logging::init_file_logger("map-picture") {
         Ok(path) => {
             eprintln!("Logging to {}", path.display());
-            Some(path)
+            vera20k::entry::log_banner(Some(&path));
         }
         Err(error) => {
             eprintln!("Failed to initialize the map-picture log: {error}");
             let _ = vera20k::util::logging::init_stderr_logger("info");
-            None
         }
-    };
-    vera20k::entry::log_banner(log_path.as_deref());
-    let request = match vera20k::app::map_picture::MapPictureRequest::read_request_file(
-        Path::new(REQUEST),
-    ) {
+    }
+    let request = match vera20k::app::map_picture::MapPictureRequest::read_request_file(Path::new(
+        REQUEST,
+    )) {
         Ok(request) => request,
         Err(error) => {
             log::error!("The map-picture helper has no request: {error:#}");
             log::logger().flush();
-            std::process::exit(2);
+            return JNI_FALSE;
         }
     };
     log::info!("The map-picture helper draws {}", request.map());
-    let event_loop = match winit::event_loop::EventLoop::builder()
-        .with_android_app(app)
-        .build()
-    {
-        Ok(event_loop) => event_loop,
+    // The engine's map load needs an 8 MiB stack; the platform's JNI thread is
+    // smaller, so the run gets a thread of its own and this call waits for it.
+    let outcome = std::thread::Builder::new()
+        .name("mappic-run".to_owned())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || vera20k::app::run_map_picture_headless(request))
+        .map_err(|error| anyhow::anyhow!("spawn the map-picture run: {error}"))
+        .and_then(|worker| {
+            worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("the map-picture run panicked"))
+        })
+        .and_then(|outcome| outcome);
+    let ok = match outcome {
+        Ok(()) => {
+            log::info!("The map-picture helper finished");
+            true
+        }
         Err(error) => {
-            log::error!("The map-picture helper has no event loop: {error:#}");
-            log::logger().flush();
-            std::process::exit(3);
+            log::error!("The map-picture helper stopped: {error:#}");
+            false
         }
     };
-    let status = vera20k::entry::run_map_picture(request, event_loop);
-    match status {
-        Ok(0) => log::info!("The map-picture helper finished"),
-        Ok(code) => log::warn!("The map-picture helper exited with {code}"),
-        Err(error) => log::error!("The map-picture helper stopped: {error:#}"),
-    }
     log::logger().flush();
-    // One process, one picture: the menus start a fresh one for the next map.
-    // `_exit` skips bionic's process-wide destructors, whose DeletedGlobalRef
-    // runs on the wrong thread here and aborts (issue #5225's exit path).
-    unsafe { libc::_exit(0) };
+    if ok { JNI_TRUE } else { JNI_FALSE }
+}
+
+/// The service's private folder, through `Context.getFilesDir()`.
+fn files_dir(env: &mut JNIEnv, service: &JObject) -> Option<String> {
+    let file = env
+        .call_method(service, "getFilesDir", "()Ljava/io/File;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    let path = env
+        .call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    env.get_string(&jni::objects::JString::from(path))
+        .ok()
+        .map(Into::into)
 }
