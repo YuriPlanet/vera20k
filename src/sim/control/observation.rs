@@ -1492,18 +1492,28 @@ impl<'a> Observation<'a> {
                 ==crate::sim::radio::RadioResponse::Roger
     }
 
-    /// A native service relationship must be observed, not inferred from a
-    /// Sleep mission alone (newly produced units are asleep too).
+    /// A mutually acknowledged own repair-pad contact is not a new
+    /// CanLoad request. The latter deliberately refuses an occupied pad.
+    pub(crate) fn own_repair_contact(&self, rules:&RuleSet, actor:u64, bay:u64)->bool {
+        self.own_repair_bay_available(rules,actor,bay)
+            && self.sim.entities().get(actor).is_some_and(|e|
+                e.owner()==self.house && e.health.current()>0
+                    && e.seldom.radio_contacts.slot(0)==Some(bay))
+            && self.sim.entities().get(bay).is_some_and(|b|
+                b.seldom.radio_contacts.slot(0)==Some(actor))
+    }
+
+    /// Observe actual service once either side has commenced its repair
+    /// mission. A merely approaching radio contact is handled separately.
     pub fn own_repair_service(&self, rules: &RuleSet, actor: u64) -> bool {
         use crate::sim::mission::MissionType;
-        let Some(e) = self.sim.entities().get(actor) else { return false; };
-        if e.owner() != self.house || !matches!(e.mission.effective().known(),
-            Some(MissionType::Sleep | MissionType::Repair)) { return false; }
-        let Some(bay) = e.seldom.radio_contacts.slot(0) else { return false; };
-        self.own_repair_bay_available(rules,actor,bay)
-            && self.sim.entities().get(bay).is_some_and(|b|
-                b.seldom.radio_contacts.slot(0) == Some(actor)
-                    && b.mission.effective().known() == Some(MissionType::Repair))
+        let Some(e)=self.sim.entities().get(actor) else {return false;};
+        let Some(bay)=e.seldom.radio_contacts.slot(0) else {return false;};
+        self.own_repair_contact(rules,actor,bay)
+            && (matches!(e.mission.effective().known(),
+                Some(MissionType::Sleep | MissionType::Repair))
+                || self.sim.entities().get(bay).is_some_and(|b|
+                    b.mission.effective().known()==Some(MissionType::Repair)))
     }
 
     /// Whether `entity_id`'s weapon may fire this frame: the rearm timer has

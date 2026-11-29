@@ -198,7 +198,7 @@ impl Director {
         // Use the same forecast BEFORE borrowing units that Clear uses
         // AFTER arrival. Never create a four-man operation already known
         // to lose. If possible, use a modest larger coherent detachment.
-        let threats=operation_threats(rules,obs,cell);
+        let threats=operation_threats(rules,obs,prize,cell);
         let theirs=brain.census.enemy_points(rules,obs,cell,16);
         let available=main_available.saturating_sub(MAIN_FIST_RESERVE);
         let rear_count=guns.len().min(MAX_REAR).min(available.saturating_sub(MIN_FRONT));
@@ -319,7 +319,7 @@ impl Director {
         }
         // Only currently *visible* and operational defences count. Unarmed
         // enemy buildings are not enemies to destroy before Capture.
-        let threats=operation_threats(rules,obs,op.cell);
+        let threats=operation_threats(rules,obs,op.prize,op.cell);
         if op.stage == Stage::Clear {
             let elapsed = now.saturating_sub(op.changed);
             if threats.is_empty() && matches!(status,
@@ -512,14 +512,18 @@ fn reserve_permits(total_attack: usize, assigned: usize) -> bool {
         && total_attack.saturating_sub(assigned) >= MAIN_FIST_RESERVE
 }
 
-fn operation_threats(rules:&RuleSet,obs:&Observation<'_>,cell:(u16,u16))->Vec<EnemyEntity> {
-    obs.visible_enemy_entities()
-        .filter(|enemy|advance::cell_distance(enemy.cell,cell)<=16)
-        .filter(|enemy|obs.object_type(rules,enemy.type_id).is_some_and(|ty|
+fn operation_threats(rules:&RuleSet,obs:&Observation<'_>,prize:u64,cell:(u16,u16))->Vec<EnemyEntity> {
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    let mut threats=super::site_risk::fixed_capture_blockers(rules,obs,prize,cell,&visible);
+    let fixed:BTreeSet<_>=threats.iter().map(|e|e.entity_id).collect();
+    threats.extend(visible.into_iter().filter(|enemy|!fixed.contains(&enemy.entity_id)
+        && advance::cell_distance(enemy.cell,cell)<=16
+        && obs.object_type(rules,enemy.type_id).is_some_and(|ty|
             super::convergence::mobile_threat(rules,obs,enemy)
                 || super::siege_counter::dangerous_battery(rules,ty)
                     && obs.visible_enemy_building_operational(rules,enemy.entity_id)))
-        .take(128).collect()
+        .take(128));
+    threats
 }
 
 fn viable_local_fight(ours: i32, theirs: i32, threats: usize) -> bool {

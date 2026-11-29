@@ -17,6 +17,11 @@ struct Threat { cell: Cell, reach: i32, mobile: bool }
 fn reach_against(rules:&RuleSet, obs:&Observation<'_>, e:&EnemyEntity, victim:&ObjectType)->i32 {
     let Some(ty)=obs.object_type(rules,e.type_id) else {return 0;};
     if ty.category==ObjectCategory::Building && !obs.visible_enemy_building_operational(rules,e.entity_id) {return 0;}
+    potential_ground_reach(rules,obs,e,victim)
+}
+
+fn potential_ground_reach(rules:&RuleSet,obs:&Observation<'_>,e:&EnemyEntity,victim:&ObjectType)->i32 {
+    let Some(ty)=obs.object_type(rules,e.type_id) else{return 0;};
     let reach = |w:&crate::rules::weapon_type::WeaponType| {
         if !w.never_use && (w.damage>0 || w.spawner)
             && rules.weapon_projectile(w).is_some_and(|p|p.ag)
@@ -169,14 +174,37 @@ fn prize_type<'r>(rules:&'r RuleSet,obs:&Observation<'_>,target:u64)->Option<&'r
     obs.entity_type(rules,target).filter(|ty|ty.category==ObjectCategory::Building && ty.capturable && !ty.bridge_repair_hut)
 }
 
+/// Every visible fixed gun whose real rule-defined weapon can damage the
+/// future asset is part of clearance, even if a power failure temporarily
+/// silences it. No hidden tower IDs and no map-specific count.
+pub(super) fn fixed_capture_blockers(rules:&RuleSet,obs:&Observation<'_>,target:u64,
+    cell:Cell,visible:&[EnemyEntity])->Vec<EnemyEntity> {
+    let Some(victim)=obs.entity_type(rules,target).filter(|ty|
+        ty.category==ObjectCategory::Building && ty.capturable && !ty.bridge_repair_hut)
+    else{return Vec::new();};
+    let (w,h)=victim.foundation.dimensions();
+    let margin=i32::from(w.max(h)).clamp(1,8).saturating_add(2);
+    // For an enemy military asset already under blackout, retain the older
+    // opportunity policy; public/neutral prizes must survive future power.
+    let prospective=super::orders::strategic_public_asset(victim) || !obs.is_hostile(target);
+    visible.iter().copied().filter(|e|e.entity_id!=target
+        && obs.object_type(rules,e.type_id).is_some_and(|ty|ty.category==ObjectCategory::Building)
+        && (prospective || obs.visible_enemy_building_operational(rules,e.entity_id))
+        && {let reach=potential_ground_reach(rules,obs,e,victim);
+            reach>0 && cell_distance(e.cell,cell)<=reach.saturating_add(margin)})
+        .collect()
+}
+
 pub(super) fn capture_direct_safe(rules:&RuleSet,obs:&Observation<'_>,target:u64,cell:Cell,visible:&[EnemyEntity])->bool {
     let Some(ty)=prize_type(rules,obs,target) else {return true;};
-    !pressure(&threats(rules,obs,ty,Some(target),visible),cell).0
+    fixed_capture_blockers(rules,obs,target,cell,visible).is_empty()
+        && !pressure(&threats(rules,obs,ty,Some(target),visible),cell).0
 }
 
 pub(super) fn capture_site_safe(census:&Census,rules:&RuleSet,obs:&Observation<'_>,target:u64,visible:&[EnemyEntity])->bool {
     let Some(cell)=obs.observed_object_cell(target) else {return false;};
     let Some(ty)=prize_type(rules,obs,target) else {return true;};
+    if !fixed_capture_blockers(rules,obs,target,cell,visible).is_empty() {return false;}
     let (hard,soft)=pressure(&threats(rules,obs,ty,Some(target),visible),cell);
     // A harmless nearby rival engineer or an armed unit outside direct
     // site coverage is a reason to contest a neutral public prize promptly,
@@ -309,6 +337,21 @@ mod tests {
         assert!(safety::safe_leg(&guns,(5,20),(20,20),false));
         assert!(!capture_direct_safe(&rules,&obs,prize,(20,20),&visible));
         assert!(!safety::specialist_approach_safe(&rules,&obs,engineer,prize));
+    }
+
+    #[test]
+    fn clearance_includes_each_remaining_fixed_gun_near_the_prize() {
+        let (mut sim,rules)=scene();
+        let owner=sim.interner.intern("Americans");
+        let prize=sim.spawn_object("PRIZE","Russians",20,20,255,&rules).unwrap();
+        let first=sim.spawn_object("TOWER","Russians",21,18,255,&rules).unwrap();
+        let second=sim.spawn_object("TOWER","Russians",27,20,255,&rules).unwrap();
+        let obs=Observation::new(&sim,owner);
+        let visible:Vec<_>=obs.visible_enemy_entities().collect();
+        let blockers=fixed_capture_blockers(&rules,&obs,prize,(20,20),&visible);
+        assert!(blockers.iter().any(|e|e.entity_id==first));
+        assert!(blockers.iter().any(|e|e.entity_id==second));
+        assert!(!capture_direct_safe(&rules,&obs,prize,(20,20),&visible));
     }
 
     #[test]

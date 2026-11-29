@@ -1486,6 +1486,15 @@ impl Brain for AssistBrain {
         });
         // Last assistant-only gate, including direct asks and attachments.
         factory_handoff::filter(self, obs.tick(), out);
+        for intent in &out.intents {
+            if let crate::sim::control::intent::Intent::QueueProduction {type_id}=intent {
+                if let Some(ty)=obs.object_type(rules,*type_id) {
+                    log::info!("auto play: stable_u4_purchase_quote tick={} type={} category={:?} quote={} cash={} spent_total={}",
+                        obs.tick(),ty.id,crate::sim::production::category_for_object(ty),
+                        obs.cost_of(rules,ty),obs.credits(),obs.spent_credits());
+                }
+            }
+        }
         // What the army was told this frame, counted by kind: the census line
         // reports the totals, so "the army is standing in its yard" can be
         // told apart from "the army is being told to guard".

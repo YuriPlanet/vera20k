@@ -51,7 +51,8 @@ impl Director {
     /// old retreat lease expired. Predict hard-threshold entries before
     /// the recovery pass; the actual pass owns the injury lifecycle.
     pub(super) fn reserved(&self, rules: &RuleSet, obs: &Observation<'_>, unit: &Unit) -> bool {
-        if self.wounded.contains(&unit.entity_id) || self.return_jobs.contains_key(&unit.entity_id)
+        if self.wounded.contains(&unit.entity_id) || self.repair_visits.contains_key(&unit.entity_id)
+            || self.return_jobs.contains_key(&unit.entity_id)
             || self.abandoned.contains(&unit.entity_id) { return true; }
         (unit.health_permille <= ranked_entry_floor(unit.traits.irreplaceable,obs.own_elite(unit.entity_id))
             || obs.has_parasite(unit.entity_id))
@@ -607,6 +608,8 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
     }
     let units: Vec<_> = brain.census.units.iter().filter(|u| !u.hand
         && (brain.safety.wounded.contains(&u.entity_id)
+            || brain.safety.repair_visits.contains_key(&u.entity_id)
+            || obs.own_repair_service(rules,u.entity_id)
             || u.health_permille <= ranked_entry_floor(u.traits.irreplaceable,obs.own_elite(u.entity_id)).max(650)
             || (u.health_permille<=850 && in_rear(brain,u.cell))
             || (u.traits.combat && obs.has_parasite(u.entity_id)))
@@ -629,7 +632,9 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
         }
     }
     for (&id,&(bay,_,progress)) in &brain.safety.repair_visits {
-        if tick.saturating_sub(progress)<450 && obs.can_visit_own_repair_bay(rules,id,bay) {
+        if obs.own_repair_contact(rules,id,bay)
+            || (tick.saturating_sub(progress)<450
+                && obs.own_repair_bay_available(rules,id,bay)) {
             bay_claims.entry(bay).or_insert(id);
         }
     }
@@ -638,7 +643,10 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
         let id = unit.entity_id;
         let parasite = obs.has_parasite(id);
         let already = brain.safety.wounded.contains(&id);
-        let servicing = obs.own_repair_service(rules,id);
+        let servicing = obs.own_repair_service(rules,id)
+            || brain.safety.repair_visits.get(&id).is_some_and(|(bay,last,progress)|
+                obs.own_repair_contact(rules,id,*bay)
+                    && (*last!=unit.cell || tick.saturating_sub(*progress)<450));
         if !already && !parasite && !servicing && unit.health_permille>=600
             && !brain.safety.repair_visits.contains_key(&id)
             && super::advance::decisive_member(brain,tick,id) {continue;}
@@ -676,13 +684,23 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
         let mut depot=repair_depot(brain,rules,obs,unit,&guns,&bay_claims);
         let mut failed_visit=false;
         if let Some((bay,last,progress))=brain.safety.repair_visits.get(&id).copied() {
+            let approaching=unit.mission.known()==Some(MissionType::Enter)
+                && obs.own_destination_object(id)==Some(bay)
+                && obs.own_repair_bay_available(rules,id,bay);
             if servicing {
                 depot=Some(bay);
+                if last!=unit.cell {brain.safety.repair_visits.insert(id,(bay,unit.cell,tick));}
+            } else if approaching && (last!=unit.cell || tick.saturating_sub(progress)<450) {
+                // An existing native trip retains its reservation until real
+                // movement stalls. Do not ask CanLoad again at its entrance.
+                depot=Some(bay);
+                if last!=unit.cell {brain.safety.repair_visits.insert(id,(bay,unit.cell,tick));}
             } else if depot!=Some(bay) || (last==unit.cell && tick.saturating_sub(progress)>=450) {
                 // Busy/destroyed/blocked depot: stop renewing the failed
                 // native trip. Return to a safe rear area instead.
                 brain.safety.repair_visits.remove(&id);
                 brain.safety.repair_retry_after.insert(id,tick.saturating_add(600));
+                log::info!("auto play: stable_u4_repair_abort tick={tick} actor={id} bay={bay} hp={}",unit.health_permille);
                 failed_visit=true;
                 depot=None;
             } else if last!=unit.cell {
@@ -724,7 +742,7 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
                 || brain.specialist_shuttles.contains_key(&id)
                 || brain.specialist_shuttles.values().any(|trip|trip.passenger==id)
                 || brain.safety.return_jobs.contains_key(&id) { continue; }
-            if !(unit.traits.combat && (unit.health_permille <= ranked_entry_floor(unit.traits.irreplaceable,obs.own_elite(id))
+            if !servicing && !(unit.traits.combat && (unit.health_permille <= ranked_entry_floor(unit.traits.irreplaceable,obs.own_elite(id))
                 || tactics::exposed_casualty(rules, obs, unit)))
                 && !(parasite && depot.is_some())
                 && !(voluntary_repair_due(unit,rearward) && may_repair && depot.is_some())
@@ -736,6 +754,9 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
         }
         brain.tracked.hold(id, tick.saturating_add(1));
         if !unit.controllable() || servicing {
+            if servicing && tick%300==id%300 {
+                log::info!("auto play: stable_u4_repair_contact tick={tick} actor={id} hp={}",unit.health_permille);
+            }
             brain.safety.plans.insert(id,None);
             continue;
         }

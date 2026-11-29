@@ -237,6 +237,7 @@ fn attempt_failed(site: &mut Site, now: u64) {
 #[derive(Debug, Default)]
 pub(super) struct Director {
     sites: BTreeMap<u64, Site>,
+    clearance_guns: BTreeSet<u64>,
     surveyed_at: Option<u64>,
     foreign_tech_until: u64,
     muster_after: u64,
@@ -245,6 +246,10 @@ pub(super) struct Director {
 }
 
 impl Director {
+    pub(super) fn clearance_gun(&self,target:u64)->bool {
+        self.clearance_guns.contains(&target)
+    }
+
     pub(super) fn technology_window(&self, now: u64) -> bool {
         now < self.foreign_tech_until
     }
@@ -338,6 +343,21 @@ impl Director {
             }
         }
         let threats: Vec<_> = obs.visible_enemy_entities().collect();
+        let previous=std::mem::take(&mut self.clearance_guns);
+        for prize in obs.visible_map_structures().filter(|e|
+            obs.object_type(rules,e.type_id).is_some_and(|ty|
+                ty.capturable && !ty.can_be_occupied && !ty.bridge_repair_hut
+                    && (orders::strategic_public_asset(ty)
+                        || (!obs.owns_object(e.entity_id) && !obs.is_hostile(e.entity_id)))))
+        {
+            for gun in super::site_risk::fixed_capture_blockers(rules,obs,
+                prize.entity_id,prize.cell,&threats) {
+                self.clearance_guns.insert(gun.entity_id);
+            }
+        }
+        if previous!=self.clearance_guns {
+            log::info!("auto play: stable_u4_clearance tick={now} guns={:?}",self.clearance_guns);
+        }
         let mut visible = BTreeSet::new();
         // Capture targets are enumerated globally by the native simulation;
         // visibility filtering MUST happen before their details influence us.

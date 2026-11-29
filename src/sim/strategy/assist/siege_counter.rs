@@ -161,20 +161,22 @@ pub(super) fn focus(brain: &AssistBrain, rules: &RuleSet,
             if !dangerous_battery(rules, ty) || !obs.visible_enemy_building_operational(rules, enemy.entity_id)
             { return None; }
             let reach = battery_reach(rules, ty);
-            if reach < 7 && super::tactics::actor_control_reach(rules,obs,enemy.entity_id).is_none()
+            if reach < 7 && !brain.asset_ops.clearance_gun(enemy.entity_id)
+                && super::tactics::actor_control_reach(rules,obs,enemy.entity_id).is_none()
                 { return None; }
             let near_front = front.is_some_and(|cell| cell_distance(cell, enemy.cell) <= 22);
             let near_army = front_units.iter().any(|cell|
                 cell_distance(*cell, enemy.cell) <= 30);
             let mining_incident=brain.mine_incidents.get(&enemy.entity_id)
                 .is_some_and(|(_,end)|obs.tick()<*end);
-            (near_front || near_army || mining_incident)
+            (near_front || near_army || mining_incident || brain.asset_ops.clearance_gun(enemy.entity_id))
                 .then_some((enemy.entity_id, enemy.cell, reach))
         }).take(BATTERY_LOOK).collect();
     if guns.is_empty() { return None; }
     // Prefer the battery covering the current push; then its actual reach.
     guns.sort_unstable_by_key(|(id,cell,reach)| (
         !brain.mine_incidents.get(id).is_some_and(|(_,end)|obs.tick()<*end),
+        !brain.asset_ops.clearance_gun(*id),
         front.map_or(0, |at| cell_distance(*cell, at)),
         std::cmp::Reverse(*reach), *id));
     let (id, cell, reach) = guns[0];
