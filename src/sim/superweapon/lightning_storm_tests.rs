@@ -2117,10 +2117,18 @@ fn lightning_storm_over_the_cap_changes_nothing() {
 }
 
 /// VERA `[General] LightningStormMaxConcurrent=`: read through the production
-/// reader, defaulting to 1 and clamped to `1..=8`.
+/// reader, defaulting to 1 and clamped to `1..=20`.
 #[test]
 fn lightning_storm_max_concurrent_reads_and_clamps() {
-    for (raw, expected) in [("1", 1), ("2", 2), ("8", 8), ("0", 1), ("9", 8), ("x", 1)] {
+    for (raw, expected) in [
+        ("1", 1),
+        ("2", 2),
+        ("8", 8),
+        ("20", 20),
+        ("0", 1),
+        ("21", 20),
+        ("x", 1),
+    ] {
         let rules = fixture_rules_with_general(&format!("LightningStormMaxConcurrent={raw}\n"), "");
         assert_eq!(
             rules.general.lightning_storm_max_concurrent, expected,

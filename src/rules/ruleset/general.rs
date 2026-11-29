@@ -1685,7 +1685,7 @@ pub struct GeneralRules {
     /// present.
     pub lightning_separation: i32,
     /// VERA `[General] LightningStormMaxConcurrent=` (default 1, clamped to
-    /// `1..=8`): how many storms may rage or count down at once. The retail
+    /// `1..=20`): how many storms may rage or count down at once. The retail
     /// game keeps one set of storm globals, so `1` is the original behavior;
     /// a higher value lets a mod run several at once.
     pub lightning_storm_max_concurrent: i32,
@@ -3387,7 +3387,7 @@ impl GeneralRules {
                     "LightningStormMaxConcurrent",
                     defaults.lightning_storm_max_concurrent,
                 )
-                .clamp(1, 8),
+                .clamp(1, 20),
             // The sole ordered AV reader supplies these after projection.
             #[cfg(feature = "phobos")]
             timer_blink_color_scheme: defaults.timer_blink_color_scheme,
