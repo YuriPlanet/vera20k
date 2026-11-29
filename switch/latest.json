@@ -1,10 +1,16 @@
 {
-  "version": "0.0.14",
-  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.14/ver20k-Yuris-Revenge-v0.0.14.nsp",
-  "sha256": "33da6fb9cdb5629e66ec3d6968d5a53bdcc1668e8c2d0145bcd4fb721ddef222",
-  "size": 51879128,
+  "version": "0.0.21",
+  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.21/vera20k-client.nro",
+  "sha256": "b3f82c60a3d27fa078ef43c7ff6849d0985fcc058b06b5d34f35f6c28ca8e1e9",
+  "size": 89990074,
   "notes": [
-    "软键盘改为 Switch 专用的点击状态管理：点击编辑框时才打开系统键盘，修复点击与状态同步问题。",
-    "Soft keyboard now uses Switch-specific click-state management."
+    "检查更新改为读取仓库里的 switch/latest.json，不再依赖 Gitee API，避免匿名配额用尽时报错或误报已是最新。",
+    "更新弹窗会显示本版本的更新内容，固定高度，内容多了可以滚动。",
+    "修复选中模组后重启卡在 CANNOT USE THE SETTINGS FOLDER（os error 22）：config.toml 里的 sdmc:/ 路径不再被当成相对路径拼接。",
+    "修复选完模组提示无法写入配置文件、模组不生效的问题。",
+    "NRO 内置的 HOME 转发器更新为 0.0.21。",
+    "Check for updates reads switch/latest.json from the repository instead of Gitee's API, which answered with the anonymous rate limit or the previous release.",
+    "The update offer lists what changed, in a fixed-height list that scrolls.",
+    "Selecting a mod no longer stops the next start at CANNOT USE THE SETTINGS FOLDER: sdmc: paths in config.toml stay as written."
   ]
 }
