@@ -108,7 +108,16 @@ pub(crate) fn match_object_types<'a>(
     types.extend(
         rules
             .all_objects()
-            .filter(|object| object.tech_level >= 0 && object.owner_mask(rules) & owners != 0)
+            .filter(|object| {
+                // `Owner=` as the countries' House-type bits (the rules crate
+                // keeps its projected mask to itself); a wider pick only
+                // renders more up front.
+                let owner_mask = object
+                    .owner
+                    .iter()
+                    .fold(0u32, |mask, country| mask | rules.country_owner_mask(country));
+                object.tech_level >= 0 && owner_mask & owners != 0
+            })
             .map(|object| object.id.to_ascii_uppercase()),
     );
     let mut pending: Vec<String> = types.iter().cloned().collect();
