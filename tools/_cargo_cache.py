@@ -1,9 +1,10 @@
 """Private retention implementation; cargo_run owns its lock, registry and CLI.
 
 Only compiler objects, complete incremental sessions, executables a newer one of
-the same name replaced in a Cargo deps directory, and the Cargo profile output of
-a cache whose checkout is gone are disposable. Preserved labels and all surviving
-references remain protected. Never infer that linking made its
+the same name replaced in a Cargo deps directory, the Cargo profile output of a
+cache whose checkout is gone and, while free space is short, a cache profile
+unused for an hour are disposable. Preserved labels and all surviving references
+remain protected. Never infer that linking made its
 debug objects disposable: Mach-O executables commonly refer to them by pathname.
 """
 from __future__ import annotations
@@ -766,6 +767,46 @@ def _profile_uses(roots, profiles, uses: dict) -> dict:
     return used
 
 
+def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
+                  idle_before: float) -> tuple[dict, set[str]]:
+    """The files of each cache profile unused for an hour; see ACTIVE_PROFILE_SECONDS.
+
+    A short reserve takes everything Cargo and rustc wrote there: libraries, build
+    scripts, fingerprints and executables, the latest build --resolve names
+    included, and what the finalized sessions' own groups leave: rustc's lock file
+    beside each session and sessions a stopped build left. cargo_run seeds only a
+    missing profile, so with the directory gone the next build seeds its
+    dependencies from another cache (_cargo_seed) and compiles the rest. The pass
+    keeps what an executable it keeps names, PE images and debug sidecars, which
+    it does not pair with their executables; a profile it keeps any file of
+    compiles all its dependencies again.
+
+    On 2026-11-29 the live caches held 40 GiB, almost none of it incremental, while
+    free space sat at 11.6 GiB: a pass found the reserve short and nothing it could
+    remove, so builds waited below it. Seeded files share blocks with their source,
+    so this reclaims less than it unlinks: clearing ten profiles idle 1.5-4 days by
+    hand unlinked 9.2 GiB and freed 3.5 GiB.
+
+    Returns each idle profile's files and the checkouts whose held lock alone kept
+    an idle profile's files; a run holds that lock while its tests may still run.
+    """
+    prefixes = {os.path.join(profile, ''): profile for profile in profiles if used[profile] < idle_before}
+    outputs, locked, running = {}, set(), {}
+    starts = tuple(prefixes)
+    for path in inventory:
+        text = str(path)
+        if starts and text.startswith(starts):
+            outputs.setdefault(prefixes[next(start for start in starts if text.startswith(start))], []).append(path)
+    for profile in sorted(outputs):
+        namespace = next(cache.name for cache in roots if profile.is_relative_to(cache))
+        if namespace not in running:
+            running[namespace] = _checkout_running(store, namespace)
+        if running[namespace]:
+            locked.add(namespace)
+            del outputs[profile]
+    return outputs, locked
+
+
 # Kinds of retention group, in the order a pass considers them.
 ABANDONED, DISPOSABLE, WORKING_SET = -1, 0, 1
 
@@ -778,6 +819,7 @@ class _Group(NamedTuple):
     kind: int
     after: frozenset  # Older executables that must go first.
     profile: Path | None  # The cache profile directory a working set belongs to.
+    output: bool = False  # An idle profile's files; see _idle_outputs.
 
 
 class _Eviction:
@@ -787,7 +829,9 @@ class _Eviction:
     orphaned objects, older executables) while any target is unmet. A working set
     (each crate's newest finalized session in one cache profile directory) goes for
     a short reserve, or for an exceeded budget once its profile is idle; see
-    ACTIVE_PROFILE_SECONDS. Taking any of it takes all of that profile's.
+    ACTIVE_PROFILE_SECONDS. The rest of a profile goes only for a short reserve,
+    once the profile is idle; see _idle_outputs. Taking any of a profile takes all
+    of its working set.
     """
 
     def __init__(self, policy: CachePolicy, free_target: int, used: dict, idle_before: float):
@@ -795,6 +839,8 @@ class _Eviction:
         self.evicted = []  # Profiles in the order their working sets went.
 
     def wanted(self, group: _Group, total: int, incremental: int, free: int) -> bool:
+        if group.output:
+            return free < self.free_target and self.used[group.profile] < self.idle_before
         if group.kind == ABANDONED or group.profile in self.evicted or free < self.free_target:
             return True
         over = total > self.policy.cache_bytes or (
@@ -871,6 +917,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             for path in directories:
                 directory_states.setdefault(path, _directory_identity(path))
             published = set(binaries)
+            images = set()  # PE images: an idle profile keeps them; see _idle_outputs.
             # Include unlabelled lib tests, examples and build-script executables.
             # No dependence on Unix executable bits (Windows does not have them).
             for path, info in inventory.items():
@@ -880,22 +927,35 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 magic = _magic(path)
                 if magic in MACH | {b'\x7fELF'} or magic[:2] == b'MZ':
                     binaries.add(path)
+                    if magic[:2] == b'MZ':
+                        images.add(path)
             links = _CacheLinks(inventory, increments)
             superseded, lock_protected = _superseded(
                 store, roots, profiles, inventory, links, binaries - published)
+            used = _profile_uses(roots, profiles, uses)
+            idle_before = time.time() - ACTIVE_PROFILE_SECONDS
+            outputs, output_locked = _idle_outputs(
+                store, roots, profiles, inventory, used, idle_before) if short else ({}, set())
+            idle = {path: profile for profile, paths in outputs.items() for path in paths}
             receipt['superseded_executables'] = sorted(map(str, superseded))
             # The checkouts whose held lock alone kept an otherwise reclaimable
-            # executable alive. Releasing one makes that executable reclaimable,
+            # executable or idle profile alive. Releasing one makes it reclaimable,
             # so a later pass must not read this receipt as evidence that no
             # file was removable.
-            receipt['lock_protected_namespaces'] = sorted(lock_protected)
+            receipt['lock_protected_namespaces'] = sorted(lock_protected | output_locked)
             protected = binaries - superseded
             needed = {}  # Objects only superseded executables name, and those executables.
+            held = set()  # Idle profiles' files that an executable the pass keeps names.
             # Immutable validation inputs first: an already broken label can
             # stop safely before scanning numerous rebuildable cache binaries.
             for binary in sorted(binaries, key=lambda path: (path not in preserved_checks, str(path))):
                 watched[binary] = _identity(binary)
                 missing = []
+                # The idle profile this executable leaves with; one outside any,
+                # or one the pass keeps (see below), keeps all it names.
+                owner = idle.get(binary)
+                if owner is not None and (binary in images or not links.eligible(binary)):
+                    owner = None
                 for dependency in _inspect_cached(store, binary, revision,
                                                   preserved_checks.get(binary), receipt['inspection_cache']):
                     previously_seen = dependency in watched
@@ -912,6 +972,8 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                             needed.setdefault(dependency, set()).add(binary)
                         else:
                             protected.add(dependency)
+                            if owner is None or idle.get(dependency) != owner:
+                                held.add(dependency)
                 if missing:
                     receipt['degraded_debug_inputs'][str(binary)] = sorted(missing)
             receipt['protected_files'] = len(protected)
@@ -971,7 +1033,19 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 groups.append(_Group(sorted(paths), True, max(inventory[path].st_mtime_ns for path in paths),
                                      kind, frozenset().union(*(needed.get(path, ()) for path in paths)),
                                      session_profiles[session] if kind == WORKING_SET else None))
-            used = _profile_uses(roots, profiles, uses)
+            # The rest of an idle profile, for a short reserve; see _idle_outputs.
+            # PDBs and dSYM bundles stay: the pass does not pair a debug sidecar
+            # with its executable.
+            grouped = {path for group in groups for path in group.paths}
+            for profile, paths in outputs.items():
+                paths = [path for path in paths if path not in grouped and path not in held
+                         and path not in images and path.suffix.lower() != '.pdb'
+                         and not any(part.endswith('.dSYM') for part in path.parts) and links.eligible(path)]
+                if paths:
+                    # Executables before the objects they name, should the pass stop.
+                    paths.sort(key=lambda path: (path not in binaries, str(path)))
+                    groups.append(_Group(paths, False, max(inventory[path].st_mtime_ns for path in paths),
+                                         WORKING_SET, frozenset(), profile, True))
             # Disposable files go oldest first; an object an older executable names
             # sorts after it, never alone first. Working sets follow, whole cache
             # profiles least recently used first.
@@ -981,7 +1055,6 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 bool(group.after), str(group.paths[0])))
             # A short reserve is restored with headroom; see CachePolicy.
             free_target = policy.min_free_bytes + (policy.free_headroom_bytes if short else 0)
-            idle_before = time.time() - ACTIVE_PROFILE_SECONDS
             receipt['profile_last_use'] = {str(profile): used[profile] for profile in sorted(
                 {group.profile for group in groups if group.kind == WORKING_SET})}
             unchanged = _Eviction(policy, free_target, used, idle_before)
@@ -1041,6 +1114,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 receipt['selected_files'], receipt['evicted_profiles'] = [], []
                 remaining_total, remaining_incremental, checked_at = total, incremental, 0.0
                 removed = set()
+                cleared = []  # Idle profiles whose compiled output went.
                 eviction = _Eviction(policy, free_target, used, idle_before)
                 # Cache parents change from our unlinks; label/latest
                 # directories do not. Keep checking those publications.
@@ -1111,7 +1185,18 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                             paths[0].parent.rmdir()
                         except OSError:
                             pass
+                    if group.output:
+                        cleared.append(group.profile)
                 projected_total, projected_incremental = remaining_total, remaining_incremental
+                # An idle profile's emptied directories go too, deepest first (never
+                # rmtree): _cargo_seed seeds only a missing profile, and takes one
+                # with a fingerprint directory as its source.
+                for profile in cleared:
+                    for directory, _, _ in os.walk(profile, topdown=False):
+                        try:
+                            os.rmdir(directory)
+                        except OSError:
+                            pass
                 # Empty directories of abandoned caches go too, deepest first (never
                 # rmtree); a cache left empty leaves the registry.
                 emptied = set()

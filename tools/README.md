@@ -269,8 +269,8 @@ checkout (the parent of the common Git directory), never the worktree's own `tar
 A checkout therefore has one cache whichever session builds it, as long as every
 session either leaves the variable unset or points it at that same directory; the
 runner notes on stderr when the registry holds another cache for the checkout.
-The first build of a profile (`debug`, `fast` or `release`) in a checkout's cache
-starts from the registry and git dependency units of another live checkout's cache,
+The first build of a profile (`debug`, `fast` or `release`) in a checkout's cache,
+also the first after retention cleared that profile (below), starts from the registry and git dependency units of another live checkout's cache,
 preferring one built from the same `Cargo.lock`, then the most recently used. The
 runner copies them under both locks, as copy-on-write clones where the filesystem
 supports them (APFS, Btrfs, XFS) and plain copies elsewhere, keeping timestamps, and
@@ -333,7 +333,7 @@ worktree, so the runner starts one only when it can matter:
   within that interval and nothing deciding removability has changed since:
   cache directories, registered roots and profiles, protected executables,
   which cache profiles are idle, and the checkout locks that held an otherwise
-  reclaimable executable back. While the reserve is short, only a pass that
+  reclaimable executable or idle profile back. While the reserve is short, only a pass that
   found it short counts.
 
 Between passes the cache can exceed its budgets; the free-space reserve is still
@@ -379,8 +379,9 @@ from files a preserved or latest build
 still names; its latest record goes first, since only its live checkout could resolve
 it. Empty directories go with it, and a cache left empty leaves the registry.
 Unregistered or unverifiable caches stay untouched.
-Only orphaned `deps/*.rcgu.o`, complete finalized incremental sessions and older
-Mach-O/ELF executables in `deps` are eligible; paths must belong to exact Cargo
+Only orphaned `deps/*.rcgu.o`, complete finalized incremental sessions, older
+Mach-O/ELF executables in `deps` and, while the reserve is short, all of a profile
+unused for an hour (below) are eligible; paths must belong to exact Cargo
 profile directories. An older executable is a `<name>-<16 hex>` file with a newer
 one of the same name beside it, no other link, and no preserved or latest record
 naming it; a checkout whose `cargo_run` holds its lock keeps all of them, since
@@ -399,19 +400,29 @@ so the most recent work keeps all of its own. Recency is the last run the
 registry records for that profile, or its cache's last run where none is
 recorded; a run registers when it starts and when Cargo ends. A short reserve evicts profiles in
 that order until the headroom is free; the budgets evict only profiles unused for
-an hour (`ACTIVE_PROFILE_SECONDS`). Working sessions and sessions containing links
-or unknown files stay protected. Shared compiler objects are eligible only when every inode alias
+an hour (`ACTIVE_PROFILE_SECONDS`). Outside a clear, working sessions and sessions
+containing links or unknown files stay protected. Shared compiler objects are eligible only when every inode alias
 is accounted for in registered caches and required debug-reference paths survive.
 Unknown external hardlinks remain protected; the cleaner never unlinks a required
 debug path. Cache and reclaimed-space accounting counts each inode once, and
 removing an alias does not claim freed allocation while another alias remains. Source, assets, native evidence,
-libraries, labels, debug sidecars and other executables are never deletion
-candidates. Every saved executable remains protected, including library-test binaries.
+labels and debug sidecars are never deletion candidates, nor are libraries and other
+executables outside a clear. Every saved executable remains protected, including library-test binaries.
 Already absent debug inputs are reported separately as degraded debugging support;
 their absence does not block deletion of independently verified orphan objects.
 Existing dependencies remain protected even when another input of the same binary
 is missing. Restored/mutated dependencies invalidate an in-progress deletion plan.
 This does not restore lost symbols or claim complete debugging support.
+
+While the reserve is short, a profile unused for an hour is also cleared, least
+recently used first like the working sets: its libraries, build scripts and their
+output, fingerprints and executables go, the build `--resolve` names included,
+then rustc's session lock files, sessions a stopped build left and the emptied
+directories, so the profile's next build seeds it like a new one. A clear keeps the
+files an executable it keeps names (one outside the profile, or with a link the
+caches do not account for), PE images, PDBs and dSYM bundles, and all of a checkout
+whose `cargo_run` holds its lock; a profile it keeps any file of compiles its
+dependencies again. The budgets never clear a profile.
 
 Mach-O inspection reads every N_OSO/N_AST reference directly from every symbol
 table/universal slice, including missing inputs that dsymutil's debug-map output
