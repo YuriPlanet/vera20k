@@ -144,6 +144,12 @@ VERA20K ใช้กติกาของ Yuri's Revenge ภาคต้นฉ�
   สร้างแผนที่สำหรับ Yuri’s Revenge ในเบราว์เซอร์ด้วยไฟล์เกมของคุณเอง<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> โดย handama<br>
+  สร้างแผนที่สำหรับ Yuri’s Revenge บน Windows พร้อมเครื่องมือเสริมและการแก้ไขบั๊กมากมาย<br clear="all">
+</p>
+
 ## เครดิตและข้อกฎหมาย
 
 ขอบคุณ OpenRA, XCC Mixer, วิกิ ModEnc, Project Perfect Mod, EA ที่เผยแพร่ซอร์สโค้ดของ

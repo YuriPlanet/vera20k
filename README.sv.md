@@ -157,6 +157,12 @@ Utbetalningar till medverkande:
   Skapa kartor för Yuri’s Revenge i webbläsaren med dina egna spelfiler.<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> av handama<br>
+  Skapa kartor för Yuri’s Revenge i Windows, med många extra verktyg och rättelser.<br clear="all">
+</p>
+
 ## Tack och juridisk information
 
 Tack till OpenRA, XCC Mixer, ModEnc-wikin, Project Perfect Mod, EA:s GPL-utgåva av källkoden till

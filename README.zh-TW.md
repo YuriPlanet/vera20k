@@ -151,6 +151,12 @@ VERA20K 預設使用《尤里的復仇》原版規則。你可以在 **Options**
   在瀏覽器中用你自己的遊戲檔案製作《尤里的復仇》地圖。<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a>（handama 製作）<br>
+  在 Windows 上製作《尤里的復仇》地圖，附帶大量額外工具與修正。<br clear="all">
+</p>
+
 ## 致謝與法律宣告
 
 感謝 OpenRA、XCC Mixer、ModEnc wiki、Project Perfect Mod、EA 以 GPL 許可證釋出的

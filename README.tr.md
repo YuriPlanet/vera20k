@@ -158,6 +158,12 @@ Katkıda bulunanlara ödeme yöntemleri:
   Kendi oyun dosyalarınızla tarayıcıda Yuri’s Revenge haritaları oluşturabilirsiniz.<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> (handama)<br>
+  Windows'ta pek çok ek araç ve düzeltmeyle Yuri’s Revenge haritaları oluşturabilirsiniz.<br clear="all">
+</p>
+
 ## Teşekkürler ve yasal bilgiler
 
 OpenRA, XCC Mixer, ModEnc wiki, Project Perfect Mod, Command & Conquer ve Red Alert'in

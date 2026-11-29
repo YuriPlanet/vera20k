@@ -156,6 +156,12 @@ cargo run --release --bin vera20k
   أنشئ خرائط Yuri’s Revenge في متصفحك باستخدام ملفات لعبتك.<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> من handama<br>
+  أنشئ خرائط Yuri’s Revenge على Windows مع أدوات وإصلاحات إضافية كثيرة.<br clear="all">
+</p>
+
 ## شكر ومعلومات قانونية
 
 نشكر OpenRA وXCC Mixer وويكي ModEnc وProject Perfect Mod، وشركة EA على نشر الكود المصدري

@@ -157,6 +157,12 @@ Payouts to contributors:
   Make Yuri’s Revenge maps in your browser with your own game files.<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> by handama<br>
+  Make Yuri’s Revenge maps on Windows, with many extra tools and fixes.<br clear="all">
+</p>
+
 ## Credits and legal
 
 Thanks to OpenRA, XCC Mixer, the ModEnc wiki, Project Perfect Mod, EA's GPL source release of
