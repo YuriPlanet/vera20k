@@ -13,20 +13,23 @@
 //! So the browser build sorts the object types into the match's — those on
 //! the map at load, those a participating house's country owns (`Owner=`,
 //! `TechLevel=` 0 or more), and the types those deploy into, undeploy into or
-//! spawn — and the rest. At map load it leaves out an AnimType only when
-//! object types outside the match alone name it (their weapons and warheads,
-//! death, debris and deploy anims, building animations), and a deploy target
-//! no match type deploys into. Everything else stays eager, notably every
-//! AnimType a non-object producer names (superweapons, crates, warp, wake,
-//! damage fire, infantry death and corpse anims, debris, parachutes, terrain
-//! cell drawers): those can appear at any moment and have no object type the
+//! spawn — and the rest. At map load it leaves out an AnimType only when its
+//! art declares `Picture=` and object types outside the match alone name it
+//! (their weapons and warheads, death, debris and deploy anims, building
+//! animations), and a deploy target only when no match type deploys into it
+//! and every frame the atlas renders for it comes from picture art
+//! ([`building_drawn_from_pictures`]). Everything drawn from an SHP stays
+//! eager, exactly as the desktop build plans it, and so does every AnimType
+//! a non-object producer names (superweapons, crates, warp, wake, damage
+//! fire, infantry death and corpse anims, debris, parachutes, terrain cell
+//! drawers): those can appear at any moment and have no object type the
 //! growth check could see first.
 //!
 //! What it left out is drawn on first use: a growth that admits a new object
 //! type registers that type's own AnimTypes with it, and an AnimClass object
-//! whose type the atlas has not registered (a script, a crate or a captured
-//! factory's product that fires) asks for a growth itself. Both are
-//! presentation-only; the simulation never reads the atlas.
+//! whose type map load left out (a script, a crate or a captured factory's
+//! product that fires) asks for a growth itself. Both are presentation-only;
+//! the simulation never reads the atlas.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -50,7 +53,8 @@ pub(crate) struct AnimDemand {
 impl AnimDemand {
     /// The demand of `sim`'s match. `deploy_targets` (every `DeploysInto=`
     /// building, [`crate::render::sprite_atlas::deployable_building_types`])
-    /// keeps only those a match type deploys into.
+    /// keeps those a match type deploys into and every one not drawn from
+    /// picture art alone ([`building_drawn_from_pictures`]).
     pub(crate) fn collect(
         sim: &crate::sim::world::Simulation,
         rules: Option<&RuleSet>,
@@ -70,7 +74,10 @@ impl AnimDemand {
         };
         let match_types = sim_match_object_types(sim, rules);
         let before = deploy_targets.len();
-        deploy_targets.retain(|target| match_types.contains(&target.to_ascii_uppercase()));
+        deploy_targets.retain(|target| {
+            match_types.contains(&target.to_ascii_uppercase())
+                || !building_drawn_from_pictures(rules, target)
+        });
         Self {
             deferred_deploy_targets: before - deploy_targets.len(),
             match_types: Some(match_types),
@@ -219,10 +226,46 @@ pub(crate) fn object_anim_names(rules: &RuleSet, object: &ObjectType) -> Vec<Str
     owned
 }
 
+/// Whether every frame the sprite atlas renders for building `type_id` comes
+/// from picture art (docs/picture-model-art.md): its body declares
+/// `Picture=` with a `Buildup=` picture beside it, and every AnimType of its
+/// building animations (every slot, damaged and garrisoned variants, and the
+/// rules turret row) declares `Picture=` too. Its bib and factory doors
+/// beside the declared `Picture=` are pictures already. A building any of
+/// whose frames come from an SHP is never left to growth.
+pub(crate) fn building_drawn_from_pictures(rules: &RuleSet, type_id: &str) -> bool {
+    let art = rules.art();
+    let Some(object) = rules.object(type_id) else {
+        return false;
+    };
+    if crate::render::sprite_atlas::object_picture(art, rules, type_id).is_none()
+        || crate::render::sprite_atlas::buildup_picture(art, Some(rules), type_id).is_none()
+    {
+        return false;
+    }
+    let entry = art.resolve_metadata_entry(type_id, &object.image);
+    let turret = crate::rules::art_data::shp_turret_anim_config(object);
+    entry
+        .into_iter()
+        .flat_map(|entry| entry.building_anims.iter())
+        .chain(turret.iter())
+        .flat_map(|row| {
+            std::iter::once(row.anim_type.as_str()).chain(
+                [&row.damaged_variant, &row.garrisoned_variant]
+                    .into_iter()
+                    .flatten()
+                    .map(|variant| variant.anim_type.as_str()),
+            )
+        })
+        .filter(|name| !name.is_empty())
+        .all(|name| art.declares_picture(name))
+}
+
 /// Upper-case names of the AnimTypes map load can leave to growth: those
-/// object types outside `match_types` name ([`object_anim_names`]) and no
-/// match type does, unless `eager` keeps one. The `[General]` lists that
-/// any object's death or damage draws (`InfantryDeathAnims`-style
+/// whose art declares `Picture=` that object types outside `match_types`
+/// name ([`object_anim_names`]) and no match type does, unless `eager` keeps
+/// one. An AnimType drawn from an SHP is never left out. The `[General]`
+/// lists that any object's death or damage draws (`InfantryDeathAnims`-style
 /// `InfDeath` anims, `DeadBodies=`, `OnFire=`, `MetallicDebris=`,
 /// `DamageFireTypes=`) stay eager even when an outside type also names one.
 pub(crate) fn deferred_anims(
@@ -252,7 +295,8 @@ pub(crate) fn deferred_anims(
             .chain(general.damage_fire_types.iter().map(|fire| &fire.name))
             .map(|name| name.to_ascii_uppercase()),
     );
-    outside.retain(|name| !inside.contains(name) && !eager(name));
+    let art = rules.art();
+    outside.retain(|name| !inside.contains(name) && art.declares_picture(name) && !eager(name));
     outside
 }
 
@@ -260,10 +304,28 @@ pub(crate) fn deferred_anims(
 mod tests {
     use super::*;
 
-    fn rules(ini: &str) -> RuleSet {
-        let ini = crate::rules::ini_parser::IniFile::from_str(ini);
-        RuleSet::from_ini(&ini).expect("rules parse")
+    /// `ini`'s rules with `art` as their art.
+    fn rules_with_art(ini: &str, art: &str) -> RuleSet {
+        use crate::rules::ini_parser::IniFile;
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(ini)).expect("rules parse");
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(
+            &IniFile::from_str(art),
+        ));
+        rules
     }
+
+    /// `ini`'s rules with every AnimType of [`TWO_SIDES`] drawn from a
+    /// picture.
+    fn rules(ini: &str) -> RuleSet {
+        rules_with_art(ini, PICTURE_ANIMS)
+    }
+
+    const PICTURE_ANIMS: &str = "\
+[GUNFIRE]\nPicture=GUNFIRE.png\n\n\
+[TESLAFX]\nPicture=TESLAFX.png\n\n\
+[TANKBOOM]\nPicture=TANKBOOM.png\n\n\
+[SHAREDBOOM]\nPicture=SHAREDBOOM.png\n\n\
+[HOSPBOOM]\nPicture=HOSPBOOM.png\n";
 
     /// Two countries on two sides, one tank each, one deploying MCV for the
     /// first, and a civilian building nobody owns.
@@ -349,5 +411,56 @@ mod tests {
         for fired in ["GUNFIRE", "TESLAFX", "TANKBOOM", "SHAREDBOOM"] {
             assert!(!deferred.contains(fired), "{fired} is a match type's");
         }
+    }
+
+    #[test]
+    fn an_anim_drawn_from_its_shp_is_never_deferred() {
+        // The same match with retail art: every AnimType is an SHP, so map
+        // load plans each one as the desktop build does.
+        let rules = rules_with_art(TWO_SIDES, "[TESLAFX]\nRate=100\n");
+        let types = match_object_types(&rules, ["Americans"], ["AMCV"]);
+        assert!(deferred_anims(&rules, &types, |_| false).is_empty());
+        // One picture among SHPs: only it is left to growth.
+        let rules = rules_with_art(TWO_SIDES, "[HOSPBOOM]\nPicture=HOSPBOOM.png\n");
+        let deferred = deferred_anims(&rules, &types, |_| false);
+        assert_eq!(
+            deferred.into_iter().collect::<Vec<_>>(),
+            ["HOSPBOOM"],
+            "TESLAFX is an SHP"
+        );
+    }
+
+    #[test]
+    fn a_building_is_drawn_from_pictures_only_when_all_its_frames_are() {
+        let shp = rules_with_art(TWO_SIDES, "[GACNST]\nBuildup=GACNSTMK\n");
+        assert!(
+            !building_drawn_from_pictures(&shp, "GACNST"),
+            "an SHP building stays in the map-load plan"
+        );
+        let picture = rules_with_art(
+            TWO_SIDES,
+            "[GACNST]\nPicture=GACNST.png\nBuildup=GACNSTMK\n",
+        );
+        assert!(building_drawn_from_pictures(&picture, "GACNST"));
+        let no_buildup_picture = rules_with_art(TWO_SIDES, "[GACNST]\nPicture=GACNST.png\n");
+        assert!(
+            !building_drawn_from_pictures(&no_buildup_picture, "GACNST"),
+            "its make frames come from the SHP"
+        );
+        let shp_anim = rules_with_art(
+            TWO_SIDES,
+            "[GACNST]\nPicture=GACNST.png\nBuildup=GACNSTMK\nActiveAnim=GACNST_A\n\n\
+             [GACNST_A]\nRate=100\n",
+        );
+        assert!(
+            !building_drawn_from_pictures(&shp_anim, "GACNST"),
+            "its building animation is an SHP"
+        );
+        let picture_anim = rules_with_art(
+            TWO_SIDES,
+            "[GACNST]\nPicture=GACNST.png\nBuildup=GACNSTMK\nActiveAnim=GACNST_A\n\n\
+             [GACNST_A]\nPicture=GACNST_A.png\n",
+        );
+        assert!(building_drawn_from_pictures(&picture_anim, "GACNST"));
     }
 }

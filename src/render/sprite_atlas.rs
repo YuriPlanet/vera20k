@@ -702,40 +702,26 @@ struct EffectRegistry {
     frames: HashMap<String, (String, u16)>,
     /// Registered names as the rules spell them; they take the effect palette.
     type_ids: HashSet<String>,
-    /// Browser build: upper-case names a build looked for and found nothing
-    /// to register, so the growth check stops asking for them
-    /// ([`crate::render::sprite_atlas_demand`]).
+    /// Browser build: the picture AnimTypes map load left to growth and no
+    /// growth has looked for yet, by upper-case name, as the rules spell
+    /// them ([`crate::render::sprite_atlas_demand`]). Only these ask the
+    /// growth check for a growth; every AnimType drawn from an SHP is
+    /// registered at map load as in the desktop build.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    absent: HashSet<String>,
+    deferred: HashMap<String, String>,
 }
 
-/// Browser build: the registry grows with the AnimTypes the world meets
-/// first, where the desktop build registers every one at map load
+/// Browser build: the registry grows with the picture AnimTypes the world
+/// meets first, where the desktop build registers every one at map load
 /// ([`crate::render::sprite_atlas_demand`]).
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 impl EffectRegistry {
-    /// Whether a build already looked for the upper-case `name`.
-    fn checked(&self, name: &str) -> bool {
-        self.frames.contains_key(name) || self.absent.contains(name)
-    }
-
-    /// Note the names among `names` this registry did not register as
-    /// looked for.
-    fn note_absent(&mut self, names: impl IntoIterator<Item = String>) {
-        for name in names {
-            let name = name.to_ascii_uppercase();
-            if !self.frames.contains_key(&name) {
-                self.absent.insert(name);
-            }
-        }
-    }
-
-    /// Add a growth's registrations.
+    /// Add a growth's registrations; its `deferred` is what is left of this
+    /// registry's once the growth looked.
     fn absorb(&mut self, grown: EffectRegistry) {
         self.frames.extend(grown.frames);
         self.type_ids.extend(grown.type_ids);
-        self.absent.extend(grown.absent);
-        self.absent.retain(|name| !self.frames.contains_key(name));
+        self.deferred = grown.deferred;
     }
 
     /// This registry with `grown` added, for a growth's palette and remap
@@ -744,19 +730,19 @@ impl EffectRegistry {
         let mut merged = EffectRegistry {
             frames: self.frames.clone(),
             type_ids: self.type_ids.clone(),
-            absent: self.absent.clone(),
+            deferred: HashMap::new(),
         };
         merged.absorb(EffectRegistry {
             frames: grown.frames.clone(),
             type_ids: grown.type_ids.clone(),
-            absent: grown.absent.clone(),
+            deferred: grown.deferred.clone(),
         });
         merged
     }
 
-    /// Whether every one of `names` was looked for.
+    /// Whether none of `names` is a deferred AnimType.
     fn covers<'a>(&self, mut names: impl Iterator<Item = &'a str>) -> bool {
-        names.all(|name| self.checked(&name.to_ascii_uppercase()))
+        names.all(|name| !self.deferred.contains_key(&name.to_ascii_uppercase()))
     }
 }
 
@@ -1739,8 +1725,9 @@ impl<'r> EntityAtlasCoverage<'r> {
         house_colors: &HouseColorMap,
     ) -> Self {
         let mut extra_types = deployable_building_types(rules);
-        // Browser build: only the deploy targets of the match's types are
-        // pre-loaded; another one is grown once it exists.
+        // Browser build: a deploy target drawn from picture art alone that no
+        // match type deploys into is grown once it exists; every other one
+        // is pre-loaded as on the desktop.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let anim_demand =
             crate::render::sprite_atlas_demand::AnimDemand::collect(sim, rules, &mut extra_types);
@@ -1909,21 +1896,18 @@ fn fogged_sprite_keys<'a>(
     keys
 }
 
-/// Browser build: whether `atlas` registered, or looked for and found
-/// nothing of, every AnimType of `names`. Map load leaves the AnimTypes only
-/// object types outside the match name to growth
-/// ([`crate::render::sprite_atlas_demand`]), and an AnimClass object of one
-/// that appears anyway (a script, a crate, a captured factory's product)
-/// asks for a growth through this.
+/// Browser build: whether no AnimType of `names` is one `atlas` left to
+/// growth. Map load leaves out only picture AnimTypes that object types
+/// outside the match alone name ([`crate::render::sprite_atlas_demand`]),
+/// and an AnimClass object of one that appears anyway (a script, a crate, a
+/// captured factory's product) asks for a growth through this. Without an
+/// atlas nothing was left out.
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) fn atlas_covers_anim_types<'a>(
     atlas: Option<&SpriteAtlas>,
-    mut names: impl Iterator<Item = &'a str>,
+    names: impl Iterator<Item = &'a str>,
 ) -> bool {
-    match atlas {
-        Some(atlas) => atlas.effects.covers(names),
-        None => names.next().is_none(),
-    }
+    atlas.is_none_or(|atlas| atlas.effects.covers(names))
 }
 
 /// A recorded frame or palette can first appear without any object spawn.
