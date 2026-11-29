@@ -20,25 +20,42 @@ globalThis.close = () => process.exit(0);
 `;
 const EPILOGUE = `
 parentPort.on('message', (data) => {
-  data.files = data.files.map((file) => ({
-    name: file.name,
-    async createSyncAccessHandle() {
-      if (file.busy) throw Object.assign(new Error('locked'), {name: 'NoModificationAllowedError'});
+  // The origin private file system the worker opens the posted paths in.
+  const files = new Map(data.fakeFiles.map((file) => [file.name, file]));
+  delete data.fakeFiles;
+  // Node has a navigator of its own, which plain assignment does not replace.
+  Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {storage: {getDirectory: async () => ({
+    async getDirectoryHandle() { throw new Error('no folders here'); },
+    async getFileHandle(name) {
+      const file = files.get(name);
+      if (!file) throw Object.assign(new Error('no ' + name), {name: 'NotFoundError'});
       return {
-        getSize: () => file.bytes.length,
-        read(view, {at}) {
-          if (file.noShared && view.buffer instanceof SharedArrayBuffer) throw new TypeError('no shared views');
-          const part = file.bytes.subarray(at, at + view.length);
-          view.set(part);
-          return part.length;
+        name,
+        async createSyncAccessHandle() {
+          if (file.busy) throw Object.assign(new Error('locked'), {name: 'NoModificationAllowedError'});
+          return {
+            getSize: () => file.bytes.length,
+            read(view, {at}) {
+              if (file.noShared && view.buffer instanceof SharedArrayBuffer) throw new TypeError('no shared views');
+              const part = file.bytes.subarray(at, at + view.length);
+              view.set(part);
+              return part.length;
+            },
+            close() {},
+          };
         },
-        close() {},
       };
     },
-  }));
+  })}}});
   onmessage({data});
 });
 `;
+// The page's side: every fake file sits at the root, under its name, and the
+// worker gets the same files to open.
+let fakeFiles = [];
+Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {storage: {getDirectory: async () => ({
+  async resolve(file) { fakeFiles = [...fakeFiles.filter((f) => f.name !== file.name), file]; return [file.name]; },
+})}}});
 class ShimWorker {
     constructor(url) {
         this.queue = [];
@@ -50,6 +67,7 @@ class ShimWorker {
         });
     }
     postMessage(message) {
+        message = {...message, fakeFiles: fakeFiles.map(({name, bytes, busy, noShared}) => ({name, bytes, busy, noShared}))};
         if (this.worker) this.worker.postMessage(message);
         else this.queue.push(message);
     }

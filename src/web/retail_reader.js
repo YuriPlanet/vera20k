@@ -30,16 +30,22 @@ const TIMEOUT_MS = 5000;
 const WORKER = `
 const IDLE = ${IDLE}, READ = ${READ}, CLOSE = ${CLOSE}, DONE = ${DONE}, FAILED = ${FAILED}, CLOSED = ${CLOSED};
 const describe = (error) => String(error?.name ?? 'Error') + ': ' + String(error?.message ?? error);
-onmessage = async ({ data: { files, control, data } }) => {
+// A file's handle from its path in the origin private file system.
+const open = async (path) => {
+  let directory = await navigator.storage.getDirectory();
+  for (const part of path.slice(0, -1)) directory = await directory.getDirectoryHandle(part);
+  return directory.getFileHandle(path[path.length - 1]);
+};
+onmessage = async ({ data: { paths, control, data } }) => {
   const state = new Int32Array(control, 0, 4);
   const offset = new Float64Array(control, 16, 1);
   const bytes = new Uint8Array(data);
   const handles = [];
   try {
-    for (const file of files) handles.push(await file.createSyncAccessHandle());
+    for (const path of paths) handles.push(await (await open(path)).createSyncAccessHandle());
   } catch (error) {
     for (const handle of handles) try { handle.close(); } catch {}
-    postMessage({ failed: { name: error?.name ?? 'Error', message: String(error?.message ?? error), file: files[handles.length]?.name ?? '' } });
+    postMessage({ failed: { name: error?.name ?? 'Error', message: String(error?.message ?? error), file: paths[handles.length]?.join('/') ?? '' } });
     return;
   }
   postMessage({ sizes: handles.map((handle) => handle.getSize()) });
@@ -127,6 +133,15 @@ async function mount(files, first) {
   if (typeof SharedArrayBuffer === 'undefined') {
     throw new Error('Reading the game files needs a cross-origin isolated page (SharedArrayBuffer)');
   }
+  // The worker opens each file again from its path: WebKit cannot post a
+  // FileSystemFileHandle to a worker ("The object can not be cloned").
+  const root = await navigator.storage.getDirectory();
+  const paths = [];
+  for (const file of files) {
+    const path = await root.resolve(file);
+    if (!path?.length) throw new Error(`${file.name} is not in the page's origin private file system`);
+    paths.push(path);
+  }
   const control = new SharedArrayBuffer(CONTROL_BYTES);
   const data = new SharedArrayBuffer(DATA_BYTES);
   const url = URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' }));
@@ -140,7 +155,7 @@ async function mount(files, first) {
         event.preventDefault?.();
         reject(new Error(`The game file reader did not start: ${event.message || 'worker error'}`));
       };
-      worker.postMessage({ files, control, data });
+      worker.postMessage({ paths, control, data });
     });
   } catch (error) {
     worker?.terminate();
