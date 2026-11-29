@@ -19,7 +19,7 @@
 
 从 [Gitee Release](https://gitee.com/chumenzuoguai/vera20k-switch/releases) 获取独立 NSP 或 `vera20k-client.nro`。NRO 放到 `SD:/switch/vera20k/vera20k-client.nro`。自备游戏资源放到 `SD:/game/`。
 
-[点击链接加入群聊【VERA20K-switch】](https://qm.qq.com/q/A8cUp4f28w)（群号 **1132025619**）
+[点击链接加入群聊【VERA20K-switch】](https://qm.qq.com/q/o0czdiF3TG)（群号 **1132025619**）
 
 [安装与升级](platform/switch/README.md#下载与安装) · [HOME 仍显示旧版本](platform/switch/README.md#升级与-home-版本) · [真机频率截图](platform/switch/README.md#性能与频率)
 

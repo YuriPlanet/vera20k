@@ -95,7 +95,7 @@ VERA20K 的开发者都是你们的朋友。我们希望把庞大的中国红警
 欢迎在 GitHub 上[提交 issue](https://github.com/YuriPlanet/vera20k/issues)，或者来 [Discord](https://discord.gg/kmjRUn5m5F) 或 QQ 群（群号 1097193563）找我们。
 用中文写 issue 也完全没问题。
 
-[点击链接加入群聊【VERA20K-switch】](https://qm.qq.com/q/A8cUp4f28w)（群号 **1132025619**，讨论 Switch 版安装、更新和真机问题）。
+[点击链接加入群聊【VERA20K-switch】](https://qm.qq.com/q/o0czdiF3TG)（群号 **1132025619**，讨论 Switch 版安装、更新和真机问题）。
 
 ## 自定义
 
