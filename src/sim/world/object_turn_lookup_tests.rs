@@ -39,6 +39,10 @@ fn a_turn_finds_its_own_object_without_the_id_index() {
         sim.advance_live_object_turn(tank, &rules, &mut techno_ai::ObjectAiCtx::default())
             .unwrap();
     });
+    assert_eq!(
+        lookups, 128,
+        "the ground-unit tail repeats aircraft-only entity probes"
+    );
     assert!(
         hashed <= 8,
         "the id index answered {hashed} of the turn's {lookups} lookups"
