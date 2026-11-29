@@ -199,7 +199,7 @@ fn cooperative_computers_turn_paranoid_without_allies_allowed() {
     else {
         return;
     };
-    let rules = retail.rules;
+    let mut rules = retail.rules;
     assert!(!rules.general.allies_allowed);
     let mode = ScenarioGameMode::Skirmish;
     let cooperative = MpModeClass::Cooperative;
@@ -214,6 +214,9 @@ fn cooperative_computers_turn_paranoid_without_allies_allowed() {
             true,
         ),
     ] {
+        // Cooperative keeps the original's choice with the key unset; the
+        // free-for-all rows need it off.
+        rules.general.ai_nearest_enemy = (class != cooperative).then_some(false);
         let (mut sim, ids) = sim_with(
             &rules,
             &[
@@ -249,7 +252,9 @@ fn disabling_paranoid_suppresses_human_ally_but_not_skirmish_base_activation() {
     else {
         return;
     };
-    let rules = retail.rules;
+    let mut rules = retail.rules;
+    // The original's Computer_Paranoid, which AINearestEnemy turns off.
+    rules.general.ai_nearest_enemy = Some(false);
     assert!(!rules.general.paranoid);
     assert!(rules.general.allies_allowed);
     let houses = [

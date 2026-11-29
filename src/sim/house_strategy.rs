@@ -114,10 +114,9 @@ fn building_strategy(
     frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let policy = sim.session.rule_policy();
-    let nearest_enemy = rules.general.ai_nearest_enemy_in(matches!(
-        sim.session.game_mode(),
-        crate::sim::scenario_session::ScenarioGameMode::Campaign
-    ));
+    let nearest_enemy = rules
+        .general
+        .ai_nearest_enemy_in(sim.session.keeps_original_enemy_choice());
     pick_enemy(
         &sim.interner,
         &sim.session,
@@ -298,9 +297,10 @@ fn pick_enemy(
                 .get(&peer)
                 .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
     });
-    // VERA `[General] AINearestEnemy=` (on outside the campaign unless set; the original's
-    // distances are all zero, see the module doc): the candidate that is no
-    // ally and whose base centre is nearest, the earlier house on a tie.
+    // VERA `[General] AINearestEnemy=` (`GeneralRules::ai_nearest_enemy_in`;
+    // the original's distances are all zero, see the module doc): the
+    // candidate that is no ally and whose base centre is nearest, the earlier
+    // house on a tie.
     let nearest = nearest_enemy
         .then(|| {
             let origin = house.base_origin();

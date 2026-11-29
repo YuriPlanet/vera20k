@@ -1,8 +1,10 @@
 # Computer players pick the nearest enemy
 
 A VERA option. It is on in every Skirmish and online match
-unless a mod's rules or the map set it, and off in the campaign, where
-computer players choose their enemy as in the original game.
+except Cooperative, unless a mod's rules or the map set it. In the campaign
+and in Cooperative it is off unless set: computer players choose their enemy
+as in the original game, and in Cooperative they stand together against the
+human players.
 
 ```ini
 [General]

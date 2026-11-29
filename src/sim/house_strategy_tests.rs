@@ -1162,6 +1162,37 @@ fn an_unset_skirmish_picks_the_nearest_enemy() {
     }
 }
 
+/// Cooperative keeps the original's first-house choice with the key unset, on
+/// one computer and online; the key still turns the nearest choice on.
+#[test]
+fn cooperative_keeps_the_original_enemy_choice_unless_set() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    let class = Some(crate::skirmish_modes::MpModeClass::Cooperative);
+    for mode in [
+        ScenarioGameMode::Skirmish,
+        ScenarioGameMode::Lan,
+        ScenarioGameMode::Wol,
+    ] {
+        for (ini, expected) in [("", 0), ("[General]\nAINearestEnemy=yes\n", 2)] {
+            let rules = RuleSet::from_ini(&IniFile::from_str(ini)).unwrap();
+            let (mut sim, names) = houses_with_bases();
+            sim.install_session_admission(mode, class, mode.stock_rule_policy(class));
+            building_strategy(
+                &mut sim,
+                &rules,
+                names[1],
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+            assert_eq!(
+                sim.houses[&names[1]].enemy_house(),
+                Some(names[expected]),
+                "{mode:?} {ini:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn ai_nearest_enemy_search_picks_the_nearest_base_instead_of_the_first_house() {
     for (nearest, expected) in [(false, 0), (true, 2)] {

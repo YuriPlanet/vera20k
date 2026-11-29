@@ -375,7 +375,7 @@ pub struct GeneralRules {
     /// nearest enemy base instead of the first house in the array, and equal
     /// anger goes to the nearer house ([docs/ai-nearest-enemy.md]). `None`
     /// when no rules file or map sets it: it is then on
-    /// outside the campaign ([`Self::ai_nearest_enemy_in`]).
+    /// outside the campaign and Cooperative ([`Self::ai_nearest_enemy_in`]).
     pub ai_nearest_enemy: Option<bool>,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
@@ -2387,11 +2387,13 @@ pub(crate) fn read_cliff_back_impassability(general: Option<&IniSection>) -> u8 
 
 impl GeneralRules {
     /// Whether computer houses pick the nearest enemy in this match: the
-    /// rules' or map's `AINearestEnemy=` when one sets it, else on outside the
-    /// campaign. Off, the original's first-house search and Computer_Paranoid
-    /// band every computer in a skirmish against the human.
-    pub fn ai_nearest_enemy_in(&self, campaign: bool) -> bool {
-        self.ai_nearest_enemy.unwrap_or(!campaign)
+    /// rules' or map's `AINearestEnemy=` when one sets it, else on unless
+    /// `original_by_default` (the campaign and Cooperative,
+    /// `ScenarioSession::keeps_original_enemy_choice`). Off, the original's
+    /// first-house search and Computer_Paranoid band every computer in a
+    /// skirmish against the human.
+    pub fn ai_nearest_enemy_in(&self, original_by_default: bool) -> bool {
+        self.ai_nearest_enemy.unwrap_or(!original_by_default)
     }
 
     pub fn allow_shrouded_subterannean_moves(&self) -> bool {
