@@ -88,7 +88,7 @@ impl AnimDemand {
 
 /// [`match_object_types`] of `sim`'s match: its houses' countries and the
 /// types of the objects it holds. The overlay and bridge atlases take the
-/// rubble of these building types alone (`build_overlay_presentation`).
+/// picture rubble of these building types alone ([`keeps_rubble`]).
 pub(crate) fn sim_match_object_types(
     sim: &crate::sim::world::Simulation,
     rules: &RuleSet,
@@ -103,6 +103,18 @@ pub(crate) fn sim_match_object_types(
         .values()
         .map(|entity| interner.resolve(entity.type_ref()));
     match_object_types(rules, countries, present)
+}
+
+/// Whether the overlay and bridge atlases take building type `type_id`'s
+/// rubble `art` (`build_overlay_presentation`): every SHP rubble, as on the
+/// desktop, and a picture rubble when `match_types` (the match's object
+/// types, upper-case; None takes every one) holds its type.
+pub(crate) fn keeps_rubble(
+    type_id: &str,
+    art: &crate::rules::building_rubble::RubbleArt,
+    match_types: Option<&HashSet<String>>,
+) -> bool {
+    art.picture.is_none() || match_types.is_none_or(|types| types.contains(type_id))
 }
 
 /// Upper-case ids of the object types a match fields: `present` (the types
@@ -462,5 +474,28 @@ mod tests {
              [GACNST_A]\nPicture=GACNST_A.png\n",
         );
         assert!(building_drawn_from_pictures(&picture_anim, "GACNST"));
+    }
+
+    #[test]
+    fn every_shp_rubble_is_kept_and_picture_rubble_for_the_match_alone() {
+        let shp = crate::rules::building_rubble::RubbleArt {
+            shp: "CAHOSP.SHP".into(),
+            body_frame: 3,
+            shadow_frame: 7,
+            picture: None,
+        };
+        let picture = crate::rules::building_rubble::RubbleArt {
+            shp: "CAHOSP.png".into(),
+            picture: Some(crate::rules::art_data::PictureDecl {
+                file: "CAHOSP.png".into(),
+                size: None,
+            }),
+            ..shp.clone()
+        };
+        let types = HashSet::from(["GACNST".to_owned()]);
+        assert!(keeps_rubble("CAHOSP", &shp, Some(&types)), "an SHP rubble");
+        assert!(!keeps_rubble("CAHOSP", &picture, Some(&types)));
+        assert!(keeps_rubble("GACNST", &picture, Some(&types)));
+        assert!(keeps_rubble("CAHOSP", &picture, None));
     }
 }
