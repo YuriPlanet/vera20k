@@ -4,10 +4,71 @@
 //! grows, so the stage that raised it most is the one to look at. Browser
 //! builds only: native builds map their archives.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The heap the browser build's allocations hold now, and the most they held
+/// since the last stage log: wasm memory only says how far the heap once
+/// reached, not whether a stage keeps its bytes or only peaked.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+/// The system allocator, counting the bytes it hands out.
+struct Counting;
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn grew(bytes: usize) {
+    let live = LIVE.fetch_add(bytes, Ordering::Relaxed) + bytes;
+    PEAK.fetch_max(live, Ordering::Relaxed);
+}
+
+// SAFETY: every call is passed straight to `System`; the counters only
+// observe the sizes of the blocks that succeed.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let block = unsafe { System.alloc(layout) };
+        if !block.is_null() {
+            grew(layout.size());
+        }
+        block
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let block = unsafe { System.alloc_zeroed(layout) };
+        if !block.is_null() {
+            grew(layout.size());
+        }
+        block
+    }
+
+    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(block, layout) };
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+    }
+
+    unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let moved = unsafe { System.realloc(block, layout, size) };
+        if !moved.is_null() {
+            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+            grew(size);
+        }
+        moved
+    }
+}
+
 /// Log the wasm memory size after `stage`.
 pub fn log(stage: &str) {
     let bytes = core::arch::wasm32::memory_size::<0>() as u64 * 65_536;
-    log::info!("Memory after {stage}: wasm {} MiB", bytes >> 20);
+    let live = LIVE.load(Ordering::Relaxed);
+    let peak = PEAK.swap(live, Ordering::Relaxed);
+    log::info!(
+        "Memory after {stage}: wasm {} MiB; heap {} MiB live, {} MiB at its peak since the last stage",
+        bytes >> 20,
+        live >> 20,
+        peak >> 20
+    );
     // How much of it the archives read on demand hold: entries kept for
     // borrowed lookups, and entries read for one caller alone (gone with
     // it, but they raised memory while they lived).
