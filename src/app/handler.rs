@@ -266,6 +266,10 @@ impl App {
     ) -> crate::ui::main_menu_dialogs::options::ZoomGeometry {
         use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
         let (width, height) = (gpu.config().width, gpu.config().height);
+        // Android's Auto zoom reads the screen's density (`Zoom::Auto`).
+        crate::ui::main_menu_dialogs::options::Zoom::set_screen_density(
+            platform.window.scale_factor(),
+        );
         // The touch HUD lays its overlay over the whole window, so
         // its battlefield fills the window too: never the 4:3 frame's bars.
         #[cfg(any(

@@ -308,11 +308,18 @@ impl LauncherButton {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Zoom {
     /// The largest sharp zoom that still shows the original 800x600 view.
+    /// On Android, one game pixel per density-independent pixel instead
+    /// ([`Zoom::set_screen_density`]): a phone's pixels are far smaller than a
+    /// monitor's, so the size of the screen decides, not its pixel count.
     #[default]
     Auto,
     /// A fixed zoom in percent: a multiple of [`Zoom::STEP`], at least 100.
     Percent(u32),
 }
+
+/// [`Zoom::set_screen_density`]'s value, in percent. Presentation only.
+static SCREEN_DENSITY_PERCENT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(100);
 
 impl Zoom {
     /// The gap between the fixed choices.
@@ -336,10 +343,33 @@ impl Zoom {
         (fits / Self::STEP * Self::STEP).max(100)
     }
 
+    /// The window's scale factor (Android: dpi / 160), which Auto reads on
+    /// Android. The app sets it whenever it lays out the zoom pass.
+    pub fn set_screen_density(scale_factor: f64) {
+        if scale_factor.is_finite() && scale_factor > 0.0 {
+            let percent = (scale_factor * 100.0).round().min(f64::from(u32::MAX)) as u32;
+            SCREEN_DENSITY_PERCENT.store(percent, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Auto on Android: a game pixel per dp, so menus, sidebar and command
+    /// bar keep the size a finger needs on any screen, down to gamemd's
+    /// smallest mode (640x480). Not a whole factor, so it blends; at phone
+    /// densities the blend is far below what an eye resolves.
+    fn auto_by_density(width: u32, height: u32, density_percent: u32) -> u32 {
+        let fits = (width * 100 / 640).min(height * 100 / 480);
+        density_percent.min(fits).max(100)
+    }
+
     /// The zoom in effect for a window of `width` x `height`, in percent. A
     /// fixed choice gives way only where it would cut the view below 640x480.
     pub fn percent(self, width: u32, height: u32) -> u32 {
         match self {
+            Self::Auto if cfg!(target_os = "android") => Self::auto_by_density(
+                width,
+                height,
+                SCREEN_DENSITY_PERCENT.load(std::sync::atomic::Ordering::Relaxed),
+            ),
             Self::Auto => (width / 800).min(height / 600).max(1) * 100,
             Self::Percent(percent) => percent.clamp(100, Self::largest_percent(width, height)),
         }
@@ -2215,6 +2245,15 @@ mod tests {
         // Applied at once, so the accepted pack never carries it.
         click_display_box(&mut state, LauncherCheckboxId::OriginalShape);
         assert_eq!(state.pack(), self::state(true).pack());
+    }
+
+    #[test]
+    fn android_auto_zoom_gives_a_dp_per_game_pixel_down_to_640x480() {
+        // A 420 dpi phone's 2400x1080 gets 225% (1066x480), not 100%; a 320
+        // dpi 2560x1600 tablet keeps 200%; an mdpi screen stays unzoomed.
+        assert_eq!(Zoom::auto_by_density(2400, 1080, 263), 225);
+        assert_eq!(Zoom::auto_by_density(2560, 1600, 200), 200);
+        assert_eq!(Zoom::auto_by_density(1280, 800, 100), 100);
     }
 
     #[test]
