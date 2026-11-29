@@ -280,7 +280,7 @@ pub fn build_bridge_atlas(
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             rendered.extend(shadow.map(|frame| RenderedBridge {
                 key,
-                rgba: shadow_stencil_to_rgba(&frame.sprite.indices),
+                rgba: picture_stencil_to_rgba(&frame.sprite.indices),
                 source_indices: frame.sprite.indices,
                 width: frame.sprite.size[0],
                 height: frame.sprite.size[1],
@@ -308,7 +308,6 @@ pub fn build_bridge_atlas(
 
 /// RGBA preview of the stencil. The shared destination-edit renderer consumes
 /// the separately retained source indices and owns native darkening and Z.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn shadow_stencil_to_rgba(stencil: &[u8]) -> Vec<u8> {
     let mut rgba: Vec<u8> = Vec::with_capacity(stencil.len() * 4);
     for &index in stencil {
@@ -318,12 +317,21 @@ fn shadow_stencil_to_rgba(stencil: &[u8]) -> Vec<u8> {
     rgba
 }
 
-/// The browser build's: none. [`pack_bridge_sprites`] writes a stencil's
-/// RGBA preview straight onto the atlas from its indices, so the sprites
-/// waiting for the pack hold one byte a texel instead of five (rubble
-/// shadows are whole building shadows), and wasm memory never shrinks.
+/// VERA-only (docs/picture-model-art.md): a picture shadow stencil's RGBA
+/// preview, [`shadow_stencil_to_rgba`]'s.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn picture_stencil_to_rgba(stencil: &[u8]) -> Vec<u8> {
+    shadow_stencil_to_rgba(stencil)
+}
+
+/// The browser build's picture shadow stencils carry none:
+/// [`pack_bridge_sprites`] writes the preview straight onto the atlas from
+/// their indices, so the sprites waiting for the pack hold one byte a texel
+/// instead of five (rubble shadows are whole building shadows), and wasm
+/// memory never shrinks. An SHP stencil keeps its preview
+/// ([`shadow_stencil_to_rgba`]), as on the desktop.
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-fn shadow_stencil_to_rgba(_stencil: &[u8]) -> Vec<u8> {
+fn picture_stencil_to_rgba(_stencil: &[u8]) -> Vec<u8> {
     Vec::new()
 }
 
@@ -470,7 +478,7 @@ fn render_bridge_picture(
                 frame: state as u16,
                 kind: BridgeFrameKind::Shadow,
             },
-            rgba: shadow_stencil_to_rgba(&frame.sprite.indices),
+            rgba: picture_stencil_to_rgba(&frame.sprite.indices),
             source_indices: frame.sprite.indices,
             width: frame.sprite.size[0],
             height: frame.sprite.size[1],
@@ -592,15 +600,19 @@ fn pack_bridge_sprites(
 /// The browser build's sprites waiting for the pack (and its host tests').
 ///
 /// Two things made its bridge atlas take some 170 MiB of wasm memory, which
-/// never shrinks, while it was built: every body frame on its whole canvas
-/// (an SHP's or a picture's, mostly transparent), and a body image that two
+/// never shrinks, while it was built with an HD art pack: every picture body
+/// frame on its whole canvas (mostly transparent), and a body image that two
 /// overlay types draw (a high bridge's two directions can name one file)
-/// once for each. The
-/// atlas is as large as what it holds, and its RGBA, its indices and their
-/// upload copies were all held at once. Here a body is cropped to its drawn
-/// texels ([`crop_body`]) and a sprite whose texels another already has is
-/// drawn from that one's place, so neither the sprites nor the atlas hold
-/// those texels.
+/// once for each. The atlas is as large as what it holds, and its RGBA, its
+/// indices and their upload copies were all held at once. Here a picture
+/// body is cropped to its drawn texels ([`crop_body`]) and a picture sprite
+/// whose texels another picture sprite already has is drawn from that one's
+/// place, so neither the sprites nor the atlas hold those texels.
+///
+/// SHP sprites ([`Self::push`]) are held and packed as the desktop build
+/// holds them: whole-canvas bodies, each sprite its own texels. Picture
+/// sprites come through [`Self::extend`], which every picture path of
+/// `build_bridge_atlas` calls and no SHP path does.
 #[cfg(any(
     all(test, feature = "wasm"),
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -612,10 +624,12 @@ struct BridgeSprites {
     /// pack takes them from a shared borrow, which the native tail call of
     /// `build_bridge_atlas` passes.
     packed: std::cell::RefCell<Vec<RenderedBridge>>,
-    /// The keys drawn from a packed sprite of the same texels: each key, its
-    /// own offsets and the packed sprite's place in `packed`.
+    /// The picture keys drawn from a packed picture sprite of the same
+    /// texels: each key, its own offsets and the packed sprite's place in
+    /// `packed`.
     shared: Vec<(BridgeAtlasKey, [f32; 2], usize)>,
-    /// `packed` by a hash of each one's texels, to find the same ones.
+    /// The packed picture sprites by a hash of each one's texels, to find
+    /// the same ones. SHP sprites are not in it.
     by_texels: HashMap<u64, Vec<usize>>,
 }
 
@@ -625,7 +639,21 @@ struct BridgeSprites {
 ))]
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 impl BridgeSprites {
+    /// An SHP sprite, held as the desktop build holds it.
     fn push(&mut self, sprite: RenderedBridge) {
+        self.packed.get_mut().push(sprite);
+    }
+
+    /// Picture sprites (docs/picture-model-art.md): bodies cropped to their
+    /// drawn texels, and each drawn from a packed picture sprite of the same
+    /// texels when there is one.
+    fn extend(&mut self, sprites: impl IntoIterator<Item = RenderedBridge>) {
+        for sprite in sprites {
+            self.push_picture(sprite);
+        }
+    }
+
+    fn push_picture(&mut self, sprite: RenderedBridge) {
         let sprite = match sprite.key.kind {
             BridgeFrameKind::Body => crop_body(sprite),
             // A shadow stencil is the stored frame's rectangle already, and
@@ -661,19 +689,13 @@ impl BridgeSprites {
         }
     }
 
-    fn extend(&mut self, sprites: impl IntoIterator<Item = RenderedBridge>) {
-        for sprite in sprites {
-            self.push(sprite);
-        }
-    }
-
     fn is_empty(&self) -> bool {
         self.packed.borrow().is_empty()
     }
 }
 
-/// The browser build's: body `sprite` cut down to the rectangle of its drawn
-/// texels (index or alpha not zero), the cut carried into its offsets, so it
+/// The browser build's: picture body `sprite` cut down to the rectangle of
+/// its drawn texels (index or alpha not zero), the cut carried into its offsets, so it
 /// lands on the same screen pixels. Every texel cut away is index 0 and alpha
 /// 0, which the body's blitters discard (`zsprite_shader.wgsl` `fs_write`,
 /// `terrain_edit.wgsl` `own_pixel`), and a body walks its Z with the flat
@@ -809,7 +831,7 @@ fn pack_bridge_sprites(
             }
             let row = &spr.source_indices[src_start / 4..src_end / 4];
             if spr.rgba.is_empty() {
-                // A stencil carries no RGBA (`shadow_stencil_to_rgba`): its
+                // A picture stencil carries no RGBA (`picture_stencil_to_rgba`): its
                 // preview, black with full alpha where the index is drawn,
                 // is written from the indices.
                 for (texel, &index) in rgba[dst_start..dst_end].chunks_exact_mut(4).zip(row) {
@@ -979,12 +1001,14 @@ mod tests {
 
     #[cfg(feature = "wasm")]
     #[test]
-    fn browser_bodies_of_the_same_texels_are_packed_once_with_their_own_offsets() {
+    fn browser_picture_bodies_of_the_same_texels_are_packed_once_with_their_own_offsets() {
         let mut sprites = BridgeSprites::default();
-        sprites.push(body("BRIDGE1", &[0, 3, 0, 4], 2, [0.0, 0.0]));
-        // The same image under another name and draw offset.
-        sprites.push(body("BRIDGE2", &[0, 3, 0, 4], 2, [0.0, -15.0]));
-        sprites.push(body("BRIDGEB1", &[0, 3, 0, 5], 2, [0.0, 0.0]));
+        sprites.extend([
+            body("BRIDGE1", &[0, 3, 0, 4], 2, [0.0, 0.0]),
+            // The same image under another name and draw offset.
+            body("BRIDGE2", &[0, 3, 0, 4], 2, [0.0, -15.0]),
+            body("BRIDGEB1", &[0, 3, 0, 5], 2, [0.0, 0.0]),
+        ]);
         assert!(!sprites.is_empty());
         let packed = sprites.packed.borrow();
         assert_eq!(
@@ -1005,15 +1029,39 @@ mod tests {
 
     #[cfg(feature = "wasm")]
     #[test]
-    fn a_browser_shadow_stencil_keeps_its_stored_rectangle() {
+    fn a_browser_picture_shadow_stencil_keeps_its_stored_rectangle() {
         // Its rectangle seeds the shadow's Z walk, so it is never cut.
         let mut shadow = body("TROCK05", &[0, 0, 0, 1], 2, [-1.0, -1.0]);
         shadow.key.kind = BridgeFrameKind::Shadow;
         shadow.rgba.clear();
         let mut sprites = BridgeSprites::default();
-        sprites.push(shadow);
+        sprites.extend([shadow]);
         let packed = sprites.packed.borrow();
         assert_eq!((packed[0].width, packed[0].height), (2, 2));
         assert_eq!((packed[0].offset_x, packed[0].offset_y), (-1.0, -1.0));
+    }
+
+    #[cfg(feature = "wasm")]
+    #[test]
+    fn browser_shp_sprites_are_held_as_on_the_desktop() {
+        // An SHP body on its whole canvas, drawing one texel, twice under
+        // two names, and an SHP shadow stencil with its RGBA preview.
+        let canvas = [0, 0, 0, 6];
+        let mut shadow = body("TROCK05", &[0, 1], 2, [-1.0, -1.0]);
+        shadow.key.kind = BridgeFrameKind::Shadow;
+        shadow.rgba = shadow_stencil_to_rgba(&shadow.source_indices);
+        let mut sprites = BridgeSprites::default();
+        sprites.push(body("BRIDGE1", &canvas, 2, [-1.0, -16.0]));
+        sprites.push(body("BRIDGE2", &canvas, 2, [-1.0, -16.0]));
+        sprites.push(shadow);
+        assert!(sprites.shared.is_empty(), "no SHP sprite borrows texels");
+        let packed = sprites.packed.borrow();
+        assert_eq!(packed.len(), 3);
+        for body in &packed[..2] {
+            assert_eq!((body.width, body.height), (2, 2), "not cropped");
+            assert_eq!((body.offset_x, body.offset_y), (-1.0, -16.0));
+            assert_eq!(body.source_indices, canvas);
+        }
+        assert_eq!(packed[2].rgba, [0, 0, 0, 0, 0, 0, 0, 255]);
     }
 }
