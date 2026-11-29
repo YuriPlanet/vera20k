@@ -54,14 +54,18 @@ macro_rules! font {
     ($file:literal, $shift:expr) => {
         BundledFont {
             file: $file,
-            #[cfg(not(any(
-                language_folder,
-                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-            )))]
+            #[cfg(all(
+                not(any(
+                    language_folder,
+                    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+                )),
+                feature = "ui-fonts"
+            ))]
             data: Some(include_bytes!(concat!("../fonts/", $file))),
             #[cfg(any(
                 language_folder,
-                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+                not(feature = "ui-fonts")
             ))]
             data: None,
             baseline_shift: $shift,
@@ -76,10 +80,20 @@ pub(crate) const NOTO_SANS_FILE: &str = "NotoSans-VF.ttf";
 /// missing Latin, Greek and Cyrillic letters from it. The browser build
 /// fetches it before the game starts ([`super::web_fonts::preloaded`]).
 pub(crate) fn noto_sans() -> &'static [u8] {
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[cfg(all(
+        not(any(
+            language_folder,
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        feature = "ui-fonts"
+    ))]
     return include_bytes!("../fonts/NotoSans-VF.ttf");
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    super::web_fonts::preloaded(NOTO_SANS_FILE)
+    #[cfg(any(
+        language_folder,
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        not(feature = "ui-fonts")
+    ))]
+    return &[];
 }
 
 /// Fallback order. Noto Sans first, so Latin, Greek, Cyrillic, digits and

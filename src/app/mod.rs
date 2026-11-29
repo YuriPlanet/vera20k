@@ -148,6 +148,10 @@ pub(crate) mod telemetry_capture;
 #[cfg(feature = "telemetry-dashboard")]
 pub(crate) mod telemetry_server;
 pub(crate) mod types;
+#[cfg(feature = "ui-modules")]
+pub(crate) mod ui_modules;
+#[cfg(not(feature = "ui-modules"))]
+#[path = "ui_modules_stub.rs"]
 pub(crate) mod ui_modules;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) mod updater;

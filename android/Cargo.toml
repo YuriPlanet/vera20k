@@ -20,8 +20,11 @@ crate-type = ["cdylib"]
 # does (`--no-default-features`). A second capability would be added the same
 # way.
 [features]
-default = ["dev-overlays"]
+default = ["dev-overlays", "ui-modules", "ui-fonts"]
 dev-overlays = ["vera20k/dev-overlays"]
+# The mod's and map's client modules; the map-picture helper leaves it off.
+ui-modules = ["vera20k/ui-modules"]
+ui-fonts = ["vera20k/ui-fonts"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The client, for entry::run_with_loop and the App it drives.

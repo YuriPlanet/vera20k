@@ -104,10 +104,16 @@ pub(super) const UNIFONT_CJK_FILE: &str = "Unifont-CJK-15.bin";
 /// browser build fetches it before the game starts
 /// ([`super::web_fonts::preloaded`]).
 fn unifont_cjk() -> &'static [u8] {
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[cfg(all(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        feature = "ui-fonts"
+    ))]
     return include_bytes!("../fonts/Unifont-CJK-15.bin");
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    super::web_fonts::preloaded(UNIFONT_CJK_FILE)
+    #[cfg(any(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        not(feature = "ui-fonts")
+    ))]
+    return &[];
 }
 /// GAME.FNT's hanzi box, and Unifont's glyphs trimmed to it.
 const CJK_SIDE: usize = 15;
@@ -118,7 +124,10 @@ const CJK_DESCENT: i32 = 3;
 /// The Vietnamese letters GAME.FNT lacks, written by
 /// `tools/language_assets.py`: records like [`unifont_cjk`]'s, of
 /// [`VIETNAMESE_ROWS`] rows.
+#[cfg(feature = "ui-fonts")]
 const VIETNAMESE_LETTERS: &[u8] = include_bytes!("../../i18n/vera20k.vi.letters");
+#[cfg(not(feature = "ui-fonts"))]
+const VIETNAMESE_LETTERS: &[u8] = &[];
 const VIETNAMESE_ROWS: usize = 16;
 /// The row those letters stand on, as GAME.FNT's own do.
 const VIETNAMESE_BASELINE: i32 = 13;
