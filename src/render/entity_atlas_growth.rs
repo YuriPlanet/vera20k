@@ -131,6 +131,17 @@ impl EntityAtlasCheck {
             return true;
         }
         let anims: Vec<_> = anims.iter().filter_map(|&id| sim.anim(id)).collect();
+        // Browser build: an AnimClass object of a type the atlas has not
+        // registered asks for a growth (`sprite_atlas_demand`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if !sprite_atlas::atlas_covers_anim_types(
+            sprite_atlas,
+            anims
+                .iter()
+                .map(|anim| sim.interner().resolve(anim.type_id())),
+        ) {
+            return true;
+        }
         let records = sim
             .fog()
             .fogged_objects()
@@ -186,6 +197,7 @@ impl EntityAtlasGrowth {
         // Map load collects the same coverage (`prepare_presentation_manifest`).
         let coverage =
             sprite_atlas::EntityAtlasCoverage::collect(sim, source.rules, source.house_colors);
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if sprite_atlas::atlas_covers_world(
             sprite_atlas,
             sim.entities(),
@@ -197,6 +209,25 @@ impl EntityAtlasGrowth {
             sprite_atlas,
             &coverage.frozen_keys,
             source.rules,
+        ) {
+            return;
+        }
+        // Browser build: the live AnimTypes too (`sprite_atlas_demand`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if sprite_atlas::atlas_covers_world(
+            sprite_atlas,
+            sim.entities(),
+            source.house_colors,
+            &coverage.extra_types,
+            &coverage.anim_remap_keys,
+            Some(sim.interner()),
+        ) && sprite_atlas::atlas_covers_sprite_keys(
+            sprite_atlas,
+            &coverage.frozen_keys,
+            source.rules,
+        ) && sprite_atlas::atlas_covers_anim_types(
+            sprite_atlas,
+            coverage.anim_demand.live.iter().map(String::as_str),
         ) {
             return;
         }
@@ -227,6 +258,8 @@ impl EntityAtlasGrowth {
             Some(&cell_palette),
             sprite_atlas,
             Some(sim.interner()),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            &coverage.anim_demand,
         );
         match prepared {
             PreparedSpriteAtlas::Unchanged => {}

@@ -695,6 +695,62 @@ struct EffectRegistry {
     frames: HashMap<String, (String, u16)>,
     /// Registered names as the rules spell them; they take the effect palette.
     type_ids: HashSet<String>,
+    /// Browser build: upper-case names a build looked for and found nothing
+    /// to register, so the growth check stops asking for them
+    /// ([`crate::render::sprite_atlas_demand`]).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    absent: HashSet<String>,
+}
+
+/// Browser build: the registry grows with the AnimTypes the world meets
+/// first, where the desktop build registers every one at map load
+/// ([`crate::render::sprite_atlas_demand`]).
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+impl EffectRegistry {
+    /// Whether a build already looked for the upper-case `name`.
+    fn checked(&self, name: &str) -> bool {
+        self.frames.contains_key(name) || self.absent.contains(name)
+    }
+
+    /// Note the names among `names` this registry did not register as
+    /// looked for.
+    fn note_absent(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            let name = name.to_ascii_uppercase();
+            if !self.frames.contains_key(&name) {
+                self.absent.insert(name);
+            }
+        }
+    }
+
+    /// Add a growth's registrations.
+    fn absorb(&mut self, grown: EffectRegistry) {
+        self.frames.extend(grown.frames);
+        self.type_ids.extend(grown.type_ids);
+        self.absent.extend(grown.absent);
+        self.absent.retain(|name| !self.frames.contains_key(name));
+    }
+
+    /// This registry with `grown` added, for a growth's palette and remap
+    /// choices before it publishes.
+    fn merged(&self, grown: &EffectRegistry) -> EffectRegistry {
+        let mut merged = EffectRegistry {
+            frames: self.frames.clone(),
+            type_ids: self.type_ids.clone(),
+            absent: self.absent.clone(),
+        };
+        merged.absorb(EffectRegistry {
+            frames: grown.frames.clone(),
+            type_ids: grown.type_ids.clone(),
+            absent: grown.absent.clone(),
+        });
+        merged
+    }
+
+    /// Whether every one of `names` was looked for.
+    fn covers<'a>(&self, mut names: impl Iterator<Item = &'a str>) -> bool {
+        names.all(|name| self.checked(&name.to_ascii_uppercase()))
+    }
 }
 
 /// A multi-page GPU texture atlas containing pre-rendered SHP sprites.
@@ -1587,6 +1643,11 @@ pub(crate) struct EntityAtlasCoverage<'r> {
     pub(crate) cell_drawer_type_ids: HashSet<String>,
     /// FoggedObject frames that outlive their source.
     pub(crate) frozen_keys: HashSet<ShpSpriteKey>,
+    /// Browser build: the match's object types and the world's live
+    /// AnimTypes, which decide the AnimTypes and deploy targets the atlas
+    /// renders now ([`crate::render::sprite_atlas_demand`]).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) anim_demand: crate::render::sprite_atlas_demand::AnimDemand,
 }
 
 impl<'r> EntityAtlasCoverage<'r> {
@@ -1596,6 +1657,11 @@ impl<'r> EntityAtlasCoverage<'r> {
         house_colors: &HouseColorMap,
     ) -> Self {
         let mut extra_types = deployable_building_types(rules);
+        // Browser build: only the deploy targets of the match's types are
+        // pre-loaded; another one is grown once it exists.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let anim_demand =
+            crate::render::sprite_atlas_demand::AnimDemand::collect(sim, rules, &mut extra_types);
         extra_types.extend(ares_shp_water_image_types(rules));
         // VERA: the types a module's `ImageOverride` draws objects as.
         if let Some(rules) = rules {
@@ -1626,6 +1692,8 @@ impl<'r> EntityAtlasCoverage<'r> {
                     house_colors,
                 )
             }),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            anim_demand,
         }
     }
 }
@@ -1757,6 +1825,23 @@ fn fogged_sprite_keys<'a>(
         }
     }
     keys
+}
+
+/// Browser build: whether `atlas` registered, or looked for and found
+/// nothing of, every AnimType of `names`. Map load leaves the AnimTypes only
+/// object types outside the match name to growth
+/// ([`crate::render::sprite_atlas_demand`]), and an AnimClass object of one
+/// that appears anyway (a script, a crate, a captured factory's product)
+/// asks for a growth through this.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn atlas_covers_anim_types<'a>(
+    atlas: Option<&SpriteAtlas>,
+    mut names: impl Iterator<Item = &'a str>,
+) -> bool {
+    match atlas {
+        Some(atlas) => atlas.effects.covers(names),
+        None => names.next().is_none(),
+    }
 }
 
 /// A recorded frame or palette can first appear without any object spawn.
@@ -2903,6 +2988,9 @@ pub fn build_sprite_atlas(
         cell_palette,
         existing.as_ref(),
         interner,
+        // A build with no match leaves nothing to growth.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        &crate::render::sprite_atlas_demand::AnimDemand::default(),
     );
     let mut atlas = existing;
     match prepared {
@@ -3240,8 +3328,17 @@ impl ShpAtlasUpload {
             picture_batches: _,
             picture_unrenderable,
         } = self;
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if initial {
             atlas.effects = registered_effects;
+        }
+        // Browser build: a growth registers the AnimTypes the world met
+        // first (`sprite_atlas_demand`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if initial {
+            atlas.effects = registered_effects;
+        } else {
+            atlas.effects.absorb(registered_effects);
         }
         atlas.unrenderable.extend(unrenderable);
         atlas.unrenderable.extend(picture_unrenderable);
