@@ -127,7 +127,7 @@ VERA20K は標準で Yuri's Revenge オリジナル版のルールを使いま�
 ## マップエディター
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   「Yuri’s Revenge」のマップを作成し、VERA20K でテストプレイできます。<br clear="all">
 </p>
