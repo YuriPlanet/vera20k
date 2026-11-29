@@ -413,7 +413,11 @@ pub fn construct_terrain_objects_with_rules(
     for stable_id in old_terrain_ids {
         sim.unregister_non_entity_object(stable_id);
     }
-    let cell_grid = sim.cell_grid();
+    let cell_grid = crate::sim::world::cell_grid(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.resolved_terrain.as_ref(),
+    );
     sim.terrain_objects.configure_cell_grid(cell_grid);
     sim.terrain_objects.clear();
 
@@ -1012,7 +1016,9 @@ mod tests {
         };
         assert_eq!(count(&mut sim), 3);
         assert_eq!(
-            sim.cell_objects(
+            crate::sim::world::cell_objects(
+                &sim.substrate.occupancy,
+                &sim.terrain_objects,
                 (2, 2),
                 crate::sim::movement::locomotor::MovementLayer::Ground
             )
@@ -1035,8 +1041,30 @@ mod tests {
             Some(older),
             "RemoveContent47EAF7 retains Next on the already-bypassed arm"
         );
-        assert_eq!(sim.next_cell_object(Terrain(head)), Some(Terrain(older)));
-        assert_eq!(sim.next_cell_object(Terrain(middle)), Some(Terrain(older)));
+        assert_eq!(
+            crate::sim::world::next_cell_object(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                Terrain(head)
+            ),
+            Some(Terrain(older))
+        );
+        assert_eq!(
+            crate::sim::world::next_cell_object(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                Terrain(middle)
+            ),
+            Some(Terrain(older))
+        );
         assert!(!sim.terrain_objects.animations().contains_key(&middle));
         assert!(sim.substrate.pending_delete.contains_object(&middle));
         assert_eq!(

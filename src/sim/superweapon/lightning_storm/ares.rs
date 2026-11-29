@@ -37,6 +37,7 @@ use super::{
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback, get_cellclass_fallback_leptons};
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::movement::locomotor::MovementLayer;
@@ -462,8 +463,13 @@ fn random_cell(
         if building.is_some_and(|id| lightning_rod(sim, rules, id).is_some()) {
             return cell;
         }
-        if let Some(nearest) = sim.nearest_cell_object(at, MovementLayer::Ground, building)
-            && lightning_rod(sim, rules, nearest).is_some()
+        if let Some(nearest) = nearest_cell_object(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            at,
+            MovementLayer::Ground,
+            building,
+        ) && lightning_rod(sim, rules, nearest).is_some()
             && let Some(rod) = sim.substrate.entities.get(nearest)
         {
             // BuildingClass vt+0x1B8: its Location's cell.

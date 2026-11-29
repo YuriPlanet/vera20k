@@ -30,6 +30,8 @@ use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
+use crate::sim::world::cell_objects;
+use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Building+0x584 (Special) holds the powered anim, Building+0x588
@@ -507,9 +509,23 @@ impl Simulation {
         };
         let cell = (entity.position.rx(), entity.position.ry());
         let mut bridge_changed = false;
-        let mut next = self.cell_objects(cell, MovementLayer::Ground).next();
+        let mut next = cell_objects(
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            cell,
+            MovementLayer::Ground,
+        )
+        .next();
         while let Some(member) = next {
-            next = self.next_cell_object(member);
+            next = next_cell_object(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                member,
+            );
             let CellObjectMember::Entity(victim) = member else {
                 continue;
             };

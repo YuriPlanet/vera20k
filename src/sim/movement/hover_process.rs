@@ -39,13 +39,22 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_kernel::{native_xy_distance, native_xyz_distance};
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::foot_path::{FindPathResult, coord_cell};
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::movement_tick::FootPathRequest;
+use crate::sim::movement::track_fresh::track_stop_band;
+use crate::sim::movement::track_host::track_survives;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -176,38 +185,39 @@ pub(crate) fn hover_is_powered(entity: &GameEntity, cells: Option<&NativeCellQue
         || super::super::air_movement::queried_flight_height(entity, cells) > 0
 }
 
+fn hover_error(
+    binary_frame: u32,
+    tick: u64,
+    id: u64,
+    cause: impl Into<String>,
+) -> FrameAdvanceError {
+    FrameAdvanceError {
+        tick,
+        binary_frame,
+        entity_id: id,
+        cause: cause.into(),
+    }
+}
+
+fn hover(entities: &EntityStore, id: u64) -> Option<&HoverRuntime> {
+    entities.get(id).and_then(runtime)
+}
+
+fn hover_alive(entities: &EntityStore, id: u64) -> bool {
+    entities.get(id).is_some_and(|e| e.lifecycle.object_alive())
+}
+
+fn hover_is_moving(entities: &EntityStore, id: u64) -> bool {
+    hover(entities, id).is_some_and(HoverRuntime::is_moving)
+}
+
+fn hover_location(entities: &EntityStore, id: u64) -> Option<DriveCoord> {
+    entities
+        .get(id)
+        .map(|e| ground_pose::position_world_coord(&e.position))
+}
+
 impl Simulation {
-    fn hover_error(&self, id: u64, cause: impl Into<String>) -> FrameAdvanceError {
-        FrameAdvanceError {
-            tick: self.session.tick(),
-            binary_frame: self.session.binary_frame(),
-            entity_id: id,
-            cause: cause.into(),
-        }
-    }
-
-    fn hover(&self, id: u64) -> Option<&HoverRuntime> {
-        self.substrate.entities.get(id).and_then(runtime)
-    }
-
-    fn hover_alive(&self, id: u64) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .is_some_and(|e| e.lifecycle.object_alive())
-    }
-
-    fn hover_is_moving(&self, id: u64) -> bool {
-        self.hover(id).is_some_and(HoverRuntime::is_moving)
-    }
-
-    fn hover_location(&self, id: u64) -> Option<DriveCoord> {
-        self.substrate
-            .entities
-            .get(id)
-            .map(|e| ground_pose::position_world_coord(&e.position))
-    }
-
     /// `0x005152D7..0x0051531E` and its twin `0x0051541F..0x0051546D`: the
     /// Foot's path head (+0x5E0 = -1), the dummy head, `SetDestination(NULL,
     /// 1)`, the four zeroed speeds and `SetSpeedFraction(0.0)`.
@@ -291,20 +301,28 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// The Foot's current speed (vt+0x538, GetCurrentSpeed 0x004DB1A0).
-    fn hover_foot_speed(&self, id: u64, rules: &RuleSet) -> i32 {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return 0;
-        };
-        super::super::foot_speed::owner_current_speed(
-            entity,
-            self.object_type(entity.type_ref(), rules),
-            rules.general.veteran_speed,
-            &self.houses,
-        )
-    }
+/// The Foot's current speed (vt+0x538, GetCurrentSpeed 0x004DB1A0).
+fn hover_foot_speed(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let Some(entity) = entities.get(id) else {
+        return 0;
+    };
+    super::super::foot_speed::owner_current_speed(
+        entity,
+        interner.object_type(entity.type_ref(), rules),
+        rules.general.veteran_speed,
+        houses,
+    )
+}
 
+impl Simulation {
     /// The tail of Move_To 0x00514D90 ([`HoverMoveTo::PathStepOwed`]):
     /// `Path_And_Arrival(0)` then `ProcessMovement(1)` (0x00514E85..0x00514E92
     /// and 0x00514F4A..0x00514F5B; the second site's skip of ProcessMovement
@@ -335,7 +353,9 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> Result<HoverProcessOutcome, FrameAdvanceError> {
         let mut out = HoverProcessOutcome::default();
-        if self.hover_is_moving(id) && !self.hover_move(id, rules, registry, &mut out, effects)? {
+        if hover_is_moving(&self.substrate.entities, id)
+            && !self.hover_move(id, rules, registry, &mut out, effects)?
+        {
             return Ok(out);
         }
         self.hover_process_tail(id, rules, effects);
@@ -355,25 +375,30 @@ impl Simulation {
         let frame = self.session.binary_frame();
         self.hover_speed_update(id, rules, registry, out, effects)?;
         //514349..514358: a dead Foot returns before the tail.
-        if !self.hover_alive(id) {
+        if !hover_alive(&self.substrate.entities, id) {
             return Ok(false);
         }
-        let Some(start) = self.hover_location(id) else {
+        let Some(start) = hover_location(&self.substrate.entities, id) else {
             return Ok(false);
         };
-        let mut speed = self.hover(id).map_or(0, |hover| {
-            hover.step_leptons(self.hover_foot_speed(id, rules))
+        let mut speed = self::hover(&self.substrate.entities, id).map_or(0, |hover| {
+            hover.step_leptons(hover_foot_speed(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                rules,
+            ))
         });
-        let head = null_coord(self.hover(id).and_then(|hover| hover.head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(|hover| hover.head));
         let desired =
             facing16_from_delta(head.x.wrapping_sub(start.x), head.y.wrapping_sub(start.y));
         //5143DE..5144B9: a stopped Foot facing its head exactly restarts.
-        let aligned = self
-            .hover(id)
+        let aligned = self::hover(&self.substrate.entities, id)
             .is_some_and(|hover| hover.facing.current(frame) == desired);
         if speed == 0 && aligned {
-            let at_head_cell = self
-                .hover(id)
+            let at_head_cell = self::hover(&self.substrate.entities, id)
                 .and_then(|hover| hover.head)
                 .is_none_or(|head| coord_cell(head) == coord_cell(start));
             if let Some(hover) = self.substrate.hover_mut(id) {
@@ -384,15 +409,22 @@ impl Simulation {
             if at_head_cell {
                 self.hover_process_movement(id, true, rules, registry, out, effects)?;
             }
-            speed = self.hover(id).map_or(0, |hover| {
-                hover.step_leptons(self.hover_foot_speed(id, rules))
+            speed = self::hover(&self.substrate.entities, id).map_or(0, |hover| {
+                hover.step_leptons(hover_foot_speed(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    id,
+                    rules,
+                ))
             });
         }
         //5144BD..514513: the planar distance to the head, Location-based.
-        let Some(location) = self.hover_location(id) else {
+        let Some(location) = hover_location(&self.substrate.entities, id) else {
             return Ok(false);
         };
-        let head = null_coord(self.hover(id).and_then(|hover| hover.head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(|hover| hover.head));
         let reach = native_xy_distance(
             location.x.wrapping_sub(head.x),
             location.y.wrapping_sub(head.y),
@@ -445,11 +477,15 @@ impl Simulation {
                 let coord = super::super::navcom::nav_target_coordinate(
                     NavTargetRef::Object { id: contact },
                     Some(id),
-                    self,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
                     self.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )
-                .map_err(|cause| self.hover_error(id, cause))?;
+                .map_err(|cause| {
+                    hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
+                })?;
                 coord_cell(coord)
             }
             None => (0, 0),
@@ -461,13 +497,14 @@ impl Simulation {
             return Ok(Arrival::Step);
         }
         let code = self.hover_process_movement(id, true, rules, registry, out, effects)?;
-        if !self.track_survives(id) {
+        if !track_survives(&self.substrate.entities, id) {
             return Ok(Arrival::Return);
         }
-        let head_null = self.hover(id).is_some_and(|hover| hover.head.is_none());
+        let head_null =
+            self::hover(&self.substrate.entities, id).is_some_and(|hover| hover.head.is_none());
         if code == 0 && head_null {
             //514698..5146EF: mark the Location, then Per_Cell_Process(2).
-            if let Some(location) = self.hover_location(id) {
+            if let Some(location) = hover_location(&self.substrate.entities, id) {
                 Self::track_raw_mark_at(
                     &mut self.substrate,
                     &self.path_grid,
@@ -486,7 +523,7 @@ impl Simulation {
                 effects,
             )?;
             out.per_cell_ran = true;
-            if !self.track_survives(id) {
+            if !track_survives(&self.substrate.entities, id) {
                 return Ok(Arrival::Return);
             }
         }
@@ -529,7 +566,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         let frame = self.session.binary_frame();
-        let Some(location) = self.hover_location(id) else {
+        let Some(location) = hover_location(&self.substrate.entities, id) else {
             return;
         };
         //514775..5147DF: the first moving frame releases the Location's
@@ -552,7 +589,9 @@ impl Simulation {
                 entity.navigation.path_runtime_mut().clear_blockage();
             }
         }
-        let Some(facing) = self.hover(id).map(|hover| hover.facing.current(frame)) else {
+        let Some(facing) =
+            self::hover(&self.substrate.entities, id).map(|hover| hover.facing.current(frame))
+        else {
             return;
         };
         let [x, y] =
@@ -835,9 +874,14 @@ impl Simulation {
             return Ok(());
         };
         let location = ground_pose::position_world_coord(&entity.position);
-        let navigation = self
-            .foot_navigation_coordinate(id)
-            .map_err(|cause| self.hover_error(id, cause))?;
+        let navigation = foot_navigation_coordinate(
+            &self.substrate.entities,
+            self.resolved_terrain.as_ref(),
+            id,
+        )
+        .map_err(|cause| {
+            hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
+        })?;
         let entity = self.substrate.entities.get(id).expect("same Hover Foot");
         let Some(destination) = runtime(entity).and_then(|hover| hover.destination) else {
             return Ok(());
@@ -873,10 +917,19 @@ impl Simulation {
             urgency,
             self.playfield_bounds(),
         )
-        .ok_or_else(|| self.hover_error(id, "retired Hover Find_Path requester"))?;
+        .ok_or_else(|| {
+            hover_error(
+                self.session.binary_frame(),
+                self.session.tick(),
+                id,
+                "retired Hover Find_Path requester",
+            )
+        })?;
         let found = self
             .foot_find_path(&request, rules, registry, effects)
-            .map_err(|cause| self.hover_error(id, cause))?;
+            .map_err(|cause| {
+                hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
+            })?;
         //51668B..5166BA / 5168D0..516904: +640 = (Frame, PathDelay).
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity
@@ -949,15 +1002,21 @@ impl Simulation {
             y: cell.1 * 256 + 128,
             z: 0,
         };
-        let ground = ground_pose::query_ground_height(&cells, centre)
-            .map_err(|cause| self.hover_error(id, cause))?;
+        let ground = ground_pose::query_ground_height(&cells, centre).map_err(|cause| {
+            hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
+        })?;
         let layer = if location.z > ground + 3 * GROUND_LEVEL_HEIGHT_LEPTONS {
             super::super::locomotor::MovementLayer::Bridge
         } else {
             super::super::locomotor::MovementLayer::Ground
         };
-        let Some(nearest) = self.nearest_cell_object((cell.0 as u16, cell.1 as u16), layer, None)
-        else {
+        let Some(nearest) = nearest_cell_object(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            (cell.0 as u16, cell.1 as u16),
+            layer,
+            None,
+        ) else {
             return Ok(false);
         };
         let allied = self.substrate.entities.get(nearest).is_some_and(|object| {
@@ -975,7 +1034,7 @@ impl Simulation {
         ) < rules.general.close_enough;
         if close
             && entity.seldom.radio_contacts.is_empty()
-            && self.track_stop_band(location, destination)
+            && track_stop_band(self.resolved_terrain.as_ref(), location, destination)
         {
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 hover_stop_moving(entity);
@@ -990,7 +1049,9 @@ impl Simulation {
             registry,
             effects,
         )
-        .map_err(|cause| self.hover_error(id, cause))?;
+        .map_err(|cause| {
+            hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
+        })?;
         Ok(false)
     }
 
@@ -1004,10 +1065,23 @@ impl Simulation {
     ) -> Result<(), FrameAdvanceError> {
         //5166BD..5166DD: the zone precheck on the live destination, which the
         //failed search's +500 receiver (Stop_Moving) may have nulled.
-        let destination = null_coord(self.hover(id).and_then(|hover| hover.destination));
-        if !self
-            .foot_path_zone_precheck(id, destination, rules)
-            .map_err(|cause| self.hover_error(id, cause))?
+        let destination = null_coord(
+            self::hover(&self.substrate.entities, id).and_then(|hover| hover.destination),
+        );
+        if !foot_path_zone_precheck(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.team_script_vm,
+            self.zone_grid.as_ref(),
+            self.resolved_terrain.as_ref(),
+            id,
+            destination,
+            rules,
+        )
+        .map_err(|cause| hover_error(self.session.binary_frame(), self.session.tick(), id, cause))?
         {
             self.assign_null_destination(id, rules, Some(rules.overlay_registry()), effects);
             return Ok(());
@@ -1027,7 +1101,7 @@ impl Simulation {
             && matches!(mission, Some(MissionType::Move | MissionType::AreaGuard))
         {
             self.assign_null_destination(id, rules, Some(rules.overlay_registry()), effects);
-            if !self.hover_alive(id) {
+            if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }
         } else if self
@@ -1045,7 +1119,7 @@ impl Simulation {
         } else {
             //5167D5..51681B: give up, with the retained scold sound.
             self.assign_null_destination(id, rules, Some(rules.overlay_registry()), effects);
-            if !self.hover_alive(id) {
+            if !hover_alive(&self.substrate.entities, id) {
                 return Ok(());
             }
             Self::play_foot_path_scold(&self.substrate, &mut self.sound_events, id, rules);
@@ -1055,7 +1129,7 @@ impl Simulation {
         }
         //516822..5168C3: a stopped Foot drops a target it cannot fire at;
         //then the head and Stop_Moving.
-        if !self.hover_is_moving(id) {
+        if !hover_is_moving(&self.substrate.entities, id) {
             self.drop_unfireable_target(id, rules, registry, effects);
         }
         Self::hover_release_head(
@@ -1080,15 +1154,22 @@ impl Simulation {
         direction: u8,
         rules: &RuleSet,
     ) -> Result<u8, FrameAdvanceError> {
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or_else(|| self.hover_error(id, "Hover Can_Enter_Cell requires map cells"))?;
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or_else(|| self.hover_error(id, "retired Hover Foot"))?;
+        let terrain = self.resolved_terrain.as_ref().ok_or_else(|| {
+            hover_error(
+                self.session.binary_frame(),
+                self.session.tick(),
+                id,
+                "Hover Can_Enter_Cell requires map cells",
+            )
+        })?;
+        let entity = self.substrate.entities.get(id).ok_or_else(|| {
+            hover_error(
+                self.session.binary_frame(),
+                self.session.tick(),
+                id,
+                "retired Hover Foot",
+            )
+        })?;
         let cells = NativeCellQuery::canonical(terrain);
         let height = ground_pose::query_object_cell_height(
             &cells,
@@ -1105,7 +1186,7 @@ impl Simulation {
             },
             rules,
         )
-        .map_err(|cause| self.hover_error(id, cause))
+        .map_err(|cause| hover_error(self.session.binary_frame(), self.session.tick(), id, cause))
     }
 
     /// `ProcessMovement` 0x00514F70; `retry` is its argument. Returns its
@@ -1148,7 +1229,9 @@ impl Simulation {
         if direction == crate::util::direction::TUBE_STEP_DIRECTION {
             if self
                 .enter_walk_or_hover_tube(id, rules, registry, effects)
-                .map_err(|cause| self.hover_error(id, cause))?
+                .map_err(|cause| {
+                    hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
+                })?
                 != crate::sim::movement::tube_movement::TubeEntry::Entered
             {
                 // 5152D1..51532E: no valid tube. Drop the track, then send
@@ -1165,10 +1248,14 @@ impl Simulation {
             current.0.wrapping_add(dx as i16),
             current.1.wrapping_add(dy as i16),
         );
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or_else(|| self.hover_error(id, "Hover ProcessMovement requires map cells"))?;
+        let terrain = self.resolved_terrain.as_ref().ok_or_else(|| {
+            hover_error(
+                self.session.binary_frame(),
+                self.session.tick(),
+                id,
+                "Hover ProcessMovement requires map cells",
+            )
+        })?;
         let cells = NativeCellQuery::canonical(terrain);
         //51533C..5153D5: the head is the candidate's centre on its ground, or
         //its deck when the Foot rides three levels above that ground.
@@ -1177,8 +1264,9 @@ impl Simulation {
             y: i32::from(cell.1) * 256 + 128,
             z: 0,
         };
-        let ground = ground_pose::query_ground_height(&cells, head)
-            .map_err(|cause| self.hover_error(id, cause))?;
+        let ground = ground_pose::query_ground_height(&cells, head).map_err(|cause| {
+            hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
+        })?;
         head.z = if ground + 3 * GROUND_LEVEL_HEIGHT_LEPTONS <= location.z {
             ground + BRIDGE_DECK_HEIGHT_LEPTONS
         } else {
@@ -1201,14 +1289,14 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.lifecycle.in_limbo());
             if !in_limbo {
-                if self.track_survives(id) {
+                if track_survives(&self.substrate.entities, id) {
                     self.hover_drop_track(id, rules, effects);
                 }
                 return Ok(7);
             }
         }
         //51547B..5154A2: a dead, limbo or falling Foot returns.
-        if !self.track_survives(id) {
+        if !track_survives(&self.substrate.entities, id) {
             return Ok(7);
         }
         //5154A8..515513: the candidate cell's bridge bit against OnBridge.
@@ -1232,7 +1320,7 @@ impl Simulation {
                     effects,
                 )?;
                 out.per_cell_ran = true;
-                if !self.track_survives(id) {
+                if !track_survives(&self.substrate.entities, id) {
                     return Ok(7);
                 }
                 let in_playfield = self
@@ -1240,7 +1328,10 @@ impl Simulation {
                     .entities
                     .get(id)
                     .is_some_and(|entity| entity.in_playfield());
-                if in_playfield && let Some(head) = self.hover(id).and_then(|hover| hover.head) {
+                if in_playfield
+                    && let Some(head) =
+                        self::hover(&self.substrate.entities, id).and_then(|hover| hover.head)
+                {
                     Self::track_raw_mark_at(
                         &mut self.substrate,
                         &self.path_grid,
@@ -1259,8 +1350,21 @@ impl Simulation {
                 Ok(0)
             }
             1 | 7 => {
-                self.uncloak_contacts_at_cell(cell, rules)
-                    .map_err(|cause| self.hover_error(id, cause))?;
+                uncloak_contacts_at_cell(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &mut self.sound_events,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    cell,
+                    rules,
+                )
+                .map_err(|cause| {
+                    hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
+                })?;
                 let mut code = code;
                 if retry {
                     self.substrate.hover_halt(id);
@@ -1351,7 +1455,7 @@ impl Simulation {
                     [location.x, location.y, location.z],
                     [destination.x, destination.y, destination.z],
                 ) < rules.general.close_enough;
-                if close && self.track_stop_band(location, destination) {
+                if close && track_stop_band(self.resolved_terrain.as_ref(), location, destination) {
                     if let Some(entity) = self.substrate.entities.get_mut(id) {
                         hover_stop_moving(entity);
                     }
@@ -1365,14 +1469,21 @@ impl Simulation {
                 }
                 //515902..5159E1: scatter the head cell; the head drops.
                 self.scatter_blocked_track_cell(id, cell, rules, registry, effects)
-                    .map_err(|cause| self.hover_error(id, cause))?;
+                    .map_err(|cause| {
+                        hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
+                    })?;
                 if let Some(hover) = self.substrate.hover_mut(id) {
                     hover.head = None;
                 }
                 self.substrate.hover_halt(id);
                 Ok(6)
             }
-            other => Err(self.hover_error(id, format!("Can_Enter_Cell code {other}"))),
+            other => Err(hover_error(
+                self.session.binary_frame(),
+                self.session.tick(),
+                id,
+                format!("Can_Enter_Cell code {other}"),
+            )),
         }
     }
 

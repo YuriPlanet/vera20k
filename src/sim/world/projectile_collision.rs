@@ -769,7 +769,7 @@ impl Simulation {
     /// `MapClass::CoordinatesLegal @ 0x00568350` for a lepton coordinate; a
     /// world without a map Size admits every coordinate.
     pub(crate) fn map_coordinates_legal(&self, x: i32, y: i32) -> bool {
-        self.map_size_diamond()
+        map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
             .is_none_or(|map_size| map_size_contains(map_size, x, y))
     }
 }
@@ -1586,9 +1586,14 @@ mod tests {
             // New Walk priority shares the original ordered scalar, with
             // +48 coordinates. Reuse these executed47C3D0 vectors; no second
             // hand-authored nearest golden is needed for the repair query.
-            let shared = sim
-                .nearest_cell_object((1, 0), MovementLayer::Ground, None)
-                .map(|id| id - 1);
+            let shared = crate::sim::cell_kernel::nearest_cell_object(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                (1, 0),
+                MovementLayer::Ground,
+                None,
+            )
+            .map(|id| id - 1);
             assert_eq!(
                 shared,
                 row["selected"].as_u64(),

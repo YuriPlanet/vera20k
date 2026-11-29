@@ -79,7 +79,11 @@ pub(crate) fn mission_rescue(
             .mission_commence_exact(id, sim.session.binary_frame());
     } else if state == 0 && actor.attack_target.target().is_none() {
         if actor.archive_target().is_none() {
-            let post = crate::sim::movement::ground_pose::physical_cell_target(sim, id);
+            let post = crate::sim::movement::ground_pose::physical_cell_target(
+                &sim.substrate.entities,
+                sim.resolved_terrain.as_ref(),
+                id,
+            );
             sim.substrate
                 .entities
                 .get_mut(id)
@@ -101,7 +105,9 @@ pub(crate) fn mission_rescue(
         let coords = |sim: &Simulation, target| {
             crate::sim::movement::ground_pose::target_get_coords(
                 target,
-                sim,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
                 sim.resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)

@@ -7,6 +7,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
+use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::{FrameEffects, Simulation, SnapshotProcessState, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
@@ -202,8 +203,15 @@ fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
     );
     assert!(sim.team_script_vm.team_for_member(member).is_none());
     assert!(
-        sim.object_distance_to(member, target.target_kind())
-            .unwrap()
+        object_distance_to(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            member,
+            target.target_kind()
+        )
+        .unwrap()
             <= scene.runtime.resources.rules.general.stray
     );
     let member = sim.entities().get(member).unwrap();

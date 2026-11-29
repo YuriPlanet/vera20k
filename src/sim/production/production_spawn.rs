@@ -12,8 +12,10 @@ use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs}
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::world::entity_object_type;
 
 /// The arm of `BuildingClass::ExitObject_Main @ 0x00443C60` that releases a
 /// produced Unit or Infantry. The producer's BuildingType alone picks it
@@ -91,7 +93,7 @@ pub(super) fn dock_exit(
         rules,
     )?;
     let producer = sim.substrate.entities.get(producer_id)?;
-    let producer_type = sim.entity_object_type(producer, rules)?;
+    let producer_type = entity_object_type(&sim.interner, producer, rules)?;
     let (coordinate, facing) =
         dock_exit_coordinate_and_facing(producer, producer_type, (cell.0 as i16, cell.1 as i16));
     Some(DockExit {
@@ -190,8 +192,7 @@ impl Simulation {
     pub(crate) fn is_weapons_factory(&self, id: u64, rules: &RuleSet) -> bool {
         self.substrate.entities.get(id).is_some_and(|building| {
             building.category() == crate::map::entities::EntityCategory::Structure
-                && self
-                    .entity_object_type(building, rules)
+                && entity_object_type(&self.interner, building, rules)
                     .is_some_and(|object| object.weapons_factory)
         })
     }
@@ -265,7 +266,18 @@ pub(super) fn naval_exit_cell(
     // raw goldens: tools/spatial_oracle/nearby_raw_occupation.{py,json,meta.json}.
     // The caller passes a pointer to CellStruct(0,0): no target, the
     // live-frame pick, no RNG draw; final object-list occupancy is off.
-    let cell = sim.nearby_passable_cell(
+    let cell = nearby_passable_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
         (i32::from(origin.0), i32::from(origin.1)),
         NearbyArgs::plain(
             PassabilityArgs {

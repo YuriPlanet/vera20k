@@ -208,7 +208,9 @@ impl Simulation {
             Some(target @ TargetKind::Entity(_)) => {
                 crate::sim::movement::ground_pose::target_get_target_coords(
                     target,
-                    self,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
                     self.resolved_terrain.as_ref(),
                 )
                 .map(|coords| ProjectileCoord::new(coords.x, coords.y, coords.z))
@@ -256,7 +258,9 @@ impl Simulation {
                         // exactly as 2*Range² >= d² (x87 ulp ties aside).
                         crate::sim::movement::ground_pose::target_get_coords(
                             TargetKind::Entity(entity.stable_id()),
-                            self,
+                            &self.substrate.entities,
+                            &self.substrate.voxel_anims,
+                            &self.terrain_objects,
                             self.resolved_terrain
                                 .as_ref()
                                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
@@ -509,7 +513,10 @@ impl Simulation {
                     alliances: &self.house_alliances,
                     overlays: self.overlay_grid.as_ref(),
                     rules,
-                    map_size: self.map_size_diamond(),
+                    map_size: map_size_diamond(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                    ),
                     ares_firestorm: &self.ares_firestorm,
                 };
                 self.projectiles
@@ -569,7 +576,7 @@ impl Simulation {
             alliances: house_alliances,
             overlays: overlay_grid,
             rules,
-            map_size: self.map_size_diamond(),
+            map_size: map_size_diamond(self.playfield_bounds(), self.playfield_size_height()),
             ares_firestorm: &self.ares_firestorm,
         };
         let nuke_ball_type = || crate::sim::superweapon::nuke::nuke_ball_type(rules);
@@ -868,7 +875,7 @@ impl Simulation {
                 crate::sim::credit_income::drain_unit_ai_step(self, id, rules);
             }
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, quiet)) = self.substrate.entities.get_and_quiet(id) else {
             return ObjectAiOutcome::default();
         };
         // A member past its UnInit (`+0x90` clear) that Logic still holds: a
@@ -920,14 +927,14 @@ impl Simulation {
         if matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry
-        ) && !self.quiet(id)
+        ) && !quiet
             && entity.active_tube().is_some()
         {
             return outcome;
         }
 
         let category = entity.category();
-        techno_ai_shell(self, id, category, rules, ctx, &mut outcome);
+        techno_ai_shell(self, id, category, quiet, rules, ctx, &mut outcome);
         outcome
     }
 
@@ -1024,6 +1031,7 @@ fn techno_ai_shell(
     sim: &mut Simulation,
     id: u64,
     category: EntityCategory,
+    quiet: bool,
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
     outcome: &mut ObjectAiOutcome,
@@ -1050,8 +1058,10 @@ fn techno_ai_shell(
         turret_rotate_sample = sim.sample_building_turret_rotation(id, rules);
     }
     // A quiet unit is neither warped nor warping (`world::quiet_units`).
-    let temporal_frozen = !sim.quiet(id)
-        && sim.temporal_ai_prologue(id, rules, ctx, &mut outcome.bridge_state_changed);
+    // `quiet` is the mark the caller read with the entity: only an Aircraft
+    // or a Structure, neither ever quiet, is written between.
+    let temporal_frozen =
+        !quiet && sim.temporal_ai_prologue(id, rules, ctx, &mut outcome.bridge_state_changed);
     if temporal_frozen {
         return;
     }
@@ -1461,6 +1471,7 @@ mod mirage_disguise_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::bridge_test_evidence;
+use crate::sim::world::sim_map_services::map_size_diamond;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/promotion_sound_tests.rs"]

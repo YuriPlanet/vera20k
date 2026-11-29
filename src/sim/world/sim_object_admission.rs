@@ -14,6 +14,7 @@ use super::LifecycleTestEvent;
 use super::ObjectKind;
 use super::ObjectSubstrate;
 use super::Simulation;
+use crate::sim::movement::foot_mark::foot_mark_cell;
 
 /// How many Logic slots ahead of the turn it runs the live object walk asks
 /// the processor for an object's record (`util::prefetch`; sim-scale, results
@@ -376,9 +377,13 @@ impl Simulation {
                     Vec::new()
                 }
             } else {
-                self.foot_mark_cell(entity.stable_id())
-                    .map(|(cell, _)| vec![cell])
-                    .unwrap_or_default()
+                foot_mark_cell(
+                    &self.substrate.entities,
+                    self.resolved_terrain.as_ref(),
+                    entity.stable_id(),
+                )
+                .map(|(cell, _)| vec![cell])
+                .unwrap_or_default()
             };
             for (rx, ry) in listed {
                 debug_assert!(

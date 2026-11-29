@@ -28,6 +28,7 @@ use crate::sim::command::{
     MEGAMISSION_SOURCE_VALUE_OFFSET, MegaMissionRecord,
 };
 use crate::sim::intern::InternedId;
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::group_destination;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
@@ -1119,9 +1120,12 @@ impl Simulation {
                     // error names a state native has no outcome for (a Tube
                     // member is filtered above, a Foot always has a
                     // locomotor), where the Location is the Head_To fallback.
-                    let navigation = self
-                        .foot_navigation_coordinate(entity_id)
-                        .unwrap_or(location);
+                    let navigation = foot_navigation_coordinate(
+                        &self.substrate.entities,
+                        self.resolved_terrain.as_ref(),
+                        entity_id,
+                    )
+                    .unwrap_or(location);
                     members.push(group_destination::GroupDestinationMember {
                         command_index,
                         entity_id,

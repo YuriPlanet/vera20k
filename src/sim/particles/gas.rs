@@ -19,6 +19,7 @@ use crate::sim::combat::{
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::world::cell_objects;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, adjust_for_z_standard};
 use glam::IVec3;
@@ -272,11 +273,22 @@ fn apply_damage(
             return;
         }
     }
-    let mut current = sim.cell_objects(cell, MovementLayer::Ground).next();
+    let mut current = cell_objects(
+        &sim.substrate.occupancy,
+        &sim.terrain_objects,
+        cell,
+        MovementLayer::Ground,
+    )
+    .next();
     while let Some(member) = current {
         //62C293 captures NextObject before its synchronous damage callback.
         let next = {
-            let mut members = sim.cell_objects(cell, MovementLayer::Ground);
+            let mut members = cell_objects(
+                &sim.substrate.occupancy,
+                &sim.terrain_objects,
+                cell,
+                MovementLayer::Ground,
+            );
             members.find(|candidate| *candidate == member);
             members.next()
         };
@@ -415,7 +427,12 @@ fn damage_in_range(
             continue;
         }
         // The gathering only reads the world; the damage below runs on `items`.
-        for member in sim.cell_objects((rx, ry), MovementLayer::Ground) {
+        for member in cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            (rx, ry),
+            MovementLayer::Ground,
+        ) {
             let Some(at) = location(sim, member) else {
                 continue;
             };

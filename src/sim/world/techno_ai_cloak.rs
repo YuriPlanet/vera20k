@@ -11,9 +11,11 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::util::direction::DIRECTION_DELTAS;
 
 use super::{FrameEffects, Simulation, UninitContext};
+use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::sim_house_ownership::owner_is_human;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct SensorCloakReevaluation {
@@ -329,7 +331,13 @@ fn enemy_sensor_by_foundation(sim: &Simulation, id: u64, rules: &RuleSet) -> boo
             }
             let (x, y) = query.coord(cell);
             let (x, y) = (x as u16, y as u16);
-            let found = match sim.nearest_cell_object((x, y), MovementLayer::Ground, None) {
+            let found = match nearest_cell_object(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                (x, y),
+                MovementLayer::Ground,
+                None,
+            ) {
                 Some(nearest) if nearest == id => sim.substrate.occupancy.first_category_on_layer(
                     x,
                     y,
@@ -774,7 +782,13 @@ pub(crate) fn uncloak_on_sensor_neighbour_after_cell_entry(
         ) {
             continue;
         }
-        let Some(nearest) = sim.nearest_cell_object((nx, ny), MovementLayer::Ground, None) else {
+        let Some(nearest) = nearest_cell_object(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            (nx, ny),
+            MovementLayer::Ground,
+            None,
+        ) else {
             continue;
         };
         let Some(other) = sim.substrate.entities.get(nearest) else {
@@ -1041,7 +1055,7 @@ pub(super) fn tick_stock_cloak_producer(
             .get(id)
             .filter(|entity| entity.category() == EntityCategory::Unit)
             .map(|entity| entity.owner());
-        if owner.is_some_and(|owner| !sim.owner_is_human(owner)) {
+        if owner.is_some_and(|owner| !owner_is_human(&sim.session, &sim.houses, owner)) {
             sim.scatter(
                 id,
                 None,

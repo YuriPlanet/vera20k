@@ -12,6 +12,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::leaf::MissionLeafState;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::foot_approach::owns_foot_approach;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::infantry_action::{DO_DEPLOY, DO_DEPLOYED, DO_DEPLOYED_IDLE};
 use crate::sim::world::Simulation;
@@ -392,7 +393,15 @@ fn an_area_guarding_rhino_approaches_its_target_and_stops_in_range() {
     let tank = spawn(&mut sim, &rules, "MTNK", "Russians", (18, 10));
     target(&mut sim, rhino, tank);
     start_mission(&mut sim, rhino, MissionType::AreaGuard);
-    assert!(sim.owns_foot_approach(rhino, &rules));
+    assert!(owns_foot_approach(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        &sim.resolved_terrain,
+        rhino,
+        &rules
+    ));
     let frames = chase(&mut sim, &rules, rhino, tank);
     let reach = range(&rules, "120mm");
     let Some(NavTargetRef::Cell { rx, ry }) = frames[0].nav_com else {
@@ -422,7 +431,15 @@ fn an_area_guarding_chrono_legionnaire_approaches_through_the_foot_body() {
     let tank = spawn(&mut sim, &rules, "MTNK", "Russians", (24, 14));
     target(&mut sim, legionnaire, tank);
     start_mission(&mut sim, legionnaire, MissionType::AreaGuard);
-    assert!(sim.owns_foot_approach(legionnaire, &rules));
+    assert!(owns_foot_approach(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        &sim.resolved_terrain,
+        legionnaire,
+        &rules
+    ));
     sim.approach_target(
         legionnaire,
         &rules,
@@ -520,7 +537,15 @@ fn a_rocketeer_flies_to_a_cell_in_range_of_the_tank_he_attacks() {
             break;
         }
     }
-    assert!(sim.owns_foot_approach(rocketeer, &rules));
+    assert!(owns_foot_approach(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        &sim.resolved_terrain,
+        rocketeer,
+        &rules
+    ));
     let Some(NavTargetRef::Cell { rx, ry }) = first else {
         panic!("Approach sets a cell: {first:?}");
     };
@@ -541,7 +566,15 @@ fn a_night_hawks_approach_picks_a_cell_in_range() {
     let tank = spawn(&mut sim, &rules, "MTNK", "Russians", (24, 14));
     target(&mut sim, hawk, tank);
     start_mission(&mut sim, hawk, MissionType::Attack);
-    assert!(sim.owns_foot_approach(hawk, &rules));
+    assert!(owns_foot_approach(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        &sim.resolved_terrain,
+        hawk,
+        &rules
+    ));
     sim.approach_target(
         hawk,
         &rules,
@@ -675,7 +708,15 @@ fn an_area_guarding_gi_approaches_his_target_and_stops_in_range() {
     let tank = spawn(&mut sim, &rules, "MTNK", "Russians", (17, 10));
     target(&mut sim, gi, tank);
     start_mission(&mut sim, gi, MissionType::AreaGuard);
-    assert!(sim.owns_foot_approach(gi, &rules));
+    assert!(owns_foot_approach(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        &sim.resolved_terrain,
+        gi,
+        &rules
+    ));
     let frames = chase(&mut sim, &rules, gi, tank);
     let reach = range(&rules, "M60");
     let Some(NavTargetRef::Cell { rx, ry }) = frames[0].nav_com else {
@@ -840,7 +881,12 @@ fn a_computers_gi_auto_deploys_with_a_target_in_reach() {
         let tank = spawn(&mut sim, &rules, "MTNK", "Americans", (13, 10));
         target(&mut sim, gi, tank);
         start_mission(&mut sim, gi, MissionType::Attack);
-        sim.approach_target(gi, &rules, None, &mut crate::sim::world::FrameEffects::default());
+        sim.approach_target(
+            gi,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
         let entity = sim.substrate.entities.get(gi).unwrap();
         let doing = entity.mission_leaf.as_infantry().unwrap().doing();
         assert_eq!(
@@ -888,7 +934,15 @@ fn a_brute_beside_a_tank_takes_the_spot_in_his_cell_nearer_it() {
     target(&mut sim, brute, tank);
     start_mission(&mut sim, brute, MissionType::Attack);
     assert!(frame(&sim, brute, tank).distance > range(&rules, "Smash"));
-    assert!(sim.owns_foot_approach(brute, &rules));
+    assert!(owns_foot_approach(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        &sim.resolved_terrain,
+        brute,
+        &rules
+    ));
     let mut one_draw = sim.scenario_rng.clone();
     one_draw.next_range_u32(4);
     sim.approach_target(
@@ -1023,7 +1077,15 @@ fn a_brutes_approach_picks_a_cell_beside_the_tank() {
     let tank = spawn(&mut sim, &rules, "MTNK", "Russians", (16, 10));
     target(&mut sim, brute, tank);
     start_mission(&mut sim, brute, MissionType::Attack);
-    assert!(sim.owns_foot_approach(brute, &rules));
+    assert!(owns_foot_approach(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        &sim.resolved_terrain,
+        brute,
+        &rules
+    ));
     let first = |sim: &Simulation| {
         sim.substrate
             .occupancy

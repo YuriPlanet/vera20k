@@ -81,7 +81,9 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         let coordinate = crate::sim::movement::nav_target_coordinate(
             NavTargetRef::cell(x, y),
             None,
-            &f.sim,
+            &f.sim.substrate.entities,
+            &f.sim.substrate.voxel_anims,
+            &f.sim.terrain_objects,
             Some(&terrain),
             Some((rules, &f.sim.interner)),
         )

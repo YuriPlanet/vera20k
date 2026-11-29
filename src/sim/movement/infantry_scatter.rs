@@ -5,13 +5,28 @@
 use super::infantry_action::DO_UNDEPLOY;
 use super::scatter::{ScatterFlags, mission_permits_scatter};
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::scatter::scatter_nearby_cell;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_overlay;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::owner_is_human;
 
 /// Whether the Infantry class setter (`0x0051AA40`) is represented for this
 /// infantryman: the Foot tail (0x004D965D) dispatches to the active
@@ -130,7 +145,7 @@ impl Simulation {
             .as_infantry()
             .ok_or("Scatter requires an Infantry Doing")?
             .doing();
-        let human = self.owner_is_human(infantry.owner());
+        let human = owner_is_human(&self.session, &self.houses, infantry.owner());
         if DEPLOY_DOINGS.contains(&doing) {
             if flags.forced && flags.no_kidding {
                 self.infantry_do_action(id, DO_UNDEPLOY, false, rules, frame_effects)?;
@@ -143,8 +158,7 @@ impl Simulation {
             .entities
             .get(id)
             .ok_or("Scatter lost its infantryman")?;
-        let object = self
-            .entity_object_type(infantry, rules)
+        let object = entity_object_type(&self.interner, infantry, rules)
             .ok_or("Scatter requires an Infantry type")?;
         // Is_Moving only matters to a forced call; the query has no effect.
         let moving = flags.forced
@@ -211,7 +225,22 @@ impl Simulation {
             infantry.body_facing.current(self.session.binary_frame()),
             &mut self.scenario_rng,
         );
-        if let Some(cell) = self.scatter_nearby_cell(id, rules) {
+        if let Some(cell) = scatter_nearby_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        ) {
             return self.infantry_scatter_destination(
                 id,
                 cell,
@@ -380,108 +409,125 @@ pub(crate) mod answered_process {
     }
 }
 
-impl Simulation {
-    /// The Infantry setter's first test (`0x0051AA49..0x0051AA7E`): a human
-    /// owner's (`0x0050B730`) infantryman whose Doing is in the deploy family
-    /// refuses the destination before any write.
-    fn infantry_setter_refuses(&self, actor: &crate::sim::game_entity::GameEntity) -> bool {
-        self.owner_is_human(actor.owner())
-            && actor
-                .mission_leaf
-                .as_infantry()
-                .is_some_and(|leaf| DEPLOY_DOINGS.contains(&leaf.doing()))
-    }
+/// The Infantry setter's first test (`0x0051AA49..0x0051AA7E`): a human
+/// owner's (`0x0050B730`) infantryman whose Doing is in the deploy family
+/// refuses the destination before any write.
+fn infantry_setter_refuses(
+    session: &ScenarioSession,
+    houses: &Houses,
+    actor: &crate::sim::game_entity::GameEntity,
+) -> bool {
+    owner_is_human(session, houses, actor.owner())
+        && actor
+            .mission_leaf
+            .as_infantry()
+            .is_some_and(|leaf| DEPLOY_DOINGS.contains(&leaf.doing()))
+}
 
+impl Simulation {
     /// Whether the non-null Infantry51AA40 destination owner represents this
     /// receiver. This checks port coverage, not native admission.
     pub(crate) fn infantry_setter_receiver(&self, id: u64, rules: &RuleSet) -> bool {
         self.substrate.entities.get(id).is_some_and(|actor| {
-            self.entity_object_type(actor, rules).is_some()
+            entity_object_type(&self.interner, actor, rules).is_some()
                 && represented_infantry_destination(actor)
         })
     }
+}
 
-    /// Pure dependency availability for the represented 51AA40 owner below.
-    /// This neither evaluates4834A0 admission nor performs its Dummy lookup;
-    /// the caller can validate a transaction before the actual class call.
-    pub(crate) fn infantry_destination_inputs_available(
-        &self,
-        id: u64,
-        requested: NavTargetRef,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> bool {
-        use crate::map::cell_index::NativeCellIdentity;
-        use crate::rules::locomotor_type::LocomotorKind;
+/// Pure dependency availability for the represented 51AA40 owner below.
+/// This neither evaluates4834A0 admission nor performs its Dummy lookup;
+/// the caller can validate a transaction before the actual class call.
+pub(crate) fn infantry_destination_inputs_available(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    requested: NavTargetRef,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    use crate::map::cell_index::NativeCellIdentity;
+    use crate::rules::locomotor_type::LocomotorKind;
 
-        let Some(actor) = self.substrate.entities.get(id) else {
+    let Some(actor) = entities.get(id) else {
+        return false;
+    };
+    if entity_object_type(interner, actor, rules).is_none() {
+        return false;
+    }
+    if !represented_infantry_destination(actor) || actor.infantry.is_none() {
+        return false;
+    }
+    if actor.mission_leaf.as_infantry().is_none() {
+        return false;
+    }
+    if infantry_setter_refuses(session, houses, actor) {
+        return true;
+    }
+    // Non-cell +4C projections read retained state only. The shared Foot
+    // owner validates active Tube/Jumpjet payloads; Building's owner
+    // validates its type and, for a Bunker, the requester. Cell+4C cannot
+    // return an error and is left to the actual call's lookup order.
+    if !matches!(requested, NavTargetRef::Cell { .. })
+        && super::navcom::nav_target_coordinate(
+            requested,
+            Some(id),
+            entities,
+            voxel_anims,
+            terrain_objects,
+            resolved_terrain,
+            Some((rules, interner)),
+        )
+        .is_err()
+    {
+        return false;
+    }
+    let loco = actor.locomotor.as_ref().expect("represented receiver");
+    // Every represented Teleport request reaches its native resolver,
+    // including the first request before IsMoving becomes true.
+    if loco.active_kind() == LocomotorKind::Teleport {
+        let Some(terrain) = resolved_terrain else {
             return false;
         };
-        if self.entity_object_type(actor, rules).is_none() {
+        let Ok(point) = super::navcom::nav_target_coordinate(
+            requested,
+            Some(id),
+            entities,
+            voxel_anims,
+            terrain_objects,
+            resolved_terrain,
+            Some((rules, interner)),
+        ) else {
             return false;
-        }
-        if !represented_infantry_destination(actor) || actor.infantry.is_none() {
-            return false;
-        }
-        if actor.mission_leaf.as_infantry().is_none() {
-            return false;
-        }
-        if self.infantry_setter_refuses(actor) {
-            return true;
-        }
-        // Non-cell +4C projections read retained state only. The shared Foot
-        // owner validates active Tube/Jumpjet payloads; Building's owner
-        // validates its type and, for a Bunker, the requester. Cell+4C cannot
-        // return an error and is left to the actual call's lookup order.
-        if !matches!(requested, NavTargetRef::Cell { .. })
-            && super::navcom::nav_target_coordinate(
-                requested,
-                Some(id),
-                self,
-                self.resolved_terrain.as_ref(),
-                Some((rules, &self.interner)),
-            )
-            .is_err()
-        {
-            return false;
-        }
-        let loco = actor.locomotor.as_ref().expect("represented receiver");
-        // Every represented Teleport request reaches its native resolver,
-        // including the first request before IsMoving becomes true.
-        if loco.active_kind() == LocomotorKind::Teleport {
-            let Some(terrain) = self.resolved_terrain.as_ref() else {
+        };
+        let (rx, ry) = ((point.x / 256) as i16, (point.y / 256) as i16);
+        //718B70 reaches51BF90 at the selected target, or at NULL XYZ
+        //after slot refusal. Check only retained input availability here;
+        //canonical Dummy lookup, admission and RNG keep their native order.
+        for (x, y) in [(rx, ry), (0, 0)] {
+            let cell = terrain
+                .native_fixed_cell_index(x, y)
+                .map_or(NativeCellIdentity::Dummy, NativeCellIdentity::Real);
+            let overlay = cell_overlay(resolved_terrain, overlays, cell).overlay_id;
+            if overlay.is_some_and(|id| registry.and_then(|r| r.flags(id)).is_none()) {
                 return false;
-            };
-            let Ok(point) = super::navcom::nav_target_coordinate(
-                requested,
-                Some(id),
-                self,
-                self.resolved_terrain.as_ref(),
-                Some((rules, &self.interner)),
-            ) else {
-                return false;
-            };
-            let (rx, ry) = ((point.x / 256) as i16, (point.y / 256) as i16);
-            //718B70 reaches51BF90 at the selected target, or at NULL XYZ
-            //after slot refusal. Check only retained input availability here;
-            //canonical Dummy lookup, admission and RNG keep their native order.
-            for (x, y) in [(rx, ry), (0, 0)] {
-                let cell = terrain
-                    .native_fixed_cell_index(x, y)
-                    .map_or(NativeCellIdentity::Dummy, NativeCellIdentity::Real);
-                let overlay = self.cell_overlay(cell).overlay_id;
-                if overlay.is_some_and(|id| registry.and_then(|r| r.flags(id)).is_none()) {
-                    return false;
-                }
             }
         }
-        let Some(moving) = super::motion_query::is_moving(actor) else {
-            return false;
-        };
-        // 51ABA2 asks the current Cell, which needs only the map cells.
-        !moving || self.resolved_terrain.is_some()
     }
+    let Some(moving) = super::motion_query::is_moving(actor) else {
+        return false;
+    };
+    // 51ABA2 asks the current Cell, which needs only the map cells.
+    !moving || resolved_terrain.is_some()
+}
 
+impl Simulation {
     /// The Infantry class setter `vt+0x480(target, 1)` (`0x0051AA40`) for a
     /// ground, Teleport or Jumpjet infantryman: Infantry51AA40 -> Foot4D94B0 ->
     /// the active locomotor's Move_To (Walk75ACB0, Teleport `0x00718100`, or
@@ -549,22 +595,43 @@ impl Simulation {
             .entities
             .get(id)
             .ok_or("Infantry destination lost actor")?;
-        let object = self
-            .entity_object_type(actor, rules)
+        let object = entity_object_type(&self.interner, actor, rules)
             .ok_or("Infantry destination requires type")?;
         if !represented_infantry_destination(actor) {
             return Ok(false);
         }
-        if self.infantry_setter_refuses(actor) {
+        if infantry_setter_refuses(&self.session, &self.houses, actor) {
             return Ok(true);
         }
         let jumpjet_type = object.jumpjet;
-        if jumpjet_type && self.jumpjet_destination_in_own_cell(actor, requested) {
+        if jumpjet_type
+            && jumpjet_destination_in_own_cell(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                actor,
+                requested,
+            )
+        {
             return Ok(true);
         }
         let hover_attack = object.hover_attack;
-        let human = self.owner_is_human(actor.owner());
-        if !self.infantry_destination_inputs_available(id, requested, rules, registry) {
+        let human = owner_is_human(&self.session, &self.houses, actor.owner());
+        if !infantry_destination_inputs_available(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            requested,
+            rules,
+            registry,
+        ) {
             return Err("Infantry destination requires available class inputs".into());
         }
         let speed_type = object.speed_type;
@@ -573,7 +640,17 @@ impl Simulation {
         // 51ABA2 invokes the shared Cell leaf BEFORE the JumpJet and
         // Attack/same-NavCom tests. The current physical coordinate owns this
         // lookup.
-        if moving && self.infantry_destination_current_cell_clear(id, speed_type)? {
+        if moving
+            && infantry_destination_current_cell_clear(
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                id,
+                speed_type,
+            )?
+        {
             let actor = self.substrate.entities.get(id).unwrap();
             if jumpjet_type
                 || actor.mission.current().raw() != 1
@@ -662,7 +739,9 @@ impl Simulation {
                 let point = super::navcom::nav_target_coordinate(
                     requested,
                     Some(id),
-                    self,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
                     self.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )?;
@@ -677,7 +756,9 @@ impl Simulation {
                 let coord = super::navcom::nav_target_coordinate(
                     requested,
                     Some(id),
-                    self,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
                     self.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )?;
@@ -764,30 +845,37 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// The Infantry setter's JumpJet own-cell test (`0x0051AA84..0x0051AB2E`):
-    /// his GetCoords (`+0x48`) and the destination's, each truncated to its
-    /// cell (signed leptons / 256, `0x0042D470`), name the same cell. A Cell
-    /// answers its centre, an object its own GetCoords.
-    fn jumpjet_destination_in_own_cell(
-        &self,
-        actor: &crate::sim::game_entity::GameEntity,
-        requested: NavTargetRef,
-    ) -> bool {
-        let terrain = self.resolved_terrain.as_ref();
-        let cells = terrain.map(NativeCellQuery::canonical);
-        let here = super::ground_pose::object_get_coords(actor, terrain);
-        let Some(there) = super::ground_pose::target_get_coords(
-            crate::sim::combat::TargetKind::from(requested),
-            self,
-            cells.as_ref(),
-        ) else {
-            return false;
-        };
-        let cell = |coord: crate::sim::components::DriveCoord| (coord.x / 256, coord.y / 256);
-        cell(here) == cell(there)
-    }
+/// The Infantry setter's JumpJet own-cell test (`0x0051AA84..0x0051AB2E`):
+/// his GetCoords (`+0x48`) and the destination's, each truncated to its
+/// cell (signed leptons / 256, `0x0042D470`), name the same cell. A Cell
+/// answers its centre, an object its own GetCoords.
+fn jumpjet_destination_in_own_cell(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    actor: &crate::sim::game_entity::GameEntity,
+    requested: NavTargetRef,
+) -> bool {
+    let terrain = resolved_terrain;
+    let cells = terrain.map(NativeCellQuery::canonical);
+    let here = super::ground_pose::object_get_coords(actor, terrain);
+    let Some(there) = super::ground_pose::target_get_coords(
+        crate::sim::combat::TargetKind::from(requested),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    ) else {
+        return false;
+    };
+    let cell = |coord: crate::sim::components::DriveCoord| (coord.x / 256, coord.y / 256);
+    cell(here) == cell(there)
+}
 
+impl Simulation {
     /// The Infantry class setter `vt+0x480(NULL, 1)` (`0x0051AA40`), every
     /// infantryman's whatever his locomotor:
     /// - a human owner's deploy action (Doing 27..30) refuses before any
@@ -815,7 +903,7 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return false;
         };
-        if self.infantry_setter_refuses(actor) {
+        if infantry_setter_refuses(&self.session, &self.houses, actor) {
             return false;
         }
         super::movement_commands::clear_destination_path_head(
@@ -827,47 +915,42 @@ impl Simulation {
         self.foot_null_destination(id, rules, registry, frame_effects);
         true
     }
+}
 
-    /// [`check_cell_passability`](crate::sim::cell_rect::check_cell_passability)
-    /// with (SpeedType, 1, 0, -1, Normal, -1, 1) on the Cell of his GetCoords
-    /// (`0x0051AB73..0x0051ABA7`). This is not Infantry CanEnter: the five
-    /// infantry bits are ignored, vehicles kept, a structural bridge selects
-    /// its deck, and every wall refuses.
-    fn infantry_destination_current_cell_clear(
-        &self,
-        id: u64,
-        speed: crate::rules::locomotor_type::SpeedType,
-    ) -> Result<bool, String> {
-        use crate::rules::locomotor_type::MovementZone;
-        use crate::sim::cell_rect::{
-            CellPassabilityArgs, canonical_cell_ref, check_cell_passability,
-        };
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("scatter lost current cell owner")?;
-        let coord = super::foot_coordinate::current_coordinate(actor);
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("scatter setter requires map cells")?;
-        let cell = terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16));
-        Ok(check_cell_passability(
-            &canonical_cell_ref(terrain, cell),
-            CellPassabilityArgs {
-                speed_type: speed,
-                ignore_infantry: true,
-                ignore_vehicles: false,
-                zone: None,
-                movement_zone: MovementZone::Normal,
-                level: None,
-                is_bridge: true,
-            },
-            &self.cell_passability_map(),
-        )
-        .admits())
-    }
+/// [`check_cell_passability`](crate::sim::cell_rect::check_cell_passability)
+/// with (SpeedType, 1, 0, -1, Normal, -1, 1) on the Cell of his GetCoords
+/// (`0x0051AB73..0x0051ABA7`). This is not Infantry CanEnter: the five
+/// infantry bits are ignored, vehicles kept, a structural bridge selects
+/// its deck, and every wall refuses.
+fn infantry_destination_current_cell_clear(
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    speed: crate::rules::locomotor_type::SpeedType,
+) -> Result<bool, String> {
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::sim::cell_rect::{CellPassabilityArgs, canonical_cell_ref, check_cell_passability};
+    let actor = entities.get(id).ok_or("scatter lost current cell owner")?;
+    let coord = super::foot_coordinate::current_coordinate(actor);
+    let terrain = resolved_terrain.ok_or("scatter setter requires map cells")?;
+    let cell = terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16));
+    Ok(check_cell_passability(
+        &canonical_cell_ref(terrain, cell),
+        CellPassabilityArgs {
+            speed_type: speed,
+            ignore_infantry: true,
+            ignore_vehicles: false,
+            zone: None,
+            movement_zone: MovementZone::Normal,
+            level: None,
+            is_bridge: true,
+        },
+        &cell_passability_map(raw_occupation, zone_grid, resolved_terrain, overlays),
+    )
+    .admits())
 }
 
 #[cfg(all(test, tests_sim_movement))]

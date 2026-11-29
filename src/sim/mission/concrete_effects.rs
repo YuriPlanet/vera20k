@@ -11,10 +11,12 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::infantry_destination_inputs_available;
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::entity_object_type;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "infantry_target_tests.rs"]
@@ -200,7 +202,7 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
             actor.category(),
             crate::map::entities::EntityCategory::Unit
                 | crate::map::entities::EntityCategory::Infantry
-        ) && sim.entity_object_type(actor, rules).is_none()
+        ) && entity_object_type(&sim.interner, actor, rules).is_none()
         {
             return false;
         }
@@ -213,7 +215,9 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
             && crate::sim::movement::nav_target_coordinate(
                 destination,
                 Some(receiver),
-                sim,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
                 sim.resolved_terrain.as_ref(),
                 Some((rules, &sim.interner)),
             )
@@ -224,7 +228,15 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
             return false;
         }
         !sim.infantry_setter_receiver(receiver, rules)
-            || sim.infantry_destination_inputs_available(
+            || infantry_destination_inputs_available(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
                 receiver,
                 destination,
                 rules,
@@ -335,8 +347,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 .mission_leaf
                 .as_infantry()
                 .is_some_and(|leaf| matches!(leaf.doing(), 27..=30))
-            && sim
-                .entity_object_type(entity, self.rules)
+            && entity_object_type(&sim.interner, entity, self.rules)
                 .is_some_and(|object| !object.deploy_fire)
         {
             return;

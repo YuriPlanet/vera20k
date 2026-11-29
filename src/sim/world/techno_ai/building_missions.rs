@@ -123,6 +123,7 @@ use crate::sim::world::Simulation;
 
 #[path = "ares_prism_forwarding.rs"]
 mod ares_prism_forwarding;
+use crate::sim::cell_kernel::nearest_cell_object;
 pub(crate) use ares_prism_forwarding::AresPrismForwarding;
 
 /// A building's delayed fire (`BuildingClass+0x704` mode, `+0x714`
@@ -706,8 +707,14 @@ fn clear_factory_exit_bib(
     let busy = |sim: &Simulation, (x, y): (i16, i16)| {
         // A negative word misses the map: the shared dummy holds no object.
         let cell = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
-        sim.nearest_cell_object(cell, MovementLayer::Ground, Some(producer))
-            .map(|_| cell)
+        nearest_cell_object(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            cell,
+            MovementLayer::Ground,
+            Some(producer),
+        )
+        .map(|_| cell)
     };
     let Some(cell) = busy(sim, head) else {
         return false;

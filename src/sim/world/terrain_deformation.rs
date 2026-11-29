@@ -24,6 +24,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::terrain_object::{TerrainObjectState, TerrainObjectStore};
+use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
@@ -373,7 +374,7 @@ impl Simulation {
         let tiles = terrain.deformation_tiles()?;
         let cells = LiveCornerCells {
             terrain,
-            size: self.map_size_diamond(),
+            size: map_size_diamond(self.playfield_bounds(), self.playfield_size_height()),
             overlays: self.overlay_grid.as_ref(),
             occupancy: &self.substrate.occupancy,
             entities: &self.substrate.entities,

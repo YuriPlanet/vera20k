@@ -19,7 +19,6 @@ use crate::sim::movement::ground_pose::{ground_surface_z_at, position_world_coor
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
-use crate::util::forked::Forked;
 
 /// Native callers of a living, still-marked hull's sink transition.
 pub(crate) enum LivingSinkTrigger {
@@ -145,7 +144,7 @@ impl Simulation {
     pub(crate) fn sinking_edge_sounds(
         interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
-        sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
+        sound_events: &mut FrameChannel<SimSoundEvent>,
         id: u64,
         rules: &RuleSet,
     ) {

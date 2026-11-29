@@ -344,7 +344,9 @@ impl Simulation {
         let target_coords = target.map_or(Some(target_coords), |target| {
             crate::sim::movement::ground_pose::target_get_target_coords(
                 target,
-                self,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
                 self.resolved_terrain.as_ref(),
             )
             .map(|coord| IVec3::new(coord.x, coord.y, coord.z))
@@ -366,7 +368,9 @@ impl Simulation {
             .and_then(|id| {
                 crate::sim::movement::ground_pose::target_get_coords(
                     crate::sim::combat::TargetKind::Entity(id),
-                    self,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
                     self.resolved_terrain
                         .as_ref()
                         .map(crate::map::resolved_terrain::NativeCellQuery::canonical)

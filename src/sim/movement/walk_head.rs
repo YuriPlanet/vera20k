@@ -10,7 +10,6 @@ use crate::sim::{
     pathfinding::PathGrid,
 };
 use crate::util::fixed_math::SimFixed;
-use crate::util::forked::Forked;
 
 pub(crate) fn selected_head(
     input: DriveCoord,
@@ -18,7 +17,11 @@ pub(crate) fn selected_head(
     input_ground_z: i32,
     bridge: bool,
 ) -> DriveCoord {
-    head_at_surface(input, slot, ground_pose::z_at_height(input_ground_z, 0, bridge))
+    head_at_surface(
+        input,
+        slot,
+        ground_pose::z_at_height(input_ground_z, 0, bridge),
+    )
 }
 
 fn head_at_surface(input: DriveCoord, slot: u8, z: i32) -> DriveCoord {
@@ -46,8 +49,9 @@ pub(crate) fn raw_at(
         .map_or(RawCellKey::Real(cell.0, cell.1), |(t, c)| {
             RawCellKey::from_native(t, c)
         });
-    let deck_surface = ground_pose::ground_surface_z_at([coord.x, coord.y], true, terrain, fallback)
-        .unwrap_or_else(|| ground_pose::z_at_height(coord.z, 0, true));
+    let deck_surface =
+        ground_pose::ground_surface_z_at([coord.x, coord.y], true, terrain, fallback)
+            .unwrap_or_else(|| ground_pose::z_at_height(coord.z, 0, true));
     let structural = terrain.zip(identity).map_or_else(
         || {
             fallback
@@ -408,7 +412,7 @@ mod tests {
         let mut raw = RawCellOccupationGrid::default();
         raw.mark_ground(4, 4, 0x40);
         raw_at(&mut raw, owner, current, true, Some(&terrain), None);
-        let mut rng = Forked::new(crate::sim::rng::SimRng::new(31));
+        let mut rng = crate::sim::rng::SimRng::new(31);
         let rng_before = rng.logical_state();
         assert!(!prepare_step_head(
             &mut entities,
@@ -504,7 +508,7 @@ mod tests {
             let mut raw = RawCellOccupationGrid::default();
             raw.mark_ground(10, 10, ground);
             raw.mark_deck(10, 10, deck);
-            let mut rng = Forked::new(crate::sim::rng::SimRng::new(i["seed"].as_u64().unwrap()));
+            let mut rng = crate::sim::rng::SimRng::new(i["seed"].as_u64().unwrap());
             let layer = if bridge {
                 super::super::locomotor::MovementLayer::Bridge
             } else {
@@ -721,9 +725,7 @@ mod tests {
             );
             let mut entities = EntityStore::new();
             entities.insert(entity);
-            let mut rng = Forked::new(crate::sim::rng::SimRng::new(
-                input["seed"].as_u64().unwrap_or(31),
-            ));
+            let mut rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(31));
             assert_native_rng(&rng, row["rng_before"].as_str().unwrap());
             assert!(prepare_step_head(
                 &mut entities,
@@ -898,7 +900,7 @@ pub(super) fn prepare_step_head(
     grid: Option<&PathGrid>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut Forked<crate::sim::rng::SimRng>,
+    rng: &mut crate::sim::rng::SimRng,
 ) -> bool {
     use crate::rules::locomotor_type::LocomotorKind;
     let Some(entity) = entities.get(id) else {
@@ -958,7 +960,7 @@ pub(super) fn select_step_head_at(
     grid: Option<&PathGrid>,
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut Forked<crate::sim::rng::SimRng>,
+    rng: &mut crate::sim::rng::SimRng,
     input: Option<DriveCoord>,
 ) -> StepHead {
     use super::locomotor::MovementLayer;
@@ -1150,7 +1152,7 @@ pub(super) fn prepare_step_head_at(
     grid: Option<&PathGrid>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut Forked<crate::sim::rng::SimRng>,
+    rng: &mut crate::sim::rng::SimRng,
     input: DriveCoord,
 ) -> bool {
     match select_step_head_at(

@@ -82,6 +82,7 @@ use crate::sim::command::{Command, CommandEnvelope, CommandRefusal};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
 use crate::sim::production::{ProductionCategory, category_for_object};
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Orders one module may issue per frame (RFC 15.4).
@@ -587,7 +588,7 @@ fn order_commands(
                 .filter(|entity| {
                     entity.category() == crate::map::entities::EntityCategory::Structure
                 })
-                .and_then(|entity| sim.entity_object_type(entity, rules))
+                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
                 .is_some_and(|object| object.grinding);
             let mission = if grinder {
                 MissionType::Eaten

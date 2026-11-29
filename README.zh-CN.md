@@ -27,6 +27,8 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 遇到问题？请看[帮助页面](https://vera20k.org/zh/help)。
 
+想在 Nintendo Switch 上玩？可以试试 chumenzuoguai 制作的非官方[自制软件移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)。
+
 ## 项目目标
 
 1. 保留原版《红色警戒2：尤里的复仇》的玩法、画面和氛围。
@@ -138,9 +140,21 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 ## 地图编辑器
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   制作《尤里的复仇》地图，并在 VERA20K 中试玩。<br clear="all">
+</p>
+
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a>（THAI RA2 LOVERS 制作）<br>
+  在浏览器中用你自己的游戏文件制作《尤里的复仇》地图。<br clear="all">
+</p>
+
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a>（handama 制作）<br>
+  在 Windows 上制作《尤里的复仇》地图，附带大量额外工具和修复。<br clear="all">
 </p>
 
 ## 致谢与法律声明

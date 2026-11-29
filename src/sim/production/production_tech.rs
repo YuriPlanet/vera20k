@@ -12,6 +12,7 @@ use super::can_build::{
     CanBuild, FactoryRoster, can_build, check_build_limit, find_factory, find_factory_among,
 };
 use super::production_types::*;
+use crate::sim::world::entity_object_type;
 
 #[cfg(all(test, tests_sim_production))]
 #[path = "construction_options_tests.rs"]
@@ -86,7 +87,7 @@ fn append_construction_options(
     {
         return;
     }
-    let Some(factory) = sim.entity_object_type(building, rules) else {
+    let Some(factory) = entity_object_type(&sim.interner, building, rules) else {
         return;
     };
     let ids = match factory.factory_type() {

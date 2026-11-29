@@ -338,7 +338,7 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
             &path,
             sim.resolved_terrain.as_ref().unwrap(),
             &[],
-            sim.map_size_diamond(),
+            map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height()),
             *sim.playfield_bounds,
         )
         .into(),

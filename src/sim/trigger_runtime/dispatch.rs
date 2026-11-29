@@ -10,8 +10,10 @@ use super::{
     TriggerActionContext, TriggerEffect, TriggerRuntime, resolve_trigger_house,
 };
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::map_size_diamond;
 use crate::sim::world::{FrameEffects, Simulation};
 
 impl Simulation {
@@ -584,7 +586,12 @@ impl Simulation {
                     //obtains its own coordinate/layer. A paid head is not
                     //the object's physical Location.
                     let destination = crate::sim::movement::coord_cell(
-                        self.foot_navigation_coordinate(actor).ok()?,
+                        foot_navigation_coordinate(
+                            &self.substrate.entities,
+                            self.resolved_terrain.as_ref(),
+                            actor,
+                        )
+                        .ok()?,
                     );
                     let entity = self.substrate.entities.get(actor)?;
                     let current =
@@ -593,7 +600,12 @@ impl Simulation {
                     let head = if in_tube {
                         current
                     } else {
-                        self.foot_navigation_coordinate(actor).ok()?
+                        foot_navigation_coordinate(
+                            &self.substrate.entities,
+                            self.resolved_terrain.as_ref(),
+                            actor,
+                        )
+                        .ok()?
                     };
                     let terrain = context.terrain().or(self.resolved_terrain.as_ref())?;
                     let cells = NativeCellQuery::canonical(terrain);
@@ -620,14 +632,18 @@ impl Simulation {
                         destination_bridge,
                         false,
                         self.playfield_bounds()?,
-                        self.map_size_diamond()?,
+                        map_size_diamond(self.playfield_bounds(), self.playfield_size_height())?,
                     )
                 })();
                 if reachable == Some(true) {
                     //4D8C4D re-reads vt+4C for the event payload. Do not
                     //add an Alive gate: earlier callbacks may have changed a
                     //retained actor. Stop only when its storage is gone.
-                    let Ok(coordinate) = self.foot_navigation_coordinate(actor) else {
+                    let Ok(coordinate) = foot_navigation_coordinate(
+                        &self.substrate.entities,
+                        self.resolved_terrain.as_ref(),
+                        actor,
+                    ) else {
                         break;
                     };
                     self.dispatch_live_tag_event(

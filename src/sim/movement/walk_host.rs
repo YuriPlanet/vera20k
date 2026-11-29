@@ -4,6 +4,9 @@
 use super::ground_pose;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::mech::mech_crush_ahead;
+use crate::sim::movement::track_host::track_survives;
 use crate::sim::{
     components::DriveCoord,
     world::{FrameEffects, Simulation},
@@ -43,7 +46,11 @@ impl Simulation {
         let arrived = if let Some(destination) = destination {
             // Foot+4C may supply a retained head or Tube exit after PerCell;
             // the physical XYZ alone is not the navigation coordinate owner.
-            let current = self.foot_navigation_coordinate(id)?;
+            let current = foot_navigation_coordinate(
+                &self.substrate.entities,
+                self.resolved_terrain.as_ref(),
+                id,
+            )?;
             let position =
                 if loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech {
                     // 5B12FF tests the physical cell before the Foot's navigation Z.
@@ -243,11 +250,18 @@ impl Simulation {
             registry,
             effects,
         )?;
-        if !self.track_survives(id) {
+        if !track_survives(&self.substrate.entities, id) {
             return Ok(changed);
         }
         if mech {
-            self.mech_crush_ahead(id, rules);
+            mech_crush_ahead(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.resolved_terrain,
+                self.overlay_grid.as_ref(),
+                id,
+                rules,
+            );
         } else {
             self.finish_walk_navigation(id, rules, effects)
                 .map_err(|cause| crate::sim::world::FrameAdvanceError {

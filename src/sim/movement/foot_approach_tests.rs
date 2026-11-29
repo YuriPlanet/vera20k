@@ -362,7 +362,12 @@ fn the_destroyable_cliff_redirect_takes_the_nearest_imaged_cell() {
         ((20, 20), (4, 8), (20, 20)),
     ] {
         assert_eq!(
-            sim.destroyable_cliff_nearest_cell(target, own),
+            destroyable_cliff_nearest_cell(
+                sim.playfield_bounds(),
+                sim.resolved_terrain.as_ref(),
+                target,
+                own
+            ),
             nearest,
             "{target:?} from {own:?}"
         );

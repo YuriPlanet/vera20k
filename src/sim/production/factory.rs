@@ -34,6 +34,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::production::production_tech::production_category_for_object;
 use crate::sim::production::production_types::ProductionCategory;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::entity_object_type;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 /// Build completes at exactly this many progress steps (the engine's step count).
@@ -782,7 +783,7 @@ pub(super) fn held_time_to_build(
     held.entity_id
         .and_then(|id| sim.substrate.entities.get(id))
         .and_then(|entity| {
-            sim.entity_object_type(entity, rules)
+            entity_object_type(&sim.interner, entity, rules)
                 .map(|object| object_time_to_build(sim, rules, entity.owner(), object))
         })
         .unwrap_or(0)
@@ -2828,9 +2829,14 @@ mod tests {
             ..Factory::default()
         };
         let mut reg = reg_with(owner, ProductionCategory::Vehicle, f);
-        let outcome =
-            reg.edit()
-                .cancel_one(owner, ProductionCategory::Vehicle, Some(a), false, None, false);
+        let outcome = reg.edit().cancel_one(
+            owner,
+            ProductionCategory::Vehicle,
+            Some(a),
+            false,
+            None,
+            false,
+        );
         assert_eq!(outcome, CancelOutcome::QueuedRemoved);
         let q: Vec<InternedId> = reg
             .view(owner, ProductionCategory::Vehicle)
@@ -2862,9 +2868,14 @@ mod tests {
             ..Factory::default()
         };
         let mut reg = reg_with(owner, ProductionCategory::Vehicle, f);
-        let outcome =
-            reg.edit()
-                .cancel_one(owner, ProductionCategory::Vehicle, Some(a), false, None, false);
+        let outcome = reg.edit().cancel_one(
+            owner,
+            ProductionCategory::Vehicle,
+            Some(a),
+            false,
+            None,
+            false,
+        );
         assert_eq!(
             outcome,
             CancelOutcome::QueuedRemoved,
@@ -3113,8 +3124,14 @@ mod tests {
 
         let mut reg = reg_with(owner, ProductionCategory::Infantry, factory(a));
         assert_eq!(
-            reg.edit()
-                .cancel_one(owner, ProductionCategory::Infantry, Some(a), true, None, false),
+            reg.edit().cancel_one(
+                owner,
+                ProductionCategory::Infantry,
+                Some(a),
+                true,
+                None,
+                false
+            ),
             CancelOutcome::AbandonedActive(AbandonedObject {
                 type_id: a,
                 balance: 150,
@@ -3131,8 +3148,14 @@ mod tests {
 
         let mut reg = reg_with(owner, ProductionCategory::Infantry, factory(b));
         assert_eq!(
-            reg.edit()
-                .cancel_one(owner, ProductionCategory::Infantry, Some(a), true, None, false),
+            reg.edit().cancel_one(
+                owner,
+                ProductionCategory::Infantry,
+                Some(a),
+                true,
+                None,
+                false
+            ),
             CancelOutcome::QueuedRemoved,
             "another type's active build stays"
         );

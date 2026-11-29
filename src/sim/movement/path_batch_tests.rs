@@ -6,6 +6,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::components::NavTargetRef;
 use crate::sim::movement::FacingClass;
+use crate::sim::movement::foot_path::find_path_redirect;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::FrameEffects;
@@ -211,12 +212,17 @@ fn a_batched_answer_is_the_serial_search() {
                     );
                 }
                 let request = match kind {
-                    WaitingRequest::Code2Ladder { urgency } => {
-                        sim.code2_ladder_request(id, urgency)
-                    }
+                    WaitingRequest::Code2Ladder { urgency } => code2_ladder_request(
+                        sim.playfield_bounds(),
+                        &sim.substrate.entities,
+                        id,
+                        urgency,
+                    ),
                     WaitingRequest::NoQueue
                     | WaitingRequest::RetryRecursion
-                    | WaitingRequest::StraightReentry { .. } => sim.no_queue_request(id),
+                    | WaitingRequest::StraightReentry { .. } => {
+                        no_queue_request(sim.playfield_bounds(), &sim.substrate.entities, id)
+                    }
                 }
                 .expect("a request");
                 assert_eq!(request.urgency, urgency);
@@ -275,7 +281,8 @@ fn an_answer_for_another_request_is_not_used() {
         ),
         "an answered Foot no longer waits"
     );
-    let request = sim.code2_ladder_request(tank, 2).unwrap();
+    let request =
+        code2_ladder_request(sim.playfield_bounds(), &sim.substrate.entities, tank, 2).unwrap();
     sim.foot_find_path(&request, &rules, None, &mut FrameEffects::default())
         .expect("Find_Path runs");
     let batch = sim.path_batch.as_ref().unwrap();
@@ -308,7 +315,7 @@ fn a_left_out_code2_repath_keeps_its_urgency() {
         }
         sim.path_batch.as_mut().unwrap().next_repath[1] = others.start;
         sim.answer_batched_work(&rules, None);
-        sim.finish_batched_path_searches();
+        finish_batched_path_searches(&mut sim.path_batch);
     };
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
@@ -386,7 +393,7 @@ fn a_left_out_code2_repath_keeps_its_urgency() {
     );
     // A pass with no registration at all keeps nothing.
     sim.answer_batched_work(&rules, None);
-    sim.finish_batched_path_searches();
+    finish_batched_path_searches(&mut sim.path_batch);
     assert!(sim.path_batch.as_ref().unwrap().left_out_code2.is_empty());
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
@@ -494,15 +501,37 @@ fn a_redirected_request_is_left_to_find_path() {
     let rules = rules();
     let (mut sim, [tank, _]) = jam(&rules);
     spawn(&mut sim, &rules, "HUT", (20, 10));
-    let destination = sim.code2_ladder_request(tank, 1).unwrap().destination;
+    let destination =
+        code2_ladder_request(sim.playfield_bounds(), &sim.substrate.entities, tank, 1)
+            .unwrap()
+            .destination;
     let answer = sim
         .find_path_target_answer(tank, destination, &rules)
         .unwrap()
         .expect("the precheck admits the search");
     assert!(
-        sim.find_path_redirect(tank, destination, answer, &rules)
-            .unwrap()
-            .is_some(),
+        find_path_redirect(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            tank,
+            destination,
+            answer,
+            &rules
+        )
+        .unwrap()
+        .is_some(),
         "the building on the destination redirects (code {answer})"
     );
     sim.batch_path_searches();
@@ -516,7 +545,8 @@ fn a_redirected_request_is_left_to_find_path() {
     ));
     sim.answer_batched_work(&rules, None);
     assert_eq!(sim.path_batch.as_ref().unwrap().ready[&tank].answer, None);
-    let request = sim.code2_ladder_request(tank, 1).unwrap();
+    let request =
+        code2_ladder_request(sim.playfield_bounds(), &sim.substrate.entities, tank, 1).unwrap();
     sim.foot_find_path(&request, &rules, None, &mut FrameEffects::default())
         .expect("Find_Path runs");
     assert_eq!(sim.path_batch.as_ref().unwrap().used, [0, 0]);
@@ -540,7 +570,8 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
         .collect();
     let terrain = sim.resolved_terrain.as_mut().unwrap();
     terrain.test_set_native_allocated_cells(&allocated);
-    let request = sim.code2_ladder_request(tank, 1).unwrap();
+    let request =
+        code2_ladder_request(sim.playfield_bounds(), &sim.substrate.entities, tank, 1).unwrap();
     let answer = sim
         .find_path_target_answer(tank, request.destination, &rules)
         .unwrap();
@@ -958,7 +989,8 @@ fn a_refused_walk_retry_waits_for_the_next_batch() {
         let entity = sim.substrate.entities.get(infantry).unwrap();
         entity.mission_leaf.as_infantry().unwrap().doing()
     };
-    let mut request = sim.no_queue_request(infantry).unwrap();
+    let mut request =
+        no_queue_request(sim.playfield_bounds(), &sim.substrate.entities, infantry).unwrap();
     assert_eq!(
         run(&mut sim, &mut request),
         -1,
@@ -991,7 +1023,8 @@ fn a_refused_walk_retry_waits_for_the_next_batch() {
     );
 
     sim.answer_batched_work(&rules, None);
-    let mut repeated = sim.no_queue_request(infantry).unwrap();
+    let mut repeated =
+        no_queue_request(sim.playfield_bounds(), &sim.substrate.entities, infantry).unwrap();
     run(&mut sim, &mut repeated);
     assert_eq!(sim.path_batch.as_ref().unwrap().used, [2, 0]);
     assert!(!route(&sim, infantry).is_empty(), "the next answer routes");
@@ -1099,7 +1132,7 @@ fn a_left_out_recursion_stays_one() {
     assert_ne!(sim.state_hash(), hash, "and so are their arguments");
     sim.path_batch.as_mut().unwrap().left_out_recursions = left_out;
 
-    sim.finish_batched_path_searches();
+    finish_batched_path_searches(&mut sim.path_batch);
     for id in [end - 2, end - 1, first] {
         assert!(defer(&mut sim, id, WaitingRequest::NoQueue));
     }
@@ -1351,7 +1384,7 @@ fn a_pass_answers_at_most_its_cap_and_the_rest_wait() {
     assert_ne!(sim.state_hash(), hash, "the turn is hashed");
     sim.path_batch.as_mut().unwrap().next_turn = first + cap;
 
-    sim.finish_batched_path_searches();
+    finish_batched_path_searches(&mut sim.path_batch);
     for id in first..end {
         assert!(crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
@@ -1492,7 +1525,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
             );
 
             // The first two stay under the budget and the third reaches it.
-            sim.finish_batched_path_searches();
+            finish_batched_path_searches(&mut sim.path_batch);
             register_as(&mut sim, &ladders, repath);
             let budget = alone[0].1 + alone[1].1 + 1;
             sim.answer_searches_within(&rules, within(budget));
@@ -1520,7 +1553,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
             // The next pass starts the turn at the first one left out, ahead
             // of a lower id that registers anew, and answers it whatever its
             // budget.
-            sim.finish_batched_path_searches();
+            finish_batched_path_searches(&mut sim.path_batch);
             register_as(&mut sim, &ladders[..1], repath);
             sim.answer_searches_within(&rules, within(1));
             let batch = sim.path_batch.as_ref().unwrap();
@@ -1585,7 +1618,7 @@ fn a_repath_past_the_budget_stops_or_does_not_start() {
             // Stopped at its first ask, a search ends there with no answer.
             assert_eq!(search(foots[0], Some(&|_: u32| false)), (None, 1024));
 
-            sim.finish_batched_path_searches();
+            finish_batched_path_searches(&mut sim.path_batch);
             register(&mut sim, &foots);
             sim.answer_searches_within(&rules, within(1));
             let batch = sim.path_batch.as_ref().unwrap();
@@ -1733,17 +1766,18 @@ fn repaths_asked_every_pass_take_the_budget_in_turn() {
         sim.answer_searches_within(&rules, within(1));
         let answered = &sim.path_batch.as_ref().unwrap().answered;
         assert_eq!(answered, &[urgent[pass], side[pass]], "pass {pass}");
-        sim.finish_batched_path_searches();
+        finish_batched_path_searches(&mut sim.path_batch);
     }
 }
 
 /// The tank's route from its own Find_Path at urgency 2. With batching on,
 /// the search keeps the entry facts it reads.
 fn own_route(sim: &mut Simulation, rules: &RuleSet, tank: u64) -> Vec<u8> {
-    let request = sim.code2_ladder_request(tank, 2).unwrap();
+    let request =
+        code2_ladder_request(sim.playfield_bounds(), &sim.substrate.entities, tank, 2).unwrap();
     sim.foot_find_path(&request, rules, None, &mut FrameEffects::default())
         .expect("Find_Path runs");
-    if let Some(facts) = sim.entry_facts() {
+    if let Some(facts) = entry_facts(&sim.path_batch) {
         assert!(!facts.is_empty(), "the search kept the facts it read");
     }
     let tank = sim.substrate.entities.get(tank).unwrap();

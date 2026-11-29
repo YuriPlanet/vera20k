@@ -18,6 +18,7 @@ use super::LifecycleTestEvent;
 use super::{
     PlacementEvidence, RevealFailure, RevealOutcome, RevealPosition, RevealRequest, UninitContext,
 };
+use crate::sim::world::world_spawn::entity_object_type;
 
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
@@ -822,7 +823,7 @@ impl Simulation {
             .get(stable_id)
             .filter(|entity| entity.category() == EntityCategory::Structure)
             .and_then(|entity| {
-                let object = self.entity_object_type(entity, rules)?;
+                let object = entity_object_type(&self.interner, entity, rules)?;
                 Some((
                     entity.owner(),
                     crate::sim::production::factory_category_for_building(object)?,

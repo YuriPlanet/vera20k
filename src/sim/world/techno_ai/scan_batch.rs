@@ -125,6 +125,7 @@ use crate::sim::mission::MissionId;
 use crate::sim::mission::mega_mission::ArrivalStep;
 use crate::sim::movement::FacingClass;
 use crate::sim::world::Simulation;
+use crate::sim::world::world_spawn::entity_object_type;
 use crate::util::fixed_math::SimFixed;
 
 /// This live object pass's or team step's answered scans. Every field is
@@ -322,7 +323,7 @@ impl PassScans<'_> {
             ..
         } = *self;
         let (answer, stamped) = self.dummy.detached_stamps(|| {
-            let obj = world.entity_object_type(entity, rules)?;
+            let obj = entity_object_type(&world.interner, entity, rules)?;
             if obj.distributed_fire {
                 return None;
             }
@@ -558,7 +559,7 @@ impl Simulation {
             .is_some_and(|pick| batch.released.contains(&pick))
             || (batch.blink_started && answer.outcome.met_idle_disguise());
         let scanner = self.substrate.entities.get(id)?;
-        let obj = self.entity_object_type(scanner, rules)?;
+        let obj = entity_object_type(&self.interner, scanner, rules)?;
         if released || ScannerKey::of(self, scanner, obj, rules) != answer.key {
             return None;
         }

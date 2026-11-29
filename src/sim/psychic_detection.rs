@@ -87,7 +87,13 @@ impl Simulation {
         // A Techno or a cell; Terrain and other objects are skipped.
         let coords = |target: TargetKind| match target {
             TargetKind::Entity(id) if !self.substrate.entities.contains(id) => None,
-            target => crate::sim::movement::ground_pose::target_get_coords(target, self, cells),
+            target => crate::sim::movement::ground_pose::target_get_coords(
+                target,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                cells,
+            ),
         };
         let target = entity.attack_target.target().and_then(coords);
         let destination = entity

@@ -61,6 +61,7 @@ use crate::sim::trigger_runtime::{
     MAX_BACKLOG_RECORDS, MAX_QUEUED_RECORDS, MAX_RECORDS_PER_FRAME, ModuleTrigger, StockInput,
     TriggerScope,
 };
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// An occurrence an event site hands over. Unset integers stay −1 and
@@ -508,7 +509,7 @@ impl Simulation {
         let type_id = if triggers.has_type_bindings() {
             self.entities()
                 .get(event.subject)
-                .and_then(|entity| self.entity_object_type(entity, rules))
+                .and_then(|entity| entity_object_type(&self.interner, entity, rules))
                 .and_then(|object| rules.type_handle(&object.id))
                 .map(|handle| handle.0)
         } else {

@@ -35,6 +35,17 @@ use crate::sim::world::Simulation;
 
 use super::locomotor::MovementLayer;
 use super::scatter_cell::OctantJitter;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::owner_is_human;
 
 /// The two flags every Scatter call passes after its coordinate, under
 /// Westwood's names.
@@ -315,7 +326,7 @@ impl Simulation {
         if entity.locomotor.is_none() {
             return Ok(false);
         }
-        let human = self.owner_is_human(entity.owner());
+        let human = owner_is_human(&self.session, &self.houses, entity.owner());
         if !receive_damage_scatter_admitted(entity, retaliation, human, rules, &self.interner)? {
             return Ok(false);
         }
@@ -457,7 +468,22 @@ impl Simulation {
         ) {
             return;
         }
-        if let Some(cell) = self.scatter_nearby_cell(id, rules) {
+        if let Some(cell) = scatter_nearby_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        ) {
             self.set_unit_destination(
                 id,
                 NavTargetRef::cell(cell.0, cell.1),
@@ -545,39 +571,67 @@ impl Simulation {
         );
         Ok(())
     }
+}
 
-    /// `FootClass::Find_Nearby_Passable_Cell` as both null-coordinate Scatter
-    /// arms call it (Unit `0x00743C6B`, Infantry `0x0051D41D`, identical
-    /// arguments): from the navigation cell (`vt+0x4C`, `0x004DBDF0`), with the
-    /// type's SpeedType, zone -1, Normal, the Foot's bridge byte (`+0x8C`), a
-    /// 1x1 rectangle, flags (0,1,0,1) and a zeroed target cell. `None` when
-    /// the search finds nothing or the map has no native Size.
-    pub(super) fn scatter_nearby_cell(&self, id: u64, rules: &RuleSet) -> Option<(u16, u16)> {
-        let entity = self.substrate.entities.get(id)?;
-        let object = self.object_type(entity.type_ref(), rules)?;
-        let on_bridge = entity.on_bridge();
-        let seed = self.foot_navigation_coordinate(id).ok()?;
-        let seed = (
-            i32::from((seed.x / 256) as i16),
-            i32::from((seed.y / 256) as i16),
-        );
-        self.nearby_passable_cell(
-            seed,
-            NearbyArgs {
-                check_height: true,
-                ..NearbyArgs::plain(
-                    PassabilityArgs {
-                        speed_type: object.speed_type,
-                        required_zone_id: None,
-                        movement_zone: MovementZone::Normal,
-                        bridge_aware_zone: on_bridge,
-                    },
-                    NearbyFootprint::SINGLE,
-                )
-            },
-        )
-    }
+/// `FootClass::Find_Nearby_Passable_Cell` as both null-coordinate Scatter
+/// arms call it (Unit `0x00743C6B`, Infantry `0x0051D41D`, identical
+/// arguments): from the navigation cell (`vt+0x4C`, `0x004DBDF0`), with the
+/// type's SpeedType, zone -1, Normal, the Foot's bridge byte (`+0x8C`), a
+/// 1x1 rectangle, flags (0,1,0,1) and a zeroed target cell. `None` when
+/// the search finds nothing or the map has no native Size.
+pub(super) fn scatter_nearby_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(u16, u16)> {
+    let entity = entities.get(id)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let on_bridge = entity.on_bridge();
+    let seed = foot_navigation_coordinate(entities, terrain, id).ok()?;
+    let seed = (
+        i32::from((seed.x / 256) as i16),
+        i32::from((seed.y / 256) as i16),
+    );
+    nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        seed,
+        NearbyArgs {
+            check_height: true,
+            ..NearbyArgs::plain(
+                PassabilityArgs {
+                    speed_type: object.speed_type,
+                    required_zone_id: None,
+                    movement_zone: MovementZone::Normal,
+                    bridge_aware_zone: on_bridge,
+                },
+                NearbyFootprint::SINGLE,
+            )
+        },
+    )
+}
 
+impl Simulation {
     /// `CellClass::Scatter_Objects @ 0x00481670` on `layer`'s list (`+0xE4`
     /// ground, `+0xE8` deck): the list is snapshotted, then each occupant
     /// [`retain_scatter_admitted`] selects takes `Scatter(source, flags)`
@@ -636,9 +690,14 @@ impl Simulation {
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let Some(cell) = super::ground_pose::target_get_coords(target, self, cells.as_ref())
-            .and_then(|coord| Self::map_coord_cell(&self.resolved_terrain, coord.x, coord.y))
-        else {
+        let Some(cell) = super::ground_pose::target_get_coords(
+            target,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            cells.as_ref(),
+        )
+        .and_then(|coord| Self::map_coord_cell(&self.resolved_terrain, coord.x, coord.y)) else {
             return Ok(false);
         };
         self.scatter_cell_objects(

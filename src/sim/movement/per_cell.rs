@@ -15,13 +15,26 @@
 use super::ground_pose::position_world_coord;
 use super::locomotor::MovementLayer;
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::track_host::track_survives;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::cell_overlay;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{
     FrameAdvanceError, FrameEffects, SimSoundEvent, Simulation, UninitContext,
 };
@@ -41,42 +54,61 @@ pub(crate) enum PerCellReason {
     Arrival,
 }
 
-impl Simulation {
-    /// FootClass::IsLeavingMap at 0x004DC790..4DC803 in retail gamemd.exe.
-    /// Stored membership precedes the Team6EC300 gate; an IsTrain type
-    /// still heading to an on-playfield NavCom must remain. The existing Map
-    /// query owner retains its Dummy writes; the predicate draws nothing.
-    fn foot_is_leaving_map(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if !entity.in_playfield()
-            || self.team_script_vm.team_for_member(id).is_some()
-                && !self.member_team_is_moving_outside_playfield(id)
-        {
-            return false;
-        }
-        let is_train = self
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.is_train);
-        let Some(destination) = entity.navigation.nav_com().filter(|_| is_train) else {
-            return true;
-        };
-        let cells = self
-            .resolved_terrain
-            .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        super::ground_pose::target_get_coords(destination.into(), self, cells.as_ref()).is_none_or(
-            |coord| {
-                !crate::sim::cell_rect::cell_is_in_playfield_leptons(
-                    (coord.x, coord.y, coord.z),
-                    self.playfield_bounds(),
-                    self.resolved_terrain.as_ref(),
-                )
-            },
-        )
+/// FootClass::IsLeavingMap at 0x004DC790..4DC803 in retail gamemd.exe.
+/// Stored membership precedes the Team6EC300 gate; an IsTrain type
+/// still heading to an on-playfield NavCom must remain. The existing Map
+/// query owner retains its Dummy writes; the predicate draws nothing.
+fn foot_is_leaving_map(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if !entity.in_playfield()
+        || teams.team_for_member(id).is_some()
+            && !member_team_is_moving_outside_playfield(
+                playfield_bounds,
+                session,
+                teams,
+                terrain,
+                id,
+            )
+    {
+        return false;
     }
+    let is_train = interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.is_train);
+    let Some(destination) = entity.navigation.nav_com().filter(|_| is_train) else {
+        return true;
+    };
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    super::ground_pose::target_get_coords(
+        destination.into(),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    )
+    .is_none_or(|coord| {
+        !crate::sim::cell_rect::cell_is_in_playfield_leptons(
+            (coord.x, coord.y, coord.z),
+            playfield_bounds,
+            terrain,
+        )
+    })
+}
 
+impl Simulation {
     /// The virtual call: the Unit or Infantry override, else the Foot body.
     /// Returns whether the Infantry override changed a bridge.
     pub(crate) fn per_cell_process(
@@ -353,7 +385,7 @@ impl Simulation {
             .map(|entity| super::foot_path::coord_cell(position_world_coord(&entity.position)));
         // Unit739EC0 invokes the MCV receiver before normal crush/Foot tail.
         crate::sim::mcv_deploy::per_cell_process(self, id, rules, registry, effects);
-        if !self.track_survives(id) {
+        if !track_survives(&self.substrate.entities, id) {
             return;
         }
         let ares = rules.ares_form();
@@ -398,7 +430,7 @@ impl Simulation {
         // UNREACHABLE: `0x00568350` tests the Size diamond (+0xF4/+0xF8)
         // that `MapClass::Resize` (`0x00565C10`) allocates cells over, so no
         // arrival in a real cell fails it.
-        if reason == PerCellReason::Arrival && self.per_cell_owner_alive(id) {
+        if reason == PerCellReason::Arrival && per_cell_owner_alive(&self.substrate.entities, id) {
             self.refresh_object_sight(id, rules, 0, effects);
             self.refresh_object_sight_border(id, UninitContext::new(rules));
         }
@@ -559,7 +591,7 @@ impl Simulation {
             crusher.rocking_mut().tilt_after_unit_crush();
         }
         // 0x0073B08F tests only IsAlive (`+0x90`) before the Foot body.
-        if self.per_cell_owner_alive(id) {
+        if per_cell_owner_alive(&self.substrate.entities, id) {
             self.foot_per_cell_process(id, reason, rules, registry, effects);
         }
     }
@@ -639,11 +671,13 @@ impl Simulation {
         if !crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object) {
             return;
         }
-        let Some(flags) = self
-            .cell_overlay(cell)
-            .overlay_id
-            .and_then(|id| registry.flags(id))
-        else {
+        let Some(flags) = cell_overlay(
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            cell,
+        )
+        .overlay_id
+        .and_then(|id| registry.flags(id)) else {
             return;
         };
         if !(flags.crushable || (flags.wall && object.movement_zone == MovementZone::CrusherAll)) {
@@ -1047,14 +1081,19 @@ impl Simulation {
                 } else {
                     MovementLayer::Ground
                 };
-                let candidate = self.enter_candidate(entry_cell?, layer, true)?;
+                let candidate = enter_candidate(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    entry_cell?,
+                    layer,
+                    true,
+                )?;
                 if candidate != target {
                     return None;
                 }
                 let entity = self.substrate.entities.get(candidate)?;
                 if entity.category() == EntityCategory::Structure
-                    && !self
-                        .entity_object_type(entity, rules)
+                    && !entity_object_type(&self.interner, entity, rules)
                         .is_some_and(|ty| ty.is_1x1_with_undeploy())
                 {
                     return None;
@@ -1159,7 +1198,9 @@ impl Simulation {
             // 0x0051A8CB..0x0051A925: ReReveal, UpdateReveal and the
             // current-XYZ/cached-radius+3 Map567DA0 border, before the water
             // and rock check.
-            if reason == PerCellReason::Arrival && self.per_cell_owner_alive(id) {
+            if reason == PerCellReason::Arrival
+                && per_cell_owner_alive(&self.substrate.entities, id)
+            {
                 self.refresh_object_sight(id, rules, 0, effects);
                 self.refresh_object_sight_border(id, UninitContext::new(rules));
             }
@@ -1168,7 +1209,7 @@ impl Simulation {
             {
                 return Ok(bridge_state_changed);
             }
-            if self.per_cell_owner_alive(id) {
+            if per_cell_owner_alive(&self.substrate.entities, id) {
                 self.foot_per_cell_process(id, reason, rules, registry, effects);
             }
             return Ok(bridge_state_changed);
@@ -1261,33 +1302,35 @@ impl Simulation {
         let now = self.session.binary_frame();
         let _ = self.substrate.mission_commence_exact(id, now);
     }
+}
 
-    /// What an Enter arrival finds in a cell: the first Building of its
-    /// ground list (`0x0047C520`), else the first Aircraft (`0x0047EBF0`) or
-    /// Unit (`0x0047EBA0`) of `layer`'s list, in that order; a
-    /// `VehicleThief=` infantryman looks for the Unit first and the Building
-    /// last (Infantry `0x0051A0D4..0x0051A184` and `0x0051A1BB..0x0051A219`,
-    /// Unit `0x0073A5EA..0x0073A63A`).
-    fn enter_candidate(
-        &self,
-        (rx, ry): (u16, u16),
-        layer: MovementLayer,
-        vehicle_thief: bool,
-    ) -> Option<u64> {
-        let occupancy = &self.substrate.occupancy;
-        let entities = &self.substrate.entities;
-        let building = || occupancy.first_building_on_layer(rx, ry, MovementLayer::Ground);
-        let aircraft =
-            || occupancy.first_category_on_layer(rx, ry, layer, EntityCategory::Aircraft, entities);
-        let unit =
-            || occupancy.first_category_on_layer(rx, ry, layer, EntityCategory::Unit, entities);
-        if vehicle_thief {
-            unit().or_else(aircraft).or_else(building)
-        } else {
-            building().or_else(aircraft).or_else(unit)
-        }
+/// What an Enter arrival finds in a cell: the first Building of its
+/// ground list (`0x0047C520`), else the first Aircraft (`0x0047EBF0`) or
+/// Unit (`0x0047EBA0`) of `layer`'s list, in that order; a
+/// `VehicleThief=` infantryman looks for the Unit first and the Building
+/// last (Infantry `0x0051A0D4..0x0051A184` and `0x0051A1BB..0x0051A219`,
+/// Unit `0x0073A5EA..0x0073A63A`).
+fn enter_candidate(
+    occupancy_grid: &OccupancyGrid,
+    entity_store: &EntityStore,
+    (rx, ry): (u16, u16),
+    layer: MovementLayer,
+    vehicle_thief: bool,
+) -> Option<u64> {
+    let occupancy = occupancy_grid;
+    let entities = entity_store;
+    let building = || occupancy.first_building_on_layer(rx, ry, MovementLayer::Ground);
+    let aircraft =
+        || occupancy.first_category_on_layer(rx, ry, layer, EntityCategory::Aircraft, entities);
+    let unit = || occupancy.first_category_on_layer(rx, ry, layer, EntityCategory::Unit, entities);
+    if vehicle_thief {
+        unit().or_else(aircraft).or_else(building)
+    } else {
+        building().or_else(aircraft).or_else(unit)
     }
+}
 
+impl Simulation {
     /// The Enter arm of `InfantryClass::Per_Cell_Process`
     /// (`0x0051A0D4..0x0051A4BF`). On Enter (Get_Mission), what he finds in
     /// his own cell ([`Self::enter_candidate`], his OnBridge `+0x8C` naming
@@ -1330,7 +1373,13 @@ impl Simulation {
             MovementLayer::Ground
         };
         let cell = (infantry.position.rx(), infantry.position.ry());
-        let Some(candidate) = self.enter_candidate(cell, layer, vehicle_thief) else {
+        let Some(candidate) = enter_candidate(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            cell,
+            layer,
+            vehicle_thief,
+        ) else {
             return Ok(None);
         };
         let nav_cell = match infantry.navigation.nav_com() {
@@ -1343,9 +1392,15 @@ impl Simulation {
         );
         if !nav_com_is(infantry, candidate)
             && !targeted
-            && nav_cell
-                .and_then(|cell| self.enter_candidate(cell, MovementLayer::Bridge, vehicle_thief))
-                != Some(candidate)
+            && nav_cell.and_then(|cell| {
+                enter_candidate(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    cell,
+                    MovementLayer::Bridge,
+                    vehicle_thief,
+                )
+            }) != Some(candidate)
         {
             return Ok(None);
         }
@@ -1547,7 +1602,13 @@ impl Simulation {
         } else {
             MovementLayer::Ground
         };
-        let mut candidate = self.enter_candidate(cell, layer, false);
+        let mut candidate = enter_candidate(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            cell,
+            layer,
+            false,
+        );
         if candidate == Some(id) {
             // `0x0073A640`: As_Techno of its own next object (`+0x30`).
             candidate = self
@@ -1723,7 +1784,7 @@ impl Simulation {
         use crate::rules::terrain_rules::LandType;
 
         // A dead owner's ReceiveDamage has nothing left to do.
-        if !self.per_cell_owner_alive(id) {
+        if !per_cell_owner_alive(&self.substrate.entities, id) {
             return false;
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1771,14 +1832,15 @@ impl Simulation {
         );
         true
     }
+}
 
-    fn per_cell_owner_alive(&self, id: u64) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.lifecycle.object_alive())
-    }
+fn per_cell_owner_alive(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get(id)
+        .is_some_and(|entity| entity.lifecycle.object_alive())
+}
 
+impl Simulation {
     /// `FootClass::Per_Cell_Process @ 0x004D85D0` for reason 2, ending in the
     /// Techno tail `0x006F5090`; both return at once for any other reason.
     ///
@@ -1858,7 +1920,7 @@ impl Simulation {
         }
         // Foot4D8D59: an object that died in the Foot body skips the whole
         // Techno tail.
-        if !self.per_cell_owner_alive(id) {
+        if !per_cell_owner_alive(&self.substrate.entities, id) {
             return;
         }
         // Retail Foot4D8D67..4D8DA4: physical packed Cell, mode1 Map
@@ -1881,9 +1943,18 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| match entity.category() {
                     EntityCategory::Aircraft => self.aircraft_may_leave_map(id),
-                    EntityCategory::Unit | EntityCategory::Infantry => {
-                        self.foot_is_leaving_map(id, rules)
-                    }
+                    EntityCategory::Unit | EntityCategory::Infantry => foot_is_leaving_map(
+                        self.playfield_bounds(),
+                        &self.substrate.entities,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.team_script_vm,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                        rules,
+                    ),
                     EntityCategory::Structure => false,
                 })
         {

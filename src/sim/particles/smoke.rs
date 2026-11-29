@@ -16,7 +16,6 @@ use crate::rules::particle_type::{ParticleBehavesLike, ParticleType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
-use crate::util::forked::Forked;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits};
 use glam::IVec3;
 
@@ -48,7 +47,9 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         .and_then(|owner| {
             crate::sim::movement::ground_pose::target_get_coords(
                 crate::sim::combat::TargetKind::Entity(owner),
-                sim,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
                 cells.as_ref(),
             )
         })
@@ -224,12 +225,7 @@ pub(super) fn owner_in_tube(sim: &Simulation, owner: Option<u64>) -> bool {
 }
 
 /// SmokeAI62C540 body; the shared dispatcher owns the subsequent EC tail.
-pub(super) fn tick_particle(
-    p: &mut Particle,
-    pt: &ParticleType,
-    frame: u32,
-    rng: &mut Forked<SimRng>,
-) {
+pub(super) fn tick_particle(p: &mut Particle, pt: &ParticleType, frame: u32, rng: &mut SimRng) {
     if frame & 1 != 0 {
         if (rng.next_u32() as i32).wrapping_abs() & 3 == 0 {
             let axis = (rng.next_u32() as i32).wrapping_abs() & 1;

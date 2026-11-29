@@ -76,6 +76,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 use super::{ExplosionEffect, SmudgeSpawnRequest};
+use crate::sim::world::cell_grid;
+use crate::sim::world::cell_overlay;
 
 /// `AnimClass` constructor `drawFlags` shared by death and SHP debris producers
 /// (`0x0073871E`, `0x00738854`, `0x00416660`, `0x00441A04`, `0x00441D01`,
@@ -650,7 +652,11 @@ impl Simulation {
                 crate::sim::crew_survival::foundation_cells(rx, ry, &object.foundation)
             {
                 let (x, y) = super::inviso_scatter::random_direction_coord(
-                    self.cell_grid(),
+                    cell_grid(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.resolved_terrain.as_ref(),
+                    ),
                     &mut self.scenario_rng,
                     i32::from(cell_rx) * 256 + 0x80,
                     i32::from(cell_ry) * 256 + 0x80,
@@ -711,10 +717,14 @@ impl Simulation {
                 let explosive = self.resolved_terrain.as_ref().is_some_and(|terrain| {
                     let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
                         .lookup_world(coord.x, coord.y);
-                    self.cell_overlay(cell)
-                        .overlay_id
-                        .and_then(|id| rules.overlay_registry().flags(id))
-                        .is_some_and(|flags| flags.explodes)
+                    cell_overlay(
+                        self.resolved_terrain.as_ref(),
+                        self.overlay_grid.as_ref(),
+                        cell,
+                    )
+                    .overlay_id
+                    .and_then(|id| rules.overlay_registry().flags(id))
+                    .is_some_and(|flags| flags.explodes)
                 });
                 if !explosive {
                     continue;

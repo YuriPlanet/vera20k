@@ -7,6 +7,7 @@ use crate::map::map_file::MapFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::house_state::HouseState;
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::world::FrameEffects;
 
 fn arena(retail: Option<RuleSet>) -> (Simulation, RuleSet, OverlayTypeRegistry) {
@@ -177,7 +178,14 @@ fn airborne_cell_tag_uses_physical_cell_and_ignores_arrival_bridge_suppression()
         .clone()
         .with_destination_for_test(crate::sim::components::DriveCoord::cell(17, 15, 0));
     assert_ne!(
-        crate::sim::movement::coord_cell(sim.foot_navigation_coordinate(actor).unwrap()),
+        crate::sim::movement::coord_cell(
+            foot_navigation_coordinate(
+                &sim.substrate.entities,
+                sim.resolved_terrain.as_ref(),
+                actor
+            )
+            .unwrap()
+        ),
         (15, 15)
     );
     assert!(!sim.substrate.entities.get(actor).unwrap().on_bridge());

@@ -12,6 +12,7 @@ use crate::sim::combat::{combat_weapon, fire_coord};
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::edge_cell::Edge;
+use crate::sim::world::sim_house_ownership::owner_is_human;
 
 impl Simulation {
     ///418006..418030: raw Target presence chooses1/10, preserving pending ammo.
@@ -148,8 +149,14 @@ impl Simulation {
         )
         .expect("live aircraft NavCom");
         let facing = if distance < 512 {
-            crate::sim::movement::turret::facing_toward_target(entity, &target, self)
-                .expect("live approach Target")
+            crate::sim::movement::turret::facing_toward_target(
+                entity,
+                &target,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+            )
+            .expect("live approach Target")
         } else {
             let object = self.interner.object_type(entity.type_ref(), rules).unwrap();
             let snap = crate::sim::combat::build_attacker_snapshot(entity, target, None);
@@ -200,7 +207,7 @@ impl Simulation {
             ammo: entity.ammo().map_or(-1, |a| a.current()),
             target: crate::sim::combat::target_present(entity.attack_target.target(), self),
             leaves_map: entity.is_mission_only(),
-            human: self.owner_is_human(entity.owner()),
+            human: owner_is_human(&self.session, &self.houses, entity.owner()),
             airstrike: entity.airstrike_link().is_some(),
         };
         let visit = attack_mission::exit_visit(

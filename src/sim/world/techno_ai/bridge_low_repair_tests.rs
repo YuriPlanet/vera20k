@@ -7,6 +7,7 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::bridge_test_evidence::{load_shrapnel as loaded_shrapnel, save_scene};
+use crate::sim::world::cell_content::cell_objects;
 use serde_json::{Value, json};
 
 fn export_scene(scene: &HeadlessScenario, phase: &str) {
@@ -261,10 +262,13 @@ fn cross_repaired_road(scene: &mut HeadlessScenario) {
             assert!(crossed_gap, "the FV must physically cross the repaired row");
             assert_eq!(actor.position.exact_z_leptons(), Some(208));
             assert!(
-                runtime
-                    .simulation
-                    .cell_objects((115, 63), MovementLayer::Ground)
-                    .any(|object| object == crate::sim::occupancy::CellObjectMember::Entity(fv))
+                cell_objects(
+                    &runtime.simulation.substrate.occupancy,
+                    &runtime.simulation.terrain_objects,
+                    (115, 63),
+                    MovementLayer::Ground
+                )
+                .any(|object| object == crate::sim::occupancy::CellObjectMember::Entity(fv))
             );
             eprintln!("SHRAPNEL_FV crossed after {} frames", frame + 1);
             return;
@@ -825,8 +829,13 @@ fn assert_no_naval_cell_member(sim: &crate::sim::world::Simulation, id: u64) {
     // reservation is independent and must not be cleared by this assertion.
     for x in 113..=117 {
         assert!(
-            !sim.cell_objects((x, 59), MovementLayer::Ground)
-                .any(|member| { member == crate::sim::occupancy::CellObjectMember::Entity(id) })
+            !cell_objects(
+                &sim.substrate.occupancy,
+                &sim.terrain_objects,
+                (x, 59),
+                MovementLayer::Ground
+            )
+            .any(|member| { member == crate::sim::occupancy::CellObjectMember::Entity(id) })
         );
     }
 }

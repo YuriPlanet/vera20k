@@ -8,6 +8,7 @@ use crate::sim::bridge_state::damage_dispatch::{self, CellFields, CellReader, Da
 use crate::sim::bridge_state::publication::CellCoord;
 use crate::sim::bridge_state::ramp_repair::{Family, HutCells};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::cell_content::cell_overlay;
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -101,7 +102,12 @@ impl CellReader for LiveCells<'_> {
     fn fields(&self, cell: Self::Cell) -> CellFields {
         let terrain = self.terrain();
         // Every bridge writer publishes CellClass+44 synchronously.
-        let overlay = self.sim.cell_overlay(cell).overlay_id;
+        let overlay = cell_overlay(
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            cell,
+        )
+        .overlay_id;
         CellFields {
             flags: terrain.native_cell_flags(cell),
             tile: terrain.native_cell_tile_index(cell),

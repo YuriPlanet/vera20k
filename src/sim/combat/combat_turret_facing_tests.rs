@@ -82,9 +82,14 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
     );
     advance(&mut sim, None);
     let actor = sim.substrate.entities.get(ifv).unwrap();
-    let first_aim =
-        crate::sim::movement::turret::facing_toward_target(actor, &TargetKind::Entity(first), &sim)
-            .unwrap();
+    let first_aim = crate::sim::movement::turret::facing_toward_target(
+        actor,
+        &TargetKind::Entity(first),
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+    )
+    .unwrap();
     assert_eq!(
         actor.barrel_facing.as_ref().unwrap().destination(),
         first_aim
@@ -124,7 +129,9 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
     let expected = crate::sim::movement::turret::facing_toward_target(
         actor,
         &TargetKind::Entity(second),
-        &sim,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
     )
     .unwrap();
     assert_ne!(expected, first_aim);
@@ -312,9 +319,17 @@ fn save_load_round_trip_on_kill_tick() {
         .set_for_test(Some(TargetKind::Entity(2)));
     let toward_target = {
         let e = sim.substrate.entities.get(1).unwrap();
-        facing_update(e, &sim, &rules, &sim.interner, sim.session.binary_frame())
-            .turret_destination
-            .expect("turreted")
+        facing_update(
+            e,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &rules,
+            &sim.interner,
+            sim.session.binary_frame(),
+        )
+        .turret_destination
+        .expect("turreted")
     };
     sim.substrate.entities.get_mut(1).unwrap().barrel_facing =
         Some(FacingClass::new(toward_target, 100));
@@ -677,7 +692,9 @@ fn turret_cadence_matches_the_original() {
             }
             let update = facing_update(
                 sim.substrate.entities.get(1).unwrap(),
-                &sim,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
                 &rules,
                 &sim.interner,
                 frame,

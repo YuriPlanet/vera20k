@@ -589,7 +589,9 @@ impl Simulation {
         // `0x004F950E`, `0x004F956A`).
         let Some((rx, ry, _, _)) = crate::sim::combat::resolve_target_coords(
             &crate::sim::combat::TargetKind::Entity(target),
-            self,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
         ) else {
             return;
         };

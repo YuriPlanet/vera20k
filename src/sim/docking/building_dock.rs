@@ -74,11 +74,14 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::combat::TargetKind;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::cell_objects;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 ///Type+ED4: original45C300 startup's22 terminated rows at89D368+id*78.
@@ -122,7 +125,7 @@ pub(crate) fn building_has_clear_foundation_exit(
     let Some(building) = sim.substrate.entities.get(building_id) else {
         return false;
     };
-    let Some(object) = sim.entity_object_type(building, rules) else {
+    let Some(object) = entity_object_type(&sim.interner, building, rules) else {
         return false;
     };
     let Some(terrain) = sim.resolved_terrain.as_ref() else {
@@ -134,7 +137,12 @@ pub(crate) fn building_has_clear_foundation_exit(
     let cells = NativeCellQuery::canonical(terrain);
     let map = CellPassabilityMap {
         native_cells: Some(&cells),
-        ..sim.cell_passability_map()
+        ..cell_passability_map(
+            &sim.substrate.raw_cell_occupation,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+        )
     };
     foundation_exit_list(&object.foundation).any(|(dx, dy)| {
         let at = (
@@ -146,10 +154,14 @@ pub(crate) fn building_has_clear_foundation_exit(
         }
         let cell = cells.lookup(at);
         let at_cell = cells.coord(cell);
-        if sim
-            .cell_objects((at_cell.0 as u16, at_cell.1 as u16), MovementLayer::Ground)
-            .next()
-            .is_some()
+        if cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            (at_cell.0 as u16, at_cell.1 as u16),
+            MovementLayer::Ground,
+        )
+        .next()
+        .is_some()
         {
             return false;
         }
@@ -911,7 +923,7 @@ pub(crate) fn building_dock_cell(
 ) -> Option<(u16, u16)> {
     use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
     let producer = sim.substrate.entities.get(producer_id)?;
-    let object = sim.entity_object_type(producer, rules)?;
+    let object = entity_object_type(&sim.interner, producer, rules)?;
     let location =
         crate::sim::movement::ground_pose::object_location(producer, sim.resolved_terrain.as_ref());
     let nw = (

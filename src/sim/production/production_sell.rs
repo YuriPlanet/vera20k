@@ -68,6 +68,7 @@ use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::BuildingDown;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::owner_is_human;
 use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
 #[cfg(all(test, tests_sim_production))]
@@ -638,7 +639,8 @@ fn qualifying_undeploy(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
         && sale_archive(entity)
         && sim.construction_yard_redeploy_core_gate(
             entity,
-            sim.owner_is_human(entity.owner()) || entity.sale_admitted_delegated_redeploy(),
+            owner_is_human(&sim.session, &sim.houses, entity.owner())
+                || entity.sale_admitted_delegated_redeploy(),
         )
 }
 

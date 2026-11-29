@@ -38,6 +38,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::overlay_grid::OverlayCell;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_content::cell_overlay;
 
 /// Set in every kept [`EntryFacts::code2_chain`] word, so 0 is "not walked
 /// yet". Below the two flags the word holds the walk's
@@ -332,7 +333,11 @@ impl CellFacts {
                 *sim.playfield_bounds,
                 &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
             ),
-            overlay: sim.cell_overlay(cell),
+            overlay: cell_overlay(
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                cell,
+            ),
             terrain_object: terrain_object.is_some(),
             ground_listed: listed(MovementLayer::Ground),
             deck_listed: listed(MovementLayer::Bridge),

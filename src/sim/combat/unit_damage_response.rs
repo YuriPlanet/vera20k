@@ -20,11 +20,13 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::{MaskedX87Ordering, sqrt_approx_length};
 
@@ -121,7 +123,18 @@ impl Simulation {
         //73840A is vt1B8 GetMapCoords (signed coordinate /256), not a
         // neighbouring entity, its former NavCom or a cached path cell.
         let coord = crate::sim::movement::ground_pose::position_world_coord(&unit.position);
-        let cell = self.nearby_passable_cell(
+        let cell = nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             (
                 i32::from(crate::util::lepton::lepton_to_cell_packed(coord.x)),
                 i32::from(crate::util::lepton::lepton_to_cell_packed(coord.y)),
@@ -201,7 +214,7 @@ impl Simulation {
                 owner,
                 source_owner,
             )
-            || self.owner_is_human(owner)
+            || owner_is_human(&self.session, &self.houses, owner)
         {
             return;
         }

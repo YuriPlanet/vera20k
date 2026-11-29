@@ -97,6 +97,7 @@ use crate::sim::combat::fire_error::FireError;
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::world::entity_object_type;
 
 /// `Relation` values (appendix 8.3, enum 9).
 const RELATION_SELF: i64 = 0;
@@ -211,7 +212,7 @@ impl Reader<'_> {
 
     /// The appendix 7.1 properties `object_property` leaves to this module.
     pub(super) fn more_object_property(&self, entity: &GameEntity, name: &str) -> (i64, Status) {
-        let object = || self.sim.entity_object_type(entity, self.rules);
+        let object = || entity_object_type(&self.sim.interner, entity, self.rules);
         let frame = self.sim.session.binary_frame();
         let id = entity.stable_id();
         let value = match name {

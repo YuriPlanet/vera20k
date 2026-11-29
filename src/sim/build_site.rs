@@ -26,9 +26,11 @@ use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellObjectMember, RawCellKey};
+use crate::sim::world::cell_objects;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// CellClass+0x140 bit tested beside `0x400` by both the overlay and the
@@ -294,7 +296,13 @@ pub(crate) fn flush_for_placement(
         if overlay.is_some_and(|overlay| !(wall_tower && overlay == OVERLAY_GAWALL)) {
             return Flush::Blocked;
         }
-        let Some(first) = sim.cell_objects((rx, ry), MovementLayer::Ground).next() else {
+        let Some(first) = cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            (rx, ry),
+            MovementLayer::Ground,
+        )
+        .next() else {
             continue;
         };
         let CellObjectMember::Entity(id) = first else {
@@ -353,9 +361,14 @@ fn objects_admit(
     let members: Vec<CellObjectMember> = match cell {
         NativeCellIdentity::Real(index) => {
             let cell = &terrain.cells()[index];
-            sim.cell_objects((cell.rx, cell.ry), MovementLayer::Ground)
-                .filter(|member| Some(*member) != lifted_id.map(CellObjectMember::Entity))
-                .collect()
+            cell_objects(
+                &sim.substrate.occupancy,
+                &sim.terrain_objects,
+                (cell.rx, cell.ry),
+                MovementLayer::Ground,
+            )
+            .filter(|member| Some(*member) != lifted_id.map(CellObjectMember::Entity))
+            .collect()
         }
         // The shared dummy carries no object list.
         NativeCellIdentity::Dummy => Vec::new(),
@@ -401,8 +414,14 @@ fn objects_admit(
                     return None;
                 };
                 let cell = &terrain.cells()[index];
-                sim.nearest_cell_object((cell.rx, cell.ry), MovementLayer::Ground, lifted_id)
-                    .map(CellObjectMember::Entity)
+                nearest_cell_object(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    (cell.rx, cell.ry),
+                    MovementLayer::Ground,
+                    lifted_id,
+                )
+                .map(CellObjectMember::Entity)
             })
             .or_else(|| members.iter().find(|member| is_terrain(member)).copied());
         match blocker {

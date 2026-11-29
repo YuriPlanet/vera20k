@@ -3,6 +3,7 @@ use crate::sim::{command::Command, pathfinding::PathGrid};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::sim::movement::foot_navigation_coordinate;
 pub(super) use crate::sim::world::entry_test_fixture::{fixture, fixture_with_rules};
 
 fn broken_strip(sim: &mut Simulation) {
@@ -1239,7 +1240,9 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         DriveCoord::cell(7, 8, 999),
     ));
     e.locomotor = None;
-    let coord = sim.foot_navigation_coordinate(id).unwrap();
+    let coord =
+        foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id)
+            .unwrap();
     assert_eq!(
         serde_json::json!([coord.x, coord.y, coord.z]),
         rows[11]["output"]["coordinates"][0]
@@ -1260,7 +1263,15 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
         let current = crate::sim::movement::ground_pose::position_world_coord(
             &sim.substrate.entities.get(rocketeer).unwrap().position,
         );
-        assert_eq!(sim.foot_navigation_coordinate(rocketeer).unwrap(), current);
+        assert_eq!(
+            foot_navigation_coordinate(
+                &sim.substrate.entities,
+                sim.resolved_terrain.as_ref(),
+                rocketeer
+            )
+            .unwrap(),
+            current
+        );
         if ordered {
             // Infantry's accepted Foot setter4D96C2..9707 runs after Jumpjet
             // MoveTo: reset timers/latch while preserving the retry dword.
@@ -1276,18 +1287,21 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             path_runtime.set_path_blocked_for_test(true);
             path_runtime.set_retries_left_for_test(256);
             let grid = sim.path_grid_snapshot();
-            assert!((sim.apply_command_with_overlays(
-                crate::sim::command::CommandSender::Player(None),
-                "Americans",
-                &Command::Move {
-                    entity_id: rocketeer,
-                    target_rx: 20,
-                    target_ry: 15,
-                },
-                &rules,
-                Some(&registry),
-                &mut crate::sim::world::FrameEffects::default()
-            )).is_ok());
+            assert!(
+                (sim.apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Americans",
+                    &Command::Move {
+                        entity_id: rocketeer,
+                        target_rx: 20,
+                        target_ry: 15,
+                    },
+                    &rules,
+                    Some(&registry),
+                    &mut crate::sim::world::FrameEffects::default()
+                ))
+                .is_ok()
+            );
             drop(grid);
             let mut expected_runtime =
                 crate::sim::components::FootPathRuntime::at_frame(sim.session.binary_frame());
@@ -1359,7 +1373,12 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             .jumpjet_runtime()
             .unwrap()
             .clone();
-        let coordinate = sim.foot_navigation_coordinate(rocketeer).unwrap();
+        let coordinate = foot_navigation_coordinate(
+            &sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            rocketeer,
+        )
+        .unwrap();
         // Map assets are deliberately skipped by the snapshot envelope.
         // Supply the same map-load grid and run the production restore owners
         // before resuming repair; this fixture has no wall contributions.
@@ -1378,7 +1397,12 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             .restore_map_authority_after_snapshot_load(&rules, &registry, None)
             .unwrap();
         assert_eq!(
-            restored.foot_navigation_coordinate(rocketeer).unwrap(),
+            foot_navigation_coordinate(
+                &restored.substrate.entities,
+                restored.resolved_terrain.as_ref(),
+                rocketeer
+            )
+            .unwrap(),
             coordinate
         );
         assert_eq!(
@@ -1592,14 +1616,17 @@ fn jumpjet_stop_command_keeps_native_moving_and_selected_coordinate() {
         .jumpjet_runtime()
         .unwrap()
         .clone();
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::Stop { entity_id: id },
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::Stop { entity_id: id },
+            &rules,
+            Some(&registry),
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     let state = sim
         .substrate
         .entities

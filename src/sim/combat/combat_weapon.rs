@@ -44,7 +44,8 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
-use crate::sim::world::Simulation;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 
 /// Which weapon slot the unit is using for this engagement.
 ///
@@ -758,6 +759,38 @@ pub(crate) fn verses_is_zero(warhead: Option<&WarheadType>, armor: ArmorId) -> b
     })
 }
 
+/// Class overrides and base-ladder arms whose answer never reads the target.
+fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -> Option<i32> {
+    match attacker.kind {
+        TechnoKind::Infantry if obj.deploy_fire => {
+            return Some(if attacker.deploy_fire_active {
+                obj.deploy_fire_weapon
+            } else {
+                attacker.open_transport_weapon.unwrap_or(0)
+            });
+        }
+        TechnoKind::Unit if attacker.deploy_fire_active && obj.deploy_fire => {
+            return Some(obj.deploy_fire_weapon);
+        }
+        _ => {}
+    }
+    // A @ 0x006F333B: turreted non-gattling types fire the gunner slot,
+    // unconditionally (`-1` collapses to 0).
+    if obj.turret_count > 0 && !obj.is_gattling {
+        return Some(if attacker.current_weapon_number == -1 {
+            0
+        } else {
+            attacker.current_weapon_number
+        });
+    }
+    // B @ 0x006F337D: an occupied building always reports slot 0
+    // (`BuildingClass::GetWeapon` then substitutes the occupant weapon).
+    if attacker.is_occupied_building {
+        return Some(0);
+    }
+    None
+}
+
 /// Weapon-slot selection with the class overrides that run BEFORE the base
 /// ladder. Returns the weapon-array index native returns; it never returns
 /// "no weapon" — legality is `GetFireError`'s job ([`super::fire_error`]).
@@ -774,17 +807,8 @@ pub(crate) fn what_weapon_should_i_use<'r>(
     target: Option<&TargetFacts>,
     get_weapon: impl Fn(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
-    match attacker.kind {
-        TechnoKind::Infantry if obj.deploy_fire => {
-            if attacker.deploy_fire_active {
-                return obj.deploy_fire_weapon;
-            }
-            return attacker.open_transport_weapon.unwrap_or(0);
-        }
-        TechnoKind::Unit if attacker.deploy_fire_active && obj.deploy_fire => {
-            return obj.deploy_fire_weapon;
-        }
-        _ => {}
+    if let Some(index) = target_independent_weapon_index(obj, attacker) {
+        return index;
     }
     techno_what_weapon_should_i_use(rules, obj, attacker, target, get_weapon)
 }
@@ -832,20 +856,6 @@ fn techno_what_weapon_should_i_use<'r>(
     target: Option<&TargetFacts>,
     get_weapon: impl Fn(i32) -> Option<&'r WeaponType>,
 ) -> i32 {
-    // A @ 0x006F333B: turreted non-gattling types fire the gunner slot,
-    // unconditionally (`-1` collapses to 0).
-    if obj.turret_count > 0 && !obj.is_gattling {
-        return if attacker.current_weapon_number == -1 {
-            0
-        } else {
-            attacker.current_weapon_number
-        };
-    }
-    // B @ 0x006F337D: an occupied building always reports slot 0
-    // (`BuildingClass::GetWeapon` then substitutes the occupant weapon).
-    if attacker.is_occupied_building {
-        return 0;
-    }
     // C @ 0x006F3391 / D @ 0x006F33AB: both slots must resolve to a weapon.
     let Some(secondary) = get_weapon(1) else {
         return 0;
@@ -1218,7 +1228,10 @@ pub(crate) fn select_weapon_against<'a>(
     attacker_obj: &'a ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetKind>,
-    world: &Simulation,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
     alliances: Option<&HouseAlliances>,
@@ -1230,7 +1243,10 @@ pub(crate) fn select_weapon_against<'a>(
         attacker_obj,
         attacker,
         target,
-        world,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
         interner,
         cells.as_ref(),
         alliances,
@@ -1245,7 +1261,10 @@ pub fn select_weapon_against_in_query<'a>(
     attacker_obj: &'a ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetKind>,
-    world: &Simulation,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     interner: &StringInterner,
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
@@ -1256,7 +1275,10 @@ pub fn select_weapon_against_in_query<'a>(
         attacker_obj,
         attacker,
         target,
-        world,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
         interner,
         cells,
         alliances,
@@ -1268,7 +1290,7 @@ pub fn select_weapon_against_in_query<'a>(
             attacker_entity,
             attacker_obj,
             index,
-            &world.substrate.entities,
+            entities,
             interner,
         ),
     ))
@@ -1284,18 +1306,24 @@ pub(crate) fn select_weapon_index_against_in_query(
     attacker_obj: &ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetKind>,
-    world: &Simulation,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     interner: &StringInterner,
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
 ) -> Option<i32> {
+    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+        return Some(index);
+    }
     let terrain = cells.map(NativeCellQuery::terrain);
     let target_facts = match target.copied() {
         Some(TargetKind::Entity(target_id)) => {
             // SelectWeapon6F3330 distinguishes Techno bit0 from Terrain
             // WhatAmI24 before its shared ladder. The Object-ID arm retains
             // the actual Terrain identity rather than treating it as NULL.
-            if let Some(target_entity) = world.substrate.entities.get(target_id) {
+            if let Some(target_entity) = entities.get(target_id) {
                 let target_obj = interner.object_type(target_entity.type_ref(), rules)?;
                 let is_ally = is_ally_by_object(
                     alliances,
@@ -1308,7 +1336,7 @@ pub(crate) fn select_weapon_index_against_in_query(
                     target_obj,
                     terrain,
                     is_ally,
-                    world.session.binary_frame() as i32,
+                    binary_frame as i32,
                     rules,
                     interner,
                 );
@@ -1324,7 +1352,7 @@ pub(crate) fn select_weapon_index_against_in_query(
                 }
                 Some(facts)
             } else {
-                world.terrain_objects.objects().get(&target_id)?;
+                terrain_objects.objects().get(&target_id)?;
                 Some(TargetFacts::Terrain)
             }
         }
@@ -1332,10 +1360,7 @@ pub(crate) fn select_weapon_index_against_in_query(
             rx,
             ry,
             terrain,
-            world
-                .overlay_grid
-                .as_ref()
-                .and_then(|grid| grid.cell(rx, ry).overlay_id),
+            overlays.and_then(|grid| grid.cell(rx, ry).overlay_id),
         )),
         None => None,
     };
@@ -1349,7 +1374,7 @@ pub(crate) fn select_weapon_index_against_in_query(
                 attacker_entity,
                 attacker_obj,
                 index,
-                &world.substrate.entities,
+                entities,
                 rules,
                 interner,
             )
@@ -1531,6 +1556,7 @@ pub(crate) fn get_weapon_record<'r>(
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
+    use crate::sim::world::Simulation;
 
     #[test]
     fn installed_upgrade_records_select_per_index_and_follow_removal() {
@@ -1864,6 +1890,40 @@ mod tests {
             aircraft_spawn_collision: false,
             ammo: -1,
         }
+    }
+
+    #[test]
+    fn turreted_selection_does_not_resolve_the_target() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=TURRET\n[TURRET]\nStrength=100\nTurretCount=1\n",
+        ))
+        .unwrap();
+        let obj = rules.object("TURRET").unwrap();
+        let mut entity = GameEntity::test_default(1, "TURRET", "Americans", 0, 0);
+        entity.set_category_for_test(EntityCategory::Unit);
+        let mut attacker = attacker_facts(&entity, obj);
+        attacker.current_weapon_number = 1;
+        let sim = Simulation::new();
+        let interner = crate::sim::intern::test_interner();
+
+        assert_eq!(
+            select_weapon_index_against_in_query(
+                &rules,
+                &entity,
+                obj,
+                &attacker,
+                Some(&TargetKind::Entity(99)),
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                &interner,
+                None,
+                None,
+            ),
+            Some(1),
+            "the turreted arm needs no target facts"
+        );
     }
 
     fn techno<'a>(obj: &'a ObjectType, kind: TechnoKind) -> TargetFacts<'a> {

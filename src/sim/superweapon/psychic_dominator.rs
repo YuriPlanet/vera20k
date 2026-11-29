@@ -51,11 +51,13 @@
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimId;
+use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::next_cell_object;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{NativeF64Bits, X87Chop53, X87Ordering};
 
@@ -398,14 +400,28 @@ fn mind_control_area(
         let Some((cell, _)) = super::cell_grid::selected_cell_list(sim, x, y) else {
             continue;
         };
-        let mut current = sim.nearest_cell_object(cell, MovementLayer::Ground, None);
+        let mut current = nearest_cell_object(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            cell,
+            MovementLayer::Ground,
+            None,
+        );
         while let Some(id) = current {
             if sim.can_be_perma_mind_controlled(id, rules) {
                 sim.perma_capture(id, owner, rules, overlay_registry, frame_effects);
                 captured.push(id);
             }
             // Object+0x30 after the capture: a Terrain object ends the walk.
-            current = match sim.next_cell_object(CellObjectMember::Entity(id)) {
+            current = match next_cell_object(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                CellObjectMember::Entity(id),
+            ) {
                 Some(CellObjectMember::Entity(next)) => Some(next),
                 _ => None,
             };

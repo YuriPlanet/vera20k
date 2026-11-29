@@ -107,7 +107,9 @@ impl Simulation {
         let coord = crate::sim::movement::nav_target_coordinate(
             destination,
             Some(id),
-            self,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
             self.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         )

@@ -15,7 +15,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerEffect;
-use crate::util::forked::Forked;
 
 use super::FrameAdvanceError;
 use super::FrameEffects;
@@ -33,8 +32,8 @@ impl Simulation {
     /// Mark the smudge grid's dirty cells. The grids are the world's fields
     /// (`util::forked`): with no dirt pending, neither is written.
     pub(crate) fn flush_smudge_dirty(
-        smudge_grid: &mut Forked<Option<SmudgeGrid>>,
-        dirty_cells: &mut Forked<DirtyCells>,
+        smudge_grid: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
     ) {
         if !smudge_grid.as_ref().is_some_and(SmudgeGrid::has_dirty) {
             return;
@@ -433,38 +432,54 @@ impl Simulation {
     /// `MapClass+0xF4` (size width) and `MapClass+0xF8` (size height). No map
     /// size (a headless fixture) admits nothing.
     pub fn map_cell_in_bounds(&self, cell: (i16, i16)) -> bool {
-        self.map_size_diamond().is_some_and(|(width, height)| {
-            crate::map::playfield::size_diamond_contains(width, height, cell)
+        map_size_diamond(self.playfield_bounds(), self.playfield_size_height()).is_some_and(
+            |(width, height)| crate::map::playfield::size_diamond_contains(width, height, cell),
+        )
+    }
+}
+
+/// The cell addressing of this map. The loaded terrain owns it; before
+/// Fill the scenario's Size selects it.
+pub(crate) fn cell_grid(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+) -> crate::map::cell_index::CellGrid {
+    resolved_terrain
+        .map(|terrain| terrain.cell_grid())
+        .or_else(|| {
+            map_size_diamond(playfield_bounds, playfield_size_height)
+                .map(|(w, h)| crate::map::cell_index::CellGrid::for_map_size(w, h))
         })
-    }
+        .unwrap_or_default()
+}
 
-    /// The cell addressing of this map. The loaded terrain owns it; before
-    /// Fill the scenario's Size selects it.
-    pub(crate) fn cell_grid(&self) -> crate::map::cell_index::CellGrid {
-        self.resolved_terrain
-            .as_ref()
-            .map(|terrain| terrain.cell_grid())
-            .or_else(|| {
-                self.map_size_diamond()
-                    .map(|(w, h)| crate::map::cell_index::CellGrid::for_map_size(w, h))
-            })
-            .unwrap_or_default()
-    }
-
+impl Simulation {
     /// `MapClass+0xF4/+0xF8`, the `In_Bounds` diamond's width and height.
     pub fn map_size_diamond(&self) -> Option<(i32, i32)> {
-        self.playfield_bounds
-            .zip(*self.playfield_size_height)
-            .map(|(bounds, height)| (bounds.base, height))
+        map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
     }
+}
 
+/// `MapClass+0xF4/+0xF8`, the `In_Bounds` diamond's width and height.
+pub fn map_size_diamond(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+) -> Option<(i32, i32)> {
+    playfield_bounds
+        .zip(playfield_size_height)
+        .map(|(bounds, height)| (bounds.base, height))
+}
+
+impl Simulation {
     /// MapRect, `MapClass+0x124..+0x130` as `[left, top, width, height]`:
     /// `MapClass::Resize @ 0x00565C10` writes `(1, 1, SizeW + SizeH - 1,
     /// SizeW + SizeH - 1)`. Random cell draws read it
     /// (`MapClass::PlaceCrateAtRandomCell @ 0x0056BD8B`,
     /// `LightningStorm::Start @ 0x00539EE6`).
     pub(crate) fn map_rect(&self) -> Option<[i32; 4]> {
-        let (width, height) = self.map_size_diamond()?;
+        let (width, height) =
+            map_size_diamond(self.playfield_bounds(), self.playfield_size_height())?;
         let extent = width.wrapping_add(height).wrapping_sub(1);
         Some([1, 1, extent, extent])
     }

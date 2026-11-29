@@ -30,6 +30,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::house_tracking::HouseTracking;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 #[cfg(all(test, tests_sim_production))]
@@ -887,7 +888,7 @@ pub fn object_find_factory(
     require_online: bool,
 ) -> Option<u64> {
     let object = sim.entities().get(object_id)?;
-    let object_type = sim.entity_object_type(object, rules)?;
+    let object_type = entity_object_type(&sim.interner, object, rules)?;
     find_factory(
         sim,
         rules,
@@ -922,7 +923,7 @@ pub fn ares_object_factory(sim: &Simulation, rules: &RuleSet, object_id: u64) ->
     let Some(object) = sim.entities().get(object_id) else {
         return AresObjectFactory::Missing;
     };
-    let Some(object_type) = sim.entity_object_type(object, rules) else {
+    let Some(object_type) = entity_object_type(&sim.interner, object, rules) else {
         return AresObjectFactory::Missing;
     };
     match query_factory(
@@ -1012,7 +1013,7 @@ fn factory_candidates<'a>(
         .iter()
         .filter_map(move |&id| {
             let building = sim.substrate.entities.get(id)?;
-            let building_type = sim.entity_object_type(building, rules)?;
+            let building_type = entity_object_type(&sim.interner, building, rules)?;
             let factory_type = building_type.factory_type()?;
             (!building.lifecycle.in_limbo()
                 && building.mission.effective() != selling
@@ -1208,7 +1209,7 @@ pub(crate) fn initialize_factory_primary(sim: &mut Simulation, rules: &RuleSet, 
     if building.category() != EntityCategory::Structure || building.lifecycle.in_limbo() {
         return;
     }
-    let Some(ty) = sim.entity_object_type(building, rules) else {
+    let Some(ty) = entity_object_type(&sim.interner, building, rules) else {
         return;
     };
     if !ty.has_factory() {
@@ -1229,7 +1230,7 @@ pub(crate) fn initialize_factory_primary(sim: &mut Simulation, rules: &RuleSet, 
                     .is_some_and(|candidate| {
                         !candidate.lifecycle.in_limbo()
                             && sim.production.is_primary_factory(candidate_id)
-                            && sim.entity_object_type(candidate, rules).is_some_and(
+                            && entity_object_type(&sim.interner, candidate, rules).is_some_and(
                                 |candidate_type| same_primary_group(candidate_type, ty),
                             )
                     })
@@ -1251,8 +1252,7 @@ pub fn can_select_factory_primary(sim: &Simulation, rules: &RuleSet, id: u64) ->
     sim.substrate.entities.get(id).is_some_and(|building| {
         building.category() == EntityCategory::Structure
             && !sim.production.is_primary_factory(id)
-            && sim
-                .entity_object_type(building, rules)
+            && entity_object_type(&sim.interner, building, rules)
                 .is_some_and(|ty| !ty.invisible_in_game && ty.has_factory())
     })
 }
@@ -1271,7 +1271,7 @@ pub(crate) fn toggle_factory_primary(sim: &mut Simulation, rules: &RuleSet, id: 
         if building.category() != EntityCategory::Structure {
             return None;
         }
-        let ty = sim.entity_object_type(building, rules)?;
+        let ty = entity_object_type(&sim.interner, building, rules)?;
         ty.has_factory().then_some((building.owner(), ty))
     }) else {
         return false;
@@ -1290,8 +1290,7 @@ pub(crate) fn toggle_factory_primary(sim: &mut Simulation, rules: &RuleSet, id: 
             .filter(|&peer| {
                 sim.substrate.entities.get(peer).is_some_and(|candidate| {
                     !candidate.lifecycle.in_limbo()
-                        && sim
-                            .entity_object_type(candidate, rules)
+                        && entity_object_type(&sim.interner, candidate, rules)
                             .is_some_and(|peer_type| same_primary_group(peer_type, ty))
                 })
             })

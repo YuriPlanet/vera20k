@@ -37,7 +37,6 @@ use crate::sim::movement::air_movement::current_fly_height;
 use crate::sim::rocking::RockingState;
 use crate::sim::world::FrameEffects;
 use crate::util::fixed_math::SimFixed;
-use crate::util::forked::Forked;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 
 use super::{Simulation, UninitContext};
@@ -692,7 +691,7 @@ impl Simulation {
     pub(crate) fn crash_edge_sounds(
         interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
-        sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
+        sound_events: &mut FrameChannel<SimSoundEvent>,
         session: &ScenarioSession,
         houses: &Houses,
         id: u64,
@@ -715,7 +714,8 @@ impl Simulation {
             let crashing_sound = object.and_then(|object| object.crashing_sound.as_deref());
             // NPatch (NPExt item 19, #2956): a Magnetron drop is not a
             // self-powered crash; NPExt suppresses the crash voice and sound.
-            let magnetron_drop = rules.npatch_fixes() && entity.seldom.drop_credit.being_manipulated();
+            let magnetron_drop =
+                rules.npatch_fixes() && entity.seldom.drop_credit.being_manipulated();
             if let Some(voice) = voice
                 && Simulation::is_human_player(session, houses, owner)
                 && !magnetron_drop

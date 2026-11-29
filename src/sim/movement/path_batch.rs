@@ -219,16 +219,23 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
+use crate::sim::movement::foot_path::find_path_redirect;
+use crate::sim::movement::foot_path::foot_path_threat_coefficient;
+use crate::sim::movement::foot_path::foot_search_allows_hierarchy;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_search::PathSearchFailure;
 use crate::sim::pathfinding::{BlockerNeighborCounts, PathGrid, search_steps};
 use crate::sim::radio::Contacts;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::world::{EntryFacts, Simulation};
 
 /// The most registrations one turn of a live object pass takes: the turn of
@@ -793,70 +800,91 @@ impl Simulation {
         batch.pending.push((id, request));
         true
     }
+}
 
-    /// The recursion whose answer `id`'s next request this frame takes, if
-    /// the pass answered one: that request resumes as the recursion runs.
-    pub(super) fn answered_recursion(&self, id: u64) -> Option<WaitingRequest> {
-        self.path_batch
-            .as_ref()?
-            .ready
-            .get(&id)
-            .filter(|slot| !slot.claimed && slot.request.is_recursion())
-            .map(|slot| slot.request)
+/// The recursion whose answer `id`'s next request this frame takes, if
+/// the pass answered one: that request resumes as the recursion runs.
+pub(super) fn answered_recursion(
+    path_batch: Option<&crate::sim::movement::path_batch::PathBatch>,
+    id: u64,
+) -> Option<WaitingRequest> {
+    path_batch?
+        .ready
+        .get(&id)
+        .filter(|slot| !slot.claimed && slot.request.is_recursion())
+        .map(|slot| slot.request)
+}
+
+/// The urgency `id`'s code-2 ladder searches at, given `now`, the
+/// urgency it asks this frame: the urgency of the re-path this pass
+/// answered, if it answered one; see the module docs.
+pub(super) fn batched_code2_urgency(
+    path_batch: Option<&crate::sim::movement::path_batch::PathBatch>,
+    id: u64,
+    now: u8,
+) -> u8 {
+    match path_batch
+        .and_then(|batch| batch.ready.get(&id))
+        .map(|slot| slot.request)
+    {
+        Some(WaitingRequest::Code2Ladder { urgency }) => urgency,
+        _ => now,
     }
+}
 
-    /// The urgency `id`'s code-2 ladder searches at, given `now`, the
-    /// urgency it asks this frame: the urgency of the re-path this pass
-    /// answered, if it answered one; see the module docs.
-    pub(super) fn batched_code2_urgency(&self, id: u64, now: u8) -> u8 {
-        match self
-            .path_batch
-            .as_ref()
-            .and_then(|batch| batch.ready.get(&id))
-            .map(|slot| slot.request)
-        {
-            Some(WaitingRequest::Code2Ladder { urgency }) => urgency,
-            _ => now,
-        }
+/// The batched answer for `request`'s core search toward `goal`, if one
+/// was computed for this request.
+pub(super) fn take_batched_search(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    request: &FootPathRequest,
+    goal: DriveCoord,
+    rules: &RuleSet,
+) -> Option<Result<Vec<i32>, MovePathFailure>> {
+    // Only ordinary zero-prefix requests register with the batch. A
+    // train extending its last queued step has a different search origin.
+    if request.retain_head {
+        return None;
     }
-
-    /// The batched answer for `request`'s core search toward `goal`, if one
-    /// was computed for this request.
-    pub(super) fn take_batched_search(
-        &mut self,
-        request: &FootPathRequest,
-        goal: DriveCoord,
-        rules: &RuleSet,
-    ) -> Option<Result<Vec<i32>, MovePathFailure>> {
-        // Only ordinary zero-prefix requests register with the batch. A
-        // train extending its last queued step has a different search origin.
-        if request.retain_head {
-            return None;
-        }
-        let id = request.entity_id;
-        if !self
-            .path_batch
-            .as_ref()?
-            .ready
-            .get(&id)
-            .is_some_and(|slot| slot.answer.is_some())
-        {
-            return None;
-        }
-        let key = self.foot_search_key(request, goal, rules)?;
-        let batch = self.path_batch.as_mut()?;
-        let slot = batch.ready.get_mut(&id)?;
-        if slot.answer.as_ref()?.key != key {
-            return None;
-        }
-        let answer = slot.answer.take()?;
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            batch.used[slot.request.kind()] += 1;
-        }
-        Some(answer.found)
+    let id = request.entity_id;
+    if !path_batch_slot
+        .as_ref()?
+        .ready
+        .get(&id)
+        .is_some_and(|slot| slot.answer.is_some())
+    {
+        return None;
     }
+    let key = foot_search_key(
+        playfield_bounds,
+        entities,
+        interner,
+        session,
+        teams,
+        terrain,
+        request,
+        goal,
+        rules,
+    )?;
+    let batch = path_batch_slot.as_mut()?;
+    let slot = batch.ready.get_mut(&id)?;
+    if slot.answer.as_ref()?.key != key {
+        return None;
+    }
+    let answer = slot.answer.take()?;
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        batch.used[slot.request.kind()] += 1;
+    }
+    Some(answer.found)
+}
 
+impl Simulation {
     /// The start of the live object pass: search for the Foots registered
     /// last frame, at most [`SEARCHES_PER_PASS`] of them besides their code-2
     /// re-paths, which take a turn per urgency within its
@@ -1025,42 +1053,49 @@ impl Simulation {
             .iter()
             .flat_map(|batch| batch.pending.iter().map(|&(id, _)| id))
     }
+}
 
-    /// Empty the batch's entry-fact tables ([`EntryFacts`]) before a batch of
-    /// core searches, or one a Foot runs at its own turn, reads the world:
-    /// until the world changes, the searches keep the facts they read there
-    /// ([`Self::entry_facts`]). `chains` also empties the code-2 chains,
-    /// which only a batch's searches share ([`EntryFacts::code2_chain`]).
-    /// Nothing while batching is off.
-    pub(super) fn empty_entry_facts(&mut self, chains: bool) {
-        let (Some(terrain), Some(batch)) =
-            (self.resolved_terrain.as_ref(), self.path_batch.as_mut())
-        else {
-            return;
-        };
-        let cells = terrain.cells().len();
-        batch
-            .entry_facts
-            .reset(cells, self.substrate.entities.slot_count());
-        if chains {
-            batch.entry_facts.reset_chains(cells);
-        }
+/// Empty the batch's entry-fact tables ([`EntryFacts`]) before a batch of
+/// core searches, or one a Foot runs at its own turn, reads the world:
+/// until the world changes, the searches keep the facts they read there
+/// ([`Self::entry_facts`]). `chains` also empties the code-2 chains,
+/// which only a batch's searches share ([`EntryFacts::code2_chain`]).
+/// Nothing while batching is off.
+pub(super) fn empty_entry_facts(
+    entities: &EntityStore,
+    path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    chains: bool,
+) {
+    let (Some(terrain), Some(batch)) = (resolved_terrain, path_batch_slot.as_mut()) else {
+        return;
+    };
+    let cells = terrain.cells().len();
+    batch.entry_facts.reset(cells, entities.slot_count());
+    if chains {
+        batch.entry_facts.reset_chains(cells);
     }
+}
 
-    /// The tables a core search keeps its entry facts in, emptied by
-    /// [`Self::empty_entry_facts`] since the world last changed; `None`
-    /// while batching is off.
-    pub(super) fn entry_facts(&self) -> Option<&EntryFacts> {
-        Some(&self.path_batch.as_ref()?.entry_facts)
+/// The tables a core search keeps its entry facts in, emptied by
+/// [`Self::empty_entry_facts`] since the world last changed; `None`
+/// while batching is off.
+pub(super) fn entry_facts(
+    path_batch_slot: &Option<crate::sim::movement::path_batch::PathBatch>,
+) -> Option<&EntryFacts> {
+    Some(&path_batch_slot.as_ref()?.entry_facts)
+}
+
+/// The end of the live object pass: its answers expire.
+pub(crate) fn finish_batched_path_searches(
+    path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
+) {
+    if let Some(batch) = path_batch_slot.as_mut() {
+        batch.ready.clear();
     }
+}
 
-    /// The end of the live object pass: its answers expire.
-    pub(crate) fn finish_batched_path_searches(&mut self) {
-        if let Some(batch) = self.path_batch.as_mut() {
-            batch.ready.clear();
-        }
-    }
-
+impl Simulation {
     /// The searches for `turn`, which starts with its re-path turns in
     /// order, `repaths` registrations each, within `bounds`. Returns its
     /// turns, the cells every search expanded, each re-path turn's share of
@@ -1089,10 +1124,15 @@ impl Simulation {
         );
         // Every search reads the same world, so a cell's or blocker's entry
         // facts and a cell's code-2 chain are read once a batch and shared.
-        self.empty_entry_facts(true);
+        empty_entry_facts(
+            &self.substrate.entities,
+            &mut self.path_batch,
+            self.resolved_terrain.as_ref(),
+            true,
+        );
         let sim = &*self;
         let counts = sim.movement_pass_cache.current_blocker_plane();
-        let facts = sim.entry_facts().expect("batching is on");
+        let facts = entry_facts(&sim.path_batch).expect("batching is on");
         let dummy = sim
             .resolved_terrain
             .as_ref()
@@ -1237,17 +1277,42 @@ impl Simulation {
         keep_searching: Option<&dyn Fn(u32) -> bool>,
     ) -> Option<BatchedSearch> {
         let request = match request {
-            WaitingRequest::Code2Ladder { urgency } => self.code2_ladder_request(id, urgency)?,
+            WaitingRequest::Code2Ladder { urgency } => code2_ladder_request(
+                self.playfield_bounds(),
+                &self.substrate.entities,
+                id,
+                urgency,
+            )?,
             WaitingRequest::NoQueue
             | WaitingRequest::RetryRecursion
-            | WaitingRequest::StraightReentry { .. } => self.no_queue_request(id)?,
+            | WaitingRequest::StraightReentry { .. } => {
+                no_queue_request(self.playfield_bounds(), &self.substrate.entities, id)?
+            }
         };
         let goal = request.destination;
         let answer = self.find_path_target_answer(id, goal, rules).ok()??;
-        if self
-            .find_path_redirect(id, goal, answer, rules)
-            .ok()?
-            .is_some()
+        if find_path_redirect(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            goal,
+            answer,
+            rules,
+        )
+        .ok()?
+        .is_some()
         {
             return None;
         }
@@ -1273,85 +1338,97 @@ impl Simulation {
             return None;
         }
         Some(BatchedSearch {
-            key: self.foot_search_key(&request, goal, rules)?,
+            key: foot_search_key(
+                self.playfield_bounds(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.team_script_vm,
+                self.resolved_terrain.as_ref(),
+                &request,
+                goal,
+                rules,
+            )?,
             found,
         })
     }
+}
 
-    /// The no-queue request `id` makes now: Walk's toward its destination,
-    /// Drive/Ship's toward its track destination, at urgency 0. Its calls are
-    /// `FootClass::Find_Path` (`0x004D3920`) at Walk `0x0075AFC5`, Drive
-    /// `0x004B28A3` and Ship `0x006A1EF3`.
-    fn no_queue_request(&self, id: u64) -> Option<FootPathRequest> {
-        let destination = no_queue_destination(self.substrate.entities.get(id)?)?;
-        FootPathRequest::track(
-            &self.substrate.entities,
-            id,
-            destination,
-            0,
-            self.playfield_bounds(),
-        )
-    }
+/// The no-queue request `id` makes now: Walk's toward its destination,
+/// Drive/Ship's toward its track destination, at urgency 0. Its calls are
+/// `FootClass::Find_Path` (`0x004D3920`) at Walk `0x0075AFC5`, Drive
+/// `0x004B28A3` and Ship `0x006A1EF3`.
+fn no_queue_request(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    id: u64,
+) -> Option<FootPathRequest> {
+    let destination = no_queue_destination(entities.get(id)?)?;
+    FootPathRequest::track(entities, id, destination, 0, playfield_bounds)
+}
 
-    /// The request `id`'s code-2 ladder makes now, at `urgency`. Drive's
-    /// ladder is `DriveLocomotionClass::Process_Movement` (`0x004B2630`)'s
-    /// `0x004B3607..0x004B3A94`; Walk's is `0x0075B8A9..0x0075B9F9`.
-    fn code2_ladder_request(&self, id: u64, urgency: u8) -> Option<FootPathRequest> {
-        let actor = self.substrate.entities.get(id)?;
-        let destination = code2_ladder_destination(actor)?;
-        FootPathRequest::track(
-            &self.substrate.entities,
-            id,
-            destination,
-            urgency,
-            self.playfield_bounds(),
-        )
-    }
+/// The request `id`'s code-2 ladder makes now, at `urgency`. Drive's
+/// ladder is `DriveLocomotionClass::Process_Movement` (`0x004B2630`)'s
+/// `0x004B3607..0x004B3A94`; Walk's is `0x0075B8A9..0x0075B9F9`.
+fn code2_ladder_request(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    id: u64,
+    urgency: u8,
+) -> Option<FootPathRequest> {
+    let actor = entities.get(id)?;
+    let destination = code2_ladder_destination(actor)?;
+    FootPathRequest::track(entities, id, destination, urgency, playfield_bounds)
+}
 
-    /// The key of `request`'s core search toward `goal` as the world stands.
-    /// VERA-only: matches a batched answer to its request; the live mover and
-    /// world are the source of truth, so an answer serves only an equal key.
-    fn foot_search_key(
-        &self,
-        request: &FootPathRequest,
-        goal: DriveCoord,
-        rules: &RuleSet,
-    ) -> Option<FootSearchKey> {
-        let actor = self.substrate.entities.get(request.entity_id)?;
-        let snap = request.snapshot();
-        let location = super::ground_pose::position_world_coord(&actor.position);
-        Some(FootSearchKey {
-            location: (location.x, location.y, location.z),
-            start: super::movement_tick::core_search_cells(
-                actor,
-                goal,
-                self.resolved_terrain.as_ref(),
-            )
-            .0,
-            on_bridge: actor.on_bridge(),
-            facing: actor.body_facing.current(self.session.binary_frame()),
-            goal: (goal.x, goal.y, goal.z),
-            urgency: request.urgency,
-            category: snap.category,
-            type_ref: actor.type_ref(),
-            speed_type: snap.speed_type,
-            movement_zone: snap.movement_zone,
-            crushers: (snap.regular_crusher, snap.omni_crusher),
-            locomotor: snap.locomotor_kind,
-            allow_zone_hierarchy: self.foot_search_allows_hierarchy(
-                request,
-                self.interner.object_type(actor.type_ref(), rules)?.is_train,
-            ),
-            threat_coefficient: self.foot_path_threat_coefficient(request.entity_id).bits(),
-            owner: actor.owner(),
-            veterancy: actor.veterancy.rank(),
-            in_playfield: actor.in_playfield(),
-            mission: actor.mission.current(),
-            nav_com: actor.navigation.nav_com(),
-            attack_target: actor.attack_target.target(),
-            radio_contacts: ContactsKey::of(&actor.seldom.radio_contacts),
-        })
-    }
+/// The key of `request`'s core search toward `goal` as the world stands.
+/// VERA-only: matches a batched answer to its request; the live mover and
+/// world are the source of truth, so an answer serves only an equal key.
+fn foot_search_key(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    request: &FootPathRequest,
+    goal: DriveCoord,
+    rules: &RuleSet,
+) -> Option<FootSearchKey> {
+    let actor = entities.get(request.entity_id)?;
+    let snap = request.snapshot();
+    let location = super::ground_pose::position_world_coord(&actor.position);
+    Some(FootSearchKey {
+        location: (location.x, location.y, location.z),
+        start: super::movement_tick::core_search_cells(actor, goal, terrain).0,
+        on_bridge: actor.on_bridge(),
+        facing: actor.body_facing.current(session.binary_frame()),
+        goal: (goal.x, goal.y, goal.z),
+        urgency: request.urgency,
+        category: snap.category,
+        type_ref: actor.type_ref(),
+        speed_type: snap.speed_type,
+        movement_zone: snap.movement_zone,
+        crushers: (snap.regular_crusher, snap.omni_crusher),
+        locomotor: snap.locomotor_kind,
+        allow_zone_hierarchy: foot_search_allows_hierarchy(
+            playfield_bounds,
+            entities,
+            session,
+            teams,
+            terrain,
+            request,
+            interner.object_type(actor.type_ref(), rules)?.is_train,
+        ),
+        threat_coefficient: foot_path_threat_coefficient(entities, teams, request.entity_id).bits(),
+        owner: actor.owner(),
+        veterancy: actor.veterancy.rank(),
+        in_playfield: actor.in_playfield(),
+        mission: actor.mission.current(),
+        nav_com: actor.navigation.nav_com(),
+        attack_target: actor.attack_target.target(),
+        radio_contacts: ContactsKey::of(&actor.seldom.radio_contacts),
+    })
 }
 
 #[cfg(all(test, tests_sim_movement))]

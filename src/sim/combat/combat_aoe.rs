@@ -178,14 +178,20 @@ pub fn techno_triggers_cell_inset(
         .map(NativeCellQuery::canonical);
     let Some(techno_coords) = crate::sim::movement::ground_pose::target_get_coords(
         super::TargetKind::Entity(techno_id),
-        world,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.terrain_objects,
         cells.as_ref(),
     ) else {
         return false;
     };
-    let Some(target_coords) =
-        crate::sim::movement::ground_pose::target_get_coords(target, world, cells.as_ref())
-    else {
+    let Some(target_coords) = crate::sim::movement::ground_pose::target_get_coords(
+        target,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.terrain_objects,
+        cells.as_ref(),
+    ) else {
         return false;
     };
     let techno_x = crate::util::lepton::lepton_to_cell_packed(techno_coords.x);

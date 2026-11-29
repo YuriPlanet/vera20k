@@ -27,6 +27,8 @@ VERA20K はゲーマーによる、ゲーマーのためのプロジェクトで
 
 うまくいかないときは[ヘルプページ](https://vera20k.org/help)（英語）をご覧ください。
 
+Nintendo Switch をお使いの方は、chumenzuoguai による非公式の[homebrew 移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)をお試しください。
+
 ## プロジェクトの目標
 
 1. オリジナルの Red Alert 2: Yuri's Revenge のゲームプレイ、ビジュアル、雰囲気を守る。
@@ -125,9 +127,21 @@ VERA20K は標準で Yuri's Revenge オリジナル版のルールを使いま�
 ## マップエディター
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   「Yuri’s Revenge」のマップを作成し、VERA20K でテストプレイできます。<br clear="all">
+</p>
+
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a>（THAI RA2 LOVERS 制作）<br>
+  ご自身のゲームファイルを使って、ブラウザーで「Yuri’s Revenge」のマップを作成できます。<br clear="all">
+</p>
+
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a>（handama 制作）<br>
+  Windows で「Yuri’s Revenge」のマップを作成できます。追加のツールや修正が多数含まれています。<br clear="all">
 </p>
 
 ## 謝辞と法的事項

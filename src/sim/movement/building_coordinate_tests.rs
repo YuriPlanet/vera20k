@@ -271,7 +271,9 @@ fn building_navcom_reads_live_type_requester_and_radio_slots_after_restore() {
         let before = super::super::nav_target_coordinate(
             NavTargetRef::object(2),
             requester.map(|_| 1),
-            &sim,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
             None,
             Some((&rules, &sim.interner)),
         )
@@ -285,7 +287,9 @@ fn building_navcom_reads_live_type_requester_and_radio_slots_after_restore() {
             let result = super::super::nav_target_coordinate(
                 NavTargetRef::Object { id: 2 },
                 requester.map(|_| 1),
-                &restored,
+                &restored.substrate.entities,
+                &restored.substrate.voxel_anims,
+                &restored.terrain_objects,
                 None,
                 Some((&rules, &restored.interner)),
             )

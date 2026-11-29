@@ -15,6 +15,7 @@ use crate::sim::command::{
 use crate::sim::control_authority::CommandCapability;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
+use crate::sim::world::sim_map_services::cell_grid;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::sim::{combat, production};
 use std::borrow::Cow;
@@ -249,7 +250,21 @@ impl Simulation {
                 target_rx,
                 target_ry,
             } => {
-                if target_rx >= self.cell_grid().side() || target_ry >= self.cell_grid().side() {
+                if target_rx
+                    >= cell_grid(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.resolved_terrain.as_ref(),
+                    )
+                    .side()
+                    || target_ry
+                        >= cell_grid(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            self.resolved_terrain.as_ref(),
+                        )
+                        .side()
+                {
                     return None;
                 }
                 return SpecialPlaceRecord {
@@ -280,7 +295,12 @@ impl Simulation {
             _ => return None,
         };
         // As for SpecialPlace above, a target lies in this map's cell array.
-        let side = self.cell_grid().side();
+        let side = cell_grid(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.resolved_terrain.as_ref(),
+        )
+        .side();
         if action != PaidSuperAction::Cancel && (cell.0 >= side || cell.1 >= side) {
             return None;
         }
@@ -369,8 +389,20 @@ impl Simulation {
                 .get(rules.super_weapon_order.get(usize::try_from(index).ok()?)?)
         };
         if let Some(event) = SpecialPlaceRecord::decode(record) {
-            if !(0..self.cell_grid().side() as i16).contains(&event.cell.0)
-                || !(0..self.cell_grid().side() as i16).contains(&event.cell.1)
+            if !(0..cell_grid(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.resolved_terrain.as_ref(),
+            )
+            .side() as i16)
+                .contains(&event.cell.0)
+                || !(0..cell_grid(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.resolved_terrain.as_ref(),
+                )
+                .side() as i16)
+                    .contains(&event.cell.1)
             {
                 return None;
             }
@@ -384,7 +416,12 @@ impl Simulation {
             ));
         }
         let event = PaidSuperRecord::decode(record)?;
-        let side = self.cell_grid().side() as i16;
+        let side = cell_grid(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.resolved_terrain.as_ref(),
+        )
+        .side() as i16;
         if event.action != PaidSuperAction::Cancel
             && (!(0..side).contains(&event.cell.0) || !(0..side).contains(&event.cell.1))
         {

@@ -7,6 +7,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::hunter_seeker::AttachedSuper;
 use crate::sim::intern::InternedId;
@@ -65,7 +66,18 @@ pub(super) fn launch(
         let [at_x, at_y] = crate::sim::movement::ground_pose::object_center_xy(building);
         // FNPC56DC20: Foot, zone -1, Normal, 1x1, no occupancy/height/overlay
         // filter, bridge cells allowed. This owner supplies native frame order.
-        let Some((x, y)) = sim.nearby_passable_cell(
+        let Some((x, y)) = nearby_passable_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             ((at_x / 256) as i16 as i32, (at_y / 256) as i16 as i32),
             NearbyArgs::plain(
                 PassabilityArgs {

@@ -3,6 +3,8 @@ use crate::map::bridge_facts::{BridgeFlagStamp, BridgeStampFamily};
 use crate::map::resolved_terrain::DynamicTerrainCellState;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::cell_content::cell_object_list_location;
+use crate::sim::world::cell_content::cell_overlay;
 
 #[path = "bridge_rim_publication_tests.rs"]
 mod rim;
@@ -196,11 +198,27 @@ fn wooden_body_damage_collapses_through_the_live_publication_host() {
     let hit = event(&mut sim, (3, 4));
 
     assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
-    assert_eq!(sim.cell_overlay(cell).overlay_data, 15);
+    assert_eq!(
+        cell_overlay(
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            cell
+        )
+        .overlay_data,
+        15
+    );
     assert_ne!(flags(&sim, cell) & 0x100, 0);
 
     assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
-    assert_eq!(sim.cell_overlay(cell).overlay_data, 0);
+    assert_eq!(
+        cell_overlay(
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            cell
+        )
+        .overlay_data,
+        0
+    );
     assert_eq!(flags(&sim, cell) & 0x100, 0);
     assert_eq!(flags(&sim, body) & 0x100, 0);
 }
@@ -256,9 +274,17 @@ fn collapse_hits_incoming_tank_on_depressed_side_lane() {
     assert!(at.matches(head));
     assert!(!at.matches(stock_probe));
     assert_eq!(
-        sim.cell_object_list_location(CellObjectMember::Entity(tank))
-            .unwrap()
-            .0,
+        cell_object_list_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            CellObjectMember::Entity(tank)
+        )
+        .unwrap()
+        .0,
         (3, 3)
     );
     sim.substrate

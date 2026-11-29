@@ -758,7 +758,9 @@ fn update_smoke(
     let origin = sys.owner_entity.and_then(|owner| {
         crate::sim::movement::ground_pose::target_get_coords(
             crate::sim::combat::TargetKind::Entity(owner),
-            sim,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
             cells.as_ref(),
         )
     });

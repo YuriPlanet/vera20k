@@ -108,6 +108,7 @@ use crate::rules::weapon_type::WeaponType;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{
     NearbyArgs, NearbyFootprint, NearbySearchOptions, PassabilityArgs,
 };
@@ -123,6 +124,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::{ProjectileCoord, cell_ref_target_coord};
 use crate::sim::rng::SimRng;
 use crate::sim::vision::FogState;
+use crate::sim::world::map_size_diamond;
 use crate::util::lepton::{lepton_to_cell, lepton_to_cell_packed};
 use crate::util::native_x87::{
     MaskedX87Chop53 as ScoreX87, MaskedX87Ordering, MaskedX87Value, NativeF64Bits,
@@ -1641,8 +1643,9 @@ pub(crate) fn greatest_threat(
             // Map568300 tests Size's diamond. Loaded-world callers own Size;
             // mapless walk fixtures retain their rectangular coordinate domain.
             let coord = (x as i16, y as i16);
-            if let Some((width, height)) = fire_world.and_then(|world| world.map_size_diamond())
-                && !crate::map::playfield::size_diamond_contains(width, height, coord)
+            if let Some((width, height)) = fire_world.and_then(|world| {
+                map_size_diamond(world.playfield_bounds(), world.playfield_size_height())
+            }) && !crate::map::playfield::size_diamond_contains(width, height, coord)
             {
                 continue;
             }
@@ -2374,12 +2377,24 @@ fn reaches_from_nearby_cell(
     };
     // `CellStruct::Empty`, (0, 0), is no cell, and `MapClass::TryGetCellAt`
     // has none off the map.
-    let Some(cell) = world
-        .nearby_passable_cell((i32::from(x), i32::from(y)), args)
-        .filter(|&cell| cell != (0, 0))
-        .map(|(x, y)| get_cellclass_fallback(ctx.terrain, i32::from(x), i32::from(y)))
-        .filter(|cell| matches!(cell, CellRef::Real(_)))
-    else {
+    let Some(cell) = nearby_passable_cell(
+        world.playfield_bounds(),
+        world.playfield_size_height(),
+        &world.substrate.occupancy,
+        &world.substrate.raw_cell_occupation,
+        &world.substrate.entities,
+        &world.terrain_objects,
+        world.zone_grid.as_ref(),
+        world.path_grid.as_deref(),
+        world.resolved_terrain.as_ref(),
+        world.overlay_grid.as_ref(),
+        world.session.binary_frame(),
+        (i32::from(x), i32::from(y)),
+        args,
+    )
+    .filter(|&cell| cell != (0, 0))
+    .map(|(x, y)| get_cellclass_fallback(ctx.terrain, i32::from(x), i32::from(y)))
+    .filter(|cell| matches!(cell, CellRef::Real(_))) else {
         return false;
     };
     // Phobos reads the slot's WeaponType without a null check; VERA refuses a

@@ -12,6 +12,7 @@ use crate::sim::houses::Houses;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::owner_is_human;
 use crate::sim::world::techno_ai_cloak::emit_configured_cloak_sound;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -189,11 +190,21 @@ fn admit_attacker_fire<'r>(
                 // Terrain's +48 is Object5F65A0, owned by the shared resolver.
                 // Read its actual Terrain type/Health, without a Techno shell.
                 let target = world.terrain_objects.objects().get(&target_id)?;
-                let (rx, ry, sx, sy) = resolve_target_coords(&snap.target, world)?;
+                let (rx, ry, sx, sy) = resolve_target_coords(
+                    &snap.target,
+                    &world.substrate.entities,
+                    &world.terrain_objects,
+                    world.resolved_terrain.as_ref(),
+                )?;
                 Some((rx, ry, sx, sy, target.health(), target.type_ref()))
             }),
-        TargetKind::Cell(..) => resolve_target_coords(&snap.target, world)
-            .map(|(trx, try_, tsx, tsy)| (trx, try_, tsx, tsy, 1i32, snap.type_id)),
+        TargetKind::Cell(..) => resolve_target_coords(
+            &snap.target,
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.resolved_terrain.as_ref(),
+        )
+        .map(|(trx, try_, tsx, tsy)| (trx, try_, tsx, tsy, 1i32, snap.type_id)),
     };
 
     let (target_rx, target_ry, target_sub_x, target_sub_y, target_type_ref) = match target_data {
@@ -253,7 +264,10 @@ fn admit_attacker_fire<'r>(
             obj,
             &combat_weapon::attacker_facts(firer, obj),
             Some(&snap.target),
-            world,
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.overlay_grid.as_ref(),
+            world.session.binary_frame(),
             &world.interner,
             world.resolved_terrain.as_ref(),
             fog_enabled.then_some(&world.house_alliances),
@@ -594,7 +608,10 @@ fn admit_attacker_fire<'r>(
             obj,
             &combat_weapon::attacker_facts(actor, obj),
             target.as_ref(),
-            world,
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.overlay_grid.as_ref(),
+            world.session.binary_frame(),
             &world.interner,
             world.resolved_terrain.as_ref(),
             fog_enabled.then_some(&world.house_alliances),
@@ -636,7 +653,12 @@ fn admit_attacker_fire<'r>(
     let (target_coords, target_type_ref) = if infantry_fire {
         match snap.target {
             TargetKind::Entity(id) => {
-                let coords = resolve_target_coords(&snap.target, world)?;
+                let coords = resolve_target_coords(
+                    &snap.target,
+                    &world.substrate.entities,
+                    &world.terrain_objects,
+                    world.resolved_terrain.as_ref(),
+                )?;
                 let type_ref = world
                     .substrate
                     .entities
@@ -651,7 +673,15 @@ fn admit_attacker_fire<'r>(
                     })?;
                 (coords, type_ref)
             }
-            TargetKind::Cell(..) => (resolve_target_coords(&snap.target, world)?, snap.type_id),
+            TargetKind::Cell(..) => (
+                resolve_target_coords(
+                    &snap.target,
+                    &world.substrate.entities,
+                    &world.terrain_objects,
+                    world.resolved_terrain.as_ref(),
+                )?,
+                snap.type_id,
+            ),
         }
     } else {
         (
@@ -722,7 +752,9 @@ fn unit_fire_tail(
             id,
             crate::sim::movement::turret::facing_update(
                 entity,
-                world,
+                &world.substrate.entities,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
                 rules,
                 &world.interner,
                 binary_frame,
@@ -909,7 +941,9 @@ pub(super) struct AdmittedFire<'a> {
 pub(super) fn object_get_coords(world: &Simulation, id: u64) -> Option<ProjectileCoord> {
     let coord = crate::sim::movement::ground_pose::target_get_coords(
         TargetKind::Entity(id),
-        world,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.terrain_objects,
         world
             .resolved_terrain
             .as_ref()
@@ -961,7 +995,7 @@ pub(super) fn retaliation_reaches(
         ),
     }
     .in_range();
-    let human = world.owner_is_human(victim.owner());
+    let human = owner_is_human(&world.session, &world.houses, victim.owner());
     if in_range || !human {
         return true;
     }
@@ -2123,28 +2157,28 @@ pub(super) fn emit_admitted_fire(
                 payload.with_firepower_multiplier(phobos_firepower_multiplier(&damage_stages));
             // `BulletClass::Fire` (`0x006FF014`) at the launch source.
             let bullet = super::FiredBullet {
-                    native_unique_id,
-                    source_id: snap.stable_id,
-                    target,
-                    target_position: frozen_target_position,
-                    payload,
-                    max_speed: weapon.speed,
-                    origin,
-                    velocity,
-                    // Bullet::Fire normalizes ROT>0 after FireAt's scalar
-                    // math. Keep the current-speed cache derived from that
-                    // returned vector, as the homing owner does each visit.
-                    speed: if guidance.is_some() {
-                        crate::sim::projectile::projectile_velocity_magnitude(velocity)
-                            .clamp(0.0, f64::from(u16::MAX)) as u16
-                    } else {
-                        launch_speed.clamp(0, i32::from(u16::MAX)) as u16
-                    },
-                    target_on_bridge: super::projectile_delivery::target_on_bridge(
-                        world,
-                        entry_target.projectile_target(world),
-                    ),
-                };
+                native_unique_id,
+                source_id: snap.stable_id,
+                target,
+                target_position: frozen_target_position,
+                payload,
+                max_speed: weapon.speed,
+                origin,
+                velocity,
+                // Bullet::Fire normalizes ROT>0 after FireAt's scalar
+                // math. Keep the current-speed cache derived from that
+                // returned vector, as the homing owner does each visit.
+                speed: if guidance.is_some() {
+                    crate::sim::projectile::projectile_velocity_magnitude(velocity)
+                        .clamp(0.0, f64::from(u16::MAX)) as u16
+                } else {
+                    launch_speed.clamp(0, i32::from(u16::MAX)) as u16
+                },
+                target_on_bridge: super::projectile_delivery::target_on_bridge(
+                    world,
+                    entry_target.projectile_target(world),
+                ),
+            };
             let shot = super::fire_plan::NativeShot {
                 shooter: snap.stable_id,
                 target: snap.target,
@@ -2161,7 +2195,9 @@ pub(super) fn emit_admitted_fire(
                 None => super::admit_techno_fired_bullet(world, rules, weapon, bullet_id, bullet)
                     .then_some(weapon_id),
                 Some(plan) => {
-                    planned = Some(super::fire_plan::launch_fire_plan(world, rules, &shot, &plan));
+                    planned = Some(super::fire_plan::launch_fire_plan(
+                        world, rules, &shot, &plan,
+                    ));
                     Some(weapon_id)
                 }
             }
@@ -3167,7 +3203,12 @@ pub(crate) fn visit_fire(
                     &world.substrate.entities,
                     &world.interner,
                 )?;
-                let coords = resolve_target_coords(&target, world)?;
+                let coords = resolve_target_coords(
+                    &target,
+                    &world.substrate.entities,
+                    &world.terrain_objects,
+                    world.resolved_terrain.as_ref(),
+                )?;
                 let type_ref = match target {
                     TargetKind::Entity(target) => world
                         .substrate

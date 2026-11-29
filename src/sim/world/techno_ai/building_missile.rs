@@ -38,6 +38,7 @@ use crate::sim::combat::{FiredBullet, TargetKind, admit_fired_bullet};
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectilePayload, ProjectileTarget, cell_ground_coord,
 };
@@ -377,9 +378,15 @@ fn fire_weapon_zero(
 /// 0x0043EC00`, `0x0044D06A..0x0044D085`): `Ballistic_Launch_Speed` of
 /// `ObjectClass::Distance` (`0x005F6360`) under `[General] Gravity=`.
 fn emp_launch_speed(sim: &Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) -> i32 {
-    let distance = sim
-        .object_distance_to(id, TargetKind::Cell(cell.0, cell.1))
-        .unwrap_or(0);
+    let distance = object_distance_to(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        id,
+        TargetKind::Cell(cell.0, cell.1),
+    )
+    .unwrap_or(0);
     crate::util::native_ballistics::ballistic_launch_speed(
         distance,
         crate::util::native_ballistics::BallisticGravity::Rules(rules.general.gravity),
@@ -408,7 +415,9 @@ fn emp_arc_pitch(
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
     let to = crate::sim::movement::ground_pose::target_get_coords(
         TargetKind::Cell(cell.0, cell.1),
-        sim,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
         cells.as_ref(),
     )?;
     let target = ProjectileCoord::new(to.x, to.y, to.z);
@@ -428,7 +437,13 @@ fn emp_arc_pitch(
                 sim.resolved_terrain.as_ref(),
             );
             let tar_com = entity.attack_target.target().and_then(|target| {
-                crate::sim::movement::ground_pose::target_get_coords(target, sim, cells.as_ref())
+                crate::sim::movement::ground_pose::target_get_coords(
+                    target,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
+                    cells.as_ref(),
+                )
             });
             crate::sim::projectile::launch::high_arc_root(
                 weapon.lobber,

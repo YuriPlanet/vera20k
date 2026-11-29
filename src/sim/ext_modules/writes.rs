@@ -17,6 +17,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::world::entity_object_type;
 
 impl Host<'_, '_> {
     /// `Mission` writes and `SetMission`: the MEGAMISSION event a player's
@@ -71,7 +72,7 @@ impl Host<'_, '_> {
         let Some(entity) = sim.substrate.entities.get(id) else {
             return Status::Gone;
         };
-        let Some(object) = sim.entity_object_type(entity, self.rules) else {
+        let Some(object) = entity_object_type(&sim.interner, entity, self.rules) else {
             return Status::Refused;
         };
         let now = sim.session.binary_frame() as i32;

@@ -9,6 +9,7 @@ use crate::sim::aircraft::{enter_idle_mode_for, move_mission};
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::{ground_pose, motion_query, nav_target_coordinate};
+use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 
 #[cfg(test)] // shared by test groups
 #[path = "aircraft_move_tests.rs"]
@@ -81,7 +82,14 @@ impl Simulation {
         rules: &RuleSet,
     ) -> Option<NavTargetRef> {
         let target = target?;
-        if self.object_placement_scope_active() || self.member_team_is_moving_outside_playfield(id)
+        if self.object_placement_scope_active()
+            || member_team_is_moving_outside_playfield(
+                self.playfield_bounds(),
+                &self.session,
+                &self.team_script_vm,
+                self.resolved_terrain.as_ref(),
+                id,
+            )
         {
             return Some(target);
         }
@@ -97,7 +105,9 @@ impl Simulation {
             let coord = nav_target_coordinate(
                 target,
                 None,
-                self,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
                 self.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             )
@@ -163,7 +173,9 @@ impl Simulation {
         let coord = nav_target_coordinate(
             nav,
             Some(id),
-            self,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
             self.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         )
@@ -231,7 +243,9 @@ impl move_mission::MoveHost for WorldMove<'_> {
         let coord = nav_target_coordinate(
             self.nav().expect("state 1 moves with a NavCom"),
             Some(self.id),
-            self.sim,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
             self.sim.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )

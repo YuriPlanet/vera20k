@@ -9,6 +9,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
+use crate::sim::world::cell_objects;
+use crate::sim::world::map_size_diamond;
 
 const RULES: &str = "\
 [General]
@@ -1312,7 +1314,9 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
         // Keep the independent MCV smoke check from choosing the plant's site.
         for (x, y) in (cell_y..cell_y + 2).flat_map(|y| (cell_x..cell_x + 2).map(move |x| (x, y))) {
             assert!(
-                sim.cell_objects(
+                cell_objects(
+                    &sim.substrate.occupancy,
+                    &sim.terrain_objects,
                     (x, y),
                     crate::sim::movement::locomotor::MovementLayer::Ground
                 )
@@ -1425,7 +1429,7 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
             ints(&input["location"])
         );
         assert_eq!(
-            sim.map_size_diamond()
+            map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height())
                 .map(|(w, h)| vec![i64::from(w), i64::from(h)]),
             Some(ints(&map_spec["size"]))
         );

@@ -993,7 +993,9 @@ fn hover_unload_failed_shore_search_assigns_the_retained_fallback_cell() {
             crate::sim::movement::nav_target_coordinate(
                 NavTargetRef::cell(0, 0),
                 Some(lcrf),
-                &fx.sim,
+                &fx.sim.substrate.entities,
+                &fx.sim.substrate.voxel_anims,
+                &fx.sim.terrain_objects,
                 Some(terrain),
                 Some((&fx.rules, &fx.sim.interner)),
             )
@@ -1139,7 +1141,9 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
                 crate::sim::movement::nav_target_coordinate(
                     NavTargetRef::cell(0, 0),
                     Some(carrier),
-                    sim,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
                     sim.resolved_terrain.as_ref(),
                     Some((&fx.rules, &sim.interner))
                 )

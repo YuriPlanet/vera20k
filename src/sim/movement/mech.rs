@@ -2,10 +2,15 @@
 //! head and a turning hull. UnitClass owns any transit after direction 8.
 
 use super::ground_pose;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::cell_overlay;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::fixed_math::SIM_ONE;
 
@@ -87,53 +92,62 @@ impl Simulation {
         );
         Ok(head.is_some())
     }
+}
 
-    /// 0x005B0FBF..0x005B108A (fresh head), 0x005B1396..0x005B1472
-    /// (after arrival). Only the wall overlay at index zero arms the slowdown.
-    pub(super) fn mech_crush_ahead(&mut self, id: u64, rules: &RuleSet) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(&direction) = actor
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .first()
-        else {
-            return;
-        };
-        let Some(delta) = crate::util::direction::direction_delta(direction) else {
-            return;
-        };
-        let cell = (
-            actor.position.rx().wrapping_add_signed(delta.0 as i16),
-            actor.position.ry().wrapping_add_signed(delta.1 as i16),
-        );
-        let Some(terrain) = &*self.resolved_terrain else {
-            return;
-        };
-        let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
-            .lookup((cell.0 as i16, cell.1 as i16));
-        if self.cell_overlay(cell).overlay_id != Some(0) {
-            return;
-        }
-        let Some(object) = self.interner.object_type(actor.type_ref(), rules) else {
-            return;
-        };
-        if !crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object) {
-            return;
-        }
-        let tilt = object.tilts_when_crushes;
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.foot_speed.arm_crush_slowdown();
-            if tilt {
-                actor.rocking_mut().set_vel_forwards_native(
-                    crate::util::native_x87::NativeF32Bits::from_bits(0xbc23_d70a),
-                );
-            }
+/// 0x005B0FBF..0x005B108A (fresh head), 0x005B1396..0x005B1472
+/// (after arrival). Only the wall overlay at index zero arms the slowdown.
+pub(super) fn mech_crush_ahead(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(actor) = entities.get(id) else {
+        return;
+    };
+    let Some(&direction) = actor
+        .navigation
+        .path_replay()
+        .remaining_directions()
+        .first()
+    else {
+        return;
+    };
+    let Some(delta) = crate::util::direction::direction_delta(direction) else {
+        return;
+    };
+    let cell = (
+        actor.position.rx().wrapping_add_signed(delta.0 as i16),
+        actor.position.ry().wrapping_add_signed(delta.1 as i16),
+    );
+    let Some(terrain) = resolved_terrain else {
+        return;
+    };
+    let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
+        .lookup((cell.0 as i16, cell.1 as i16));
+    if cell_overlay(resolved_terrain.as_ref(), overlays, cell).overlay_id != Some(0) {
+        return;
+    }
+    let Some(object) = interner.object_type(actor.type_ref(), rules) else {
+        return;
+    };
+    if !crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object) {
+        return;
+    }
+    let tilt = object.tilts_when_crushes;
+    if let Some(actor) = entities.get_mut(id) {
+        actor.foot_speed.arm_crush_slowdown();
+        if tilt {
+            actor.rocking_mut().set_vel_forwards_native(
+                crate::util::native_x87::NativeF32Bits::from_bits(0xbc23_d70a),
+            );
         }
     }
+}
 
+impl Simulation {
     /// Mech ProcessMovement 0x005B01C0 waits for a turning hull before even
     /// requesting a path. With a head, 0x005B118B..0x005B178E pays one step.
     /// With no head it falls through to the shared fresh/retry path.

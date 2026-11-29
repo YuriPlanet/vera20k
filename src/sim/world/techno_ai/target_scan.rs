@@ -34,7 +34,8 @@ use crate::sim::mission::timer::MissionTimer;
 use crate::sim::rng::SimRng;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
-use crate::util::forked::Forked;
+use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::world_spawn::entity_object_type;
 
 /// Committed mission id of Area Guard (`+0xAC == 0xB`, `0x0070983A`).
 const AREA_GUARD_MISSION: i32 = 0xB;
@@ -277,7 +278,7 @@ pub(crate) fn scan(
             .substrate
             .entities
             .get(id)
-            .and_then(|entity| sim.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
             .is_some_and(|object| object.kratos_freeze().frozen())
     {
         return false;
@@ -457,7 +458,7 @@ pub(super) fn passive_acquire_gate(
     if mission == MissionType::Move
         && entity.attack_target.target().is_none()
         && is_foot
-        && !sim.owner_is_human(entity.owner())
+        && !owner_is_human(&sim.session, &sim.houses, entity.owner())
         && sim
             .team_script_vm
             .member_team_type(id)
@@ -593,7 +594,7 @@ pub(super) fn can_acquire_target(sim: &Simulation, id: u64, rules: &RuleSet) -> 
     }
     if entity.category() == EntityCategory::Infantry
         && obj.engineer
-        && sim.owner_is_human(entity.owner())
+        && owner_is_human(&sim.session, &sim.houses, entity.owner())
     {
         return false;
     }
@@ -667,7 +668,10 @@ pub(super) fn select_weapon(
         obj,
         &combat_weapon::attacker_facts(firer, obj),
         target.as_ref(),
-        sim,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
         &sim.interner,
         cells.as_ref(),
         Some(&sim.house_alliances),
@@ -1023,7 +1027,7 @@ impl Simulation {
     /// and its pick. The Scenario stream is written only by a scan that drew
     /// (`util::forked`).
     fn commit_threat_scan(
-        scenario_rng: &mut Forked<SimRng>,
+        scenario_rng: &mut SimRng,
         substrate: &mut ObjectSubstrate,
         id: u64,
         mut result: crate::sim::combat::greatest_threat::ThreatScanOutcome,
@@ -1031,7 +1035,7 @@ impl Simulation {
         // The computer's disguise detection draws during the scan
         // (Evaluate_Candidate 0x006F851C).
         if let Some(rng) = result.take_scenario_rng() {
-            **scenario_rng = rng;
+            *scenario_rng = rng;
         }
         if let Some(collected) = result.take_collected()
             && let Some(entity) = substrate.entities.get_mut(id)

@@ -26,9 +26,11 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::base_plan::pack_base_plan_cell;
 use crate::sim::base_plan_generation::{preflight_recalc, recalc_base_plan};
+use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::combat::Health;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::veterancy::{has_weapon_ability, rank_from_u16};
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit, TechnoConstructorInit};
 use crate::sim::houses::Houses;
@@ -38,7 +40,10 @@ use crate::sim::production;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::MAX_SIGHT_RANGE;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::util::fixed_math::SimFixed;
+pub(crate) use construction::entity_object_type;
 
 #[derive(Clone, Copy)]
 enum MapEntityOwner {
@@ -823,23 +828,33 @@ impl Simulation {
     ) -> Option<u64> {
         use crate::sim::movement::locomotor::MovementLayer;
         if game_active
-            && self
-                .cell_objects(cell, MovementLayer::Ground)
-                .any(|member| {
-                    matches!(member, crate::sim::occupancy::CellObjectMember::Entity(id)
+            && cell_objects(
+                &self.substrate.occupancy,
+                &self.terrain_objects,
+                cell,
+                MovementLayer::Ground,
+            )
+            .any(|member| {
+                matches!(member, crate::sim::occupancy::CellObjectMember::Entity(id)
                     if self.substrate.entities.get(id)
                         .is_some_and(|entity| entity.category() == EntityCategory::Aircraft))
-                })
+            })
         {
             return None;
         }
-        self.nearest_cell_object(cell, MovementLayer::Ground, None)
-            .filter(|&id| {
-                self.substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
-            })
+        nearest_cell_object(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            cell,
+            MovementLayer::Ground,
+            None,
+        )
+        .filter(|&id| {
+            self.substrate
+                .entities
+                .get(id)
+                .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+        })
     }
 
     /// Building440871..440A2F returns before Techno/Object Unlimbo. Neither
@@ -855,8 +870,7 @@ impl Simulation {
     ) -> Option<RevealOutcome> {
         let entity = self.substrate.entities.get(temporary)?;
         if entity.category() != EntityCategory::Structure
-            || self
-                .entity_object_type(entity, rules)?
+            || entity_object_type(&self.interner, entity, rules)?
                 .building_upgrade()
                 .host()
                 .is_none()
@@ -1822,9 +1836,13 @@ impl Simulation {
         let at = terrain.native_cell_coord(cell);
         loop {
             let member = match cell {
-                NativeCellIdentity::Real(_) => self
-                    .cell_objects((at.0 as u16, at.1 as u16), MovementLayer::Ground)
-                    .next(),
+                NativeCellIdentity::Real(_) => cell_objects(
+                    &self.substrate.occupancy,
+                    &self.terrain_objects,
+                    (at.0 as u16, at.1 as u16),
+                    MovementLayer::Ground,
+                )
+                .next(),
                 NativeCellIdentity::Dummy => None,
             };
             let Some(member) = member else {
@@ -1880,28 +1898,38 @@ impl Simulation {
                 // Normal, no bridge-zone,1x1,noheight/nooccupancy.
                 // The shared FNPC owner preserves candidate order and frame
                 // choice and consumes no RNG. No 703590 getter substitutions.
-                let at = self
-                    .nearby_passable_cell(
-                        (
-                            i32::from(crate::util::lepton::lepton_to_cell_packed(location.x)),
-                            i32::from(crate::util::lepton::lepton_to_cell_packed(location.y)),
-                        ),
-                        // Both callers push 1 as FNPC's argument 12
-                        // (`0x00458CEF`, `0x004DF729`), the bridge filter's
-                        // allow flag (`0x0056DE6C`).
-                        NearbyArgs::plain(
-                            PassabilityArgs {
-                                speed_type: object.speed_type,
-                                required_zone_id: None,
-                                movement_zone: MovementZone::Normal,
-                                bridge_aware_zone: false,
-                            },
-                            NearbyFootprint::SINGLE,
-                        ),
-                    )
-                    // Original FNPC's failed output is Cell::Empty, and this
-                    // caller still performs its Map lookup and Unlimbo.
-                    .unwrap_or((0, 0));
+                let at = nearby_passable_cell(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.zone_grid.as_ref(),
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    (
+                        i32::from(crate::util::lepton::lepton_to_cell_packed(location.x)),
+                        i32::from(crate::util::lepton::lepton_to_cell_packed(location.y)),
+                    ),
+                    // Both callers push 1 as FNPC's argument 12
+                    // (`0x00458CEF`, `0x004DF729`), the bridge filter's
+                    // allow flag (`0x0056DE6C`).
+                    NearbyArgs::plain(
+                        PassabilityArgs {
+                            speed_type: object.speed_type,
+                            required_zone_id: None,
+                            movement_zone: MovementZone::Normal,
+                            bridge_aware_zone: false,
+                        },
+                        NearbyFootprint::SINGLE,
+                    ),
+                )
+                // Original FNPC's failed output is Cell::Empty, and this
+                // caller still performs its Map lookup and Unlimbo.
+                .unwrap_or((0, 0));
                 self.resolved_terrain.as_ref().and_then(|terrain| {
                     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                     crate::sim::cell_kernel::native_cell_own_coords(
@@ -2698,7 +2726,7 @@ impl Simulation {
         // (`BuildingTypeClass::Flush_For_Placement @ 0x0045EE70`), so its
         // allied blockers make way for the next try.
         if !placeable
-            && !self.owner_is_human(owner_id)
+            && !owner_is_human(&self.session, &self.houses, owner_id)
             && let Some(yard) = yard
         {
             crate::sim::build_site::flush_for_placement(
@@ -2964,7 +2992,7 @@ impl Simulation {
         // granting the repairable byte (+0x6CB). VERA uses the shared human
         // classification so the retained byte is the same on every peer.
         // The accompanying rebuildable byte (+0x6CA) has no building reader.
-        if !self.owner_is_human(owner_id)
+        if !owner_is_human(&self.session, &self.houses, owner_id)
             && let Some(building) = self.substrate.entities.get_mut(new_sid)
         {
             building.seldom.ai_sell_repair.make_repairable();

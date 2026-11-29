@@ -151,8 +151,14 @@ impl Simulation {
             .resolved_terrain
             .as_ref()
             .map(NativeCellQuery::canonical);
-        let target_coord =
-            target_get_coords(target, self, cells.as_ref()).expect("retained Disk target");
+        let target_coord = target_get_coords(
+            target,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            cells.as_ref(),
+        )
+        .expect("retained Disk target");
         let source_coord = object_get_coords(
             self.substrate
                 .entities
@@ -247,8 +253,14 @@ impl Simulation {
                 .resolved_terrain
                 .as_ref()
                 .map(NativeCellQuery::canonical);
-            let to = target_get_coords(target, self, cells.as_ref())
-                .expect("live Disk target before Detach");
+            let to = target_get_coords(
+                target,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                cells.as_ref(),
+            )
+            .expect("live Disk target before Detach");
             if crate::sim::movement::air_movement::is_high_flying(
                 source,
                 self.resolved_terrain.as_ref(),

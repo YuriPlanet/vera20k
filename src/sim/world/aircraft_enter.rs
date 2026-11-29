@@ -207,7 +207,9 @@ impl EnterHost for WorldEnter<'_> {
             ),
             None => ground_pose::target_get_coords(
                 crate::sim::combat::TargetKind::from(nav),
-                self.sim,
+                &self.sim.substrate.entities,
+                &self.sim.substrate.voxel_anims,
+                &self.sim.terrain_objects,
                 terrain
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                     .as_ref(),
