@@ -31,9 +31,7 @@
 //! - The stock residuals of the parent module (stale cloud anims, missing
 //!   SHPs) apply here too.
 
-use super::{
-    APPROACHING_INTERVAL, DEBRIS_LANDS, EMPTY_CELL, StormCell, StrikeCell, cloud, has_deferment,
-};
+use super::{APPROACHING_INTERVAL, DEBRIS_LANDS, EMPTY_CELL, StormCell, StrikeCell, cloud};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
@@ -52,10 +50,28 @@ pub(super) type AresStorm<'r> = (
     &'r crate::rules::superweapon_type::AresSuperWeaponLaunch,
 );
 
-pub(super) fn current<'r>(sim: &Simulation, rules: &'r RuleSet) -> Option<AresStorm<'r>> {
-    let (owner, sw_type) = sim.lightning_storm.ares_super?;
+/// The Ares Super of the instance at `slot`, while it is current.
+pub(super) fn storm_at<'r>(
+    sim: &Simulation,
+    rules: &'r RuleSet,
+    slot: usize,
+) -> Option<AresStorm<'r>> {
+    let (owner, sw_type) = sim.lightning_storm.instance(slot).ares_super?;
     let metadata = rules.super_weapon_metadata(sim.interner.resolve(sw_type))?;
     Some((owner, sw_type, metadata.launch()))
+}
+
+/// The first instance whose Ares Super is current, retail globals first.
+pub(super) fn current_instance<'r>(
+    sim: &Simulation,
+    rules: &'r RuleSet,
+) -> Option<(usize, AresStorm<'r>)> {
+    (0..sim.lightning_storm.instance_count())
+        .find_map(|slot| storm_at(sim, rules, slot).map(|storm| (slot, storm)))
+}
+
+pub(super) fn current<'r>(sim: &Simulation, rules: &'r RuleSet) -> Option<AresStorm<'r>> {
+    current_instance(sim, rules).map(|(_, storm)| storm)
 }
 
 /// `MapClass::CellExists` (Ares 3.0 `100363D0`), as the storm hooks look a
@@ -118,18 +134,32 @@ pub(in crate::sim::superweapon) fn launch(
     else {
         return false;
     };
-    let storm = &mut sim.lightning_storm;
-    storm.ares_super = Some((owner, sw_type));
-    storm.ares_light = Some(launch.lighting());
+    let cap = rules.general.lightning_storm_max_concurrent;
+    let slot = if cap <= 1 {
+        0
+    } else {
+        // The new storm's own instance; a full set refuses it before any write.
+        let Some(slot) = sim.lightning_storm.reserve_slot(cap) else {
+            return false;
+        };
+        slot
+    };
+    {
+        let storm = sim.lightning_storm.instance_mut(slot);
+        storm.ares_super = Some((owner, sw_type));
+        storm.ares_light = Some(launch.lighting());
+    }
     let general = &rules.general;
     let duration = launch
         .lightning()
         .duration
         .unwrap_or(general.lightning_storm_duration);
     let deferment = launch.deferment().unwrap_or(general.lightning_deferment);
-    super::start(
+    start_on(
         sim,
         rules,
+        slot,
+        (owner, sw_type, launch),
         duration,
         deferment,
         (rx as i16, ry as i16),
@@ -145,8 +175,9 @@ pub(in crate::sim::superweapon) fn abort_fire(
     sim: &mut Simulation,
     owner: InternedId,
     sw_type: InternedId,
+    cap: i32,
 ) -> bool {
-    if !has_deferment(sim) {
+    if sim.lightning_storm.count_occupied() < cap {
         return false;
     }
     sim.sound_events
@@ -170,9 +201,10 @@ pub(in crate::sim::superweapon) fn abort_fire(
 ///    ([`SimSoundEvent::AresSuperWeaponActivated`]), `SW.ActivationSound`
 ///    (else `StormSound=`) centred, and under `SW.CreateRadarEvent` a
 ///    type-13 radar event at the cell.
-pub(super) fn start(
+pub(super) fn start_on(
     sim: &mut Simulation,
     rules: &RuleSet,
+    slot: usize,
     (super_owner, sw_type, launch): AresStorm<'_>,
     duration: i32,
     deferment: i32,
@@ -189,23 +221,27 @@ pub(super) fn start(
             cell = (x as i16, y as i16);
         }
     }
-    let storm = &mut sim.lightning_storm;
-    storm.cell = cell;
-    storm.owner = owner;
-    if storm.active {
-        return;
-    }
-    storm.duration = duration;
-    if deferment != 0 {
-        if storm.deferment == 0 || deferment <= storm.deferment {
-            storm.deferment = deferment;
+    {
+        let storm = sim.lightning_storm.instance_mut(slot);
+        storm.cell = cell;
+        storm.owner = owner;
+        if storm.active {
+            return;
         }
-        return;
+        storm.duration = duration;
+        if deferment != 0 {
+            if storm.deferment == 0 || deferment <= storm.deferment {
+                storm.deferment = deferment;
+            }
+            return;
+        }
     }
     let frame = sim.session.binary_frame();
-    let storm = &mut sim.lightning_storm;
-    storm.start_frame = frame as i32;
-    storm.active = true;
+    {
+        let storm = sim.lightning_storm.instance_mut(slot);
+        storm.start_frame = frame as i32;
+        storm.active = true;
+    }
 
     let lightning = launch.lightning();
     let general = &rules.general;
@@ -275,39 +311,55 @@ pub(super) fn start(
 pub(super) fn process_lists(
     sim: &mut Simulation,
     rules: &RuleSet,
+    slot: usize,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let mut bridge_changed = false;
-    let manifesting = std::mem::take(&mut sim.lightning_storm.clouds_manifesting);
+    let manifesting =
+        std::mem::take(&mut sim.lightning_storm.instance_mut(slot).clouds_manifesting);
     let mut kept = Vec::with_capacity(manifesting.len());
     for anim in manifesting {
         match cloud(sim, rules, anim) {
             Some((stage, frames, coords)) if stage >= frames / 2 => {
-                bridge_changed |=
-                    super::ground_strike(sim, rules, overlay_registry, coords, frame_effects);
+                bridge_changed |= super::ground_strike_on(
+                    sim,
+                    rules,
+                    slot,
+                    overlay_registry,
+                    coords,
+                    frame_effects,
+                );
             }
             Some(_) => kept.push(anim),
             None => {}
         }
     }
-    sim.lightning_storm.clouds_manifesting = kept;
+    sim.lightning_storm.instance_mut(slot).clouds_manifesting = kept;
 
-    if sim.lightning_storm.clouds_present.is_empty() {
-        let storm = &mut sim.lightning_storm;
-        if storm.time_to_end {
-            if storm.active {
-                storm.active = false;
-                storm.owner = None;
-                storm.cell = EMPTY_CELL;
-                storm.ares_super = None;
-                storm.ares_light = None;
-                sim.update_lighting();
+    if sim.lightning_storm.instance(slot).clouds_present.is_empty() {
+        let ended = {
+            let storm = sim.lightning_storm.instance_mut(slot);
+            if storm.time_to_end {
+                let ended = storm.active;
+                if ended {
+                    storm.active = false;
+                    storm.owner = None;
+                    storm.cell = EMPTY_CELL;
+                    storm.ares_super = None;
+                    storm.ares_light = None;
+                }
+                storm.time_to_end = false;
+                ended
+            } else {
+                false
             }
-            sim.lightning_storm.time_to_end = false;
+        };
+        if ended {
+            sim.update_lighting();
         }
     } else {
-        let present = std::mem::take(&mut sim.lightning_storm.clouds_present);
+        let present = std::mem::take(&mut sim.lightning_storm.instance_mut(slot).clouds_present);
         let present = present
             .into_iter()
             .filter(|&anim| {
@@ -315,7 +367,7 @@ pub(super) fn process_lists(
                     .is_some_and(|(stage, frames, _)| stage < frames.wrapping_sub(1))
             })
             .collect();
-        sim.lightning_storm.clouds_present = present;
+        sim.lightning_storm.instance_mut(slot).clouds_present = present;
     }
     bridge_changed
 }
@@ -332,20 +384,38 @@ pub(super) fn process_lists(
 ///   `Lightning.HitDelay` (else `LightningHitDelay=`) divides the frame, and
 ///   a scattered one ([`scatter`]) when a positive
 ///   `Lightning.ScatterDelay` (else `LightningScatterDelay=`) does.
-pub(super) fn process(sim: &mut Simulation, rules: &RuleSet, storm: AresStorm<'_>) {
+pub(super) fn process(sim: &mut Simulation, rules: &RuleSet, slot: usize, storm: AresStorm<'_>) {
     let (super_owner, sw_type, launch) = storm;
     let lightning = launch.lightning();
     let general = &rules.general;
-    let cell = sim.lightning_storm.cell;
     let frame = sim.session.binary_frame() as i32;
-    let state = &mut sim.lightning_storm;
-    if !state.active || state.time_to_end {
-        if state.deferment > 0 {
-            state.deferment -= 1;
-            if state.deferment == 0 {
-                let (duration, owner) = (state.duration, state.owner);
-                super::start(sim, rules, duration, 0, cell, owner);
-            } else if state.deferment % APPROACHING_INTERVAL == 0
+    let state = sim.lightning_storm.instance(slot);
+    let (active, time_to_end, deferment, duration, start_frame, cell, owner) = (
+        state.active,
+        state.time_to_end,
+        state.deferment,
+        state.duration,
+        state.start_frame,
+        state.cell,
+        state.owner,
+    );
+    if !active || time_to_end {
+        if deferment > 0 {
+            let deferment = deferment - 1;
+            sim.lightning_storm.instance_mut(slot).deferment = deferment;
+            if deferment == 0 {
+                // A countdown resumes on its own instance.
+                start_on(
+                    sim,
+                    rules,
+                    slot,
+                    (super_owner, sw_type, launch),
+                    duration,
+                    0,
+                    cell,
+                    owner,
+                );
+            } else if deferment % APPROACHING_INTERVAL == 0
                 && lightning.print_text.unwrap_or(general.lightning_print_text)
             {
                 sim.sound_events
@@ -357,19 +427,19 @@ pub(super) fn process(sim: &mut Simulation, rules: &RuleSet, storm: AresStorm<'_
         }
         return;
     }
-    if state.duration != -1 && state.start_frame.wrapping_add(state.duration) < frame {
-        state.time_to_end = true;
+    if duration != -1 && start_frame.wrapping_add(duration) < frame {
+        sim.lightning_storm.instance_mut(slot).time_to_end = true;
         return;
     }
     let hit_delay = lightning.hit_delay.unwrap_or(general.lightning_hit_delay);
     if hit_delay > 0 && frame % hit_delay == 0 {
-        super::create_cloud_bolt(sim, rules, cell);
+        super::create_cloud_bolt_on(sim, rules, slot, cell);
     }
     let scatter_delay = lightning
         .scatter_delay
         .unwrap_or(general.lightning_scatter_delay);
     if scatter_delay > 0 && frame % scatter_delay == 0 {
-        scatter(sim, rules, launch, cell);
+        scatter(sim, rules, slot, launch, cell);
     }
 }
 
@@ -383,6 +453,7 @@ pub(super) fn process(sim: &mut Simulation, rules: &RuleSet, storm: AresStorm<'_
 fn scatter(
     sim: &mut Simulation,
     rules: &RuleSet,
+    slot: usize,
     launch: &crate::rules::superweapon_type::AresSuperWeaponLaunch,
     centre: (i16, i16),
 ) {
@@ -403,13 +474,14 @@ fn scatter(
         let cell = random_cell(
             sim,
             rules,
+            slot,
             launch.lightning(),
             centre,
             (width, height),
             circle.then_some(range),
         );
         if cell != EMPTY_CELL {
-            super::create_cloud_bolt(sim, rules, cell);
+            super::create_cloud_bolt_on(sim, rules, slot, cell);
             return;
         }
     }
@@ -428,6 +500,7 @@ fn scatter(
 fn random_cell(
     sim: &mut Simulation,
     rules: &RuleSet,
+    slot: usize,
     lightning: &crate::rules::superweapon_type::AresLightningRules,
     centre: (i16, i16),
     (width, height): (i32, i32),
@@ -477,6 +550,7 @@ fn random_cell(
         let view: &Simulation = sim;
         let too_close = view
             .lightning_storm
+            .instance(slot)
             .clouds_present
             .iter()
             .filter_map(|&anim| cloud(view, rules, anim))
@@ -505,6 +579,7 @@ fn random_cell(
 pub(super) fn create_cloud_bolt(
     sim: &mut Simulation,
     rules: &RuleSet,
+    slot: usize,
     (_, _, launch): AresStorm<'_>,
     cell: (i16, i16),
 ) {
@@ -543,7 +618,7 @@ pub(super) fn create_cloud_bolt(
         return;
     };
     if let Some(anim) = crate::sim::superweapon::spawn_super_anim(sim, rules, name, coords) {
-        let storm = &mut sim.lightning_storm;
+        let storm = sim.lightning_storm.instance_mut(slot);
         storm.clouds_manifesting.push(anim);
         storm.clouds_present.push(anim);
     }

@@ -250,7 +250,10 @@ pub(crate) fn try_fire(
         }
         let cell = match arm {
             AiFireArm::MultiMissile => rally_target(sim, rules, owner, registry),
-            AiFireArm::LightningStorm if !super::lightning_storm::raging(sim) => {
+            AiFireArm::LightningStorm
+                if sim.lightning_storm.count_occupied()
+                    < rules.general.lightning_storm_max_concurrent =>
+            {
                 rally_target(sim, rules, owner, registry)
             }
             AiFireArm::GroundRallyPoint => ground_rally_point(sim, rules, owner, registry),
@@ -285,6 +288,7 @@ fn extension_constraints(
     owner: InternedId,
     policy: crate::rules::superweapon_targeting::AresSuperWeaponTargetingState,
     manual: bool,
+    lightning_capacity: i32,
 ) -> bool {
     let Some(house) = sim.houses.get(&owner) else {
         return false;
@@ -298,7 +302,9 @@ fn extension_constraints(
     constraints.allows_automatic_fire(
         observations,
         crate::rules::superweapon_targeting::AutomaticConstraintObservations {
-            lightning_storm_active: super::lightning_storm::raging(sim),
+            // Ares's `lightningstorm_inactive` warning means the storm is at
+            // its cap, as the retail one storm always is while it runs.
+            lightning_storm_active: sim.lightning_storm.count_occupied() >= lightning_capacity,
             dominator_active: super::psychic_dominator::active(sim),
             last_building_attack_frame: house.strategy_emergency().last_building_attack_frame(),
             frame: sim.session.binary_frame() as i32,
@@ -362,7 +368,13 @@ pub(super) fn fire_extension_automatic(
     if !super::super_weapon_available(sim, rules, owner, &sw.id) {
         return false;
     }
-    if !extension_constraints(sim, owner, policy, manual) {
+    if !extension_constraints(
+        sim,
+        owner,
+        policy,
+        manual,
+        rules.general.lightning_storm_max_concurrent,
+    ) {
         return false;
     }
     let Some(cell) = extension_target(sim, rules, owner, sw, policy, registry) else {

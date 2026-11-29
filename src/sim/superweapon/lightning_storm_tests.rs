@@ -101,13 +101,18 @@ fn fixture_rules() -> RuleSet {
 
 /// [`fixture_rules`] with `extra` sections in place of its empty type lists.
 fn fixture_rules_with(extra: &str) -> RuleSet {
+    fixture_rules_with_general("", extra)
+}
+
+/// [`fixture_rules_with`], with `general_extra` lines appended to `[General]`.
+fn fixture_rules_with_general(general_extra: &str, extra: &str) -> RuleSet {
     let rules_ini = IniFile::from_str(&format!(
         "[General]\n\
          LightningDeferment=250\nLightningDamage=250\nLightningStormDuration=180\n\
          LightningHitDelay=10\nLightningScatterDelay=5\nLightningCellSpread=10\n\
          LightningSeparation=3\nLightningWarhead=IonWH\nWeatherConBoltExplosion=WCBOLTX\n\
          WeatherConClouds=WCCLOUD1,WCCLOUD2\nWeatherConBolts=WCLBOLT1,WCLBOLT2,WCLBOLT3\n\
-         MetallicDebris=DBRIS1SM,DBRIS2SM,DBRIS3SM\n\
+         MetallicDebris=DBRIS1SM,DBRIS2SM,DBRIS3SM\n{general_extra}\
          [AudioVisual]\nLightningSounds=Sound17\nStormSound=WeatherIntro\n\
          [Warheads]\n0=IonWH\n\
          [IonWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{extra}"
@@ -1901,4 +1906,264 @@ fn ares_storm_lists_strike_from_half_front_to_back() {
         .map(|(_, anim)| anim.world_coord().x / 256)
         .collect();
     assert_eq!(bolts, [40, 44]);
+}
+
+/// A storm fixture for the concurrency tests: `LightningStormMaxConcurrent=`
+/// set to `cap`, an immediate start, a short duration, and a storm type the
+/// Fire_SW transaction can launch. H0 and H1 are allied and live.
+fn concurrency_world(cap: i32) -> (RuleSet, Simulation, Vec<InternedId>) {
+    let rules = fixture_rules_with_general(
+        &format!(
+            "LightningStormMaxConcurrent={cap}\nLightningDeferment=0\n\
+             LightningStormDuration=30\nLightningHitDelay=1\nLightningScatterDelay=1000\n"
+        ),
+        "[SuperWeaponTypes]\n0=LightningStormSpecial\n\
+         [LightningStormSpecial]\nType=LightningStorm\n",
+    );
+    let houses = [serde_json::json!([3, false]), serde_json::json!([3, false])];
+    let (sim, ids) = fixture_world(&rules, 7, 1000, (60, 60), &[], &houses, Some(0));
+    (rules, sim, ids)
+}
+
+/// Launches `house`'s charged stock storm at `cell`.
+fn fire_storm(sim: &mut Simulation, rules: &RuleSet, house: InternedId, cell: (u16, u16)) -> bool {
+    let sw_type = charge_super(sim, house, STORM);
+    sim.fire_super_weapon(
+        rules,
+        house,
+        sw_type,
+        cell,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+        false,
+    )
+}
+
+/// VERA `[General] LightningStormMaxConcurrent=` (default 1): with 2, two
+/// launches through the production Fire_SW transaction start two storms, and
+/// each gathers its cloud over its own cell; a third launch is refused.
+#[test]
+fn lightning_storm_max_concurrent_runs_two_storms() {
+    let (rules, mut sim, ids) = concurrency_world(2);
+    assert!(
+        fire_storm(&mut sim, &rules, ids[0], (10, 10)),
+        "the first storm"
+    );
+    assert!(
+        fire_storm(&mut sim, &rules, ids[0], (30, 30)),
+        "the second storm while the first is live"
+    );
+    assert!(
+        !fire_storm(&mut sim, &rules, ids[0], (50, 50)),
+        "a third is over the cap"
+    );
+    assert_eq!(sim.lightning_storm.count_occupied(), 2);
+    let more = sim.lightning_storm.more_for_test();
+    assert_eq!(more.len(), 1, "the second storm's own instance");
+    let (base_active, _, _, _, _, base_cell, base_owner) = sim.lightning_storm.globals_for_test();
+    let (more_active, _, _, _, _, more_cell, more_owner) = more[0].globals_for_test();
+    assert_eq!(
+        (base_active, base_cell, base_owner),
+        (true, (10, 10), Some(ids[0]))
+    );
+    assert_eq!(
+        (more_active, more_cell, more_owner),
+        (true, (30, 30), Some(ids[0]))
+    );
+
+    // A frame no scatter cadence divides: one cloud over each storm's cell.
+    sim.session.set_binary_frame_for_test(1001);
+    let _ = lightning_storm::process(
+        &mut sim,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let cloud_cells = |storm: &LightningStorm| -> Vec<(i16, i16)> {
+        storm
+            .clouds_for_test()
+            .0
+            .iter()
+            .filter_map(|&anim| {
+                let at = crate::sim::anim_class::anim_world_coords(
+                    sim.anim(anim)?,
+                    &sim.substrate.entities,
+                    sim.resolved_terrain.as_ref(),
+                );
+                Some(((at.x / 256) as i16, (at.y / 256) as i16))
+            })
+            .collect()
+    };
+    let first = cloud_cells(&sim.lightning_storm);
+    assert_eq!(first, [(10, 10)], "the first storm's cloud");
+    let second = cloud_cells(&sim.lightning_storm.more_for_test()[0]);
+    assert_eq!(second, [(30, 30)], "the second storm's cloud");
+}
+
+/// `reserve`: the retail globals while they are free, then a pushed extra
+/// instance, and none once the cap's storms are occupied.
+#[test]
+fn lightning_storm_reserve_picks_the_first_free_instance() {
+    let (rules, mut sim, ids) = concurrency_world(2);
+    assert!(sim.lightning_storm.reserve(2).is_some(), "the free globals");
+    lightning_storm::start(&mut sim, &rules, 30, 0, (10, 10), Some(ids[0]));
+    assert!(sim.lightning_storm.reserve(2).is_some());
+    assert_eq!(
+        sim.lightning_storm.more_for_test().len(),
+        1,
+        "a pushed extra instance"
+    );
+    lightning_storm::start(&mut sim, &rules, 30, 0, (30, 30), Some(ids[1]));
+    assert_eq!(sim.lightning_storm.count_occupied(), 2);
+    assert!(
+        sim.lightning_storm.reserve(2).is_none(),
+        "every instance is occupied"
+    );
+}
+
+/// With the default cap (1) the retail quirk stays: Start writes the cell and
+/// house first and then a raging storm takes nothing more, so a second Start
+/// retargets the one storm and starts no extra instance.
+#[test]
+fn lightning_storm_default_cap_keeps_the_single_storm() {
+    let (rules, mut sim, ids) = concurrency_world(1);
+    lightning_storm::start(&mut sim, &rules, 30, 0, (10, 10), Some(ids[0]));
+    lightning_storm::start(&mut sim, &rules, 30, 0, (30, 30), Some(ids[1]));
+    let (active, _, deferment, duration, start, cell, owner) =
+        sim.lightning_storm.globals_for_test();
+    assert_eq!(
+        (active, deferment, duration, start, cell, owner),
+        (true, 0, 30, 1000, (30, 30), Some(ids[1])),
+        "the second Start retargets the one storm"
+    );
+    assert_eq!(sim.lightning_storm.count_occupied(), 1);
+    assert!(sim.lightning_storm.more_for_test().is_empty());
+}
+
+/// Two storms end on their own: each marks its own end once its duration has
+/// passed, each clears its own globals when its last cloud is gone, and the
+/// freed capacity accepts a new storm on the retail globals.
+#[test]
+fn lightning_storm_instances_end_on_their_own() {
+    let (rules, mut sim, ids) = concurrency_world(2);
+    lightning_storm::start(&mut sim, &rules, 30, 0, (10, 10), Some(ids[0]));
+    lightning_storm::start(&mut sim, &rules, 30, 0, (30, 30), Some(ids[1]));
+    assert_eq!(sim.lightning_storm.count_occupied(), 2);
+
+    sim.session.set_binary_frame_for_test(1031);
+    let _ = lightning_storm::process(
+        &mut sim,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!(sim.lightning_storm.globals_for_test().1, "the first's end");
+    assert!(
+        sim.lightning_storm.more_for_test()[0].globals_for_test().1,
+        "the second's end"
+    );
+    assert_eq!(sim.lightning_storm.count_occupied(), 2, "clouds pending");
+
+    sim.session.set_binary_frame_for_test(1032);
+    let _ = lightning_storm::process(
+        &mut sim,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!(!lightning_storm::raging(&sim));
+    assert_eq!(sim.lightning_storm.count_occupied(), 0);
+    assert!(
+        sim.lightning_storm.more_for_test().is_empty(),
+        "the finished extra instance is dropped"
+    );
+    assert_eq!(
+        sim.lightning_storm.globals_for_test(),
+        (false, false, 0, 30, 1000, (0, 0), None)
+    );
+
+    lightning_storm::start(&mut sim, &rules, 30, 0, (50, 50), Some(ids[0]));
+    assert_eq!(
+        sim.lightning_storm.globals_for_test().5,
+        (50, 50),
+        "the freed capacity starts on the retail globals"
+    );
+    assert_eq!(sim.lightning_storm.count_occupied(), 1);
+}
+
+/// A Start over the cap writes nothing at all: neither the globals nor a
+/// draw of the Scenario stream.
+#[test]
+fn lightning_storm_over_the_cap_changes_nothing() {
+    let (rules, mut sim, ids) = concurrency_world(2);
+    lightning_storm::start(&mut sim, &rules, 30, 0, (10, 10), Some(ids[0]));
+    lightning_storm::start(&mut sim, &rules, 30, 0, (30, 30), Some(ids[1]));
+    let before = (*sim.lightning_storm).clone();
+    let rng = sim.superweapon_rng().state();
+    lightning_storm::start(&mut sim, &rules, 30, 0, (50, 50), Some(ids[1]));
+    assert_eq!(*sim.lightning_storm, before);
+    assert_eq!(sim.superweapon_rng().state(), rng);
+
+    assert!(!fire_storm(&mut sim, &rules, ids[0], (50, 50)));
+    assert!(
+        sim.take_sound_events_for_test()
+            .iter()
+            .any(|event| matches!(
+                event,
+                SimSoundEvent::LightningStormRefused { owner } if *owner == ids[0]
+            )),
+        "the refused launch keeps the retail cue"
+    );
+}
+
+/// VERA `[General] LightningStormMaxConcurrent=`: read through the production
+/// reader, defaulting to 1 and clamped to `1..=8`.
+#[test]
+fn lightning_storm_max_concurrent_reads_and_clamps() {
+    for (raw, expected) in [("1", 1), ("2", 2), ("8", 8), ("0", 1), ("9", 8), ("x", 1)] {
+        let rules = fixture_rules_with_general(&format!("LightningStormMaxConcurrent={raw}\n"), "");
+        assert_eq!(
+            rules.general.lightning_storm_max_concurrent, expected,
+            "LightningStormMaxConcurrent={raw}"
+        );
+    }
+    let rules = fixture_rules_with("");
+    assert_eq!(rules.general.lightning_storm_max_concurrent, 1);
+}
+
+/// The extra instances serialize, and an older save without them reads as
+/// one storm.
+#[test]
+fn lightning_storm_more_reads_back_and_defaults_empty() {
+    let base = serde_json::json!({
+        "active": true,
+        "time_to_end": false,
+        "deferment": 0,
+        "duration": 180,
+        "start_frame": 1000,
+        "cell": [40, 40],
+        "owner": null,
+        "clouds_present": [],
+        "clouds_manifesting": []
+    });
+    let one: LightningStorm = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(one.count_occupied(), 1);
+    assert!(one.more_for_test().is_empty(), "the default is empty");
+
+    let mut two = base;
+    two["more"] = serde_json::json!([{
+        "active": true,
+        "time_to_end": false,
+        "deferment": 0,
+        "duration": 180,
+        "start_frame": 1000,
+        "cell": [30, 30],
+        "owner": null,
+        "clouds_present": [],
+        "clouds_manifesting": []
+    }]);
+    let two: LightningStorm = serde_json::from_value(two).unwrap();
+    assert_eq!(two.count_occupied(), 2);
+    assert_eq!(two.more_for_test().len(), 1);
+    assert_eq!(two.more_for_test()[0].globals_for_test().5, (30, 30));
 }

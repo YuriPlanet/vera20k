@@ -163,6 +163,12 @@ pub struct LightningStorm {
     /// while the storm rages.
     #[serde(default)]
     ares_light: Option<crate::rules::superweapon_type::AresSuperWeaponLighting>,
+    /// VERA `[General] LightningStormMaxConcurrent=` beyond the first: the
+    /// retail globals are this structure's other fields, and each extra storm
+    /// is another one of these, processed in this order. Empty with the
+    /// default 1, so a stock game keeps its state hash's stream.
+    #[serde(default)]
+    more: Vec<LightningStorm>,
 }
 
 /// The stock globals hash as the derived hash did, in declaration order; an
@@ -184,6 +190,13 @@ impl std::hash::Hash for LightningStorm {
             self.ares_super.hash(state);
             self.ares_light.hash(state);
         }
+        if !self.more.is_empty() {
+            b"lightning-storm-more-v1".hash(state);
+            self.more.len().hash(state);
+            for storm in &self.more {
+                storm.hash(state);
+            }
+        }
     }
 }
 
@@ -204,6 +217,7 @@ impl Default for LightningStorm {
             clouds_manifesting: Vec::new(),
             ares_super: None,
             ares_light: None,
+            more: Vec::new(),
         }
     }
 }
@@ -214,24 +228,128 @@ impl LightningStorm {
         self.owner
     }
 
-    /// CurrentLightningStorm's `Light.*`, none without one.
+    /// The first instance's house: natively the one `0x00A9FACC` global, and
+    /// with several storms the first that has one.
+    pub(crate) fn first_owner(&self) -> Option<InternedId> {
+        self.owner()
+            .or_else(|| self.more.iter().find_map(LightningStorm::owner))
+    }
+
+    /// CurrentLightningStorm's `Light.*`, none without one: the first
+    /// instance that has an Ares Super.
     pub(crate) fn ares_light(
         &self,
     ) -> Option<crate::rules::superweapon_type::AresSuperWeaponLighting> {
+        std::iter::once(self)
+            .chain(&self.more)
+            .find_map(LightningStorm::own_ares_light)
+    }
+
+    fn own_ares_light(&self) -> Option<crate::rules::superweapon_type::AresSuperWeaponLighting> {
         self.ares_super.and(self.ares_light)
+    }
+
+    /// The retail globals' "a storm rages or counts down" for one instance
+    /// (`LightningStorm::HasDeferment @ 0x0053A0E0`).
+    fn occupied(&self) -> bool {
+        self.active || self.deferment > 0
+    }
+
+    /// How many instances rage or count down, this one included.
+    pub(crate) fn count_occupied(&self) -> i32 {
+        i32::from(self.occupied())
+            + i32::try_from(self.more.iter().filter(|storm| storm.occupied()).count())
+                .unwrap_or(i32::MAX)
+    }
+
+    /// `LightningStorm::IsActive @ 0x0053A100` over every instance.
+    fn any_raging(&self) -> bool {
+        self.active || self.more.iter().any(|storm| storm.active)
+    }
+
+    /// The instances in process order, this one first.
+    fn instance_count(&self) -> usize {
+        self.more.len() + 1
+    }
+
+    fn instance(&self, slot: usize) -> &LightningStorm {
+        if slot == 0 {
+            self
+        } else {
+            &self.more[slot - 1]
+        }
+    }
+
+    fn instance_mut(&mut self, slot: usize) -> &mut LightningStorm {
+        if slot == 0 {
+            self
+        } else {
+            &mut self.more[slot - 1]
+        }
+    }
+
+    /// Drops the extra instances that finished: no rage, no countdown and no
+    /// cloud left. The retail globals stay, as they do natively.
+    fn retain_ended(&mut self) {
+        self.more.retain(|storm| {
+            storm.occupied()
+                || !storm.clouds_present.is_empty()
+                || !storm.clouds_manifesting.is_empty()
+        });
+    }
+
+    /// The instance a new storm starts on, pushing a fresh one while the
+    /// instances stay below `cap`; `None` when every one is occupied. Slots
+    /// are this instance (0) then `more` in order.
+    fn reserve_slot(&mut self, cap: i32) -> Option<usize> {
+        if !self.occupied() {
+            return Some(0);
+        }
+        self.retain_ended();
+        if let Some(index) = self.more.iter().position(|storm| !storm.occupied()) {
+            return Some(index + 1);
+        }
+        let instances = self.more.len() + 1;
+        let cap = usize::try_from(cap).unwrap_or(0);
+        if instances >= cap {
+            return None;
+        }
+        self.more.push(LightningStorm::default());
+        Some(instances)
+    }
+
+    /// [`Self::reserve_slot`]'s instance, for a caller that writes a storm's
+    /// fields before it starts.
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        allow(
+            dead_code,
+            reason = "the starter re-borrows the simulation by slot; tests pin this view"
+        )
+    )]
+    pub(in crate::sim::superweapon) fn reserve(&mut self, cap: i32) -> Option<&mut LightningStorm> {
+        let slot = self.reserve_slot(cap)?;
+        Some(self.instance_mut(slot))
     }
 }
 
-/// `LightningStorm::HasDeferment @ 0x0053A0E0`: a storm rages or counts down.
+/// `LightningStorm::HasDeferment @ 0x0053A0E0`: any storm rages or counts
+/// down.
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    allow(
+        dead_code,
+        reason = "admission compares count_occupied against the cap; tests and diagnostics keep the native predicate"
+    )
+)]
 pub(crate) fn has_deferment(sim: &Simulation) -> bool {
-    let storm = &sim.lightning_storm;
-    storm.active || storm.deferment > 0
+    sim.lightning_storm.count_occupied() > 0
 }
 
-/// `LightningStorm::IsActive @ 0x0053A100`: a storm rages, through the
+/// `LightningStorm::IsActive @ 0x0053A100`: any storm rages, through the
 /// clouds that outlive its duration.
 pub fn raging(sim: &Simulation) -> bool {
-    sim.lightning_storm.active
+    sim.lightning_storm.any_raging()
 }
 
 /// `LightningStorm::Stop @ 0x0053A090` (Steam gamemd):
@@ -240,6 +358,11 @@ pub fn raging(sim: &Simulation) -> bool {
 pub(crate) fn request_end(lightning_storm: &mut LightningStorm) {
     if lightning_storm.active {
         lightning_storm.time_to_end = true;
+    }
+    for storm in &mut lightning_storm.more {
+        if storm.active {
+            storm.time_to_end = true;
+        }
     }
 }
 
@@ -301,15 +424,40 @@ pub(crate) fn start(
     rules: &RuleSet,
     duration: i32,
     deferment: i32,
-    mut cell: (i16, i16),
+    cell: (i16, i16),
     owner: Option<InternedId>,
 ) {
     if rules.ares_form()
-        && let Some(storm) = ares::current(sim, rules)
+        && let Some((slot, storm)) = ares::current_instance(sim, rules)
     {
-        ares::start(sim, rules, storm, duration, deferment, cell, owner);
+        ares::start_on(sim, rules, slot, storm, duration, deferment, cell, owner);
         return;
     }
+    let cap = rules.general.lightning_storm_max_concurrent;
+    let slot = if cap <= 1 {
+        // Retail: the one globals, including Start's writes to a raging storm.
+        0
+    } else {
+        // A storm over the cap changes nothing: no empty-cell draw either.
+        let Some(slot) = sim.lightning_storm.reserve_slot(cap) else {
+            return;
+        };
+        slot
+    };
+    start_on(sim, rules, slot, duration, deferment, cell, owner);
+}
+
+/// [`start`] for the instance at `slot` (`0` is the retail globals, `n` is
+/// `more[n - 1]`).
+fn start_on(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    slot: usize,
+    duration: i32,
+    deferment: i32,
+    mut cell: (i16, i16),
+    owner: Option<InternedId>,
+) {
     if cell == EMPTY_CELL
         && !sim.map_cell_in_bounds(cell)
         && let Some([_, _, width, height]) = sim.map_rect()
@@ -323,28 +471,32 @@ pub(crate) fn start(
             }
         }
     }
-    let storm = &mut sim.lightning_storm;
-    storm.cell = cell;
-    storm.owner = owner;
-    if storm.active {
-        return;
-    }
-    if deferment != 0 {
-        if storm.deferment == 0 || storm.deferment >= deferment {
-            storm.deferment = deferment;
+    {
+        let storm = sim.lightning_storm.instance_mut(slot);
+        storm.cell = cell;
+        storm.owner = owner;
+        if storm.active {
+            return;
         }
-        storm.duration = duration;
-        return;
+        if deferment != 0 {
+            if storm.deferment == 0 || storm.deferment >= deferment {
+                storm.deferment = deferment;
+            }
+            storm.duration = duration;
+            return;
+        }
     }
 
     sim.sound_events.emit(SimSoundEvent::RadarEvent {
         radar: RadarEventRequest::new(RadarEventType::ImpactSilent, cell.0 as u16, cell.1 as u16),
     });
     let frame = sim.session.binary_frame();
-    let storm = &mut sim.lightning_storm;
-    storm.duration = duration;
-    storm.start_frame = frame as i32;
-    storm.active = true;
+    {
+        let storm = sim.lightning_storm.instance_mut(slot);
+        storm.duration = duration;
+        storm.start_frame = frame as i32;
+        storm.active = true;
+    }
     // Start539FE0's Session+300 protects the one local tactical projection.
     // LAN/WOL retains every House's radar, so one defeated local viewer cannot
     // suppress other Houses' retained outages. Their own Defeated test below
@@ -430,98 +582,157 @@ pub(super) fn process(
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
+    let mut bridge_changed = false;
+    let mut slot = 0;
+    // The retail globals first, then the extra storms in their order.
+    while slot < sim.lightning_storm.instance_count() {
+        bridge_changed |= process_one(sim, rules, slot, overlay_registry, frame_effects);
+        slot += 1;
+    }
+    // A stock game has no extra instance, so it keeps the frame's writes.
+    if sim.lightning_storm.instance_count() > 1 {
+        sim.lightning_storm.retain_ended();
+    }
+    bridge_changed
+}
+
+/// [`process`] for the instance at `slot`, in Process's order: the list work,
+/// then the duration, clouds or countdown.
+fn process_one(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    slot: usize,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
     let bridge_changed = if rules.ares_form() {
-        ares::process_lists(sim, rules, overlay_registry, frame_effects)
+        ares::process_lists(sim, rules, slot, overlay_registry, frame_effects)
     } else {
-        process_lists(sim, rules, overlay_registry, frame_effects)
+        process_lists(sim, rules, slot, overlay_registry, frame_effects)
     };
     if rules.ares_form()
-        && let Some(storm) = ares::current(sim, rules)
+        && let Some(storm) = ares::storm_at(sim, rules, slot)
     {
-        ares::process(sim, rules, storm);
+        ares::process(sim, rules, slot, storm);
         return bridge_changed;
     }
 
     let frame = sim.session.binary_frame() as i32;
-    let storm = &sim.lightning_storm;
-    if storm.active && !storm.time_to_end {
-        if storm.duration != -1 && storm.start_frame.wrapping_add(storm.duration) < frame {
-            sim.lightning_storm.time_to_end = true;
+    let storm = sim.lightning_storm.instance(slot);
+    let (active, time_to_end, duration, start_frame, cell) = (
+        storm.active,
+        storm.time_to_end,
+        storm.duration,
+        storm.start_frame,
+        storm.cell,
+    );
+    if active && !time_to_end {
+        if duration != -1 && start_frame.wrapping_add(duration) < frame {
+            sim.lightning_storm.instance_mut(slot).time_to_end = true;
             return bridge_changed;
         }
         let general = &rules.general;
         if frame.checked_rem(general.lightning_hit_delay) == Some(0) {
-            let cell = sim.lightning_storm.cell;
-            create_cloud_bolt(sim, rules, cell);
+            create_cloud_bolt_on(sim, rules, slot, cell);
         }
         if frame.checked_rem(general.lightning_scatter_delay) == Some(0) {
-            scatter(sim, rules);
+            scatter(sim, rules, slot);
         }
         return bridge_changed;
     }
 
-    let storm = &mut sim.lightning_storm;
-    if storm.deferment > 0 {
-        storm.deferment -= 1;
-        if storm.deferment == 0 {
-            let (duration, cell, owner) = (storm.duration, storm.cell, storm.owner);
-            start(sim, rules, duration, 0, cell, owner);
-        } else if storm.deferment % APPROACHING_INTERVAL == 0 && rules.general.lightning_print_text
-        {
-            sim.sound_events
-                .emit(SimSoundEvent::LightningStormApproaching);
+    let (resume, warn) = {
+        let storm = sim.lightning_storm.instance_mut(slot);
+        if storm.deferment > 0 {
+            storm.deferment -= 1;
+            if storm.deferment == 0 {
+                (Some((storm.duration, storm.cell, storm.owner)), false)
+            } else {
+                (
+                    None,
+                    storm.deferment % APPROACHING_INTERVAL == 0
+                        && rules.general.lightning_print_text,
+                )
+            }
+        } else {
+            (None, false)
         }
+    };
+    if let Some((duration, cell, owner)) = resume {
+        // A countdown resumes on its own instance, not on the first free one.
+        start_on(sim, rules, slot, duration, 0, cell, owner);
+    } else if warn {
+        sim.sound_events
+            .emit(SimSoundEvent::LightningStormApproaching);
     }
     bridge_changed
 }
 
 /// Process's list work (`0x0053A74C..0x0053A8F8`), steps 1 and 2, when Ares
-/// does not play.
+/// does not play, for the instance at `slot`.
 fn process_lists(
     sim: &mut Simulation,
     rules: &RuleSet,
+    slot: usize,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let mut bridge_changed = false;
-    let mut index = sim.lightning_storm.clouds_manifesting.len();
+    let mut index = sim.lightning_storm.instance(slot).clouds_manifesting.len();
     while index > 0 {
         index -= 1;
-        let anim = sim.lightning_storm.clouds_manifesting[index];
+        let anim = sim.lightning_storm.instance(slot).clouds_manifesting[index];
         match cloud(sim, rules, anim) {
             Some((stage, frames, coords)) => {
                 if stage > frames / 2 {
                     bridge_changed |=
-                        ground_strike(sim, rules, overlay_registry, coords, frame_effects);
-                    sim.lightning_storm.clouds_manifesting.remove(index);
+                        ground_strike_on(sim, rules, slot, overlay_registry, coords, frame_effects);
+                    sim.lightning_storm
+                        .instance_mut(slot)
+                        .clouds_manifesting
+                        .remove(index);
                 }
             }
             None => {
-                sim.lightning_storm.clouds_manifesting.remove(index);
+                sim.lightning_storm
+                    .instance_mut(slot)
+                    .clouds_manifesting
+                    .remove(index);
             }
         }
     }
 
-    if sim.lightning_storm.clouds_present.is_empty() {
-        let storm = &mut sim.lightning_storm;
-        if storm.time_to_end {
-            if storm.active {
-                storm.active = false;
-                storm.owner = None;
-                storm.cell = EMPTY_CELL;
-                sim.update_lighting();
+    if sim.lightning_storm.instance(slot).clouds_present.is_empty() {
+        let ended = {
+            let storm = sim.lightning_storm.instance_mut(slot);
+            if storm.time_to_end {
+                let ended = storm.active;
+                if ended {
+                    storm.active = false;
+                    storm.owner = None;
+                    storm.cell = EMPTY_CELL;
+                }
+                storm.time_to_end = false;
+                ended
+            } else {
+                false
             }
-            sim.lightning_storm.time_to_end = false;
+        };
+        if ended {
+            sim.update_lighting();
         }
     } else {
-        let mut index = sim.lightning_storm.clouds_present.len();
+        let mut index = sim.lightning_storm.instance(slot).clouds_present.len();
         while index > 0 {
             index -= 1;
-            let anim = sim.lightning_storm.clouds_present[index];
+            let anim = sim.lightning_storm.instance(slot).clouds_present[index];
             if cloud(sim, rules, anim)
                 .is_none_or(|(stage, frames, _)| stage >= frames.wrapping_sub(1))
             {
-                sim.lightning_storm.clouds_present.remove(index);
+                sim.lightning_storm
+                    .instance_mut(slot)
+                    .clouds_present
+                    .remove(index);
             }
         }
     }
@@ -547,10 +758,10 @@ fn cloud(sim: &Simulation, rules: &RuleSet, id: AnimId) -> Option<(i32, i32, [i3
 /// sums). The first cell In_Bounds that lies `LightningSeparation=` or more
 /// cells (Manhattan, against each present cloud's coordinate `/ 256`) from
 /// every cloud present gathers a cloud ([`create_cloud_bolt`]).
-fn scatter(sim: &mut Simulation, rules: &RuleSet) {
+fn scatter(sim: &mut Simulation, rules: &RuleSet, slot: usize) {
     let half = rules.general.lightning_cell_spread >> 1;
     for _ in 0..SCATTER_TRIES {
-        let centre = sim.lightning_storm.cell;
+        let centre = sim.lightning_storm.instance(slot).cell;
         let dx = sim.superweapon_rng().next_range_i32_inclusive(-half, half);
         let dy = sim.superweapon_rng().next_range_i32_inclusive(-half, half);
         let cell = (
@@ -560,6 +771,7 @@ fn scatter(sim: &mut Simulation, rules: &RuleSet) {
         let view: &Simulation = sim;
         let too_close = view
             .lightning_storm
+            .instance(slot)
             .clouds_present
             .iter()
             .filter_map(|&anim| cloud(view, rules, anim))
@@ -569,10 +781,24 @@ fn scatter(sim: &mut Simulation, rules: &RuleSet) {
                 distance < rules.general.lightning_separation
             });
         if sim.map_cell_in_bounds(cell) && !too_close {
-            create_cloud_bolt(sim, rules, cell);
+            create_cloud_bolt_on(sim, rules, slot, cell);
             return;
         }
     }
+}
+
+/// The instance a trigger action that names no storm appends a cloud to: the
+/// Ares current one, else the first that rages or counts down, else the
+/// retail globals.
+fn action_slot(sim: &Simulation, rules: &RuleSet) -> usize {
+    if rules.ares_form()
+        && let Some((slot, _)) = ares::current_instance(sim, rules)
+    {
+        return slot;
+    }
+    (0..sim.lightning_storm.instance_count())
+        .find(|&slot| sim.lightning_storm.instance(slot).occupied())
+        .unwrap_or(0)
 }
 
 /// What the storm reads of a Map lookup's cell, the real one or the shared
@@ -644,10 +870,16 @@ impl StormCell {
 /// 0)` and listed as manifesting and present. (The coordinate is compared with
 /// the zero coordinate `0x00A9FA30` first, which a cell centre never is.)
 pub(crate) fn create_cloud_bolt(sim: &mut Simulation, rules: &RuleSet, cell: (i16, i16)) {
+    let slot = action_slot(sim, rules);
+    create_cloud_bolt_on(sim, rules, slot, cell);
+}
+
+/// [`create_cloud_bolt`] for the instance at `slot`.
+fn create_cloud_bolt_on(sim: &mut Simulation, rules: &RuleSet, slot: usize, cell: (i16, i16)) {
     if rules.ares_form()
-        && let Some(storm) = ares::current(sim, rules)
+        && let Some(storm) = ares::storm_at(sim, rules, slot)
     {
-        ares::create_cloud_bolt(sim, rules, storm, cell);
+        ares::create_cloud_bolt(sim, rules, slot, storm, cell);
         return;
     }
     let target = StormCell::of(&get_cellclass_fallback(
@@ -679,7 +911,7 @@ pub(crate) fn create_cloud_bolt(sim: &mut Simulation, rules: &RuleSet, cell: (i1
     }
     let pick = sim.superweapon_rng().next_u32() % clouds.len() as u32;
     if let Some(anim) = super::spawn_super_anim(sim, rules, &clouds[pick as usize], coords) {
-        let storm = &mut sim.lightning_storm;
+        let storm = sim.lightning_storm.instance_mut(slot);
         storm.clouds_manifesting.push(anim);
         storm.clouds_present.push(anim);
     }
@@ -705,18 +937,53 @@ pub(crate) fn create_cloud_bolt(sim: &mut Simulation, rules: &RuleSet, cell: (i1
 ///    constructed at the strike coordinate with the row `(0, 1, 0x600, 0, 0)`.
 ///
 /// Returns whether the area damage changed a bridge.
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    allow(
+        dead_code,
+        reason = "Process strikes through the per-instance body; tests call the single-storm view"
+    )
+)]
 pub(super) fn ground_strike(
     sim: &mut Simulation,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
-    [x, y, _]: [i32; 3],
+    coords: [i32; 3],
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
+    let slot = action_slot(sim, rules);
+    ground_strike_on(sim, rules, slot, overlay_registry, coords, frame_effects)
+}
+
+/// [`ground_strike`] for the instance at `slot`: its Ares body when it has an
+/// Ares Super, else the stock one with that instance's house.
+fn ground_strike_on(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    slot: usize,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    coords: [i32; 3],
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     if rules.ares_form()
-        && let Some(storm) = ares::current(sim, rules)
+        && let Some(storm) = ares::storm_at(sim, rules, slot)
     {
+        let [x, y] = [coords[0], coords[1]];
         return ares::ground_strike(sim, rules, overlay_registry, storm, [x, y], frame_effects);
     }
+    let owner = sim.lightning_storm.instance(slot).owner;
+    stock_ground_strike(sim, rules, overlay_registry, owner, coords, frame_effects)
+}
+
+/// The stock body of [`ground_strike`], whose area damage books to `owner`.
+fn stock_ground_strike(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    owner: Option<InternedId>,
+    [x, y, _]: [i32; 3],
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
     let general = &rules.general;
     let (target, centre) = {
         let terrain = sim.resolved_terrain.as_ref();
@@ -797,7 +1064,6 @@ pub(super) fn ground_strike(
                 force_create: false,
                 flags: 0,
             });
-        let house = sim.lightning_storm.owner;
         bridge_changed = crate::sim::combat::world_receiver::apply_area_damage(
             sim,
             rules,
@@ -806,7 +1072,7 @@ pub(super) fn ground_strike(
             general.lightning_damage,
             warhead,
             true,
-            (crate::sim::combat::RAD_NO_ATTACKER, house, warhead_ref),
+            (crate::sim::combat::RAD_NO_ATTACKER, owner, warhead_ref),
             frame_effects,
         )
         .bridge_state_changed;
@@ -955,5 +1221,10 @@ impl LightningStorm {
     pub(crate) fn set_clouds_for_test(&mut self, present: Vec<AnimId>, manifesting: Vec<AnimId>) {
         self.clouds_present = present;
         self.clouds_manifesting = manifesting;
+    }
+
+    /// The extra storms beyond the retail globals.
+    pub(crate) fn more_for_test(&self) -> &[LightningStorm] {
+        &self.more
     }
 }

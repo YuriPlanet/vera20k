@@ -273,14 +273,20 @@ impl Simulation {
                 super::targeting::on_map(self, cell)
             } else {
                 super::money::valid_target(self, sw, cell)
-            }) || !click_fire_admission(self, owner, sw_type_id, sw, ares)
-                || !super::money::admit(
-                    &mut self.sound_events,
-                    &self.houses,
-                    owner,
-                    payment.0,
-                    payment.1,
-                ))
+            }) || !click_fire_admission(
+                self,
+                owner,
+                sw_type_id,
+                sw,
+                ares,
+                rules.general.lightning_storm_max_concurrent,
+            ) || !super::money::admit(
+                &mut self.sound_events,
+                &self.houses,
+                owner,
+                payment.0,
+                payment.1,
+            ))
         {
             return false;
         }
@@ -482,7 +488,16 @@ fn click_fire(
     }
     // Paid launches passed this same owner before the outer transaction writes.
     let needs_native_admission = !ares || sw.money_amount == 0;
-    if needs_native_admission && !click_fire_admission(sim, owner, sw_type_id, sw, ares) {
+    if needs_native_admission
+        && !click_fire_admission(
+            sim,
+            owner,
+            sw_type_id,
+            sw,
+            ares,
+            rules.general.lightning_storm_max_concurrent,
+        )
+    {
         return false;
     }
     if ares
@@ -588,6 +603,7 @@ fn click_fire_admission(
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     ares: bool,
+    lightning_capacity: i32,
 ) -> bool {
     if sw.use_charge_drain {
         return false;
@@ -600,9 +616,17 @@ fn click_fire_admission(
     }
     // Installed Ares asks the handler's AbortFire (10072AB0) instead.
     if ares && sw.kind == SuperWeaponKind::LightningStorm {
-        return !super::lightning_storm::ares_abort_fire(sim, owner, sw_type_id);
+        return !super::lightning_storm::ares_abort_fire(
+            sim,
+            owner,
+            sw_type_id,
+            lightning_capacity,
+        );
     }
-    if sw.kind == SuperWeaponKind::LightningStorm && super::lightning_storm::has_deferment(sim) {
+    // Refused only once the cap's storms rage or count down.
+    if sw.kind == SuperWeaponKind::LightningStorm
+        && sim.lightning_storm.count_occupied() >= lightning_capacity
+    {
         sim.sound_events
             .emit(SimSoundEvent::LightningStormRefused { owner });
         return false;
