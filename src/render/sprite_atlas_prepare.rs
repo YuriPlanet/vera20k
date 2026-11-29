@@ -573,13 +573,15 @@ pub(crate) fn prepare_sprite_atlas(
             .unwrap_or_default(),
         Some(_) => Vec::new(),
     };
-    // Browser build: map load leaves out the AnimTypes only object types
-    // outside the match name, and a growth registers the ones the world
-    // meets first (`sprite_atlas_demand`).
+    // Browser build: map load leaves out the picture AnimTypes only object
+    // types outside the match name, and a growth registers the ones the
+    // world meets first (`sprite_atlas_demand`). SHP AnimTypes are all
+    // planned here, as on the desktop.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     let (effect_names, demand_report) = browser_effect_names(
         effect_names,
         rules,
+        art,
         previous_atlas,
         &new_objects,
         cell_drawer_type_ids,
@@ -680,16 +682,12 @@ pub(crate) fn prepare_sprite_atlas(
             None => {}
         }
     }
-    // Browser build: a name looked for and not registered is not asked for
-    // again.
+    // Browser build: the picture AnimTypes still left to growth after this
+    // build.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    registered_effects.note_absent(
-        effect_names
-            .iter()
-            .filter(|(_, kind)| *kind == ShpImageKind::Animation)
-            .map(|(name, _)| name.clone())
-            .chain(demand_report.unlisted.iter().cloned()),
-    );
+    {
+        registered_effects.deferred = demand_report.deferred;
+    }
 
     // Step 1e: Pre-load the General canopy fallbacks. NPSE Paradrop
     // C2FA75/C2F939 substitutes VehicleParachute for non-infantry.
@@ -1306,34 +1304,40 @@ fn key_house_remap(key: &ShpSpriteKey, palette_choice: SpritePaletteChoice) -> b
 }
 
 /// Browser build: what [`browser_effect_names`] left out, for the map-load
-/// log, and the live names it found no AnimType of, which the growth check
-/// must not ask for again.
+/// log, and the picture AnimTypes left to growth once this build is done.
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 #[derive(Default)]
 struct DemandReport {
     deferred_types: usize,
     deferred_frames: usize,
-    unlisted: Vec<String>,
+    /// Upper-case name to the name as the rules spell it.
+    deferred: HashMap<String, String>,
 }
 
 /// Browser build: the world-effect names this build registers
 /// ([`crate::render::sprite_atlas_demand`]). Map load takes the desktop
-/// build's `names` without the AnimTypes only object types outside the match
-/// name, unless one is live already or a terrain cell drawer. A growth takes
-/// the AnimTypes of the world's live AnimClass objects and those its new
-/// object types name, among the names map load would have listed and the
-/// atlas has not looked for. A build with no match (`match_types` None)
-/// takes `names` as they are.
+/// build's `names` without the picture AnimTypes only object types outside
+/// the match name, unless one is live already or a terrain cell drawer; an
+/// AnimType drawn from an SHP is always taken, as on the desktop. A growth
+/// takes, of the AnimTypes map load left out, those of the world's live
+/// AnimClass objects and those its new object types name. A build with no
+/// match (`match_types` None) takes `names` as they are.
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 fn browser_effect_names(
     names: Vec<(String, ShpImageKind)>,
     rules: Option<&RuleSet>,
+    art: Option<&ArtRegistry>,
     previous_atlas: Option<&SpriteAtlas>,
     new_objects: &HashSet<(String, HouseColorIndex)>,
     cell_drawer_type_ids: &HashSet<String>,
     demand: &crate::render::sprite_atlas_demand::AnimDemand,
 ) -> (Vec<(String, ShpImageKind)>, DemandReport) {
-    let mut report = DemandReport::default();
+    let mut report = DemandReport {
+        deferred: previous_atlas
+            .map(|atlas| atlas.effects.deferred.clone())
+            .unwrap_or_default(),
+        ..DemandReport::default()
+    };
     let (Some(rules), Some(match_types)) = (rules, demand.match_types.as_ref()) else {
         return (names, report);
     };
@@ -1342,31 +1346,24 @@ fn browser_effect_names(
             rules,
             match_types,
             // A cell drawer is required (a missing one abandons the build),
-            // and a name that is also an object type may draw through the
-            // effect palette as that type.
-            |name| cell_drawer_type_ids.contains(name) || rules.object(name).is_some(),
+            // a name that is also an object type may draw through the
+            // effect palette as that type, and only a picture is left out:
+            // an AnimType the effect loop below reads from its SHP is
+            // planned here as on the desktop.
+            |name| {
+                cell_drawer_type_ids.contains(name)
+                    || rules.object(name).is_some()
+                    || !art.is_some_and(|art| art.declares_picture(name))
+            },
         );
         for live in &demand.live {
             deferred.remove(&live.to_ascii_uppercase());
         }
-        // A live type map load does not list draws nothing on the desktop
-        // either; noted as looked for, it asks for no growth.
-        let listed: HashSet<String> = names
-            .iter()
-            .filter(|(_, kind)| *kind == ShpImageKind::Animation)
-            .map(|(name, _)| name.to_ascii_uppercase())
-            .collect();
-        report.unlisted = demand
-            .live
-            .iter()
-            .map(|live| live.to_ascii_uppercase())
-            .filter(|live| !listed.contains(live))
-            .collect();
         let names = names
             .into_iter()
             .filter(|(name, kind)| {
-                let keep = *kind != ShpImageKind::Animation
-                    || !deferred.contains(&name.to_ascii_uppercase());
+                let upper = name.to_ascii_uppercase();
+                let keep = *kind != ShpImageKind::Animation || !deferred.contains(&upper);
                 if !keep {
                     report.deferred_types += 1;
                     report.deferred_frames += rules
@@ -1375,17 +1372,13 @@ fn browser_effect_names(
                         .and_then(|config| config.raw_shp_frame_count)
                         .and_then(|count| usize::try_from(count).ok())
                         .unwrap_or(0);
+                    report.deferred.insert(upper, name.clone());
                 }
                 keep
             })
             .collect();
         return (names, report);
     };
-    // The names map load lists, as the rules spell them.
-    let listed: HashMap<String, String> = collect_effect_names(rules)
-        .into_iter()
-        .map(|name| (name.to_ascii_uppercase(), name))
-        .collect();
     let new_types: std::collections::BTreeSet<&str> = new_objects
         .iter()
         .map(|(type_id, _)| type_id.as_str())
@@ -1395,17 +1388,13 @@ fn browser_effect_names(
         .filter_map(|type_id| rules.object(type_id))
         .flat_map(|object| crate::render::sprite_atlas_demand::object_anim_names(rules, object));
     let mut grown = names;
-    let mut seen = HashSet::new();
     for name in demand.live.iter().cloned().chain(object_anims) {
-        let upper = name.to_ascii_uppercase();
-        if atlas.effects.checked(&upper) || !seen.insert(upper.clone()) {
+        if !atlas.effects.deferred.contains_key(&name.to_ascii_uppercase()) {
             continue;
         }
-        match listed.get(&upper) {
-            Some(spelled) => grown.push((spelled.clone(), ShpImageKind::Animation)),
-            // Map load would not register it either; only a live one can
-            // ask again, so it is noted as looked for.
-            None => report.unlisted.push(upper),
+        // Looked for now, found or not: it asks for no growth again.
+        if let Some(spelled) = report.deferred.remove(&name.to_ascii_uppercase()) {
+            grown.push((spelled, ShpImageKind::Animation));
         }
     }
     (grown, report)

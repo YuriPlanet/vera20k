@@ -96,24 +96,28 @@ pub(crate) fn build_overlay_presentation(
     let art_registry = rules.art();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let rubble_arts: Vec<_> = rules.building_rubble_arts().cloned().collect();
-    // The browser build's: the rubble of the building types this match
-    // fields alone (`sprite_atlas_demand::match_object_types`: the map's,
-    // and every type a playing country owns or those deploy into). The
-    // overlay and bridge atlases decode and keep each one, whole building
-    // shadows among them, and every civilian and tech building of the rules
-    // and the other sides' bases is most of them. Neither atlas grows, so
-    // another type's rubble would draw nothing; no match makes one (a
-    // building is on the map or a playing house builds it).
+    // The browser build's: every SHP rubble, as on the desktop, and the
+    // picture rubble of the building types this match fields alone
+    // (`sprite_atlas_demand::match_object_types`: the map's, and every type
+    // a playing country owns or those deploy into). The overlay and bridge
+    // atlases decode and keep each picture one, whole building shadows
+    // among them, and every civilian and tech building of the rules and the
+    // other sides' bases is most of them. Neither atlas grows, so another
+    // type's rubble would draw nothing; no match makes one (a building is
+    // on the map or a playing house builds it).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     let rubble_arts: Vec<_> = {
         let every = rules.building_rubble_arts().count();
         let arts: Vec<_> = rules
             .building_rubble_arts_by_type()
-            .filter(|(id, _)| match_types.is_none_or(|types| types.contains(*id)))
+            .filter(|(id, art)| {
+                crate::render::sprite_atlas_demand::keeps_rubble(id, art, match_types)
+            })
             .map(|(_, art)| art.clone())
             .collect();
         log::info!(
-            "Rubble art: {} of {every} building types, those this match fields",
+            "Rubble art: {} of {every} building types, every SHP one and the pictures of \
+             those this match fields",
             arts.len()
         );
         arts
