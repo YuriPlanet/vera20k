@@ -136,10 +136,10 @@ use vera20k_wasm_ext::decide::{
     EVENT_DEFEAT, EVENT_PRODUCTION_ALLOWED, EVENT_PRODUCTION_QUEUED, ResultArea, result_area_bytes,
     result_len,
 };
+use vera20k_wasm_ext::triggers::EventDef;
 use vera20k_wasm_ext::{
     EventRecord, Export, Invalid, NAME_PROJECTILE, NAME_WARHEAD, NAME_WEAPON, Status, TriggerDef,
 };
-use vera20k_wasm_ext::triggers::EventDef;
 
 use super::{ModuleEvent, ModuleSource, techno_type};
 use crate::rules::object_type::ObjectType;
@@ -148,6 +148,7 @@ use crate::sim::command::Command;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{CanBuild, can_build};
 use crate::sim::rng::SimRng;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The `random` substreams drawn from within one frame (module docs).
@@ -271,8 +272,10 @@ impl Simulation {
         accept: impl Fn(i64) -> Option<i64>,
     ) -> Option<i64> {
         let mut area = ResultArea::none();
-        self.decide_chain(rules, event, house, type_id, native, None, None, &mut area, accept)
-            .answer
+        self.decide_chain(
+            rules, event, house, type_id, native, None, None, &mut area, accept,
+        )
+        .answer
     }
 
     /// [`Self::decide_module_event`] whose records each link shapes with
@@ -287,8 +290,18 @@ impl Simulation {
         accept: impl Fn(i64) -> Option<i64>,
     ) -> Option<i64> {
         let mut area = ResultArea::none();
-        self.decide_chain(rules, event, None, None, native, None, Some(shape), &mut area, accept)
-            .answer
+        self.decide_chain(
+            rules,
+            event,
+            None,
+            None,
+            native,
+            None,
+            Some(shape),
+            &mut area,
+            accept,
+        )
+        .answer
     }
 
     /// The decision chain for a kind with a result area (`Fire`, `Launch`,
@@ -305,7 +318,17 @@ impl Simulation {
     ) -> Option<i64> {
         let mut result = ResultArea::of(event.kind, std::mem::take(area));
         let answer = self
-            .decide_chain(rules, event, None, None, native, None, None, &mut result, Some)
+            .decide_chain(
+                rules,
+                event,
+                None,
+                None,
+                native,
+                None,
+                None,
+                &mut result,
+                Some,
+            )
             .answer;
         *area = result.bytes;
         answer
@@ -342,7 +365,7 @@ impl Simulation {
         let type_id = type_id.or_else(|| {
             triggers.has_type_bindings().then_some(())?;
             let entity = self.entities().get(event.subject)?;
-            let object = self.entity_object_type(entity, rules)?;
+            let object = entity_object_type(&self.interner, entity, rules)?;
             rules.type_handle(&object.id).map(|handle| handle.0)
         });
         // A weapon, warhead or projectile type binding reaches the kinds

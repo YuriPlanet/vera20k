@@ -168,9 +168,7 @@ fn tank_scene() -> Option<(HeadlessScenario, u64, (u16, u16))> {
 }
 
 fn at(scene: &HeadlessScenario, id: u64) -> DriveCoord {
-    scene
-        .sim()
-        .foot_current_coordinate(id)
+    crate::sim::movement::foot_current_coordinate(scene.sim().entities(), id)
         .expect("the tank is placed")
 }
 
@@ -182,7 +180,11 @@ fn cell_of(coord: DriveCoord) -> (i32, i32) {
 fn order_move(scene: &mut HeadlessScenario, tank: u64, goal: (u16, u16), frames: usize) {
     use crate::sim::command::{Command, CommandEnvelope};
     let order = CommandEnvelope::new(
-        scene.sim().interner.get("Americans").expect("Americans house"),
+        scene
+            .sim()
+            .interner
+            .get("Americans")
+            .expect("Americans house"),
         scene.sim().session.tick() + 1,
         Command::Move {
             entity_id: tank,
@@ -264,7 +266,10 @@ fn a_move_frame_step_enters_the_next_cell() {
     let (cx, cy) = cell_of(after);
     let entity = scene.sim().entities().get(tank).expect("tank");
     assert_eq!(
-        (i32::from(entity.position.rx()), i32::from(entity.position.ry())),
+        (
+            i32::from(entity.position.rx()),
+            i32::from(entity.position.ry())
+        ),
         (cx, cy)
     );
     assert!(entity.lifecycle.cell_marked());
@@ -323,7 +328,11 @@ fn a_push_moves_the_tank_over_its_frames() {
             .start_module_push(tank, goal, 32, 2),
         Status::Ok
     );
-    assert_ne!(super::tests::ext_hash(&scene), hash, "a running push is hashed");
+    assert_ne!(
+        super::tests::ext_hash(&scene),
+        hash,
+        "a running push is hashed"
+    );
     let loaded = super::tests::saved_and_loaded(&scene);
     assert_eq!(
         loaded.sim().ext_modules.motions,
@@ -468,7 +477,11 @@ fn an_approach_point_answer_replaces_the_approach_cell() {
     let answer = super::cell_ref(x + 2, y);
     install_answering(&mut scene, EVENT_APPROACH_POINT, NO_PATH, tank, answer);
     let order = CommandEnvelope::new(
-        scene.sim().interner.get("Americans").expect("Americans house"),
+        scene
+            .sim()
+            .interner
+            .get("Americans")
+            .expect("Americans house"),
         scene.sim().session.tick() + 1,
         Command::Attack {
             attacker_id: tank,

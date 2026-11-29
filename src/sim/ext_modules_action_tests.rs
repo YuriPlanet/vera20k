@@ -12,6 +12,7 @@ use super::{ModuleSource, cell_ref, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
+use crate::sim::world::entity_object_type;
 
 const MAP: &str = "XMP03T4.MAP";
 const SEED: u32 = 0x1269;
@@ -446,7 +447,7 @@ fn a_timed_convert_reverts() {
                 && e.lifecycle.object_alive()
                 && !e.lifecycle.in_limbo()
         })
-        .find_map(|(id, e)| Some((id, sim.entity_object_type(e, rules)?)))
+        .find_map(|(id, e)| Some((id, entity_object_type(&sim.interner, e, rules)?)))
         .expect("the map has a vehicle");
     let (to, to_name) = rules
         .all_objects()
@@ -471,7 +472,7 @@ fn a_timed_convert_reverts() {
     let type_name = |scene: &HeadlessScenario| {
         let sim = scene.sim();
         let entity = sim.entities().get(unit).expect("unit lives");
-        sim.entity_object_type(entity, &scene.runtime.resources.rules)
+        entity_object_type(&sim.interner, entity, &scene.runtime.resources.rules)
             .map(|obj| obj.id.clone())
     };
     scene.tick();

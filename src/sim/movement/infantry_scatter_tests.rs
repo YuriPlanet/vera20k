@@ -193,7 +193,20 @@ fn armed_teleport_destination_requires_the_current_cell_inputs() {
     let rng = sim.rng_state();
     assert!(sim.resolved_terrain.is_none());
     assert!(
-        !sim.infantry_destination_inputs_available(id, NavTargetRef::cell(13, 10), &rules, None,),
+        !infantry_destination_inputs_available(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            id,
+            NavTargetRef::cell(13, 10),
+            &rules,
+            None,
+        ),
         "armed Teleport must require its physical current Cell"
     );
     assert_eq!(

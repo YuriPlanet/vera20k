@@ -156,6 +156,7 @@ use crate::sim::trigger_runtime::{
     StockClass, StockInput, StockReading, TriggerScope, stock_class, stock_poll_due,
     value_filters_actor_house, value_names_house,
 };
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// New delivered events this engine raises (appendix 4.3, and the INI
@@ -759,7 +760,7 @@ impl Simulation {
                 self.entities()
                     .iter_sorted()
                     .filter(|(_, entity)| {
-                        self.entity_object_type(entity, rules)
+                        entity_object_type(&self.interner, entity, rules)
                             .and_then(|object| rules.type_handle(&object.id))
                             .is_some_and(|handle| types.contains(&handle.0))
                     })

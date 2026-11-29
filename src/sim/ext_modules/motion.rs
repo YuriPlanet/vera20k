@@ -108,6 +108,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::foot_current_coordinate;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
@@ -280,7 +281,10 @@ impl Simulation {
             ..ModuleEvent::new(EVENT_MOVE_FRAME, id)
         };
         let mut area = MoveStep::default().to_bytes().to_vec();
-        if self.decide_module_area(rules, &event, 0, &mut area).is_none() {
+        if self
+            .decide_module_area(rules, &event, 0, &mut area)
+            .is_none()
+        {
             return Ok(None);
         }
         let Some(step) = MoveStep::from_bytes(&area) else {
@@ -324,7 +328,7 @@ impl Simulation {
             frame: ModuleFrame::default(),
         };
         let [dx, dy] = delta.map(|d| d.clamp(-MAX_STEP, MAX_STEP));
-        let Ok(from) = self.foot_current_coordinate(id) else {
+        let Ok(from) = foot_current_coordinate(&self.substrate.entities, id) else {
             return Ok(stay);
         };
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -336,10 +340,8 @@ impl Simulation {
                 frame: ModuleFrame::default(),
             });
         }
-        let height = crate::sim::movement::air_movement::current_fly_height(
-            entity,
-            self.resolved_terrain(),
-        );
+        let height =
+            crate::sim::movement::air_movement::current_fly_height(entity, self.resolved_terrain());
         let (on_bridge, marked) = (entity.on_bridge(), entity.lifecycle.cell_marked());
         let to = DriveCoord {
             x: from.x.saturating_add(dx),
@@ -419,7 +421,7 @@ impl Simulation {
             self.ext_modules.motions.end_push(id);
             return Status::Ok;
         }
-        let Ok(from) = self.foot_current_coordinate(id) else {
+        let Ok(from) = foot_current_coordinate(&self.substrate.entities, id) else {
             return Status::Refused;
         };
         let dx = i64::from(cell.0) * 256 + 128 - i64::from(from.x);

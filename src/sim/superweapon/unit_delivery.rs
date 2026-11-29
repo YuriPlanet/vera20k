@@ -15,6 +15,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::DeliveryType;
 use crate::rules::superweapon_type::{DeliveryOwner, SuperWeaponType};
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::Simulation;
@@ -363,7 +364,18 @@ fn place(
             .ok()
             .zip(u16::try_from(anchor.1).ok())
     } else {
-        sim.nearby_passable_cell(
+        nearby_passable_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             anchor,
             NearbyArgs {
                 passability: PassabilityArgs {

@@ -27,6 +27,8 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::voxel_anim::VoxelAnimAiStep;
+use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::cell_content::next_cell_object;
 
 /// The native caller's packet and target-coordinate contract. Anim423A01
 /// asks virtual GetCoords and supplies a fresh local damage value; Voxel
@@ -498,12 +500,27 @@ impl Simulation {
         else {
             return false;
         };
-        let mut current = self.cell_objects(cell, MovementLayer::Ground).next();
+        let mut current = cell_objects(
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            cell,
+            MovementLayer::Ground,
+        )
+        .next();
         let mut changed = false;
         while let Some(target) = current {
             // Only Ares' walk (`AresVoxel`) reads the successor first.
-            let ares_next = matches!(source, BounceContactDamage::AresVoxel(_))
-                .then(|| self.next_cell_object(target));
+            let ares_next = matches!(source, BounceContactDamage::AresVoxel(_)).then(|| {
+                next_cell_object(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    target,
+                )
+            });
             let center = match target {
                 CellObjectMember::Entity(id) => {
                     self.substrate.entities.get(id).map(|entity| match source {
@@ -581,7 +598,15 @@ impl Simulation {
                 current = next;
                 continue;
             }
-            current = self.next_cell_object(target);
+            current = next_cell_object(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                target,
+            );
         }
         changed
     }

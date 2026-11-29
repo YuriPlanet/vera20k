@@ -80,6 +80,7 @@ use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::{AresParaDropOwner, SuperWeaponType, TechnoTypeReference};
 use crate::sim::combat::TargetKind;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::mission::{MissionId, MissionType};
@@ -340,7 +341,18 @@ fn drop_cell(sim: &Simulation, cell: (u16, u16)) -> Option<(u16, u16)> {
     if !terrain.native_cell_is_water_set_tile(identity) {
         return Some(cell);
     }
-    let nearby = sim.nearby_passable_cell(
+    let nearby = nearby_passable_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
         (i32::from(cell.0), i32::from(cell.1)),
         NearbyArgs::plain(
             PassabilityArgs {

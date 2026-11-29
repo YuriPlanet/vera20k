@@ -11,12 +11,12 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::combat::{TargetKind, combat_weapon};
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{SimSoundEvent, Simulation};
-use crate::util::forked::Forked;
 
 /// Techno `+0x2A4`, a deployed infantryman's crush immunity, which the crush
 /// test reads (`movement::bump_crush`). Construction clears it. The
@@ -178,7 +178,12 @@ impl Simulation {
     /// stamped with the coordinate. None without terrain or a navigation
     /// coordinate.
     pub(crate) fn own_map_cell(&self, id: u64) -> Option<(u16, u16)> {
-        let coord = self.foot_navigation_coordinate(id).ok()?;
+        let coord = foot_navigation_coordinate(
+            &self.substrate.entities,
+            self.resolved_terrain.as_ref(),
+            id,
+        )
+        .ok()?;
         self.packed_map_cell(coord.x, coord.y)
     }
 
@@ -414,10 +419,10 @@ impl Simulation {
     /// The interner and the sound channel are written only by a sound it
     /// plays (`util::forked`).
     pub(crate) fn emit_deploy_action_sound(
-        interner: &mut Forked<StringInterner>,
+        interner: &mut StringInterner,
         substrate: &ObjectSubstrate,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-        sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
+        sound_events: &mut FrameChannel<SimSoundEvent>,
         id: u64,
         requested: i32,
         rules: &RuleSet,
@@ -637,7 +642,11 @@ impl Simulation {
                         .frames_per_facing
                         .wrapping_add(1);
                 } else {
-                    let coord = self.foot_navigation_coordinate(id)?;
+                    let coord = foot_navigation_coordinate(
+                        &self.substrate.entities,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                    )?;
                     let requested = ((coord.x / 256) as i16, (coord.y / 256) as i16);
                     let terrain = self
                         .resolved_terrain

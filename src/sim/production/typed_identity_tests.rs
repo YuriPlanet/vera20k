@@ -9,6 +9,7 @@ use crate::sim::command::{
 };
 use crate::sim::intern::InternedId;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 
 fn rules(collision: bool) -> RuleSet {
@@ -145,10 +146,7 @@ fn assert_type(runtime: &SimRuntime, id: u64, family: ObjectCategory, name: &str
     let object = rules.object_in_category(family, name).unwrap();
     assert_eq!(entity.category(), EntityCategory::from(family));
     assert!(std::ptr::eq(
-        runtime
-            .simulation
-            .entity_object_type(entity, rules)
-            .unwrap(),
+        entity_object_type(&runtime.simulation.interner, entity, rules).unwrap(),
         object
     ));
     assert_eq!(entity.health.current(), object.strength);

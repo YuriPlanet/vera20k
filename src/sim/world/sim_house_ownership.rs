@@ -20,16 +20,25 @@ use super::ObjectSubstrate;
 use super::Simulation;
 use super::UninitContext;
 use super::enter_idle_mode;
+use crate::sim::scenario_session::ScenarioSession;
 
 impl Simulation {
     /// `HouseClass::IsControlledByHuman @ 0x0050B730` for `owner`'s house;
     /// false for an owner without one.
     pub fn owner_is_human(&self, owner: InternedId) -> bool {
-        self.houses
-            .get(&owner)
-            .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy()))
+        owner_is_human(&self.session, &self.houses, owner)
     }
+}
 
+/// `HouseClass::IsControlledByHuman @ 0x0050B730` for `owner`'s house;
+/// false for an owner without one.
+pub fn owner_is_human(session: &ScenarioSession, houses: &Houses, owner: InternedId) -> bool {
+    houses
+        .get(&owner)
+        .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()))
+}
+
+impl Simulation {
     /// `BuildingClass::OnConstructionComplete`'s self-heal grant
     /// (`0x00446382..0x004463B4`): a structure joins its owner's house with the
     /// type's `InfantryGainSelfHeal` (`+0x1564` → house `+0x164`) and

@@ -208,7 +208,9 @@ impl Simulation {
             Some(target @ TargetKind::Entity(_)) => {
                 crate::sim::movement::ground_pose::target_get_target_coords(
                     target,
-                    self,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
                     self.resolved_terrain.as_ref(),
                 )
                 .map(|coords| ProjectileCoord::new(coords.x, coords.y, coords.z))
@@ -256,7 +258,9 @@ impl Simulation {
                         // exactly as 2*Range² >= d² (x87 ulp ties aside).
                         crate::sim::movement::ground_pose::target_get_coords(
                             TargetKind::Entity(entity.stable_id()),
-                            self,
+                            &self.substrate.entities,
+                            &self.substrate.voxel_anims,
+                            &self.terrain_objects,
                             self.resolved_terrain
                                 .as_ref()
                                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
@@ -509,7 +513,10 @@ impl Simulation {
                     alliances: &self.house_alliances,
                     overlays: self.overlay_grid.as_ref(),
                     rules,
-                    map_size: self.map_size_diamond(),
+                    map_size: map_size_diamond(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                    ),
                     ares_firestorm: &self.ares_firestorm,
                 };
                 self.projectiles
@@ -569,7 +576,7 @@ impl Simulation {
             alliances: house_alliances,
             overlays: overlay_grid,
             rules,
-            map_size: self.map_size_diamond(),
+            map_size: map_size_diamond(self.playfield_bounds(), self.playfield_size_height()),
             ares_firestorm: &self.ares_firestorm,
         };
         let nuke_ball_type = || crate::sim::superweapon::nuke::nuke_ball_type(rules);
@@ -1464,6 +1471,7 @@ mod mirage_disguise_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::bridge_test_evidence;
+use crate::sim::world::sim_map_services::map_size_diamond;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/promotion_sound_tests.rs"]

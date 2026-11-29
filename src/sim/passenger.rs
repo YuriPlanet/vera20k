@@ -90,6 +90,7 @@ use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation, UninitContext};
 
 /// The cargo hold of a type that holds passengers: CargoClass `Passengers`
@@ -537,8 +538,7 @@ impl Simulation {
         let rules = context.rules();
         if voices
             && let Some(transport) = self.substrate.entities.get(carrier)
-            && let Some(sound_id) = self
-                .entity_object_type(transport, rules)
+            && let Some(sound_id) = entity_object_type(&self.interner, transport, rules)
                 .and_then(|object| object.enter_transport_sound.as_deref())
         {
             let coordinate =
@@ -557,8 +557,7 @@ impl Simulation {
             .is_some_and(|transport| {
                 transport.category().is_foot()
                     && transport.passenger_role().passenger_count() == 1
-                    && self
-                        .entity_object_type(transport, rules)
+                    && entity_object_type(&self.interner, transport, rules)
                         .is_some_and(|object| object.gunner)
             })
         {
@@ -1692,8 +1691,7 @@ impl Simulation {
         }
         if passenger.is_some()
             && let Some(transport) = self.substrate.entities.get(transport_id)
-            && let Some(sound_id) = self
-                .entity_object_type(transport, rules)
+            && let Some(sound_id) = entity_object_type(&self.interner, transport, rules)
                 .and_then(|kind| kind.leave_transport_sound.as_deref())
         {
             self.sound_events
@@ -1715,8 +1713,7 @@ impl Simulation {
                     .passenger_role()
                     .cargo()
                     .is_some_and(|cargo| cargo.is_empty())
-                    && self
-                        .entity_object_type(entity, rules)
+                    && entity_object_type(&self.interner, entity, rules)
                         .is_some_and(|kind| kind.gunner)
             })
         {

@@ -115,6 +115,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::rng::SimRng;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::owner_is_human;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
     UninitContext,
@@ -530,7 +531,7 @@ impl Simulation {
             });
             let mission = if enemy_planter.is_some() {
                 MissionType::Attack
-            } else if sim.owner_is_human(owner) {
+            } else if owner_is_human(&sim.session, &sim.houses, owner) {
                 MissionType::Move
             } else {
                 MissionType::Hunt
@@ -738,7 +739,7 @@ impl Simulation {
             if infantry {
                 sim.scatter_crew(rules, registry, passenger, effects);
             }
-            if !sim.owner_is_human(owner) {
+            if !owner_is_human(&sim.session, &sim.houses, owner) {
                 sim.substrate
                     .queue_crew_mission(passenger, MissionType::Hunt);
             }
@@ -851,7 +852,7 @@ impl Simulation {
         let health = self.scenario_rng.next_range_i32_inclusive(5, strength / 2);
         self.substrate.set_crew_health(id, health);
         self.scatter_crew(rules, registry, id, effects);
-        let mission = if self.owner_is_human(owner) {
+        let mission = if owner_is_human(&self.session, &self.houses, owner) {
             MissionType::Guard
         } else {
             MissionType::Hunt
@@ -1091,7 +1092,7 @@ impl Simulation {
             sim.scatter_crew(rules, registry, passenger, effects);
             // `0x00738143..0x0073816E`: a computer passenger joins the unit's Team
             // (`TeamClass::Add_Member @ 0x006EA500`), or Hunts without one.
-            if !sim.owner_is_human(passenger_owner) {
+            if !owner_is_human(&sim.session, &sim.houses, passenger_owner) {
                 match sim.team_script_vm.team_of(unit_id) {
                     Some(team_id) => {
                         sim.team_add_member(team_id, passenger, false, rules, effects);

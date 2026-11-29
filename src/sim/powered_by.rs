@@ -28,6 +28,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Ares TechnoExt+1C PoweredUnitClass: LastScan and Powered ("a building
@@ -75,8 +76,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        if self
-            .entity_object_type(entity, rules)
+        if entity_object_type(&self.interner, entity, rules)
             .is_none_or(|object| object.cloak_power().powered_by().is_empty())
         {
             return true;
@@ -275,8 +275,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return true;
         };
-        let threshold = self
-            .entity_object_type(entity, rules)
+        let threshold = entity_object_type(&self.interner, entity, rules)
             .and_then(|object| object.emp_rules())
             .map_or(0, |emp| emp.threshold());
         !(threshold != 0
@@ -296,7 +295,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        let Some(object) = self.entity_object_type(entity, rules) else {
+        let Some(object) = entity_object_type(&self.interner, entity, rules) else {
             return false;
         };
         let powered_by = object.cloak_power().powered_by();

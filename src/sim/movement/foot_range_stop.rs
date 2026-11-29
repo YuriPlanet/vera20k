@@ -12,6 +12,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{self, TargetKind};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::foot_approach::foot_target_weapon;
 use crate::sim::world::Simulation;
 
 impl Simulation {
@@ -43,7 +44,19 @@ impl Simulation {
         let reached = (|| {
             let target = actor.attack_target.target()?;
             let actor_type = self.object_type(actor.type_ref(), rules)?;
-            let (index, selected) = self.foot_target_weapon(actor, actor_type, target, rules)?;
+            let (index, selected) = foot_target_weapon(
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                actor,
+                actor_type,
+                target,
+                rules,
+            )?;
             let TargetKind::Entity(target_id) = target else {
                 return None;
             };

@@ -13,6 +13,7 @@ use crate::sim::overlay_grid::{
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::world::sim_map_services::cell_grid;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, SimulationWallRuntimeHost};
 
 impl Simulation {
@@ -92,9 +93,12 @@ impl Simulation {
         if (x, y) == (0, 0) {
             return None;
         }
-        let (rx, ry) = self
-            .cell_grid()
-            .canonical_coord(i32::from(x), i32::from(y))?;
+        let (rx, ry) = cell_grid(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.resolved_terrain.as_ref(),
+        )
+        .canonical_coord(i32::from(x), i32::from(y))?;
         let grid = self.overlay_grid.as_ref()?;
         if rx >= grid.width() || ry >= grid.height() {
             return None;

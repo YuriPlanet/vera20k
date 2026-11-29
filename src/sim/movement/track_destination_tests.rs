@@ -3,6 +3,7 @@
 //! receipts; additional radio/docking class branches remain required ports.
 use super::*;
 use crate::sim::components::FootPathQueue;
+use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
@@ -1062,7 +1063,15 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
         *sim.mapgen_rng = serde_json::from_value::<SimRng>(entry["mapgen"].clone()).unwrap();
         let requested = NavTargetRef::Object { id: 2 };
         if family == "E1" {
-            assert!(sim.infantry_destination_inputs_available(
+            assert!(infantry_destination_inputs_available(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
                 1,
                 requested,
                 &rules,

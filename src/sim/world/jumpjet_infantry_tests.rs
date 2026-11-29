@@ -1207,7 +1207,9 @@ fn a_hovering_jumpjet_turn_infantryman_aims_his_locomotor_at_his_target() {
         let toward = crate::sim::movement::turret::facing_toward_target(
             entity,
             &crate::sim::combat::TargetKind::Entity(shooter),
-            &sim,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
         )
         .unwrap();
         assert_ne!(toward, 0x4000);

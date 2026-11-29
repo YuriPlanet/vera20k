@@ -13,7 +13,6 @@ use crate::sim::intern::InternedId;
 use crate::sim::particles::ParticleSystem;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
-use crate::util::forked::Forked;
 use thiserror::Error;
 
 use super::spark::{
@@ -177,7 +176,7 @@ pub(super) fn tick_smoke_particle(
     p: &mut super::Particle,
     pt: &ParticleType,
     frame: u32,
-    rng: &mut Forked<SimRng>,
+    rng: &mut SimRng,
 ) {
     super::smoke::tick_particle(p, pt, frame, rng);
     finish_lifetime(p);

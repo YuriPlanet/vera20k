@@ -12,18 +12,38 @@
 use super::foot_path::{chebyshev, coord_cell};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_kernel::cell_center;
 use crate::sim::cell_rect;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::{self, TargetKind, in_range};
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_path::estimate_zone_cost;
+use crate::sim::movement::ground_pose::object_distance_to;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::map_size_diamond;
+use crate::sim::world::owner_is_human;
 use crate::util::direction::cell_delta_unchecked;
 use crate::util::direction_tables::facing16_between;
 use crate::util::native_trig::facing_step_world_xy;
@@ -106,154 +126,260 @@ impl ApproachCrush {
     }
 }
 
-impl Simulation {
-    /// The facts [`ApproachCrush`] tests for Unit `id` and the object it
-    /// targets, with that object; None where neither arm can take the call:
-    /// another actor, a Cell Target (neither Techno nor Object) or a unit
-    /// that crushes nothing. Every represented object is a Techno. The arms are
-    /// `UnitClass::Approach_Target` (`0x007414E0`)'s `0x007414E4..0x0074165D`.
-    fn approach_crush(&self, id: u64, rules: &RuleSet) -> Option<(ApproachCrush, u64)> {
-        let actor = self.substrate.entities.get(id)?;
-        let TargetKind::Entity(target) = actor.attack_target.target()? else {
-            return None;
-        };
-        if actor.category() != EntityCategory::Unit || !self.substrate.entities.contains(target) {
-            return None;
-        }
-        let object = self.object_type(actor.type_ref(), rules)?;
-        let crusher =
-            crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object);
-        // Every Approach asks this; most units crush nothing.
-        if !crusher && !object.omni_crusher {
-            return None;
-        }
-        let facts = ApproachCrush {
-            controlled_by_human: self.owner_is_human(actor.owner()),
-            nav_com: actor.navigation.nav_com().is_some(),
-            crusher,
-            reach: rules.combat_damage.crush,
-            techno: true,
-            object: true,
-            // Ares UnitClass_ApproachTarget_OmniCrusher (Ares.dll 1004BC10,
-            // hook 0x741613): `OmniCrusher.Aggressive=no` skips the arm.
-            omni: object.omni_crusher
-                && (!rules.ares_form()
-                    || object.techno_combat().combat().omni_crusher_aggressive()),
-            is_human: self
-                .houses
-                .get(&actor.owner())
-                .is_some_and(|house| house.is_human()),
-            passive: actor.passive_scan.acquired(),
-        };
-        Some((facts, target))
+/// The facts [`ApproachCrush`] tests for Unit `id` and the object it
+/// targets, with that object; None where neither arm can take the call:
+/// another actor, a Cell Target (neither Techno nor Object) or a unit
+/// that crushes nothing. Every represented object is a Techno. The arms are
+/// `UnitClass::Approach_Target` (`0x007414E0`)'s `0x007414E4..0x0074165D`.
+fn approach_crush(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(ApproachCrush, u64)> {
+    let actor = entities.get(id)?;
+    let TargetKind::Entity(target) = actor.attack_target.target()? else {
+        return None;
+    };
+    if actor.category() != EntityCategory::Unit || !entities.contains(target) {
+        return None;
     }
+    let object = interner.object_type(actor.type_ref(), rules)?;
+    let crusher = crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object);
+    // Every Approach asks this; most units crush nothing.
+    if !crusher && !object.omni_crusher {
+        return None;
+    }
+    let facts = ApproachCrush {
+        controlled_by_human: owner_is_human(session, houses, actor.owner()),
+        nav_com: actor.navigation.nav_com().is_some(),
+        crusher,
+        reach: rules.combat_damage.crush,
+        techno: true,
+        object: true,
+        // Ares UnitClass_ApproachTarget_OmniCrusher (Ares.dll 1004BC10,
+        // hook 0x741613): `OmniCrusher.Aggressive=no` skips the arm.
+        omni: object.omni_crusher
+            && (!rules.ares_form() || object.techno_combat().combat().omni_crusher_aggressive()),
+        is_human: houses
+            .get(&actor.owner())
+            .is_some_and(|house| house.is_human()),
+        passive: actor.passive_scan.acquired(),
+    };
+    Some((facts, target))
+}
 
+impl Simulation {
     /// `ObjectClass::Is_Crushable_By @ 0x005F6CD0` of `target` by Unit `id`,
     /// as the bump crush and the Unit's object action ask it.
     pub fn object_crushable_by_unit(&self, id: u64, target: u64, rules: &RuleSet) -> bool {
-        let (Some(actor), Some(victim)) = (
-            self.substrate.entities.get(id),
-            self.substrate.entities.get(target),
-        ) else {
-            return false;
-        };
-        self.object_type(actor.type_ref(), rules)
-            .is_some_and(|object| {
-                object_is_crushable_by(
-                    object.omni_crusher,
-                    CrushTarget::from_entity(victim, self.session.binary_frame()),
-                    |owner| {
-                        crate::sim::combat::combat_weapon::is_ally_by_object(
-                            Some(&self.house_alliances),
-                            &self.interner,
-                            actor.owner(),
-                            owner,
-                        )
-                    },
-                )
-            })
-    }
-
-    /// The head of `UnitClass::Approach_Target @ 0x007414E0` for Unit `id`:
-    /// the computer crush arm, the BalloonHover arm
-    /// ([`Self::balloon_hover_approach`]), then the OmniCrusher arm
-    /// ([`ApproachCrush`]). Answers the destination of the first arm that takes
-    /// the call, or None where native goes on to FootClass::Approach_Target
-    /// (`0x00741685`).
-    ///
-    /// Residual: with the no-move flag set, native returns the Target without
-    /// the destination. Every mission passes 0, and no VERA caller passes 1.
-    pub(crate) fn unit_approach_head(&self, id: u64, rules: &RuleSet) -> Option<NavTargetRef> {
-        let crush = self.approach_crush(id, rules);
-        if let Some((facts, target)) = crush
-            && facts.computer_arm(
-                || {
-                    self.object_distance_to(id, TargetKind::Entity(target))
-                        .unwrap_or(i32::MAX)
-                },
-                || self.object_crushable_by_unit(id, target, rules),
-            )
-        {
-            return Some(NavTargetRef::object(target));
-        }
-        if let Some(destination) = self.balloon_hover_approach(id, rules) {
-            return Some(destination);
-        }
-        crush
-            .filter(|&(facts, target)| {
-                facts.omni_arm(|| self.object_crushable_by_unit(id, target, rules))
-            })
-            .map(|(_, target)| NavTargetRef::object(target))
-    }
-
-    /// Unit 0x7414E0's BalloonHover arm (0x741599..0x741600), as the Foot
-    /// missions call Approach (vt+0x53C) with no-move 0
-    /// ([`Self::approach_unit_head`]). A `BalloonHover=` type (+0xD6A) whose GetWeapon(SelectWeapon(Target))
-    /// (vt+0x2E4, vt+0x3F8) has a `Vertical=` (+0x2C0) `Projectile=` (+0xA0)
-    /// takes its Target as its destination (vt+0x480 with 1) and returns.
-    /// Any other weapon, or none, goes on to the next arm (0x741603). This
-    /// answers that destination, or None for the next arm.
-    ///
-    /// Native comparison: tools/spatial_oracle/balloon_hover.json `approach`
-    /// rows.
-    pub(crate) fn balloon_hover_approach(&self, id: u64, rules: &RuleSet) -> Option<NavTargetRef> {
-        let actor = self.substrate.entities.get(id)?;
-        let target = actor.attack_target.target()?;
-        let object = self.object_type(actor.type_ref(), rules)?;
-        if actor.category() != EntityCategory::Unit || !object.balloon_hover {
-            return None;
-        }
-        let (_, selected) = self.foot_target_weapon(actor, object, target, rules)?;
-        balloon_hover_destination(selected.map(|selected| selected.weapon), target, rules)
-    }
-
-    /// SelectWeapon (vt+0x2E4) against `target`, and GetWeapon (vt+0x3F8) at
-    /// the index it answers ([`combat::combat_weapon::select_weapon_against`]),
-    /// as Approach (`0x004D56CA`, the BalloonHover arm at `0x007415BA`) and
-    /// the per-cell range stop (`0x004D883A`) ask them. The weapon is None for
-    /// an empty slot; the answer is None only when the target is gone.
-    /// Legality is not asked: both measure with InRange, without
-    /// GetFireError.
-    pub(super) fn foot_target_weapon<'r>(
-        &self,
-        actor: &crate::sim::game_entity::GameEntity,
-        object: &'r crate::rules::object_type::ObjectType,
-        target: TargetKind,
-        rules: &'r RuleSet,
-    ) -> Option<(i32, Option<combat::combat_weapon::SelectedWeapon<'r>>)> {
-        combat::combat_weapon::select_weapon_against(
-            rules,
-            actor,
-            object,
-            &combat::combat_weapon::attacker_facts(actor, object),
-            Some(&target),
-            self,
+        object_crushable_by_unit(
+            &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
-            Some(&self.house_alliances),
+            &self.house_alliances,
+            self.session.binary_frame(),
+            id,
+            target,
+            rules,
         )
     }
+}
 
+/// `ObjectClass::Is_Crushable_By @ 0x005F6CD0` of `target` by Unit `id`,
+/// as the bump crush and the Unit's object action ask it.
+pub fn object_crushable_by_unit(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    binary_frame: u32,
+    id: u64,
+    target: u64,
+    rules: &RuleSet,
+) -> bool {
+    let (Some(actor), Some(victim)) = (entities.get(id), entities.get(target)) else {
+        return false;
+    };
+    interner
+        .object_type(actor.type_ref(), rules)
+        .is_some_and(|object| {
+            object_is_crushable_by(
+                object.omni_crusher,
+                CrushTarget::from_entity(victim, binary_frame),
+                |owner| {
+                    crate::sim::combat::combat_weapon::is_ally_by_object(
+                        Some(alliances),
+                        interner,
+                        actor.owner(),
+                        owner,
+                    )
+                },
+            )
+        })
+}
+
+/// The head of `UnitClass::Approach_Target @ 0x007414E0` for Unit `id`:
+/// the computer crush arm, the BalloonHover arm
+/// ([`Self::balloon_hover_approach`]), then the OmniCrusher arm
+/// ([`ApproachCrush`]). Answers the destination of the first arm that takes
+/// the call, or None where native goes on to FootClass::Approach_Target
+/// (`0x00741685`).
+///
+/// Residual: with the no-move flag set, native returns the Target without
+/// the destination. Every mission passes 0, and no VERA caller passes 1.
+pub(crate) fn unit_approach_head(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<NavTargetRef> {
+    let crush = approach_crush(entities, interner, session, houses, id, rules);
+    if let Some((facts, target)) = crush
+        && facts.computer_arm(
+            || {
+                object_distance_to(
+                    entities,
+                    voxel_anims,
+                    terrain_objects,
+                    terrain,
+                    id,
+                    TargetKind::Entity(target),
+                )
+                .unwrap_or(i32::MAX)
+            },
+            || {
+                object_crushable_by_unit(
+                    entities,
+                    interner,
+                    alliances,
+                    session.binary_frame(),
+                    id,
+                    target,
+                    rules,
+                )
+            },
+        )
+    {
+        return Some(NavTargetRef::object(target));
+    }
+    if let Some(destination) = balloon_hover_approach(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        session.binary_frame(),
+        id,
+        rules,
+    ) {
+        return Some(destination);
+    }
+    crush
+        .filter(|&(facts, target)| {
+            facts.omni_arm(|| {
+                object_crushable_by_unit(
+                    entities,
+                    interner,
+                    alliances,
+                    session.binary_frame(),
+                    id,
+                    target,
+                    rules,
+                )
+            })
+        })
+        .map(|(_, target)| NavTargetRef::object(target))
+}
+
+/// Unit 0x7414E0's BalloonHover arm (0x741599..0x741600), as the Foot
+/// missions call Approach (vt+0x53C) with no-move 0
+/// ([`Self::approach_unit_head`]). A `BalloonHover=` type (+0xD6A) whose GetWeapon(SelectWeapon(Target))
+/// (vt+0x2E4, vt+0x3F8) has a `Vertical=` (+0x2C0) `Projectile=` (+0xA0)
+/// takes its Target as its destination (vt+0x480 with 1) and returns.
+/// Any other weapon, or none, goes on to the next arm (0x741603). This
+/// answers that destination, or None for the next arm.
+///
+/// Native comparison: tools/spatial_oracle/balloon_hover.json `approach`
+/// rows.
+pub(crate) fn balloon_hover_approach(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<NavTargetRef> {
+    let actor = entities.get(id)?;
+    let target = actor.attack_target.target()?;
+    let object = interner.object_type(actor.type_ref(), rules)?;
+    if actor.category() != EntityCategory::Unit || !object.balloon_hover {
+        return None;
+    }
+    let (_, selected) = foot_target_weapon(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        binary_frame,
+        actor,
+        object,
+        target,
+        rules,
+    )?;
+    balloon_hover_destination(selected.map(|selected| selected.weapon), target, rules)
+}
+
+/// SelectWeapon (vt+0x2E4) against `target`, and GetWeapon (vt+0x3F8) at
+/// the index it answers ([`combat::combat_weapon::select_weapon_against`]),
+/// as Approach (`0x004D56CA`, the BalloonHover arm at `0x007415BA`) and
+/// the per-cell range stop (`0x004D883A`) ask them. The weapon is None for
+/// an empty slot; the answer is None only when the target is gone.
+/// Legality is not asked: both measure with InRange, without
+/// GetFireError.
+pub(super) fn foot_target_weapon<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    actor: &crate::sim::game_entity::GameEntity,
+    object: &'r crate::rules::object_type::ObjectType,
+    target: TargetKind,
+    rules: &'r RuleSet,
+) -> Option<(i32, Option<combat::combat_weapon::SelectedWeapon<'r>>)> {
+    combat::combat_weapon::select_weapon_against(
+        rules,
+        actor,
+        object,
+        &combat::combat_weapon::attacker_facts(actor, object),
+        Some(&target),
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        terrain,
+        Some(alliances),
+    )
+}
+
+impl Simulation {
     /// Approach (vt+0x53C) with no-move 0, as Mission_Attack (`0x004D4E6A`),
     /// Mission_Hunt (`0x004D54E3`, `0x004D54D2`), Mission_AreaGuard
     /// (`0x004D6F32`), Mission_Rescue (`0x004DDFEB`) and TechnoClass::AI's
@@ -288,7 +414,15 @@ impl Simulation {
             self.approach_infantry_deploy_arm(id, rules, registry, frame_effects);
             return;
         }
-        if !self.owns_foot_approach(id, rules) {
+        if !owns_foot_approach(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            &self.resolved_terrain,
+            id,
+            rules,
+        ) {
             return;
         }
         self.approach_foot_target(id, rules, registry, frame_effects)
@@ -318,7 +452,19 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(destination) = self.unit_approach_head(id, rules) else {
+        let Some(destination) = unit_approach_head(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        ) else {
             return false;
         };
         let _ = self.assign_destination_represented(id, Some(destination), rules, frame_effects);
@@ -357,7 +503,7 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return;
         };
-        if self.owner_is_human(actor.owner()) {
+        if owner_is_human(&self.session, &self.houses, actor.owner()) {
             return;
         }
         let Some(object) = self.object_type(actor.type_ref(), rules) else {
@@ -414,39 +560,48 @@ impl Simulation {
         }
         let _ = self.scenario_rng.next_range_u32_inclusive(0, 2);
     }
+}
 
-    /// Whether the Foot body ([`Self::approach_foot_target`]) represents
-    /// `id`'s Approach: a Unit or an infantryman out of a deploy action (the
-    /// deploy arm is [`Self::approach_infantry_deploy_arm`]) with a locomotor,
-    /// a type and a live target, on a map with zones. Unit7414E0 ends in
-    /// Foot4D5690(false) at 741689, and Infantry522340 calls it at 52236E,
-    /// whatever the locomotor: the body tells a Jumpjet apart itself. A
-    /// mapless fixture cannot execute native cell/zone queries. No aircraft
-    /// is represented (`sim::mission::rescue`'s approach residual).
-    pub(crate) fn owns_foot_approach(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let Some(target) = actor.attack_target.target() else {
-            return false;
-        };
-        matches!(
-            actor.category(),
-            EntityCategory::Unit | EntityCategory::Infantry
-        ) && actor.locomotor.is_some()
-            && !actor.infantry_deploy_doing()
-            && match target {
-                TargetKind::Cell(..) => true,
-                TargetKind::Entity(target) => {
-                    self.substrate.entities.contains(target)
-                        || self.terrain_objects.objects().contains_key(&target)
-                }
+/// Whether the Foot body ([`Self::approach_foot_target`]) represents
+/// `id`'s Approach: a Unit or an infantryman out of a deploy action (the
+/// deploy arm is [`Self::approach_infantry_deploy_arm`]) with a locomotor,
+/// a type and a live target, on a map with zones. Unit7414E0 ends in
+/// Foot4D5690(false) at 741689, and Infantry522340 calls it at 52236E,
+/// whatever the locomotor: the body tells a Jumpjet apart itself. A
+/// mapless fixture cannot execute native cell/zone queries. No aircraft
+/// is represented (`sim::mission::rescue`'s approach residual).
+pub(crate) fn owns_foot_approach(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(actor) = entities.get(id) else {
+        return false;
+    };
+    let Some(target) = actor.attack_target.target() else {
+        return false;
+    };
+    matches!(
+        actor.category(),
+        EntityCategory::Unit | EntityCategory::Infantry
+    ) && actor.locomotor.is_some()
+        && !actor.infantry_deploy_doing()
+        && match target {
+            TargetKind::Cell(..) => true,
+            TargetKind::Entity(target) => {
+                entities.contains(target) || terrain_objects.objects().contains_key(&target)
             }
-            && self.resolved_terrain.is_some()
-            && self.zone_grid.is_some()
-            && self.object_type(actor.type_ref(), rules).is_some()
-    }
+        }
+        && resolved_terrain.is_some()
+        && zone_grid.is_some()
+        && interner.object_type(actor.type_ref(), rules).is_some()
+}
 
+impl Simulation {
     /// Common Foot4D5690 body (Unit741689 and Infantry52236C pass false).
     /// Its only RNG is PlaceInfantryInCell's centre-row draw: on a CloseRange
     /// infantryman's spot requests (the pre-search arm and each ring
@@ -495,7 +650,19 @@ impl Simulation {
         //4D56CA..4D56F8: SelectWeapon, then GetWeaponRange (vt+0x168) of its
         // index. An empty slot keeps the body (`0x007012C0` answers 0); only
         // a target the selection cannot resolve ends it here.
-        let Some((index, selected)) = self.foot_target_weapon(actor, object, target, rules) else {
+        let Some((index, selected)) = foot_target_weapon(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            actor,
+            object,
+            target,
+            rules,
+        ) else {
             return Ok(None);
         };
         let weapon = selected.map(|selected| selected.weapon);
@@ -587,8 +754,20 @@ impl Simulation {
             && object.can_recalc_approach_target
             && !can_fire
         {
-            let own = self.approach_nav_center(target_reference, &cells)?;
-            let nav = self.approach_nav_center(nav, &cells)?;
+            let own = approach_nav_center(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                target_reference,
+                &cells,
+            )?;
+            let nav = approach_nav_center(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                nav,
+                &cells,
+            )?;
             clear_nav = distance_3d_leptons([own.x, own.y, own.z], [nav.x, nav.y, nav.z])
                 > range.wrapping_mul(rules.general.approach_target_reset_multiplier);
         }
@@ -637,8 +816,14 @@ impl Simulation {
         // +0x2B4. The weapon and its range stay as selected above.
         let cliff = match target {
             TargetKind::Cell(rx, ry) if terrain.is_destroyable_cliff(rx, ry) => {
-                let own = self.foot_navigation_coordinate(id)?;
-                Some(self.destroyable_cliff_nearest_cell(
+                let own = foot_navigation_coordinate(
+                    &self.substrate.entities,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                )?;
+                Some(destroyable_cliff_nearest_cell(
+                    self.playfield_bounds(),
+                    self.resolved_terrain.as_ref(),
                     (rx, ry),
                     ((own.x / 256) as i16, (own.y / 256) as i16),
                 ))
@@ -675,7 +860,13 @@ impl Simulation {
             TargetKind::Cell(..) => None,
         };
         let mut radius = approach_search_radius(range, actor.category(), foundation);
-        let own = self.approach_nav_center(target_reference, &cells)?;
+        let own = approach_nav_center(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            target_reference,
+            &cells,
+        )?;
         let target_cell = ((own.x / 256) as i16, (own.y / 256) as i16);
         let source = super::ground_pose::position_world_coord(&actor.position);
         let facing = facing16_between([own.x, own.y], [source.x, source.y]);
@@ -845,7 +1036,14 @@ impl Simulation {
                     .ok_or("Approach actor retired")?;
                 let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap());
                 let candidate_bridge = cells.flags(cells.lookup(candidate)) & 0x100 != 0;
-                if self.estimate_zone_cost(
+                if estimate_zone_cost(
+                    self.playfield_bounds(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    self.resolved_terrain.as_ref(),
                     id,
                     candidate,
                     target_cell,
@@ -858,7 +1056,11 @@ impl Simulation {
                     chosen = Some(candidate);
                     break 'rings;
                 }
-                let source_nav = self.foot_navigation_coordinate(id)?;
+                let source_nav = foot_navigation_coordinate(
+                    &self.substrate.entities,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                )?;
                 let start = coord_cell(source_nav);
                 let source_bridge = super::ground_pose::navigation_should_be_on_bridge(
                     &cells,
@@ -867,7 +1069,14 @@ impl Simulation {
                     actor.on_bridge(),
                     actor.active_tube().is_some(),
                 )?;
-                if self.estimate_zone_cost(
+                if estimate_zone_cost(
+                    self.playfield_bounds(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    self.resolved_terrain.as_ref(),
                     id,
                     start,
                     candidate,
@@ -910,7 +1119,24 @@ impl Simulation {
             return Ok(Some(target_reference));
         }
         let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap());
-        let fallback = self.approach_fallback(id, retained_candidate, rules, &cells)?;
+        let fallback = approach_fallback(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            retained_candidate,
+            rules,
+            &cells,
+        )?;
         self.assign_target_represented(id, None, rules, frame_effects)
             .map_err(|e| format!("Approach exhausted target clear: {e}"))?;
         if let Some(cell) = fallback {
@@ -926,78 +1152,93 @@ impl Simulation {
         }
         Ok(None)
     }
+}
 
-    /// `MapClass @ 0x00586FC0`, as Approach's DestroyableCliffs arm calls it
-    /// (`0x004D5B34`): of the destroyable-cliff tile under `target`
-    /// ([`crate::map::resolved_terrain::ResolvedTerrainGrid::destroyable_cliff_tile`]),
-    /// row by row, the cells whose subtile has an image (`0x005870D9`) and
-    /// that lie in the playfield (`Is_Cell_In_Playfield(cell, 1)`,
-    /// `0x005870EC`), the first whose Sqrt_Approx distance to `own`
-    /// (`0x00587127`) is strictly under the best so far, from 10000.0. With
-    /// none, the empty cell (0, 0) (`0x00ABD480`). A cell outside any
-    /// destroyable-cliff tile answers itself, as one without an IsoTile does
-    /// natively (`0x00587021..0x0058702A`).
-    fn destroyable_cliff_nearest_cell(&self, target: (u16, u16), own: (i16, i16)) -> (i16, i16) {
-        let terrain = self.resolved_terrain.as_ref();
-        let Some(tile) = terrain.and_then(|grid| grid.destroyable_cliff_tile(target.0, target.1))
-        else {
-            return (target.0 as i16, target.1 as i16);
-        };
-        let mut best = (0, 0);
-        let mut best_distance = 10000.0_f64;
-        for row in 0..tile.height {
-            for column in 0..tile.width {
-                let cell = (
-                    tile.origin.0.wrapping_add(i16::from(column)),
-                    tile.origin.1.wrapping_add(i16::from(row)),
-                );
-                if !tile.has_image(column, row)
-                    || !cell_rect::cell_is_in_playfield_height_aware(
-                        (i32::from(cell.0), i32::from(cell.1)),
-                        self.playfield_bounds(),
-                        terrain,
-                    )
-                {
-                    continue;
-                }
-                let dx = i32::from(cell.0) - i32::from(own.0);
-                let dy = i32::from(cell.1) - i32::from(own.1);
-                let root = sqrt_approx_f32(X87Chop53::load_i32(dy * dy + dx * dx))
-                    .expect("a finite int32 has a finite root");
-                let distance = f64::from(f32::from_bits(root.bits()));
-                if distance < best_distance {
-                    best_distance = distance;
-                    best = cell;
-                }
+/// `MapClass @ 0x00586FC0`, as Approach's DestroyableCliffs arm calls it
+/// (`0x004D5B34`): of the destroyable-cliff tile under `target`
+/// ([`crate::map::resolved_terrain::ResolvedTerrainGrid::destroyable_cliff_tile`]),
+/// row by row, the cells whose subtile has an image (`0x005870D9`) and
+/// that lie in the playfield (`Is_Cell_In_Playfield(cell, 1)`,
+/// `0x005870EC`), the first whose Sqrt_Approx distance to `own`
+/// (`0x00587127`) is strictly under the best so far, from 10000.0. With
+/// none, the empty cell (0, 0) (`0x00ABD480`). A cell outside any
+/// destroyable-cliff tile answers itself, as one without an IsoTile does
+/// natively (`0x00587021..0x0058702A`).
+fn destroyable_cliff_nearest_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    target: (u16, u16),
+    own: (i16, i16),
+) -> (i16, i16) {
+    let terrain = resolved_terrain;
+    let Some(tile) = terrain.and_then(|grid| grid.destroyable_cliff_tile(target.0, target.1))
+    else {
+        return (target.0 as i16, target.1 as i16);
+    };
+    let mut best = (0, 0);
+    let mut best_distance = 10000.0_f64;
+    for row in 0..tile.height {
+        for column in 0..tile.width {
+            let cell = (
+                tile.origin.0.wrapping_add(i16::from(column)),
+                tile.origin.1.wrapping_add(i16::from(row)),
+            );
+            if !tile.has_image(column, row)
+                || !cell_rect::cell_is_in_playfield_height_aware(
+                    (i32::from(cell.0), i32::from(cell.1)),
+                    playfield_bounds,
+                    terrain,
+                )
+            {
+                continue;
+            }
+            let dx = i32::from(cell.0) - i32::from(own.0);
+            let dy = i32::from(cell.1) - i32::from(own.1);
+            let root = sqrt_approx_f32(X87Chop53::load_i32(dy * dy + dx * dx))
+                .expect("a finite int32 has a finite root");
+            let distance = f64::from(f32::from_bits(root.bits()));
+            if distance < best_distance {
+                best_distance = distance;
+                best = cell;
             }
         }
-        best
     }
+    best
+}
 
-    fn approach_nav_center(
-        &self,
-        target: NavTargetRef,
-        cells: &NativeCellQuery<'_>,
-    ) -> Result<DriveCoord, String> {
-        let id = match target {
-            NavTargetRef::Cell { rx, ry } => {
-                let cell = TargetKind::Cell(rx, ry)
-                    .cell_identity(cells.terrain())
-                    .unwrap();
-                let (x, y, z) = crate::sim::cell_kernel::native_cell_own_coords(cell, cells)
-                    .ok_or("NavCom Cell coordinate failed")?;
-                return Ok(DriveCoord {
-                    x: x as i32,
-                    y: y as i32,
-                    z: z as i32,
-                });
-            }
-            NavTargetRef::Object { id } => id,
-        };
-        super::ground_pose::target_get_coords(TargetKind::Entity(id), self, Some(cells))
-            .ok_or_else(|| "retired Approach NavCom".to_owned())
-    }
+fn approach_nav_center(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    target: NavTargetRef,
+    cells: &NativeCellQuery<'_>,
+) -> Result<DriveCoord, String> {
+    let id = match target {
+        NavTargetRef::Cell { rx, ry } => {
+            let cell = TargetKind::Cell(rx, ry)
+                .cell_identity(cells.terrain())
+                .unwrap();
+            let (x, y, z) = crate::sim::cell_kernel::native_cell_own_coords(cell, cells)
+                .ok_or("NavCom Cell coordinate failed")?;
+            return Ok(DriveCoord {
+                x: x as i32,
+                y: y as i32,
+                z: z as i32,
+            });
+        }
+        NavTargetRef::Object { id } => id,
+    };
+    super::ground_pose::target_get_coords(
+        TargetKind::Entity(id),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        Some(cells),
+    )
+    .ok_or_else(|| "retired Approach NavCom".to_owned())
+}
 
+impl Simulation {
     /// The CloseRange= arm ahead of the search (`0x004D5D37..0x004D5F62`).
     /// When the mover's cell centre lies at most 384 (`0x007E9240`) from the
     /// Target's cell centre (the same cell or a neighbour), it asks for the
@@ -1043,7 +1284,9 @@ impl Simulation {
                 } else {
                     super::ground_pose::target_get_coords(
                         TargetKind::Entity(target),
-                        self,
+                        &self.substrate.entities,
+                        &self.substrate.voxel_anims,
+                        &self.terrain_objects,
                         Some(&cells),
                     )
                     .ok_or("Approach Target retired")?
@@ -1166,130 +1409,157 @@ impl Simulation {
                 .as_ref()
                 .ok_or("Approach requires map cells")?,
         );
-        let clear = self.approach_cell_is_clear(id, candidate, rules, &cells);
+        let clear = approach_cell_is_clear(
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            self.zone_grid.as_ref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            candidate,
+            rules,
+            &cells,
+        );
         if close_range {
             self.foot_mark_put(id, rules, registry, frame_effects);
         }
         clear
     }
+}
 
-    fn approach_cell_is_clear(
-        &self,
-        id: u64,
-        candidate: (i16, i16),
-        rules: &RuleSet,
-        cells: &NativeCellQuery<'_>,
-    ) -> Result<bool, String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Approach actor retired")?;
-        let object = self
-            .object_type(actor.type_ref(), rules)
-            .ok_or("Approach mover type absent")?;
-        let zones = self.zone_grid.as_ref().ok_or("Approach requires zones")?;
-        let source = coord_cell(self.foot_navigation_coordinate(id)?);
-        let zone = zones
-            .get_zone_id_native_in_query(
-                cells.terrain(),
-                (source.0 as u16, source.1 as u16),
-                object.movement_zone,
-                actor.on_bridge(),
-                Some(cells),
-            )
-            .ok_or("Approach source zone absent")?;
-        // 0x004D62ED..0x004D636E (and its three siblings): GetCellClass of
-        // the candidate, then (SpeedType, 0, 0, zone, MovementZone, -1, 1).
-        let cell = cell_rect::get_cellclass_in_query(
-            Some(cells.terrain()),
-            i32::from(candidate.0),
-            i32::from(candidate.1),
-            Some(cells),
-        );
-        Ok(cell_rect::check_cell_passability(
-            &cell,
-            cell_rect::CellPassabilityArgs {
-                speed_type: object.speed_type,
-                ignore_infantry: false,
-                ignore_vehicles: false,
-                zone: Some(zone),
-                movement_zone: object.movement_zone,
-                level: None,
-                is_bridge: true,
-            },
-            &cell_rect::CellPassabilityMap {
-                terrain: Some(cells.terrain()),
-                overlays: self.overlay_grid.as_ref(),
-                zones: Some(zones),
-                native_cells: Some(cells),
-                raw_occupation: Some(&self.substrate.raw_cell_occupation),
-                listed_occupancy: None,
-            },
-        )
-        .admits())
-    }
-
-    fn approach_fallback(
-        &self,
-        id: u64,
-        retained: (i16, i16),
-        rules: &RuleSet,
-        cells: &NativeCellQuery<'_>,
-    ) -> Result<Option<(u16, u16)>, String> {
-        use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Approach actor retired")?;
-        let object = self
-            .object_type(actor.type_ref(), rules)
-            .ok_or("Approach mover type absent")?;
-        let source = self.foot_navigation_coordinate(id)?;
-        //4D6994 reads the retained candidate before sourceShouldBeOnBridge.
-        let bridge_aware = cells.flags(cells.lookup(retained)) & 0x100 != 0;
-        let should_bridge = super::ground_pose::navigation_should_be_on_bridge(
-            cells,
-            source,
-            super::ground_pose::position_world_coord(&actor.position),
+fn approach_cell_is_clear(
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    candidate: (i16, i16),
+    rules: &RuleSet,
+    cells: &NativeCellQuery<'_>,
+) -> Result<bool, String> {
+    let actor = entities.get(id).ok_or("Approach actor retired")?;
+    let object = interner
+        .object_type(actor.type_ref(), rules)
+        .ok_or("Approach mover type absent")?;
+    let zones = zone_grid.ok_or("Approach requires zones")?;
+    let source = coord_cell(foot_navigation_coordinate(entities, terrain, id)?);
+    let zone = zones
+        .get_zone_id_native_in_query(
+            cells.terrain(),
+            (source.0 as u16, source.1 as u16),
+            object.movement_zone,
             actor.on_bridge(),
-            actor.active_tube().is_some(),
-        )?;
-        let source = coord_cell(source);
-        let zone = self
-            .zone_grid
-            .as_ref()
-            .ok_or("Approach requires zones")?
-            .get_zone_id_native_in_query(
-                cells.terrain(),
-                (source.0 as u16, source.1 as u16),
-                object.movement_zone,
-                should_bridge,
-                Some(cells),
-            )
-            .ok_or("Approach source zone absent")?;
-        self.map_size_diamond()
-            .ok_or("Approach requires map dimensions")?;
-        Ok(self
-            .nearby_passable_cell(
-                (i32::from(retained.0), i32::from(retained.1)),
-                NearbyArgs {
-                    allow_bridge_cells: false,
-                    check_height: true,
-                    ..NearbyArgs::plain(
-                        PassabilityArgs {
-                            speed_type: object.speed_type,
-                            required_zone_id: (zone != u32::MAX).then_some(zone),
-                            movement_zone: object.movement_zone,
-                            bridge_aware_zone: bridge_aware,
-                        },
-                        NearbyFootprint::SINGLE,
-                    )
+            Some(cells),
+        )
+        .ok_or("Approach source zone absent")?;
+    // 0x004D62ED..0x004D636E (and its three siblings): GetCellClass of
+    // the candidate, then (SpeedType, 0, 0, zone, MovementZone, -1, 1).
+    let cell = cell_rect::get_cellclass_in_query(
+        Some(cells.terrain()),
+        i32::from(candidate.0),
+        i32::from(candidate.1),
+        Some(cells),
+    );
+    Ok(cell_rect::check_cell_passability(
+        &cell,
+        cell_rect::CellPassabilityArgs {
+            speed_type: object.speed_type,
+            ignore_infantry: false,
+            ignore_vehicles: false,
+            zone: Some(zone),
+            movement_zone: object.movement_zone,
+            level: None,
+            is_bridge: true,
+        },
+        &cell_rect::CellPassabilityMap {
+            terrain: Some(cells.terrain()),
+            overlays,
+            zones: Some(zones),
+            native_cells: Some(cells),
+            raw_occupation: Some(raw_occupation),
+            listed_occupancy: None,
+        },
+    )
+    .admits())
+}
+
+fn approach_fallback(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    retained: (i16, i16),
+    rules: &RuleSet,
+    cells: &NativeCellQuery<'_>,
+) -> Result<Option<(u16, u16)>, String> {
+    use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+    let actor = entities.get(id).ok_or("Approach actor retired")?;
+    let object = interner
+        .object_type(actor.type_ref(), rules)
+        .ok_or("Approach mover type absent")?;
+    let source = foot_navigation_coordinate(entities, terrain, id)?;
+    //4D6994 reads the retained candidate before sourceShouldBeOnBridge.
+    let bridge_aware = cells.flags(cells.lookup(retained)) & 0x100 != 0;
+    let should_bridge = super::ground_pose::navigation_should_be_on_bridge(
+        cells,
+        source,
+        super::ground_pose::position_world_coord(&actor.position),
+        actor.on_bridge(),
+        actor.active_tube().is_some(),
+    )?;
+    let source = coord_cell(source);
+    let zone = zone_grid
+        .ok_or("Approach requires zones")?
+        .get_zone_id_native_in_query(
+            cells.terrain(),
+            (source.0 as u16, source.1 as u16),
+            object.movement_zone,
+            should_bridge,
+            Some(cells),
+        )
+        .ok_or("Approach source zone absent")?;
+    map_size_diamond(playfield_bounds, playfield_size_height)
+        .ok_or("Approach requires map dimensions")?;
+    Ok(nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        (i32::from(retained.0), i32::from(retained.1)),
+        NearbyArgs {
+            allow_bridge_cells: false,
+            check_height: true,
+            ..NearbyArgs::plain(
+                PassabilityArgs {
+                    speed_type: object.speed_type,
+                    required_zone_id: (zone != u32::MAX).then_some(zone),
+                    movement_zone: object.movement_zone,
+                    bridge_aware_zone: bridge_aware,
                 },
+                NearbyFootprint::SINGLE,
             )
-            .filter(|cell| *cell != (0, 0)))
-    }
+        },
+    )
+    .filter(|cell| *cell != (0, 0)))
 }
 
 /// Foot4D5B97..4D5BEE: building dimensions expand the search radius before

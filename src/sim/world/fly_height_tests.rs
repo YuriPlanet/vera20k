@@ -4,6 +4,7 @@ use super::lifecycle_tests::{insert_entity, install_common_raw_terrain};
 use super::{PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::snapshot::GameSnapshot;
@@ -170,7 +171,9 @@ fn healthy_native_height_vectors_reach_production_coordinates() {
             row["input"]
         );
         assert_eq!(
-            sim.foot_navigation_coordinate(1).unwrap().z,
+            foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), 1)
+                .unwrap()
+                .z,
             expected_z,
             "{}",
             row["input"]

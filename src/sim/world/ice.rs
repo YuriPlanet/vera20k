@@ -22,6 +22,8 @@ use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::sim_map_services::map_size_diamond;
 
 /// A cracked cell waiting to freeze over: an entry of Firestorm 2.0
 /// MapClass+0x14C, appended by Crack_Ice (0x52073d..0x52079a).
@@ -451,13 +453,17 @@ impl Simulation {
         else {
             return;
         };
-        let occupants: Vec<u64> = self
-            .cell_objects(cell, MovementLayer::Ground)
-            .filter_map(|member| match member {
-                CellObjectMember::Entity(id) => Some(id),
-                CellObjectMember::Terrain(_) => None,
-            })
-            .collect();
+        let occupants: Vec<u64> = cell_objects(
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            cell,
+            MovementLayer::Ground,
+        )
+        .filter_map(|member| match member {
+            CellObjectMember::Entity(id) => Some(id),
+            CellObjectMember::Terrain(_) => None,
+        })
+        .collect();
         for id in occupants {
             let Some(entity) = self.substrate.entities.get(id) else {
                 continue;
@@ -544,14 +550,15 @@ impl Simulation {
             (cell.legacy_ice_byte != 0 && tiles.grow_candidate(cell.final_tile_index))
                 .then_some((cell.rx as i16, cell.ry as i16))
         };
-        let flagged: Vec<(i16, i16)> = match self.map_size_diamond() {
-            Some((width, _)) => terrain
-                .native_cell_iterator(width)
-                .filter_map(flag)
-                .collect(),
-            // Rectangular test grids have no Map Size; walk them row by row.
-            None => terrain.iter().filter_map(flag).collect(),
-        };
+        let flagged: Vec<(i16, i16)> =
+            match map_size_diamond(self.playfield_bounds(), self.playfield_size_height()) {
+                Some((width, _)) => terrain
+                    .native_cell_iterator(width)
+                    .filter_map(flag)
+                    .collect(),
+                // Rectangular test grids have no Map Size; walk them row by row.
+                None => terrain.iter().filter_map(flag).collect(),
+            };
         let mut changed = false;
         for coord in flagged {
             if tiles.grow_refreezes(self.ice_tile(coord)) {

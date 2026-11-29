@@ -43,6 +43,7 @@ use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
@@ -52,6 +53,7 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::rng::SimRng;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_objects;
 use crate::util::lepton::lepton_to_cell_packed;
 
 /// The empty cell `0x00A8EF98`, every picker's "no target".
@@ -443,20 +445,30 @@ fn extension_target(
         M::DropPod => {
             let zone = sim.scenario_rng.next_range_i32_inclusive(1, 4);
             let seed = sim.house_random_cell_in_zone(owner, zone)?;
-            let cell = sim
-                .nearby_passable_cell(
-                    seed,
-                    NearbyArgs::plain(
-                        PassabilityArgs {
-                            speed_type: SpeedType::Foot,
-                            required_zone_id: None,
-                            movement_zone: MovementZone::Normal,
-                            bridge_aware_zone: false,
-                        },
-                        NearbyFootprint::SINGLE,
-                    ),
-                )
-                .filter(|&cell| cell != (0, 0))?;
+            let cell = nearby_passable_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                seed,
+                NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type: SpeedType::Foot,
+                        required_zone_id: None,
+                        movement_zone: MovementZone::Normal,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::SINGLE,
+                ),
+            )
+            .filter(|&cell| cell != (0, 0))?;
             super::targeting::check_with_data(sim, rules, owner, sw, cell, true, &data)
                 .is_ok()
                 .then_some(cell)
@@ -745,7 +757,7 @@ fn ares_spread_target(
             }
         },
         |cell, layer| {
-            sim.cell_objects(cell, layer)
+            cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer)
                 .skip_while(|member| genetic && !infantry(member))
                 .take_while(|member| {
                     if genetic {
@@ -1062,20 +1074,30 @@ fn ground_rally_point(
         return (cell != NO_CELL).then_some((cell.0 as u16, cell.1 as u16));
     }
     let (x, y) = ground_rally_seed(&sim.houses, owner);
-    let found = sim
-        .nearby_passable_cell(
-            (i32::from(x as i16), i32::from(y as i16)),
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type: SpeedType::Foot,
-                    required_zone_id: None,
-                    movement_zone: MovementZone::Normal,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::new(5, 5),
-            ),
-        )
-        .unwrap_or((0, 0));
+    let found = nearby_passable_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        (i32::from(x as i16), i32::from(y as i16)),
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type: SpeedType::Foot,
+                required_zone_id: None,
+                movement_zone: MovementZone::Normal,
+                bridge_aware_zone: false,
+            },
+            NearbyFootprint::new(5, 5),
+        ),
+    )
+    .unwrap_or((0, 0));
     ground_rally_cell(found)
 }
 
@@ -1141,7 +1163,7 @@ fn genetic_mutator_target(
             }
         },
         |cell, layer| {
-            sim.cell_objects(cell, layer)
+            cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer)
                 .skip_while(|member| !is_infantry(member))
                 .take_while(is_infantry)
                 .filter(|member| {
@@ -1196,7 +1218,7 @@ fn psychic_dominator_target(
         PSYCHIC_DOMINATOR_SPREAD_BAND,
         |_| MovementLayer::Ground,
         |cell, layer| {
-            sim.cell_objects(cell, layer)
+            cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer)
                 .take_while(is_foot)
                 .filter(|member| {
                     counted(sim, member, |object| {

@@ -10,6 +10,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::world::Simulation;
+use crate::sim::world::next_cell_object;
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 
 #[test]
@@ -38,7 +39,9 @@ fn retained_cell_virtuals_read_dummy_without_relooking_up_its_live_coordinate() 
         super::navcom::nav_target_coordinate(
             crate::sim::components::NavTargetRef::cell(0, 0),
             None,
-            &sim,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
             Some(terrain),
             None,
         )
@@ -48,7 +51,9 @@ fn retained_cell_virtuals_read_dummy_without_relooking_up_its_live_coordinate() 
     assert_eq!(
         super::ground_pose::target_get_coords(
             crate::sim::combat::TargetKind::Cell(0, 0),
-            &sim,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
             Some(&cells)
         ),
         Some(expected),
@@ -1310,7 +1315,9 @@ fn a_building_on_a_ramp_is_targeted_at_its_floor() {
     let coord = super::navcom::nav_target_coordinate(
         crate::sim::components::NavTargetRef::Object { id: 1 },
         None,
-        &sim,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
         sim.resolved_terrain.as_ref(),
         Some((&rules, &sim.interner)),
     )
@@ -1347,7 +1354,15 @@ fn two_marked_units() -> Simulation {
 }
 
 fn next_in_cell(sim: &Simulation, id: u64) -> Option<crate::sim::occupancy::CellObjectMember> {
-    sim.next_cell_object(crate::sim::occupancy::CellObjectMember::Entity(id))
+    next_cell_object(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        crate::sim::occupancy::CellObjectMember::Entity(id),
+    )
 }
 
 /// SetHeight (`0x005F5FA0`) on a marked object runs its Mark(UP) and

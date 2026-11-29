@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::rules::rule_policy::RulePolicy;
+use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::team_script_vm::packed_cell_tests::{frame, reload, scene};
 use crate::sim::world::UninitContext;
@@ -68,8 +69,15 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
     );
     assert!(sim.team_script_vm.team_for_member(member).is_none());
     assert!(
-        sim.object_distance_to(member, target.target_kind())
-            .unwrap()
+        object_distance_to(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            member,
+            target.target_kind()
+        )
+        .unwrap()
             <= scene.runtime.resources.rules.general.stray
     );
     let actor = sim.entities().get(member).unwrap();

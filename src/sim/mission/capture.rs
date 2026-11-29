@@ -17,6 +17,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// `FootClass::Mission_Capture @ 0x004D4B20`. The MissionClass dispatcher
@@ -110,7 +111,7 @@ pub(crate) fn mission_capture(
 
     let hunts = sim.substrate.entities.get(id).is_some_and(|entity| {
         entity.attack_target.target().is_none()
-            && !sim.owner_is_human(entity.owner())
+            && !owner_is_human(&sim.session, &sim.houses, entity.owner())
             && !(entity.category() == EntityCategory::Infantry
                 && sim
                     .object_type(entity.type_ref(), rules)

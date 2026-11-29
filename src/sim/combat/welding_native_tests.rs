@@ -398,7 +398,13 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
             &sim.interner,
         )
         .unwrap(),
-        target_coords: resolve_target_coords(&target, &sim).unwrap(),
+        target_coords: resolve_target_coords(
+            &target,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+        )
+        .unwrap(),
         target_type_ref: sim.entities().get(roles["target"]).unwrap().type_ref(),
         is_garrison: false,
     };

@@ -24,7 +24,6 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::world::ObjectSubstrate;
-use crate::util::forked::Forked;
 
 /// Functional infantry sub-cell positions. The original engine uses sub-cells
 /// 2 (NE), 3 (SW), 4 (SE) — three corners of the isometric diamond. Sub-cells
@@ -273,7 +272,7 @@ pub(crate) fn place_infantry_in_native_cell(
     input: DriveCoord,
     priority: bool,
     gate: GroundGate<'_>,
-    rng: &mut Forked<SimRng>,
+    rng: &mut SimRng,
 ) -> Option<u8> {
     let preferred = cell_kernel::infantry_preferred_spot(CellQueryPoint {
         x: input.x,
@@ -320,7 +319,7 @@ pub(crate) fn pick_infantry_sublocation(
     entities: &EntityStore,
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut Forked<SimRng>,
+    rng: &mut SimRng,
     coords: DriveCoord,
 ) -> Option<(u8, bool)> {
     use crate::sim::occupancy::RawCellKey;
@@ -368,7 +367,7 @@ impl crate::sim::world::Simulation {
     /// (`0x00443182`) and Mission_Selling's crew (`0x0044A6ED`) ask it so.
     pub(crate) fn place_infantry_in_ground_cell(
         interner: &StringInterner,
-        scenario_rng: &mut Forked<SimRng>,
+        scenario_rng: &mut SimRng,
         substrate: &ObjectSubstrate,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
@@ -394,7 +393,7 @@ impl crate::sim::world::Simulation {
     /// `0x0048146E`). `None` is the empty coordinate.
     pub(crate) fn place_infantry_spot_in_cell(
         interner: &StringInterner,
-        scenario_rng: &mut Forked<SimRng>,
+        scenario_rng: &mut SimRng,
         substrate: &ObjectSubstrate,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
@@ -432,7 +431,7 @@ impl crate::sim::world::Simulation {
     /// priority, with the live ground Gate.
     pub(crate) fn place_infantry_in_ground_key(
         world_interner: &StringInterner,
-        scenario_rng: &mut Forked<SimRng>,
+        scenario_rng: &mut SimRng,
         substrate: &ObjectSubstrate,
         rules: &crate::rules::ruleset::RuleSet,
         key: crate::sim::occupancy::RawCellKey,

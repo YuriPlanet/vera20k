@@ -3,6 +3,7 @@
 //! input, and the fatal lifecycle stages the world runs around them.
 
 use super::*;
+use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::world::ObjectSubstrate;
 
 /// The `Death_Announcement` (`+0x3B8`) input for one death site.
@@ -132,7 +133,12 @@ impl crate::sim::world::Simulation {
         }
         if let Some(entity) = self.substrate.entities.get(id)
             && self.house_is_human_player(entity.owner())
-            && let Ok(coord) = self.navigation_target_coordinate(
+            && let Ok(coord) = navigation_target_coordinate(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
                 crate::sim::components::NavTargetRef::Object { id },
                 None,
                 rules,

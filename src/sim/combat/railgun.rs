@@ -18,6 +18,7 @@ use crate::sim::combat::{DeathEffects, EntityDamageEvent, ReceiverCallFlags, Tar
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::world::cell_objects;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::{NativeF32Bits, X87Chop53 as Fpu, X87Ordering, X87Value};
 
@@ -45,9 +46,13 @@ pub(crate) fn line_damage(
         .resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-    let Some(target_coord) =
-        crate::sim::movement::ground_pose::target_get_coords(target, world, cells.as_ref())
-    else {
+    let Some(target_coord) = crate::sim::movement::ground_pose::target_get_coords(
+        target,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.terrain_objects,
+        cells.as_ref(),
+    ) else {
         // FireAt never reaches here with a target that has no coordinate.
         return source;
     };
@@ -94,7 +99,13 @@ pub(crate) fn line_damage(
             } else {
                 MovementLayer::Ground
             };
-            let members: Vec<CellObjectMember> = world.cell_objects((rx, ry), layer).collect();
+            let members: Vec<CellObjectMember> = cell_objects(
+                &world.substrate.occupancy,
+                &world.terrain_objects,
+                (rx, ry),
+                layer,
+            )
+            .collect();
             for member in members {
                 let id = match member {
                     CellObjectMember::Entity(id) => id,

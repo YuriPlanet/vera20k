@@ -18,7 +18,6 @@ use crate::sim::radar::RadarEventRequest;
 use crate::sim::radar::RadarEventType;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::util::fixed_math::SimFixed;
-use crate::util::forked::Forked;
 
 use super::AresUnitLostLine;
 use super::FrameChannel;
@@ -33,6 +32,7 @@ use super::UninitContext;
 use super::damage_consequences;
 #[cfg(any(test, feature = "test-support"))]
 use super::techno_ai;
+use crate::sim::world::sim_house_ownership::owner_is_human;
 
 impl Simulation {
     /// The live CellClass level of a cell in the terrain the simulation owns,
@@ -1145,7 +1145,7 @@ impl Simulation {
         interner: &StringInterner,
         session: &ScenarioSession,
         house_alliances: &HouseAlliances,
-        sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
+        sound_events: &mut FrameChannel<SimSoundEvent>,
         houses: &Houses,
         events: &[crate::sim::combat::UnderAttackEvent],
         rules: &RuleSet,
@@ -1222,7 +1222,7 @@ impl Simulation {
         events: &[crate::sim::combat::UnitLostEvent],
     ) {
         for event in events {
-            if !self.owner_is_human(event.owner) {
+            if !owner_is_human(&self.session, &self.houses, event.owner) {
                 continue;
             }
             // Only the Ares event interns its line. A game without Ares must

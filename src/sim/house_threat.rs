@@ -16,6 +16,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_grid;
 
 /// Techno `+0x508`, the threat this object last published to its enemies'
 /// spatial maps. The constructor leaves the dword unwritten
@@ -470,9 +471,23 @@ impl Simulation {
         }
         let current = (actor.position.rx() as i16, actor.position.ry() as i16);
         let ares = rules.ares_form();
-        if HouseSpatialThreat::caller_index(self.cell_grid(), old, ares)
-            == HouseSpatialThreat::caller_index(self.cell_grid(), current, ares)
-        {
+        if HouseSpatialThreat::caller_index(
+            cell_grid(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.resolved_terrain.as_ref(),
+            ),
+            old,
+            ares,
+        ) == HouseSpatialThreat::caller_index(
+            cell_grid(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.resolved_terrain.as_ref(),
+            ),
+            current,
+            ares,
+        ) {
             return;
         }
         let Some(terrain) = self.resolved_terrain.as_ref() else {

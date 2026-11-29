@@ -37,7 +37,9 @@ pub fn led_target_coordinate(
         Some(TargetKind::Cell(rx, ry)) => {
             let coord = ground_pose::target_get_target_coords(
                 TargetKind::Cell(rx, ry),
-                world,
+                &world.substrate.entities,
+                &world.substrate.voxel_anims,
+                &world.terrain_objects,
                 world.resolved_terrain.as_ref(),
             )
             .expect("Cell target coordinates are defined");
@@ -50,7 +52,9 @@ pub fn led_target_coordinate(
     // and Terrain (vtable7F522C+58). Terrain retains its constructor XYZ.
     let target_coords = ground_pose::target_get_target_coords(
         TargetKind::Entity(target_id),
-        world,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.terrain_objects,
         world.resolved_terrain.as_ref(),
     )
     .unwrap_or_else(|| {
@@ -189,13 +193,17 @@ mod tests {
         // Terrain's +4C4104F0 forwards +48 independently of requester;
         // retain the same Object point after the ground under it changes.
         for requester in [None, Some(firer)] {
-            let nav = world
-                .navigation_target_coordinate(
-                    crate::sim::components::NavTargetRef::object(tree),
-                    requester,
-                    rules,
-                )
-                .expect("real Terrain navigation receiver");
+            let nav = crate::sim::movement::navcom::navigation_target_coordinate(
+                &world.substrate.entities,
+                &world.substrate.voxel_anims,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                crate::sim::components::NavTargetRef::object(tree),
+                requester,
+                rules,
+            )
+            .expect("real Terrain navigation receiver");
             assert_eq!([nav.x, nav.y, nav.z], [retained.x, retained.y, retained.z]);
         }
         assert_eq!(world.state_hash(), before_hash);

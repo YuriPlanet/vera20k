@@ -11,6 +11,7 @@ use super::{Host, ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::entity_object_type;
 
 const MAP: &str = "XMP03T4.MAP";
 const SEED: u32 = 0x1269;
@@ -272,8 +273,7 @@ fn a_filter_clause_holds_back_a_hit_it_rejects() {
     // A hit that leaves it at 20% passes.
     let sim = scene.sim();
     let entity = sim.entities().get(victim).expect("victim");
-    let strength = sim
-        .entity_object_type(entity, &scene.runtime.resources.rules)
+    let strength = entity_object_type(&sim.interner, entity, &scene.runtime.resources.rules)
         .expect("type")
         .strength;
     let damage = entity.health.current() - strength / 5;

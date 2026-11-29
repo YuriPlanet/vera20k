@@ -30,6 +30,7 @@ use crate::sim::combat::{
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::world::cell_objects;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits, NativeF64Bits, X87Chop53,
@@ -134,7 +135,13 @@ impl FireWorld for LiveFire<'_> {
             })
             .and_then(|target| {
                 let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                let target = target_get_coords(target, sim, cells.as_ref())?;
+                let target = target_get_coords(
+                    target,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
+                    cells.as_ref(),
+                )?;
                 let location = object_location(entity, terrain);
                 let flh = fire_coordinate(
                     sim,
@@ -550,7 +557,8 @@ fn damage_cell(
     } else {
         MovementLayer::Ground
     };
-    let mut current = sim.cell_objects(cell, layer).next();
+    let mut current =
+        cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer).next();
     while let Some(member) = current {
         let terrain = sim.resolved_terrain.as_ref();
         let receiver = match member {
@@ -594,7 +602,8 @@ fn damage_cell(
         // 0x0062CE09: NextObject (+0x30), read after the call. An object the
         // call took out of the cell ends the walk.
         current = {
-            let mut members = sim.cell_objects(cell, layer);
+            let mut members =
+                cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer);
             members
                 .find(|candidate| *candidate == member)
                 .and_then(|_| members.next())

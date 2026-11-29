@@ -2,6 +2,7 @@
 use super::*;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::world::next_cell_object;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -224,7 +225,15 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
         1000
     ));
     let next = |sim: &crate::sim::world::Simulation, id| {
-        sim.next_cell_object(crate::sim::occupancy::CellObjectMember::Entity(id))
+        next_cell_object(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            crate::sim::occupancy::CellObjectMember::Entity(id),
+        )
     };
     assert_eq!(next(&sim, 2), Some(Entity(1)));
 

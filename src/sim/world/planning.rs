@@ -1435,7 +1435,9 @@ impl Simulation {
         };
         crate::sim::movement::ground_pose::target_get_target_coords(
             kind,
-            self,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
             self.resolved_terrain.as_ref(),
         )
     }
@@ -1448,7 +1450,13 @@ impl Simulation {
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        crate::sim::movement::ground_pose::target_get_coords(target, self, cells.as_ref())
+        crate::sim::movement::ground_pose::target_get_coords(
+            target,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            cells.as_ref(),
+        )
     }
 
     fn planning_candidates(

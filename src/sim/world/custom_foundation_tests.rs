@@ -3,6 +3,7 @@
 use super::Simulation;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::cell_content::cell_objects;
 use std::collections::BTreeMap;
 
 #[test]
@@ -50,12 +51,16 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
                     occupied.contains(&(x, y)),
                     "presentation membership reads the same native occupied cells"
                 );
-                let present = sim
-                    .cell_objects((x, y), MovementLayer::Ground)
-                    .any(|member| {
-                        matches!(member,
+                let present = cell_objects(
+                    &sim.substrate.occupancy,
+                    &sim.terrain_objects,
+                    (x, y),
+                    MovementLayer::Ground,
+                )
+                .any(|member| {
+                    matches!(member,
                         crate::sim::occupancy::CellObjectMember::Entity(found) if found == id)
-                    });
+                });
                 assert_eq!(present, occupied.contains(&(x, y)));
             }
         }

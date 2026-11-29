@@ -18,6 +18,7 @@ use super::{Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::{RuleSet, SpotlightRules};
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
+use crate::sim::world::world_spawn::entity_object_type;
 use crate::util::native_x87::{
     MaskedX87Chop53 as M, MaskedX87Ordering, MaskedX87Value, NativeF32Bits, NativeF64Bits,
     X87Chop53 as X, X87Value,
@@ -287,7 +288,7 @@ impl Simulation {
         // heights from `Spotlight.StartHeight`; Draw_Spotlight (1004EAC0,
         // hook 0x435CD3) sets the colour flags.
         let (start_height, middle_height, edge_height, glow_flags) = if rules.ares() {
-            self.entity_object_type(parent, rules).map_or(
+            entity_object_type(&self.interner, parent, rules).map_or(
                 (start_height, middle_height, edge_height, glow_flags),
                 |object| {
                     let options = object.spotlight_rules();
@@ -402,8 +403,7 @@ impl Simulation {
     pub(crate) fn construct_spotlight(&mut self, parent_id: u64, rules: &RuleSet) {
         let Some(parent) = self.substrate.entities.get(parent_id).filter(|e| {
             (e.category() == EntityCategory::Structure || (rules.ares() && e.category().is_foot()))
-                && self
-                    .entity_object_type(e, rules)
+                && entity_object_type(&self.interner, e, rules)
                     .map_or(e.building.building_light.spotlight_capable(), |o| {
                         o.has_spotlight
                     })
@@ -650,7 +650,7 @@ impl Simulation {
                     // BuildingLight_AI1004EC10..1004EDD2: both endpoint
                     // and pivot follow the current Foot facing, not its old
                     // construction cell; the native angle bound becomes0.
-                    if let Some(object) = self.entity_object_type(parent, rules) {
+                    if let Some(object) = entity_object_type(&self.interner, parent, rules) {
                         let options = object.spotlight_rules();
                         let frame = self.session.binary_frame();
                         let facing = if options.follows_secondary() {

@@ -16,6 +16,7 @@ use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::command::Command;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
@@ -230,7 +231,9 @@ fn retail_infantry_enter_keeps_the_transport_destination_reference() {
     let (mut sim, _) = arena(rules);
     let ifv = sim.spawn_object("FV", OWNER, 16, 16, 64, rules).unwrap();
     let passenger = sim.spawn_object("E1", OWNER, 16, 15, 64, rules).unwrap();
-    let transport_coord = sim.foot_navigation_coordinate(ifv).unwrap();
+    let transport_coord =
+        foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), ifv)
+            .unwrap();
 
     assert!(sim.apply_command(
         OWNER,

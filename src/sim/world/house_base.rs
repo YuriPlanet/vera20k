@@ -9,6 +9,7 @@
 use super::*;
 use crate::rules::ruleset::HouseCostFactors;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::houses::Houses;
 use crate::sim::mission::authority::LiveReadyInputProvider;
@@ -112,7 +113,18 @@ fn project_geometry(
     let primary = if weight_total > 0 {
         let x = (sum_x / weight_total / 256) as i16;
         let y = (sum_y / weight_total / 256) as i16;
-        sim.nearby_passable_cell(
+        nearby_passable_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             (i32::from(x), i32::from(y)),
             NearbyArgs::plain(
                 PassabilityArgs {
@@ -437,21 +449,30 @@ impl Simulation {
         // allowed, no target cell. An empty result ends the call
         // (0x0050C9A7..0x0050C9BC); the offset (0x0050C9C2, 0x0050C9C7)
         // follows that test.
-        let Some((x, y)) = self
-            .nearby_passable_cell(
-                (i32::from(origin.0), i32::from(origin.1)),
-                NearbyArgs::plain(
-                    PassabilityArgs {
-                        speed_type: SpeedType::Foot,
-                        required_zone_id: None,
-                        movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-                        bridge_aware_zone: false,
-                    },
-                    NearbyFootprint::new(4, 4),
-                ),
-            )
-            .filter(|&cell| cell != (0, 0))
-        else {
+        let Some((x, y)) = nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            (i32::from(origin.0), i32::from(origin.1)),
+            NearbyArgs::plain(
+                PassabilityArgs {
+                    speed_type: SpeedType::Foot,
+                    required_zone_id: None,
+                    movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                    bridge_aware_zone: false,
+                },
+                NearbyFootprint::new(4, 4),
+            ),
+        )
+        .filter(|&cell| cell != (0, 0)) else {
             return;
         };
         let destination = NavTargetRef::cell(x.wrapping_add(1), y.wrapping_add(1));
@@ -589,7 +610,11 @@ impl Simulation {
                 let magnitude = self.scenario_rng.next_range_i32_inclusive(0, radius);
                 let base = self.house_base_coordinate(owner, Some(&native_cells));
                 let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
-                    self.cell_grid(),
+                    cell_grid(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.resolved_terrain.as_ref(),
+                    ),
                     &mut self.scenario_rng,
                     base[0],
                     base[1],
@@ -680,7 +705,7 @@ impl Simulation {
         {
             return None;
         }
-        self.map_size_diamond()?;
+        map_size_diamond(self.playfield_bounds(), self.playfield_size_height())?;
         //5002CF's ground scalar zone query follows 501AC0's playfield
         //correction; their shared Dummy order is preserved.
         let seed = self.house_random_cell_in_zone(house, 0)?;
@@ -700,7 +725,18 @@ impl Simulation {
         )?;
         //5002E5 packed arguments [Track1,zone,Normal0,bridge0,1,1,0,0,0,1,0,0].
         //GetZone has NO SpeedType parameter; the following FNPC always Track.
-        self.nearby_passable_cell(
+        nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             seed,
             NearbyArgs::plain(
                 PassabilityArgs {
@@ -729,7 +765,7 @@ impl Simulation {
         };
         if self.resolved_terrain.is_none()
             || self.playfield_bounds.is_none()
-            || self.map_size_diamond().is_none()
+            || map_size_diamond(self.playfield_bounds(), self.playfield_size_height()).is_none()
         {
             return false;
         }
@@ -1321,7 +1357,7 @@ mod tests {
             &path_grid,
             terrain,
             &[],
-            sim.map_size_diamond(),
+            map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height()),
             *sim.playfield_bounds,
         );
         let overrides = input["zone_overrides"].as_array();
@@ -2058,7 +2094,18 @@ mod tests {
         let origin = (12, 12);
         sim.houses.get_mut(&owner).unwrap().set_base_center(origin);
         let search = |seed: (u16, u16), (width, height)| {
-            sim.nearby_passable_cell(
+            crate::sim::find_nearby_cell::nearby_passable_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
                 (i32::from(seed.0), i32::from(seed.1)),
                 NearbyArgs::plain(
                     PassabilityArgs {

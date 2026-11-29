@@ -6,9 +6,14 @@
 use super::{Simulation, can_acquire_target};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::mission::authority::{LiveReadyInputProvider, rate_epilogue};
 use crate::sim::mission::{MISSION_STUB_FRAMES, MissionId, MissionType};
+use crate::sim::movement::ground_pose::object_distance_to;
+use crate::sim::movement::owns_foot_approach;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::world_spawn::entity_object_type;
 use crate::util::direction::DIRECTION_DELTAS;
 
 #[cfg(all(test, tests_sim_world_techno))]
@@ -201,11 +206,9 @@ pub(crate) fn dispatch_foot_mission(
         // controls: infantry_deploy_action --mission-move --check.
         (EntityCategory::Infantry, Some(MissionType::Move))
             if input.infantry_deployed_do_type
-                && sim
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|actor| sim.owner_is_human(actor.owner())) =>
+                && sim.substrate.entities.get(id).is_some_and(|actor| {
+                    owner_is_human(&sim.session, &sim.houses, actor.owner())
+                }) =>
         {
             sim.set_infantry_null_destination(id, rules, ctx.overlay_registry, &mut ctx.effects);
             MissionHandlerEvaluation::cadence(1)
@@ -347,11 +350,9 @@ pub(crate) fn dispatch_foot_mission(
         // Rate epilogue, with no half-cadence gate.
         (EntityCategory::Infantry, Some(MissionType::Attack))
             if input.infantry_deployed_do_type
-                && sim
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|actor| sim.owner_is_human(actor.owner())) =>
+                && sim.substrate.entities.get(id).is_some_and(|actor| {
+                    owner_is_human(&sim.session, &sim.houses, actor.owner())
+                }) =>
         {
             //51F4D3's House50B730 gate precedes this deployed arm.
             // Order is load-bearing: `0x0051F500` calls `[vtable+0x428]`
@@ -782,19 +783,12 @@ pub(crate) fn dispatch_foot_mission(
         (EntityCategory::Infantry, Some(MissionType::Hunt))
             if input.infantry_deployed_do_type
                 && (!input.has_attack_target || attack_target_is_stale(sim, id))
-                && sim
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|actor| {
-                        // VERA: not for a house whose `Abilities` a Wasm
-                        // module claimed (RFC 0001 6i).
-                        !sim.owner_is_human(actor.owner())
-                            && !sim.module_claims(
-                                actor.owner(),
-                                vera20k_wasm_ext::DOMAIN_ABILITIES,
-                            )
-                    }) =>
+                && sim.substrate.entities.get(id).is_some_and(|actor| {
+                    // VERA: not for a house whose `Abilities` a Wasm
+                    // module claimed (RFC 0001 6i).
+                    !owner_is_human(&sim.session, &sim.houses, actor.owner())
+                        && !sim.module_claims(actor.owner(), vera20k_wasm_ext::DOMAIN_ABILITIES)
+                }) =>
         {
             if let Err(cause) = sim.infantry_do_action(
                 id,
@@ -1061,7 +1055,9 @@ fn infantry_automatic_guard_delay(
         let here = object_get_coords(actor, terrain);
         let Some(post) = target_get_coords(
             archive,
-            sim,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
             terrain
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                 .as_ref(),
@@ -1149,7 +1145,7 @@ fn infantry_idle_guard_pick(sim: &Simulation, id: u64, rules: &RuleSet) -> Missi
     let house = sim.houses.get(&entity.owner());
     let human = house.is_none_or(|house| house.is_controlled_by_human(sim.session.rule_policy()));
     let teamed = sim.team_script_vm.team_of(id).is_some();
-    let object = sim.entity_object_type(entity, rules);
+    let object = entity_object_type(&sim.interner, entity, rules);
     // A house whose `Forces` a Wasm module claims (RFC 0001 6i) leaves the
     // computer's stance pick: its infantry take the units' own rule.
     let claimed = sim.module_claims(entity.owner(), vera20k_wasm_ext::DOMAIN_FORCES);
@@ -1186,7 +1182,11 @@ fn infantry_idle_guard_pick(sim: &Simulation, id: u64, rules: &RuleSet) -> Missi
 impl Simulation {
     /// [`infantry_idle_guard_pick`] for `id`, for the Wasm module tests.
     #[cfg(test)]
-    pub(crate) fn infantry_idle_guard_pick_for_test(&self, id: u64, rules: &RuleSet) -> MissionType {
+    pub(crate) fn infantry_idle_guard_pick_for_test(
+        &self,
+        id: u64,
+        rules: &RuleSet,
+    ) -> MissionType {
         infantry_idle_guard_pick(self, id, rules)
     }
 
@@ -1530,7 +1530,7 @@ fn evaluate_foot_hunt(
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(|entity| sim.owner_is_human(entity.owner()))
+                .is_some_and(|entity| owner_is_human(&sim.session, &sim.houses, entity.owner()))
         {
             let _ = sim.infantry_idle_action(id, rules, ctx.overlay_registry, &mut ctx.effects);
         } else {
@@ -1684,7 +1684,17 @@ fn hunt_infantry_arm(
         MissionType::Sabotage
     } else if object.vehicle_thief {
         MissionType::Capture
-    } else if !entity.infantry_deploy_doing() && !sim.owns_foot_approach(id, rules) {
+    } else if !entity.infantry_deploy_doing()
+        && !owns_foot_approach(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            &sim.resolved_terrain,
+            id,
+            rules,
+        )
+    {
         return;
     } else {
         sim.assign_null_destination(id, rules, ctx.overlay_registry, &mut ctx.effects);
@@ -1798,7 +1808,7 @@ fn computer_capture_building(sim: &Simulation, id: u64, rules: &RuleSet) -> Opti
     // VERA: nor for a house whose `Abilities` a Wasm module claimed: its
     // module captures, infiltrates and garrisons by order (RFC 0001 6i,
     // `sim::ext_modules::claims`).
-    if sim.owner_is_human(entity.owner())
+    if owner_is_human(&sim.session, &sim.houses, entity.owner())
         || sim.module_claims(entity.owner(), vera20k_wasm_ext::DOMAIN_ABILITIES)
     {
         return None;
@@ -1859,7 +1869,7 @@ fn area_guard_post_off_building(sim: &mut Simulation, id: u64) {
         &sim.interner,
         owner,
         building_owner,
-    ) || sim.owner_is_human(owner)
+    ) || owner_is_human(&sim.session, &sim.houses, owner)
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
         || sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_FORCES)
         || (entity.category() == EntityCategory::Unit && entity.is_harvester())
@@ -1876,21 +1886,30 @@ fn area_guard_post_off_building(sim: &mut Simulation, id: u64) {
         .and_then(|(terrain, zones)| {
             zones.get_zone_id_native(terrain, own_cell, MovementZone::Normal, false)
         });
-    let Some((x, y)) = sim
-        .nearby_passable_cell(
-            (i32::from(px), i32::from(py)),
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type: SpeedType::Track,
-                    required_zone_id: zone,
-                    movement_zone: MovementZone::Normal,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::SINGLE,
-            ),
-        )
-        .filter(|cell| *cell != (0, 0))
-    else {
+    let Some((x, y)) = nearby_passable_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        (i32::from(px), i32::from(py)),
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type: SpeedType::Track,
+                required_zone_id: zone,
+                movement_zone: MovementZone::Normal,
+                bridge_aware_zone: false,
+            },
+            NearbyFootprint::SINGLE,
+        ),
+    )
+    .filter(|cell| *cell != (0, 0)) else {
         return;
     };
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
@@ -1930,7 +1949,9 @@ fn area_guard_scan_point(
     }
     let coord = crate::sim::movement::ground_pose::target_get_coords(
         post?,
-        sim,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
         sim.resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
@@ -2051,7 +2072,11 @@ pub(super) fn evaluate_foot_area_guard(
         entity.archive_target().is_none() && entity.mission.queued() == MissionId::NONE
     });
     if needs_post {
-        let post = crate::sim::movement::ground_pose::physical_cell_target(sim, id);
+        let post = crate::sim::movement::ground_pose::physical_cell_target(
+            &sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            id,
+        );
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.set_archive_target(post);
         }
@@ -2086,9 +2111,15 @@ pub(super) fn evaluate_foot_area_guard(
     });
     if let Some(post) = archive
         && may_return
-        && sim
-            .object_distance_to(id, post)
-            .is_some_and(|distance| distance > leash)
+        && object_distance_to(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            id,
+            post,
+        )
+        .is_some_and(|distance| distance > leash)
     {
         //4D6EB8 precedes4D6ECB, even when the class target setter refuses.
         let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
@@ -2323,7 +2354,7 @@ fn guard_queues_sabotage(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
         return false;
     };
     if entity.category() != EntityCategory::Infantry
-        || sim.owner_is_human(entity.owner())
+        || owner_is_human(&sim.session, &sim.houses, entity.owner())
         // A house whose `Abilities` a Wasm module claims (RFC 0001 6i).
         || sim.module_claims(entity.owner(), vera20k_wasm_ext::DOMAIN_ABILITIES)
         || entity.mission.current().known() == Some(MissionType::Sabotage)
@@ -2632,7 +2663,9 @@ fn foot_dispatch_in_cadence_band(sim: &Simulation, rules: &RuleSet, id: u64) -> 
     let terrain = sim.resolved_terrain.as_ref();
     let Some(target) = crate::sim::movement::ground_pose::target_get_coords(
         target,
-        sim,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
         terrain
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),

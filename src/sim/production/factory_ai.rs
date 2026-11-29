@@ -67,6 +67,7 @@ use super::factory_lifecycle::{
 };
 use super::production_queue::exit_produced_object;
 use super::production_tech::production_category_for_object;
+use crate::sim::world::entity_object_type;
 
 /// `BuildingClass::Factory_AI @ 0x004500F0` for building `building`.
 pub(crate) fn factory_ai(
@@ -98,7 +99,7 @@ pub(crate) fn factory_ai(
         .substrate
         .entities
         .get(building)
-        .and_then(|entity| sim.entity_object_type(entity, rules))
+        .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
         .map(|ty| ty.factory_rtti())
         .filter(|&factory| factory != 0)
     else {
@@ -152,7 +153,7 @@ fn exit_finished_object(
         .substrate
         .entities
         .get(product)
-        .and_then(|entity| sim.entity_object_type(entity, rules))
+        .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
     else {
         return;
     };
@@ -211,7 +212,7 @@ fn exit_finished_object(
                 .substrate
                 .entities
                 .get(product)
-                .and_then(|entity| sim.entity_object_type(entity, rules))
+                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
                 .is_some_and(|ty| ty.category == ObjectCategory::Building && ty.naval);
             if naval_building && let Some(house) = sim.houses.get_mut(&owner) {
                 house.ai_production_mut().forbid_naval();
@@ -271,7 +272,7 @@ fn start_factory(
         .substrate
         .entities
         .get(building)
-        .and_then(|entity| sim.entity_object_type(entity, rules))
+        .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
         .is_some_and(|ty| ty.naval);
     // The `0x4502F4` hooks run before the money gate, so a claimed slot
     // survives a start that stops here.

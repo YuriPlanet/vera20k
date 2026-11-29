@@ -145,7 +145,12 @@ fn load_hills() -> crate::headless_scenario::HeadlessScenario {
             row["flags"].as_u64().unwrap(),
             "flags {x},{y}"
         );
-        let live = scenario.sim().cell_overlay(identity);
+        let sim = scenario.sim();
+        let live = crate::sim::world::cell_overlay(
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            identity,
+        );
         assert_eq!(
             live.overlay_id.map_or(-1, i64::from),
             row["overlay"].as_i64().unwrap(),

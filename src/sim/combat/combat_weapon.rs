@@ -44,7 +44,8 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
-use crate::sim::world::Simulation;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 
 /// Which weapon slot the unit is using for this engagement.
 ///
@@ -1227,7 +1228,10 @@ pub(crate) fn select_weapon_against<'a>(
     attacker_obj: &'a ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetKind>,
-    world: &Simulation,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
     alliances: Option<&HouseAlliances>,
@@ -1239,7 +1243,10 @@ pub(crate) fn select_weapon_against<'a>(
         attacker_obj,
         attacker,
         target,
-        world,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
         interner,
         cells.as_ref(),
         alliances,
@@ -1254,7 +1261,10 @@ pub fn select_weapon_against_in_query<'a>(
     attacker_obj: &'a ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetKind>,
-    world: &Simulation,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     interner: &StringInterner,
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
@@ -1265,7 +1275,10 @@ pub fn select_weapon_against_in_query<'a>(
         attacker_obj,
         attacker,
         target,
-        world,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
         interner,
         cells,
         alliances,
@@ -1277,7 +1290,7 @@ pub fn select_weapon_against_in_query<'a>(
             attacker_entity,
             attacker_obj,
             index,
-            &world.substrate.entities,
+            entities,
             interner,
         ),
     ))
@@ -1293,7 +1306,10 @@ pub(crate) fn select_weapon_index_against_in_query(
     attacker_obj: &ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetKind>,
-    world: &Simulation,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     interner: &StringInterner,
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
@@ -1307,7 +1323,7 @@ pub(crate) fn select_weapon_index_against_in_query(
             // SelectWeapon6F3330 distinguishes Techno bit0 from Terrain
             // WhatAmI24 before its shared ladder. The Object-ID arm retains
             // the actual Terrain identity rather than treating it as NULL.
-            if let Some(target_entity) = world.substrate.entities.get(target_id) {
+            if let Some(target_entity) = entities.get(target_id) {
                 let target_obj = interner.object_type(target_entity.type_ref(), rules)?;
                 let is_ally = is_ally_by_object(
                     alliances,
@@ -1320,7 +1336,7 @@ pub(crate) fn select_weapon_index_against_in_query(
                     target_obj,
                     terrain,
                     is_ally,
-                    world.session.binary_frame() as i32,
+                    binary_frame as i32,
                     rules,
                     interner,
                 );
@@ -1336,7 +1352,7 @@ pub(crate) fn select_weapon_index_against_in_query(
                 }
                 Some(facts)
             } else {
-                world.terrain_objects.objects().get(&target_id)?;
+                terrain_objects.objects().get(&target_id)?;
                 Some(TargetFacts::Terrain)
             }
         }
@@ -1344,10 +1360,7 @@ pub(crate) fn select_weapon_index_against_in_query(
             rx,
             ry,
             terrain,
-            world
-                .overlay_grid
-                .as_ref()
-                .and_then(|grid| grid.cell(rx, ry).overlay_id),
+            overlays.and_then(|grid| grid.cell(rx, ry).overlay_id),
         )),
         None => None,
     };
@@ -1361,7 +1374,7 @@ pub(crate) fn select_weapon_index_against_in_query(
                 attacker_entity,
                 attacker_obj,
                 index,
-                &world.substrate.entities,
+                entities,
                 rules,
                 interner,
             )
@@ -1543,6 +1556,7 @@ pub(crate) fn get_weapon_record<'r>(
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
+    use crate::sim::world::Simulation;
 
     #[test]
     fn installed_upgrade_records_select_per_index_and_follow_removal() {
@@ -1899,7 +1913,10 @@ mod tests {
                 obj,
                 &attacker,
                 Some(&TargetKind::Entity(99)),
-                &sim,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
                 &interner,
                 None,
                 None,

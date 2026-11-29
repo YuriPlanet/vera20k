@@ -10,6 +10,8 @@ use crate::sim::bridge_state::ordinary_repair::OrdinaryRepairHost;
 use crate::sim::bridge_state::ramp_repair::{Family, HutCells, Rect, RepairHost};
 use crate::sim::bridge_state::{ordinary_repair, ramp_repair};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::sim_map_services::map_size_diamond;
 
 /// Already-admitted57BAA0/57CCF0 receiver. The area-damage caller owns strength RNG
 /// and detaches the original impact cell only when this driver returns true.
@@ -121,11 +123,13 @@ struct LiveOrdinary<'a, 'world> {
 
 impl LiveOrdinary<'_, '_> {
     fn overlay_identity(&self, cell: Cell) -> i32 {
-        self.live
-            .sim
-            .cell_overlay(cell)
-            .overlay_id
-            .map_or(-1, i32::from)
+        cell_overlay(
+            self.live.sim.resolved_terrain.as_ref(),
+            self.live.sim.overlay_grid.as_ref(),
+            cell,
+        )
+        .overlay_id
+        .map_or(-1, i32::from)
     }
 }
 
@@ -173,7 +177,9 @@ impl RepairHost for LiveOrdinary<'_, '_> {
         match family {
             Family::High => NativeStartBounds::from_session(sim, self.live.terrain()).contains(p),
             Family::Low => {
-                let Some((w, h)) = sim.map_size_diamond() else {
+                let Some((w, h)) =
+                    map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height())
+                else {
                     return false;
                 };
                 // The 573540/570050 search loop is bounded by In_Bounds 0x00568300.

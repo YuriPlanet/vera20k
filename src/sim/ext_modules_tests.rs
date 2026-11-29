@@ -4,6 +4,7 @@
 use super::{ACTION_ADD_MONEY, ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::world::entity_object_type;
 
 const MAP: &str = "XMP03T4.MAP";
 const SEED: u32 = 0x1269;
@@ -979,7 +980,11 @@ fn muster_field_plays_from_its_interface() {
     assert_eq!(var(&scene, "MfFlags") & 1, 1, "the officer stands");
     let offers = var(&scene, "MfOffers");
     for at in 0..3 {
-        assert_eq!(byte(offers, at) & 0x40, 0x40, "offer {at} stands: {offers:x}");
+        assert_eq!(
+            byte(offers, at) & 0x40,
+            0x40,
+            "offer {at} stands: {offers:x}"
+        );
     }
     assert_eq!(byte(offers, 3), 0, "three offers at camp rank 1");
 
@@ -987,7 +992,11 @@ fn muster_field_plays_from_its_interface() {
     let kind = byte(offers, 0) & 0x1f;
     muster_button(&mut scene, house, HIRE, 0);
     assert!(credits(&scene, player) < 1600, "the button hired");
-    assert_eq!(member(&scene, 0) & 0x1f, kind, "member 0 is the offer hired");
+    assert_eq!(
+        member(&scene, 0) & 0x1f,
+        kind,
+        "member 0 is the offer hired"
+    );
 
     // Keep offer 1, then let it go.
     muster_button(&mut scene, house, KEEP, 1);
@@ -1896,7 +1905,7 @@ fn a_module_writes_health_owner_and_rank_through_their_owners() {
     let strength = {
         let sim = scene.sim();
         let entity = sim.entities().get(unit).expect("unit");
-        sim.entity_object_type(entity, &scene.runtime.resources.rules)
+        entity_object_type(&sim.interner, entity, &scene.runtime.resources.rules)
             .expect("type")
             .strength
     };
@@ -2183,9 +2192,12 @@ fn a_module_reads_object_type_and_global_properties_through_their_owners() {
     let type_id = {
         let rules = &scene.runtime.resources.rules;
         let sim = scene.sim();
-        let object = sim
-            .entity_object_type(sim.entities().get(unit).expect("unit"), rules)
-            .expect("the unit's type");
+        let object = entity_object_type(
+            &sim.interner,
+            sim.entities().get(unit).expect("unit"),
+            rules,
+        )
+        .expect("the unit's type");
         rules.type_handle(&object.id).expect("a TechnoType").0
     };
     let ty = super::type_ref(vera20k_wasm_ext::NAME_TECHNO_TYPE, type_id);
@@ -2207,7 +2219,7 @@ fn a_module_reads_object_type_and_global_properties_through_their_owners() {
     let rules = &scene.runtime.resources.rules;
     let sim = scene.sim();
     let entity = sim.entities().get(unit).expect("unit");
-    let object_type = sim.entity_object_type(entity, rules).expect("type");
+    let object_type = entity_object_type(&sim.interner, entity, rules).expect("type");
     let category = match object_type.category {
         crate::rules::object_type::ObjectCategory::Infantry => 0,
         _ => 1,

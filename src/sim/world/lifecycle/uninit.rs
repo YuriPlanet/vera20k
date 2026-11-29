@@ -11,6 +11,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{LifecycleOutput, UninitContext};
+use crate::sim::world::world_spawn::entity_object_type;
 
 impl Simulation {
     /// ObjectClass::UnInit represented ordering on the rules an empty INI
@@ -381,7 +382,7 @@ impl Simulation {
                     entity.category(),
                     EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
                 )
-                .then(|| self.entity_object_type(entity, rules))
+                .then(|| entity_object_type(&self.interner, entity, rules))
                 .flatten()
                 .filter(|object| {
                     crate::sim::production::can_build(

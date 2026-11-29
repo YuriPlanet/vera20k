@@ -12,6 +12,7 @@ use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::mission::{MissionDispatchTimer, MissionId, state::MissionTestFixture};
+use crate::sim::movement::foot_path_zone_precheck;
 use crate::sim::movement::fresh_oracle_seam::{self, FreshCallRecord, SuppliedPath};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellListInsertion, OccupancyGrid, RawCellOccupationGrid};
@@ -456,8 +457,20 @@ fn ordinary_and_recursive_walk_responses_match_original_decoder() {
         compare(&sim, id, other, &row["before"], &row);
         if input["zone_rejected"] == true {
             assert!(
-                !sim.foot_path_zone_precheck(id, coord(&row["before"]["destination"]), &rules)
-                    .unwrap(),
+                !foot_path_zone_precheck(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.team_script_vm,
+                    sim.zone_grid.as_ref(),
+                    sim.resolved_terrain.as_ref(),
+                    id,
+                    coord(&row["before"]["destination"]),
+                    &rules
+                )
+                .unwrap(),
                 "native supplied zone refusal: {input}"
             );
         }

@@ -410,7 +410,9 @@ impl move_mission::MoveHost for RowHost<'_> {
         let coord = nav_target_coordinate(
             nav.unwrap(),
             Some(OWNER),
-            self.sim,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
             self.sim.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )

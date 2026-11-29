@@ -16,6 +16,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::intern::InternedId;
 use crate::sim::miner::CargoBale;
@@ -432,20 +433,30 @@ impl Simulation {
             //65EDF6..65EFF1: retry at most255 times. Each returned FNPC Cell
             //becomes the next attempt's seed, even after a refused subcell.
             for _ in 0..255 {
-                let nearby = self
-                    .nearby_passable_cell(
-                        cell,
-                        NearbyArgs::plain(
-                            PassabilityArgs {
-                                speed_type: speed,
-                                required_zone_id: None,
-                                movement_zone: MovementZone::Normal,
-                                bridge_aware_zone: false,
-                            },
-                            NearbyFootprint::SINGLE,
-                        ),
-                    )
-                    .unwrap_or((0, 0));
+                let nearby = nearby_passable_cell(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.zone_grid.as_ref(),
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    cell,
+                    NearbyArgs::plain(
+                        PassabilityArgs {
+                            speed_type: speed,
+                            required_zone_id: None,
+                            movement_zone: MovementZone::Normal,
+                            bridge_aware_zone: false,
+                        },
+                        NearbyFootprint::SINGLE,
+                    ),
+                )
+                .unwrap_or((0, 0));
                 let identity = self
                     .resolved_terrain
                     .as_ref()
@@ -986,20 +997,30 @@ impl Simulation {
                 .and_then(|member| self.object_type(member.type_ref(), rules))
                 .expect("reinforcement has its resolved TechnoType")
                 .speed_type;
-            cell = self
-                .nearby_passable_cell(
-                    (i32::from(cell.0), i32::from(cell.1)),
-                    NearbyArgs::plain(
-                        PassabilityArgs {
-                            speed_type: speed,
-                            required_zone_id: None,
-                            movement_zone: MovementZone::Normal,
-                            bridge_aware_zone: false,
-                        },
-                        NearbyFootprint::SINGLE,
-                    ),
-                )
-                .map_or((0, 0), |(x, y)| (x as i16, y as i16));
+            cell = nearby_passable_cell(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                (i32::from(cell.0), i32::from(cell.1)),
+                NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type: speed,
+                        required_zone_id: None,
+                        movement_zone: MovementZone::Normal,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::SINGLE,
+                ),
+            )
+            .map_or((0, 0), |(x, y)| (x as i16, y as i16));
         }
         let mut placed_any = false;
         for &member in members {

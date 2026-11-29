@@ -773,9 +773,14 @@ fn building_fire_facings(
     let entities = &world.substrate.entities;
     let building = entities.get(snap.stable_id);
     let origin = building.map(|entity| coords_xy(super::target_coords(entity)));
-    let target = snap
-        .tar_com
-        .and_then(|target| super::resolve_target_coords(&target, world));
+    let target = snap.tar_com.and_then(|target| {
+        super::resolve_target_coords(
+            &target,
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.resolved_terrain.as_ref(),
+        )
+    });
     let (Some(origin), Some(target)) = (origin, target.map(coords_xy)) else {
         // `0x0044D7F4..0x0044D7FF`: `((current >> 7) + 1) >> 1` as the high byte.
         return (current, u16::from(round_facing16_to_8(current)) << 8);
@@ -812,7 +817,12 @@ pub fn building_direction_to(
     target: TargetKind,
 ) -> Option<u16> {
     let obj = world.object_type(building.type_ref(), rules)?;
-    let target = super::resolve_target_coords(&target, world)?;
+    let target = super::resolve_target_coords(
+        &target,
+        &world.substrate.entities,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
+    )?;
     let origin = coords_xy(super::target_coords(building));
     Some(facing16_between(
         aim_origin(origin, obj, firer_art(rules, obj)),

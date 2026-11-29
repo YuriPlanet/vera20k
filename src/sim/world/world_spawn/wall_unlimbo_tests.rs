@@ -11,6 +11,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_content::cell_objects;
 
 const RULES: &str = "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
      [BuildingTypes]\n0=TOWER\n1=GAWALL\n2=GATE\n3=POST\n4=FENCE\n5=MODWALL\n\
@@ -105,16 +106,20 @@ fn a_laser_fence_post_removes_its_owners_fence_building_in_its_cell() {
     };
     spawn(&mut sim, "FENCE").expect("fence stands");
     let post = spawn(&mut sim, "POST").expect("the post shares its owner's fence cell");
-    let buildings: Vec<_> = sim
-        .cell_objects((10, 10), MovementLayer::Ground)
-        .filter(|member| match *member {
-            CellObjectMember::Entity(id) => sim
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Structure),
-            CellObjectMember::Terrain(_) => false,
-        })
-        .collect();
+    let buildings: Vec<_> = cell_objects(
+        &sim.substrate.occupancy,
+        &sim.terrain_objects,
+        (10, 10),
+        MovementLayer::Ground,
+    )
+    .filter(|member| match *member {
+        CellObjectMember::Entity(id) => sim
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.category() == EntityCategory::Structure),
+        CellObjectMember::Terrain(_) => false,
+    })
+    .collect();
     assert_eq!(buildings, [CellObjectMember::Entity(post)]);
 }

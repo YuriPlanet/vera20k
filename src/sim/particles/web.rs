@@ -16,6 +16,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::world::cell_objects;
 use crate::sim::world::{Simulation, UninitContext};
 
 /// Firestorm 2.0 `ParticleClass::AI_Web` 0x005A4310; the dispatcher's
@@ -51,10 +52,21 @@ pub(super) fn tick_particle(
     {
         let warhead = sim.interner.intern(warhead);
         let cell = ((p.coords.x >> 8) as u16, (p.coords.y >> 8) as u16);
-        let mut current = sim.cell_objects(cell, MovementLayer::Ground).next();
+        let mut current = cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            cell,
+            MovementLayer::Ground,
+        )
+        .next();
         while let Some(member) = current {
             let next = {
-                let mut members = sim.cell_objects(cell, MovementLayer::Ground);
+                let mut members = cell_objects(
+                    &sim.substrate.occupancy,
+                    &sim.terrain_objects,
+                    cell,
+                    MovementLayer::Ground,
+                );
                 members.find(|candidate| *candidate == member);
                 members.next()
             };

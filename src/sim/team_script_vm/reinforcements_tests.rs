@@ -284,7 +284,13 @@ fn shared_team_waypoint_predicate_matches_original_exits_and_dummy_writes() {
             64, 0, 0, 64, 64,
         )));
         assert_eq!(
-            sim.member_team_is_moving_outside_playfield(99),
+            member_team_is_moving_outside_playfield(
+                sim.playfield_bounds(),
+                &sim.session,
+                &sim.team_script_vm,
+                sim.resolved_terrain.as_ref(),
+                99
+            ),
             row["result"].as_bool().unwrap(),
             "{input}"
         );

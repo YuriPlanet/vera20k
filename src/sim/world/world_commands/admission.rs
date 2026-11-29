@@ -10,6 +10,7 @@ use crate::sim::command::{
 use crate::sim::control_authority::{CommandCapability, ControlScope};
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_house_ownership::owner_is_human;
 
 impl Simulation {
     /// Direct owner comparison for component fixtures.
@@ -177,7 +178,7 @@ impl Simulation {
     ) -> bool {
         granted_source.is_some_and(|(source, _)| {
             self.substrate.entities.get(id).is_some_and(|yard| {
-                !self.owner_is_human(yard.owner())
+                !owner_is_human(&self.session, &self.houses, yard.owner())
                     && self
                         .object_type(yard.type_ref(), rules)
                         .is_some_and(|object| object.construction_yard)

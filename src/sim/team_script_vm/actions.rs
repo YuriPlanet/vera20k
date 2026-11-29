@@ -72,11 +72,16 @@ use super::super_actions::ChronoshiftTarget;
 mod idle_animation_tests;
 use super::team_ai::{member_awaits_join_up, member_is_live_joined};
 use super::{TeamScriptAction, TeamScriptRefusal, TeamScriptState, TeamTarget, script_action_at};
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::find_blocking_object;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::team_ai::team_stray;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::entity_object_type;
 
 #[path = "scout_houses.rs"]
 mod scout_houses;
@@ -938,7 +943,7 @@ impl Simulation {
                     .unwrap_or_default();
                 for member in members {
                     let target = self.substrate.entities.get(member).and_then(|actor| {
-                        self.entity_object_type(actor, rules)
+                        entity_object_type(&self.interner, actor, rules)
                             .and_then(|object| object.script_conversion())
                             .cloned()
                     });
@@ -1227,30 +1232,43 @@ impl Simulation {
             log::warn!("TeamClass::AI: team {team_id} stays on unported script action {action_id}");
         }
     }
+}
 
-    /// Sole IsMovingToWaypointOutsidePlayfield6EC300 port. All Foot and
-    /// Aircraft consumers use the same Team cursor, Scenario waypoint owner
-    /// and height-aware Map578460(mode1) lookup, including shared Dummy writes.
-    fn team_is_moving_outside_playfield(&self, team_id: u64) -> bool {
-        self.team_script_vm
-            .team_step_waypoint(team_id)
-            .and_then(|index| self.session.waypoint_cell(index))
-            .is_some_and(|(x, y)| {
-                !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                    (i32::from(x), i32::from(y)),
-                    self.playfield_bounds(),
-                    self.resolved_terrain.as_ref(),
-                )
-            })
-    }
+/// Sole IsMovingToWaypointOutsidePlayfield6EC300 port. All Foot and
+/// Aircraft consumers use the same Team cursor, Scenario waypoint owner
+/// and height-aware Map578460(mode1) lookup, including shared Dummy writes.
+fn team_is_moving_outside_playfield(
+    playfield_bounds: Option<PlayfieldBounds>,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    team_id: u64,
+) -> bool {
+    teams
+        .team_step_waypoint(team_id)
+        .and_then(|index| session.waypoint_cell(index))
+        .is_some_and(|(x, y)| {
+            !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (i32::from(x), i32::from(y)),
+                playfield_bounds,
+                terrain,
+            )
+        })
+}
 
-    pub(crate) fn member_team_is_moving_outside_playfield(&self, member: u64) -> bool {
-        self.team_script_vm
-            .member_team
-            .get(&member)
-            .is_some_and(|&team| self.team_is_moving_outside_playfield(team))
-    }
+pub(crate) fn member_team_is_moving_outside_playfield(
+    playfield_bounds: Option<PlayfieldBounds>,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    member: u64,
+) -> bool {
+    teams.member_team.get(&member).is_some_and(|&team| {
+        team_is_moving_outside_playfield(playfield_bounds, session, teams, terrain, team)
+    })
+}
 
+impl Simulation {
     /// Script3 / original6EC7D0. The established leader and CoordinateMove
     /// owners are shared with the other move actions. FNPC uses native MZ0
     /// and no zone constraint, a1x1 footprint and the frame-counter pick.
@@ -1273,7 +1291,13 @@ impl Simulation {
             };
             let target = self.canonical_team_cell(cell);
             self.team_assign_mission_target(team_id, Some(target), rules, effects);
-            if !self.team_is_moving_outside_playfield(team_id) {
+            if !team_is_moving_outside_playfield(
+                self.playfield_bounds(),
+                &self.session,
+                &self.team_script_vm,
+                self.resolved_terrain.as_ref(),
+                team_id,
+            ) {
                 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
                 let entry = self
                     .mover_can_enter(
@@ -1292,21 +1316,30 @@ impl Simulation {
                         .and_then(|entity| self.object_type(entity.type_ref(), rules))
                         .expect("Team leader has its resolved TechnoType")
                         .speed_type;
-                    cell = self
-                        .nearby_passable_cell(
-                            (i32::from(cell.0), i32::from(cell.1)),
-                            NearbyArgs::plain(
-                                PassabilityArgs {
-                                    speed_type: speed,
-                                    required_zone_id: None,
-                                    movement_zone:
-                                        crate::rules::locomotor_type::MovementZone::Normal,
-                                    bridge_aware_zone: false,
-                                },
-                                NearbyFootprint::SINGLE,
-                            ),
-                        )
-                        .map_or((0, 0), |(x, y)| (x as i16, y as i16));
+                    cell = nearby_passable_cell(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &self.substrate.occupancy,
+                        &self.substrate.raw_cell_occupation,
+                        &self.substrate.entities,
+                        &self.terrain_objects,
+                        self.zone_grid.as_ref(),
+                        self.path_grid.as_deref(),
+                        self.resolved_terrain.as_ref(),
+                        self.overlay_grid.as_ref(),
+                        self.session.binary_frame(),
+                        (i32::from(cell.0), i32::from(cell.1)),
+                        NearbyArgs::plain(
+                            PassabilityArgs {
+                                speed_type: speed,
+                                required_zone_id: None,
+                                movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                                bridge_aware_zone: false,
+                            },
+                            NearbyFootprint::SINGLE,
+                        ),
+                    )
+                    .map_or((0, 0), |(x, y)| (x as i16, y as i16));
                 }
             }
             let target = (cell != (0, 0)).then(|| self.canonical_team_cell(cell));
@@ -1562,7 +1595,7 @@ impl Simulation {
                 continue;
             }
             if entity.navigation.nav_com().is_none() {
-                let stray = self.team_stray(team_id, rules);
+                let stray = team_stray(&self.team_script_vm, team_id, rules);
                 if self.team_member_distance(entity, zone) > stray.wrapping_mul(2)
                     && mission != MissionType::AreaGuard as i32
                 {
@@ -2150,7 +2183,18 @@ impl Simulation {
     ) {
         let cell = speed_type
             .and_then(|speed_type| {
-                self.nearby_passable_cell(
+                nearby_passable_cell(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.zone_grid.as_ref(),
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
                     seed,
                     NearbyArgs::plain(
                         PassabilityArgs {
@@ -2268,7 +2312,18 @@ impl Simulation {
             object.movement_zone,
             leader.on_bridge(),
         )?;
-        self.nearby_passable_cell(
+        nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             seed,
             NearbyArgs::plain(
                 PassabilityArgs {
@@ -2518,7 +2573,7 @@ impl Simulation {
                     };
                     entity = joining;
                     initiated = self.team_member_initiated(team_id, position, member);
-                    stray = self.team_stray(team_id, rules);
+                    stray = team_stray(&self.team_script_vm, team_id, rules);
                 }
                 let unload = MissionType::Unload as i32;
                 let unloading = entity.mission.effective().raw() == unload
@@ -2818,7 +2873,13 @@ impl Simulation {
                     .tarcom_cell(self.resolved_terrain.as_ref())
                     .expect("a retained Cell has a coordinate");
                 let Some(BlockingObject::Entity(object) | BlockingObject::Terrain(object)) =
-                    self.find_blocking_object(cell, MovementLayer::Ground)
+                    find_blocking_object(
+                        &self.substrate.occupancy,
+                        &self.substrate.entities,
+                        &self.terrain_objects,
+                        cell,
+                        MovementLayer::Ground,
+                    )
                 else {
                     return;
                 };
@@ -2863,7 +2924,13 @@ impl Simulation {
             });
         Some((
             target,
-            self.find_blocking_object((x as u16, y as u16), layer),
+            find_blocking_object(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                (x as u16, y as u16),
+                layer,
+            ),
         ))
     }
 
@@ -3191,7 +3258,13 @@ impl Simulation {
                 .and_then(|leader| self.substrate.entities.get(leader))
                 .is_some_and(|entity| entity.category() != EntityCategory::Aircraft)
             && let Some(BlockingObject::Entity(object) | BlockingObject::Terrain(object)) =
-                self.find_blocking_object((x as u16, y as u16), MovementLayer::Ground)
+                find_blocking_object(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    (x as u16, y as u16),
+                    MovementLayer::Ground,
+                )
             && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
         {
             focus = Some(TeamTarget::Object(object));

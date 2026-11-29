@@ -9,6 +9,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::movement::FacingClass;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::rng::SimRng;
+use crate::sim::world::cell_content::next_cell_object;
 use crate::util::fixed_math::SimFixed;
 
 /// Supplied post-Chronosphere arrival: native Chrono7199D2..7199DF puts an
@@ -1272,7 +1273,18 @@ fn a_crash_fall_lists_the_wreck_in_its_impact_cell() {
     assert!(wreck.lifecycle.cell_marked());
     assert_eq!((wreck.position.rx(), wreck.position.ry()), cell);
     assert!(sim.substrate.occupancy.contains_entity(cell.0, cell.1, 1));
-    assert_eq!(sim.next_cell_object(Entity(1)), Some(Entity(bystander)));
+    assert_eq!(
+        next_cell_object(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            Entity(1)
+        ),
+        Some(Entity(bystander))
+    );
 }
 
 /// `AircraftClass::AI`'s smoke: strict red health (and no smoke at exactly

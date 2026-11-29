@@ -21,7 +21,9 @@ pub mod jumpjet_flight;
 
 use crate::sim::cell_kernel::{WorldCoordinate, cell_center};
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::world::Simulation;
+use crate::sim::world::map_size_diamond;
 use crate::util::lepton::lepton_to_cell_packed;
 use jumpjet_flight::{FlightOwnerKind, STATE_ASCEND, STATE_DESCEND};
 
@@ -471,16 +473,26 @@ impl WorldOrderHost<'_> {
         allow_bridge_cells: bool,
     ) -> Option<(i16, i16)> {
         use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint};
-        self.sim
-            .nearby_passable_cell(
-                (i32::from(seed.0), i32::from(seed.1)),
-                NearbyArgs {
-                    allow_bridge_cells,
-                    ..NearbyArgs::plain(passability, NearbyFootprint::SINGLE)
-                },
-            )
-            .filter(|cell| *cell != (0, 0))
-            .map(|(x, y)| (x as i16, y as i16))
+        nearby_passable_cell(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.terrain_objects,
+            self.sim.zone_grid.as_ref(),
+            self.sim.path_grid.as_deref(),
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            self.sim.session.binary_frame(),
+            (i32::from(seed.0), i32::from(seed.1)),
+            NearbyArgs {
+                allow_bridge_cells,
+                ..NearbyArgs::plain(passability, NearbyFootprint::SINGLE)
+            },
+        )
+        .filter(|cell| *cell != (0, 0))
+        .map(|(x, y)| (x as i16, y as i16))
     }
     fn cell_identity(&self, xy: [i32; 2]) -> crate::map::cell_index::NativeCellIdentity {
         self.terrain()
@@ -659,7 +671,7 @@ impl Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         order: impl FnOnce(&mut JumpjetRuntime, &mut WorldOrderHost<'_>) -> R,
     ) -> Option<R> {
-        self.map_size_diamond()?;
+        map_size_diamond(self.playfield_bounds(), self.playfield_size_height())?;
         self.resolved_terrain.as_ref()?;
         self.with_jumpjet_process(id, |runtime, sim| {
             let mut host = WorldOrderHost { sim, id, rules };
@@ -800,7 +812,9 @@ impl Simulation {
         let input = match super::navcom::nav_target_coordinate(
             requested,
             Some(id),
-            self,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
             Some(terrain),
             Some((rules, &self.interner)),
         ) {

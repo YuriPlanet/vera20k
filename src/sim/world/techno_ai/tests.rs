@@ -11,6 +11,7 @@ use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{
     MISSION_STUB_FRAMES, MissionCom, MissionDispatchTimer, MissionId, MissionType,
 };
+use crate::sim::movement::foot_is_in_same_zone_as;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
 use crate::sim::snapshot::GameSnapshot;
@@ -3603,7 +3604,21 @@ fn an_unarmed_mover_in_the_reach_block_drops_its_target_and_walks_toward_it() {
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
     assert_eq!(
-        sim.foot_is_in_same_zone_as(mcv, TargetKind::Entity(tank), &rules),
+        foot_is_in_same_zone_as(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.team_script_vm,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            mcv,
+            TargetKind::Entity(tank),
+            &rules
+        ),
         Ok(false),
         "the water wall puts the tank out of the MCV's zone"
     );

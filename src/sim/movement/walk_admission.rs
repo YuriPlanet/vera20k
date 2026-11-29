@@ -18,16 +18,26 @@ use super::track_fresh::BlockingObject;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_kernel::native_xyz_distance;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::cell_contact::uncloak_cell_contacts;
+use crate::sim::movement::foot_path::foot_path_zone_precheck;
+use crate::sim::movement::mech::mech_crush_ahead;
+use crate::sim::movement::path_batch::batched_code2_urgency;
+use crate::sim::movement::track_fresh::find_blocking_object;
+use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_overlay;
 use crate::util::fixed_math::SIM_ZERO;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
@@ -160,12 +170,25 @@ impl Simulation {
                 .get(id)
                 .and_then(|a| self.interner.object_type(a.type_ref(), rules))
                 .is_some_and(|ty| ty.crusher)
-            && self.cell_overlay(self.walk_lookup_cell(packed)?).overlay_id == Some(0);
+            && cell_overlay(
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?,
+            )
+            .overlay_id
+                == Some(0);
         if code == 0 || crushes_wall {
             let selected =
                 self.walk_find_sub_cell_dest(id, Some(candidate), rules, registry, frame_effects)?;
             if selected && mech {
-                self.mech_crush_ahead(id, rules);
+                mech_crush_ahead(
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.resolved_terrain,
+                    self.overlay_grid.as_ref(),
+                    id,
+                    rules,
+                );
             }
             let actor = self
                 .substrate
@@ -189,8 +212,19 @@ impl Simulation {
             1 => {
                 //75BB9D..75BBAE runs every ground resident's+FC before
                 //testing the once-only recursive retry flag.
-                let native = self.walk_lookup_cell(packed)?;
-                self.uncloak_cell_contacts(native, rules)?;
+                let native = walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?;
+                uncloak_cell_contacts(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &mut self.sound_events,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    native,
+                    rules,
+                )?;
                 Self::walk_retry_admission(&self.session, &mut self.substrate, request)
             }
             2 => {
@@ -217,14 +251,19 @@ impl Simulation {
             }
             4 | 5 => {
                 //75BA46..75BA6C resolves the blocker BEFORE retry admission.
-                let native = self.walk_lookup_cell(packed)?;
+                let native = walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?;
                 let at = self
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .native_cell_coord(native);
-                let blocker =
-                    self.find_blocking_object((at.0 as u16, at.1 as u16), MovementLayer::Ground);
+                let blocker = find_blocking_object(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    (at.0 as u16, at.1 as u16),
+                    MovementLayer::Ground,
+                );
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
@@ -251,7 +290,7 @@ impl Simulation {
             6 => {
                 //75B6B8..75B6C7 retains this Cell pointer across the stop
                 //band's current-cell query, including the shared Dummy alias.
-                let cell = self.walk_lookup_cell(packed)?;
+                let cell = walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?;
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
@@ -287,15 +326,18 @@ impl Simulation {
             &mut crate::sim::world::FrameEffects::default(),
         )
     }
+}
 
-    fn walk_lookup_cell(&self, cell: (i16, i16)) -> Result<NativeCellIdentity, String> {
-        Ok(self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Walk response requires map cells")?
-            .native_cell_identity(cell))
-    }
+fn walk_lookup_cell(
+    terrain: Option<&ResolvedTerrainGrid>,
+    cell: (i16, i16),
+) -> Result<NativeCellIdentity, String> {
+    Ok(terrain
+        .ok_or("Walk response requires map cells")?
+        .native_cell_identity(cell))
+}
 
+impl Simulation {
     ///75B6D1/75BA76/75BBBF: clear one live path word, null the no-head
     ///coordinate, expire+640, and recurse once withargument0. Codes1/7 do
     ///nothing beyond+548 when that argument was alreadyfalse.
@@ -367,7 +409,7 @@ impl Simulation {
             return Ok(());
         }
         // An answered re-path searches at the urgency it registered at.
-        let urgency = self.batched_code2_urgency(id, urgency);
+        let urgency = batched_code2_urgency(self.path_batch.as_ref(), id, urgency);
         let request = request.into_path_request(destination, urgency);
         let found = self.foot_find_path(&request, rules, registry, frame_effects)?;
         self.substrate
@@ -388,7 +430,19 @@ impl Simulation {
                 .and_then(|actor| actor.locomotor.as_ref())
                 .and_then(|loco| loco.walk_destination())
                 .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-            if self.foot_path_zone_precheck(id, destination, rules)? {
+            if foot_path_zone_precheck(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.team_script_vm,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                id,
+                destination,
+                rules,
+            )? {
                 self.walk_failed_path_receiver(id, rules, frame_effects)?;
             } else {
                 self.assign_null_destination(
@@ -399,7 +453,7 @@ impl Simulation {
                 );
             }
         } else {
-            self.walk_short_path_receiver(id, rules)?;
+            walk_short_path_receiver(&self.substrate.entities, &self.interner, id, rules)?;
         }
         Ok(())
     }
@@ -430,7 +484,7 @@ impl Simulation {
         ) < rules.general.close_enough;
         if close
             && actor.seldom.radio_contacts.is_empty()
-            && self.track_stop_band(physical, destination)
+            && track_stop_band(self.resolved_terrain.as_ref(), physical, destination)
         {
             //75B7E1..75B828: headNULL, Stop, speed0, classNULL setter, then
             //clearFoot+5E0 even when the class setter refuses the request.
@@ -503,20 +557,30 @@ impl Simulation {
             None => {
                 //75BAF3..75BB49: three lookups of the Cell, for its +0x44,
                 //its OverlayType's +0x2A8 and the Attack target.
-                let first = self.walk_lookup_cell(cell)?;
-                if self.cell_overlay(first).overlay_id.is_none() {
+                let first = walk_lookup_cell(self.resolved_terrain.as_ref(), cell)?;
+                if cell_overlay(
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    first,
+                )
+                .overlay_id
+                .is_none()
+                {
                     return Ok(());
                 }
-                let second = self.walk_lookup_cell(cell)?;
-                let wall = self
-                    .cell_overlay(second)
-                    .overlay_id
-                    .and_then(|overlay| registry.and_then(|registry| registry.flags(overlay)))
-                    .is_some_and(|flags| flags.wall);
+                let second = walk_lookup_cell(self.resolved_terrain.as_ref(), cell)?;
+                let wall = cell_overlay(
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    second,
+                )
+                .overlay_id
+                .and_then(|overlay| registry.and_then(|registry| registry.flags(overlay)))
+                .is_some_and(|flags| flags.wall);
                 if !wall {
                     return Ok(());
                 }
-                let target_cell = self.walk_lookup_cell(cell)?;
+                let target_cell = walk_lookup_cell(self.resolved_terrain.as_ref(), cell)?;
                 let terrain = self.resolved_terrain.as_ref().unwrap();
                 let at = terrain.native_cell_coord(target_cell);
                 Some(TargetKind::Cell(at.0 as u16, at.1 as u16))
@@ -556,32 +620,32 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    /// Original gamemd.exe InfantryClass +4F8 @00521EB0 / Unit41C080.
-    /// Infantry with a current Walk returns false even with JumpJet=true;
-    /// only a current unpiggybacked Jumpjet admits the separate handoff body.
-    pub(super) fn walk_short_path_receiver(&self, id: u64, rules: &RuleSet) -> Result<(), String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Walk short-path receiver")?;
-        if actor.category() == EntityCategory::Infantry
-            && actor.locomotor.as_ref().is_some_and(|locomotor| {
-                locomotor.active_kind() == LocomotorKind::Jumpjet && locomotor.piggyback().is_none()
-            })
-            && actor.navigation.path_replay().remaining_directions().len() < 4
-            && self
-                .interner
-                .object_type(actor.type_ref(), rules)
-                .is_some_and(|object| object.jumpjet)
-        {
-            return Err(
-                "Infantry+4F8 JumpJet short-path continuation requires its locomotor owner".into(),
-            );
-        }
-        Ok(())
+/// Original gamemd.exe InfantryClass +4F8 @00521EB0 / Unit41C080.
+/// Infantry with a current Walk returns false even with JumpJet=true;
+/// only a current unpiggybacked Jumpjet admits the separate handoff body.
+pub(super) fn walk_short_path_receiver(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let actor = entities.get(id).ok_or("retired Walk short-path receiver")?;
+    if actor.category() == EntityCategory::Infantry
+        && actor.locomotor.as_ref().is_some_and(|locomotor| {
+            locomotor.active_kind() == LocomotorKind::Jumpjet && locomotor.piggyback().is_none()
+        })
+        && actor.navigation.path_replay().remaining_directions().len() < 4
+        && interner
+            .object_type(actor.type_ref(), rules)
+            .is_some_and(|object| object.jumpjet)
+    {
+        return Err(
+            "Infantry+4F8 JumpJet short-path continuation requires its locomotor owner".into(),
+        );
     }
+    Ok(())
 }
 
 impl crate::sim::world::ObjectSubstrate {
@@ -681,7 +745,13 @@ mod tests {
             .insert(tree, 900);
         mark_terrain_raw_occupation(&mut sim.substrate.raw_cell_occupation, tree, 5);
         assert!(matches!(
-            sim.find_blocking_object(tree, crate::sim::movement::locomotor::MovementLayer::Ground,),
+            crate::sim::movement::track_fresh::find_blocking_object(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                tree,
+                crate::sim::movement::locomotor::MovementLayer::Ground,
+            ),
             Some(super::BlockingObject::Terrain(900))
         ));
         let candidate = crate::sim::components::DriveCoord::cell(11, 10, 0);

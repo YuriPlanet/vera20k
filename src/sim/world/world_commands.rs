@@ -1527,7 +1527,9 @@ impl Simulation {
                         crate::sim::movement::nav_target_coordinate(
                             crate::sim::components::NavTargetRef::object(*target_building_id),
                             Some(*attacker_id),
-                            self,
+                            &self.substrate.entities,
+                            &self.substrate.voxel_anims,
+                            &self.terrain_objects,
                             self.resolved_terrain.as_ref(),
                             Some((rules, &self.interner)),
                         )
@@ -1583,7 +1585,9 @@ impl Simulation {
                         crate::sim::movement::nav_target_coordinate(
                             crate::sim::components::NavTargetRef::object(*target_building_id),
                             Some(*engineer_id),
-                            self,
+                            &self.substrate.entities,
+                            &self.substrate.voxel_anims,
+                            &self.terrain_objects,
                             self.resolved_terrain.as_ref(),
                             Some((rules, &self.interner)),
                         )

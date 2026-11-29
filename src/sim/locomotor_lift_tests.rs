@@ -8,6 +8,7 @@ use super::LocomotorShotTarget;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::{MissionId, MissionType};
@@ -892,7 +893,12 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
                     level: None,
                     is_bridge: true,
                 },
-                &sim.cell_passability_map(),
+                &cell_passability_map(
+                    &sim.substrate.raw_cell_occupation,
+                    sim.zone_grid.as_ref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref()
+                ),
             )
             .admits(),
             "{aircraft_type}: chosen landing cell meets Aircraft State5's Wheel gate"

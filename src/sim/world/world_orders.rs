@@ -15,7 +15,10 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::scenario_session::{NativePlayerIdentity, ScenarioSession};
+use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::world_spawn::entity_object_type;
 
 /// Read-only control queries over the current session and House slots.
 /// The admitted seat authorizes orders. Native represented-viewer queries
@@ -311,7 +314,7 @@ impl Simulation {
         let Some(nav @ NavTargetRef::Object { id: target_id }) = actor.navigation.nav_com() else {
             return Ok(VehicleCaptureOutcome::default());
         };
-        if !self.entity_object_type(actor, rules).is_some_and(|ty| {
+        if !entity_object_type(&self.interner, actor, rules).is_some_and(|ty| {
             if rules.ares() {
                 // Ares 3.0 InfantryClass_UpdateVehicleThief_Check (10049970,
                 // hook 0x5202F9): VehicleThief (+EC6) or CanDrive.
@@ -337,7 +340,16 @@ impl Simulation {
         }
         //520343..52038D: +4C supplies only the target's approach height.
         // A8F240 is the standard 104-lepton height (startup517910..517940).
-        let approach = self.navigation_target_coordinate(nav, Some(actor_id), rules)?;
+        let approach = navigation_target_coordinate(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            nav,
+            Some(actor_id),
+            rules,
+        )?;
         let from = object_get_coords(actor, self.resolved_terrain.as_ref());
         let to = object_get_coords(target, self.resolved_terrain.as_ref());
         let xyz = |point: crate::sim::components::DriveCoord| [point.x, point.y, point.z];
@@ -397,7 +409,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(actor_id)
-                    .and_then(|actor| self.entity_object_type(actor, rules))
+                    .and_then(|actor| entity_object_type(&self.interner, actor, rules))
                     .and_then(|ty| {
                         rules.type_array_index(
                             crate::rules::object_type::ObjectCategory::Infantry,
@@ -733,7 +745,10 @@ impl Simulation {
             actor_type,
             &combat::combat_weapon::attacker_facts(actor, actor_type),
             Some(&combat::TargetKind::Entity(target_id)),
-            self,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             &self.interner,
             cells.as_ref(),
             Some(&self.house_alliances),
@@ -1453,7 +1468,7 @@ impl Simulation {
             .allows_construction_yard_redeploy()
             && self.construction_yard_redeploy_core_gate(
                 yard,
-                self.owner_is_human(yard.owner())
+                owner_is_human(&self.session, &self.houses, yard.owner())
                     || control.is_some_and(|view| view.has_delegated_full_control(yard.owner())),
             )
     }
@@ -2005,7 +2020,9 @@ impl Simulation {
         if old_owner == new_owner {
             return;
         }
-        if !(self.owner_is_human(old_owner) || self.owner_is_human(new_owner)) {
+        if !(owner_is_human(&self.session, &self.houses, old_owner)
+            || owner_is_human(&self.session, &self.houses, new_owner))
+        {
             return;
         }
         if self

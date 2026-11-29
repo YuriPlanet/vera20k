@@ -26,6 +26,8 @@ use crate::sim::intern::InternedId;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::rng::SimRng;
@@ -321,7 +323,12 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         }
         assert_eq!((cell.0, cell.1), pair(&row["transport_input"]["mapcoords"]));
         assert_eq!(
-            sim.foot_navigation_coordinate(target).unwrap(),
+            foot_navigation_coordinate(
+                &sim.substrate.entities,
+                sim.resolved_terrain.as_ref(),
+                target
+            )
+            .unwrap(),
             coord(&row["transport_input"]["navcoords"])
         );
         assert_eq!(
@@ -1076,18 +1083,21 @@ fn two_ordinary_cleg_moves_publish_class_destinations_before_process() {
         &sim.substrate.entities.get(id).unwrap().position,
     );
     for target_rx in [12, 13] {
-        assert!((sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Americans",
-            &Command::Move {
-                entity_id: id,
-                target_rx,
-                target_ry: 10,
-            },
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        )).is_ok());
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &Command::Move {
+                    entity_id: id,
+                    target_rx,
+                    target_ry: 10,
+                },
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default()
+            ))
+            .is_ok()
+        );
         let entity = sim.substrate.entities.get(id).unwrap();
         let runtime = entity
             .locomotor
@@ -1240,7 +1250,20 @@ fn overlay_destination_without_registered_inputs_is_atomic() {
         );
         let target = NavTargetRef::cell(12, 10);
         assert!(
-            !sim.infantry_destination_inputs_available(id, target, &rules, missing),
+            !infantry_destination_inputs_available(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                id,
+                target,
+                &rules,
+                missing
+            ),
             "Teleport Cell admission requires registered overlay inputs before mutation"
         );
         assert!(
@@ -1419,7 +1442,8 @@ fn cleg_overlay_cell_requests_match_every_original_command_boundary() {
                             &rules,
                             Some(&registry),
                             &mut crate::sim::world::FrameEffects::default(),
-                        )).is_ok(),
+                        ))
+                        .is_ok(),
                         "{context}: the Move event runs"
                     );
                 } else {

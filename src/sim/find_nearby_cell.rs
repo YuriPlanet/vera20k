@@ -34,6 +34,8 @@ use crate::sim::occupancy::{OccupancyGrid, RawCellOccupationGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::map_size_diamond;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
 use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 
@@ -850,11 +852,17 @@ impl crate::sim::world::Simulation {
         origin: crate::sim::combat::TargetKind,
         viewer: crate::sim::intern::InternedId,
     ) -> Option<crate::sim::components::NavTargetRef> {
-        let (width, height) = self.map_size_diamond()?;
+        let (width, height) =
+            map_size_diamond(self.playfield_bounds(), self.playfield_size_height())?;
         let terrain = self.resolved_terrain.as_ref()?;
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let coord =
-            crate::sim::movement::ground_pose::target_get_coords(origin, self, Some(&cells))?;
+        let coord = crate::sim::movement::ground_pose::target_get_coords(
+            origin,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            Some(&cells),
+        )?;
         let center = ((coord.x / 256) as i16, (coord.y / 256) as i16);
         let mut pool = Vec::with_capacity(MAX_CANDIDATES);
         'rings: for radius in 0..map_owned_radius_cap(width, height) {
@@ -935,59 +943,72 @@ impl crate::sim::world::Simulation {
         })
         .filter(|&cell| cell != (0, 0))
     }
+}
 
-    /// `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` on the live map:
-    /// its cells and their raw occupation, the path, overlay, object and
-    /// zone grids, the playfield, the radius cap from the map's Size
-    /// ([`map_owned_radius_cap`]) and the current frame for the no-target
-    /// pick. `None` when nothing passes or the map size is unknown.
-    pub fn nearby_passable_cell(&self, seed: (i32, i32), args: NearbyArgs) -> Option<(u16, u16)> {
-        #[cfg(test)]
-        if let Some(answer) =
-            crate::sim::movement::fresh_oracle_seam::supplied_nearby_cell(seed, args)
-        {
-            return answer;
-        }
-        let (width, height) = self.map_size_diamond()?;
-        let native_cells = if args.require_burrowable {
-            self.resolved_terrain
-                .as_ref()
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
-        } else {
-            None
-        };
-        find_nearby_passable_cell_with_options(
-            seed,
-            &NearbyQuery {
-                native_cells: native_cells.as_ref(),
-                raw_occupation: Some(&self.substrate.raw_cell_occupation),
-                passability: args.passability,
-                footprint: args.footprint,
-                allow_bridge_cells: args.allow_bridge_cells,
-                check_height: args.check_height,
-                require_burrowable: args.require_burrowable,
-                burrowing_contents: Some(crate::sim::cell_rect::BurrowingContents {
-                    occupancy: &self.substrate.occupancy,
-                    terrain_objects: self.terrain_objects.cell_index(),
-                }),
-                check_occupancy: args.check_occupancy,
-                radius_cap: map_owned_radius_cap(width, height),
-                target_cell: args.target_cell,
-                path_grid: self.path_grid(),
-                resolved_terrain: self.resolved_terrain.as_ref(),
-                overlay_grid: self.overlay_grid.as_ref(),
-                occupancy: Some(&self.substrate.occupancy),
-                entities: Some(&self.substrate.entities),
-                zone_grid: self.zone_grid.as_ref(),
-                playfield_bounds: self.playfield_bounds(),
-            },
-            args.options,
-            // The frame counter is committed late, so during an advance it
-            // still holds the current frame, the value the pick aliases.
-            self.session.binary_frame(),
-        )
+/// `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` on the live map:
+/// its cells and their raw occupation, the path, overlay, object and
+/// zone grids, the playfield, the radius cap from the map's Size
+/// ([`map_owned_radius_cap`]) and the current frame for the no-target
+/// pick. `None` when nothing passes or the map size is unknown.
+pub(crate) fn nearby_passable_cell(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    seed: (i32, i32),
+    args: NearbyArgs,
+) -> Option<(u16, u16)> {
+    #[cfg(test)]
+    if let Some(answer) = crate::sim::movement::fresh_oracle_seam::supplied_nearby_cell(seed, args)
+    {
+        return answer;
     }
+    let (width, height) = map_size_diamond(playfield_bounds, playfield_size_height)?;
+    let native_cells = if args.require_burrowable {
+        terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+    } else {
+        None
+    };
+    find_nearby_passable_cell_with_options(
+        seed,
+        &NearbyQuery {
+            native_cells: native_cells.as_ref(),
+            raw_occupation: Some(raw_occupation),
+            passability: args.passability,
+            footprint: args.footprint,
+            allow_bridge_cells: args.allow_bridge_cells,
+            check_height: args.check_height,
+            require_burrowable: args.require_burrowable,
+            burrowing_contents: Some(crate::sim::cell_rect::BurrowingContents {
+                occupancy,
+                terrain_objects: terrain_objects.cell_index(),
+            }),
+            check_occupancy: args.check_occupancy,
+            radius_cap: map_owned_radius_cap(width, height),
+            target_cell: args.target_cell,
+            path_grid,
+            resolved_terrain: terrain,
+            overlay_grid: overlays,
+            occupancy: Some(occupancy),
+            entities: Some(entities),
+            zone_grid,
+            playfield_bounds,
+        },
+        args.options,
+        // The frame counter is committed late, so during an advance it
+        // still holds the current frame, the value the pick aliases.
+        binary_frame,
+    )
+}
 
+impl crate::sim::world::Simulation {
     /// TechnoClass NearbyLocation `0x00703590`: FNPC seeded at the cell of
     /// `anchor`'s coordinate (its vt+0x48; the object's own when `anchor` is
     /// NULL) with the object's SpeedType (Winged read as Track), its
@@ -1030,7 +1051,18 @@ impl crate::sim::world::Simulation {
                     entity.on_bridge(),
                 )
             });
-        let cell = self.nearby_passable_cell(
+        let cell = nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             seed,
             NearbyArgs::plain(
                 PassabilityArgs {
@@ -1069,7 +1101,18 @@ impl crate::sim::world::Simulation {
             .and_then(|(zones, terrain)| {
                 zones.get_zone_id_native(terrain, seed, movement_zone, false)
             });
-        self.nearby_passable_cell(
+        nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             (i32::from(seed.0), i32::from(seed.1)),
             NearbyArgs {
                 passability: PassabilityArgs {

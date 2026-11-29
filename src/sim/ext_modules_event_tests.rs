@@ -14,6 +14,7 @@ use super::trigger_tests::{hit, memory, received, scenario, sturdy_object};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::entity_object_type;
 
 /// The module action's dispatch key.
 const KEY: i32 = 7;
@@ -350,8 +351,7 @@ fn a_property_poll_fires_on_the_transition_only() {
     assert_eq!(received(&scene), 0, "above half health");
     let sim = scene.sim();
     let entity = sim.entities().get(victim).expect("victim");
-    let strength = sim
-        .entity_object_type(entity, &scene.runtime.resources.rules)
+    let strength = entity_object_type(&sim.interner, entity, &scene.runtime.resources.rules)
         .expect("type")
         .strength;
     let damage = entity.health.current() - strength * 2 / 5;

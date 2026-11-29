@@ -20,6 +20,7 @@ use crate::sim::production::{
     build_options_for_owner, placement_preview_for_owner_with_overlays, power_balance_for_owner,
     queue_view_for_owner, ready_building_entity_for_owner,
 };
+use crate::sim::world::cell_objects;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
@@ -412,7 +413,16 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .filter(|cell| !cell.outside_playfield && cell.level == 0 && cell.slope_type == 0)
         .map(|cell| (cell.rx, cell.ry))
         .filter(|&(x, y)| x.abs_diff(wall.0) + y.abs_diff(wall.1) >= 4)
-        .filter(|&at| sim.cell_objects(at, MovementLayer::Ground).next().is_none())
+        .filter(|&at| {
+            cell_objects(
+                &sim.substrate.occupancy,
+                &sim.terrain_objects,
+                at,
+                MovementLayer::Ground,
+            )
+            .next()
+            .is_none()
+        })
         .filter(|&at| isolated_source(sim, mover, at))
         .collect();
     let from = sim.entities().get(mover).unwrap();
@@ -481,9 +491,14 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         "no native Cell bridge flag"
     );
     assert!(
-        sim.cell_objects(wall, MovementLayer::Ground)
-            .next()
-            .is_none(),
+        cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            wall,
+            MovementLayer::Ground
+        )
+        .next()
+        .is_none(),
         "paid wall is overlay only; no Building/Terrain retarget blocker"
     );
     let overlay = sim.overlay_grid.as_ref().unwrap().cell(wall.0, wall.1);
