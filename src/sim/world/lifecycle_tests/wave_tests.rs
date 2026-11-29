@@ -27,6 +27,18 @@ fn gsi_01_05_damage_rules() -> crate::rules::ruleset::RuleSet {
 }
 
 #[test]
+fn active_wave_link_removal_requires_exact_wave_identity() {
+    let mut sim = Simulation::new();
+    sim.link_active_wave_for_test(1, 2);
+
+    sim.remove_active_wave_link(1, 3);
+    assert_eq!(sim.active_wave_links().collect::<Vec<_>>(), vec![(1, 2)]);
+
+    sim.remove_active_wave_link(1, 2);
+    assert_eq!(sim.active_wave_links().count(), 0);
+}
+
+#[test]
 fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
     let rules = receiver_authority_rules();
     let mut sim = Simulation::new();

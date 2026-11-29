@@ -946,9 +946,8 @@ impl Simulation {
                 let wave = self.waves.remove(stable_id);
                 if let Some(wave) = wave.as_ref()
                     && let Some(owner_id) = wave.owner_id()
-                    && self.active_wave_links.get(&owner_id) == Some(&stable_id)
                 {
-                    self.active_wave_links.remove(&owner_id);
+                    self.remove_active_wave_link(owner_id, stable_id);
                 }
                 wave.is_some()
             }

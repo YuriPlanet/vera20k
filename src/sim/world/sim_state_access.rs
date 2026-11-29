@@ -450,6 +450,13 @@ impl Simulation {
             .map(|(&owner, &wave)| (owner, wave))
     }
 
+    /// Drop an owner's link only when it still names this exact Wave.
+    pub(crate) fn remove_active_wave_link(&mut self, owner: u64, wave: u64) {
+        if self.active_wave_links.get(&owner) == Some(&wave) {
+            self.active_wave_links.remove(&owner);
+        }
+    }
+
     /// Objects holding a custom sound loop.
     pub(crate) fn custom_sound_objects(&self) -> impl Iterator<Item = u64> + '_ {
         self.object_custom_sounds.keys().copied()
