@@ -905,8 +905,7 @@ pub(crate) fn build_overlay_atlas_on_device(
     // it shares the ordinary overlay palette and has no type Y bias.
     let mut rubble_loaded: HashSet<OverlaySpriteKey> = HashSet::new();
     // VERA-only (docs/picture-model-art.md): the declared body pictures,
-    // decoded side by side (in the browser build, a file at a time as the
-    // loop reaches it).
+    // decoded side by side.
     let mut rubble_pictures =
         crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

@@ -257,8 +257,20 @@ pub fn build_bridge_atlas(
         // its SHP is never opened.
         if art.picture.is_some() {
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-            let shadow =
-                picture.and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)));
+            rendered.extend(
+                picture
+                    .and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)))
+                    .map(|frame| RenderedBridge {
+                        key,
+                        rgba: shadow_stencil_to_rgba(&frame.sprite.indices),
+                        source_indices: frame.sprite.indices,
+                        width: frame.sprite.size[0],
+                        height: frame.sprite.size[1],
+                        offset_x: frame.offset[0],
+                        offset_y: frame.offset[1],
+                    }),
+            );
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             rendered.extend(shadow.map(|frame| RenderedBridge {
                 key,
                 rgba: shadow_stencil_to_rgba(&frame.sprite.indices),
