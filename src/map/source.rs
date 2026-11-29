@@ -543,12 +543,13 @@ fn read_loose_map_input_bounded(path: &Path, limit: Option<usize>) -> Result<Map
     };
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     let bytes = {
-        let shared = crate::util::file_system::read_shared(path)?;
+        // Before reading: a file the page keeps is read whole.
+        let len = crate::util::file_system::metadata(path)?.len();
         anyhow::ensure!(
-            limit.is_none_or(|limit| shared.len() <= limit),
+            limit.is_none_or(|limit| len <= limit as u64),
             "map exceeds transfer size limit"
         );
-        shared.to_vec()
+        crate::util::file_system::read(path)?
     };
     anyhow::ensure!(
         limit.is_none_or(|limit| bytes.len() <= limit),

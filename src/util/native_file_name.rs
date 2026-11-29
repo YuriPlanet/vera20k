@@ -142,12 +142,12 @@ pub fn read_limited(
         || std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds size limit");
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
-        let bytes = super::file_system::read_shared(directory.join(name.display_text()))?;
-        return if bytes.len() <= limit {
-            Ok(bytes.to_vec())
-        } else {
-            Err(too_large())
-        };
+        // Before reading: a file the page keeps is read whole.
+        let path = directory.join(name.display_text());
+        if super::file_system::metadata(&path)?.len() > limit as u64 {
+            return Err(too_large());
+        }
+        return super::file_system::read(path);
     }
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {

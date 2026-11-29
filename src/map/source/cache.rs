@@ -332,8 +332,10 @@ fn read_eviction_candidate(path: &Path, limit: usize) -> Result<Option<Vec<u8>>>
 }
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
 fn read_eviction_candidate(path: &Path, limit: usize) -> Result<Option<Arc<[u8]>>> {
-    // Retain shared imported bytes without another whole-map allocation.
-    Ok(fs::read_shared(path)
-        .ok()
-        .filter(|bytes| bytes.len() <= limit))
+    // Retain shared imported bytes without another whole-map allocation; a
+    // file the page keeps is read whole, so only when small enough.
+    if fs::metadata(path).map_or(true, |file| file.len() > limit as u64) {
+        return Ok(None);
+    }
+    Ok(fs::read_shared(path).ok())
 }
