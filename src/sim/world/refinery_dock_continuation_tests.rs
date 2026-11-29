@@ -190,7 +190,7 @@ fn fixture(row: &Value) -> Scene {
             .iter()
             .map(|slot| slot.as_str().map(|name| s.id(name)))
             .collect();
-        s.sim
+        *s.sim
             .substrate
             .entities
             .get_mut(s.refinery)
