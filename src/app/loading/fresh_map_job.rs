@@ -105,7 +105,13 @@ impl FreshMapLoadJob {
             .take()
             .ok_or_else(|| anyhow::anyhow!("fresh-map continuation already consumed"))?;
         log::debug!(target: "vera20k::loading_attempt", "phase_begin {}", continuation.label);
-        match (continuation.run)(services)? {
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let label = continuation.label;
+        let step = (continuation.run)(services)?;
+        // The browser build's memory after each map load phase.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::util::memory_stage::log(&format!("the map load phase '{label}'"));
+        match step {
             FreshMapLoadStep::Continue(next) => {
                 self.next = Some(next);
                 Ok(None)
