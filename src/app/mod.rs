@@ -112,6 +112,42 @@ pub(crate) mod random_map_file;
 #[cfg(all(test, tests_app))]
 mod random_map_lifecycle_tests;
 pub(crate) mod renderer_state;
+
+/// What a frame render may ask of the run driving it: exit. The game runs on
+/// winit's event loop; a hidden run in an Android service has none, and its
+/// frames are pumped by hand.
+pub(crate) trait RunHost {
+    fn exit(&self);
+    /// The winit event loop, where this host has one.
+    fn event_loop(&self) -> Option<&winit::event_loop::ActiveEventLoop>;
+}
+
+impl RunHost for winit::event_loop::ActiveEventLoop {
+    fn exit(&self) {
+        winit::event_loop::ActiveEventLoop::exit(self);
+    }
+
+    fn event_loop(&self) -> Option<&winit::event_loop::ActiveEventLoop> {
+        Some(self)
+    }
+}
+
+/// A hidden run's host: no event loop, and an exit the pump observes itself.
+pub(crate) struct HeadlessRun;
+
+impl HeadlessRun {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+}
+
+impl RunHost for HeadlessRun {
+    fn exit(&self) {}
+
+    fn event_loop(&self) -> Option<&winit::event_loop::ActiveEventLoop> {
+        None
+    }
+}
 pub(crate) mod restart;
 pub(crate) mod rules_parts;
 pub(crate) mod scenario_catalog;
