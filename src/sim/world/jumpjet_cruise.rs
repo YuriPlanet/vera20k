@@ -27,6 +27,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::movement::air_movement::AirMovementTickStats;
+use crate::sim::movement::foot_mark::foot_pick_up;
 use crate::sim::movement::ground_pose::{
     foot_set_location, ground_surface_z_at, position_world_xy,
 };
@@ -43,6 +44,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::lifecycle::techno_discovered_by_viewer;
+use crate::sim::world::object_entry::mover_can_enter;
 use crate::sim::world::planning::planning_start_actor;
 use crate::sim::world::shroud_refresh::deselect_over_player_shroud;
 use crate::sim::world::shroud_refresh::each_represented_player_map;
@@ -214,7 +216,15 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 .occupancy
                 .contains_entity(here.0, here.1, self.stable_id)
         {
-            self.sim.foot_pick_up(
+            foot_pick_up(
+                self.sim.playfield_bounds(),
+                &mut self.sim.substrate,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.zone_grid,
+                &mut self.sim.path_grid,
+                &self.sim.structure_navigation_cells,
+                &mut self.sim.resolved_terrain,
+                &mut self.sim.overlay_grid,
                 self.stable_id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
@@ -491,7 +501,23 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         });
     }
     fn can_enter_cell(&self, cell: (i16, i16)) -> i32 {
-        let answer = self.sim.mover_can_enter(
+        let answer = mover_can_enter(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &self.sim.team_script_vm,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            &self.sim.ares_firestorm,
             self.stable_id,
             cell,
             InfantryEntryArgs::REPAIR,
@@ -2220,7 +2246,18 @@ mod tests {
                 .flat_map(|px| (y - 1..=y).map(move |py| (px, py)))
                 .find_map(|(px, py)| {
                     crate::sim::build_site::can_place_building_at(
-                        sim,
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
                         &resources.rules,
                         Some(resources.rules.overlay_registry()),
                         plant_type,

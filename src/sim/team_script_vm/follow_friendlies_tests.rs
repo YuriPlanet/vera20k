@@ -7,6 +7,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::team_script_vm::team_ai::team_calc_center;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -76,7 +77,28 @@ impl Fixture {
     }
 
     fn center(&mut self) -> Option<TeamTarget> {
-        self.sim.team_calc_center(self.team, &self.rules);
+        team_calc_center(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.type_tech_levels,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            &self.sim.ares_firestorm,
+            self.team,
+            &self.rules,
+        );
         self.sim.team_script_vm.team(self.team).unwrap().zone
     }
 
@@ -475,8 +497,30 @@ fn follow_friendlies_placement_scope_admits_limbo_without_leaking() {
         .set_in_limbo_for_test(true);
     assert_eq!(f.center(), None);
     let team = f.team;
-    f.sim
-        .with_object_placement_scope(|sim| sim.team_calc_center(team, &f.rules));
+    f.sim.with_object_placement_scope(|sim| {
+        team_calc_center(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            team,
+            &f.rules,
+        )
+    });
     assert_eq!(
         f.sim.team_script_vm.team(team).unwrap().zone,
         Some(TeamTarget::Object(friendly))

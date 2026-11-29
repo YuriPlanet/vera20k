@@ -540,7 +540,7 @@ pub(crate) fn publish_tiberium_cells(
     object_placement_scope_depth: u32,
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
-    structure_navigation_cells: &mut std::collections::BTreeSet<(u16, u16)>,
+    structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     bridge_state: Option<&BridgeRuntimeState>,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -836,7 +836,7 @@ impl Simulation {
     ) {
         // YR LogicClass::Update polls scenario triggers before the live-object walk.
         let effects = self.advance_triggers(rules, overlay_registry, frame_effects);
-        publish_trigger_effects(&mut self.trigger_effects, effects);
+        self.trigger_effects.emit_all(effects);
     }
 
     /// Commit synchronous Tag outcomes to the existing frame-output boundary.
@@ -846,18 +846,8 @@ impl Simulation {
         &mut self,
         effects: impl IntoIterator<Item = TriggerEffect>,
     ) {
-        publish_trigger_effects(&mut self.trigger_effects, effects)
+        self.trigger_effects.emit_all(effects)
     }
-}
-
-/// Commit synchronous Tag outcomes to the existing frame-output boundary.
-/// Object callbacks and the master-frame poll share this single queue; a
-/// single effect comes as a one-element array.
-pub(crate) fn publish_trigger_effects(
-    trigger_effects: &mut Vec<TriggerEffect>,
-    effects: impl IntoIterator<Item = TriggerEffect>,
-) {
-    trigger_effects.extend(effects);
 }
 
 impl Simulation {
@@ -866,18 +856,8 @@ impl Simulation {
     /// fixture replay and trigger tests drain them directly.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn drain_trigger_effects(&mut self) -> Vec<TriggerEffect> {
-        drain_trigger_effects(&mut self.trigger_effects)
+        self.trigger_effects.take_for_test()
     }
-}
-
-/// Drain app-owned outcomes after their authoritative trigger actions ran.
-/// Production consumes trigger effects through `SimFrameOutput`; only
-/// fixture replay and trigger tests drain them directly.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn drain_trigger_effects(
-    trigger_effects: &mut Vec<TriggerEffect>,
-) -> Vec<TriggerEffect> {
-    std::mem::take(&mut *trigger_effects)
 }
 
 impl Simulation {

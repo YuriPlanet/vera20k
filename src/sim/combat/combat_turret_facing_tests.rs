@@ -139,7 +139,18 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
     assert_ne!(expected, first_aim);
     assert_eq!(
         super::fire_error_world::FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules,
             fog: None,
             firer: actor,

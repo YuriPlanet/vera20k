@@ -10,6 +10,7 @@ use super::{
 };
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::world::Simulation;
+use crate::sim::world::greatest_threat_represented;
 use crate::sim::world::intern_rule_type_ids;
 use crate::util::native_x87::MaskedX87Chop53;
 
@@ -50,7 +51,18 @@ fn scene(rules: &RuleSet) -> (Simulation, u64, u64) {
 
 fn fire_error(sim: &Simulation, rules: &RuleSet, scorer: u64, target: u64) -> FireError {
     FireSubject {
-        world: sim,
+        occupancy: &sim.substrate.occupancy,
+        entities: &sim.substrate.entities,
+        voxel_anims: &sim.substrate.voxel_anims,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        alliances: &sim.house_alliances,
+        active_wave_links: &sim.active_wave_links,
+        houses: &sim.houses,
+        terrain: sim.resolved_terrain.as_ref(),
+        overlays: sim.overlay_grid.as_ref(),
+        power_states: &sim.power_states,
         rules,
         fog: None,
         firer: sim.substrate.entities.get(scorer).unwrap(),
@@ -148,13 +160,55 @@ fn custom_armor_passive_and_retaliation_flags_are_independent_of_each_other_and_
         );
         let (mut sim, scorer, target) = scene(&rules);
         assert_eq!(
-            combat_targeting::should_retaliate(&sim, &rules, scorer, target),
+            combat_targeting::should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                scorer,
+                target
+            ),
             retaliate,
             "multiplier={multiplier}, passive={passive}, retaliate={retaliate}",
         );
         assert_eq!(
-            sim.greatest_threat_represented(&rules, None, scorer, ScanMission::Guard, None)
-                .and_then(crate::sim::combat::TargetKind::object_id),
+            greatest_threat_represented(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                None,
+                scorer,
+                ScanMission::Guard,
+                None
+            )
+            .and_then(crate::sim::combat::TargetKind::object_id),
             passive.then_some(target),
             "multiplier={multiplier}, passive={passive}, retaliate={retaliate}",
         );

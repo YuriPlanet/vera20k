@@ -99,7 +99,18 @@ fn place_plant(scene: &mut HeadlessScenario, owner: InternedId) -> u64 {
     let runtime = &mut scene.runtime;
     let rules = &runtime.resources.rules;
     assert!(crate::sim::build_site::can_place_building_at(
-        &runtime.simulation,
+        runtime.simulation.playfield_bounds(),
+        runtime.simulation.object_placement_scope_depth(),
+        &runtime.simulation.substrate.occupancy,
+        &runtime.simulation.substrate.raw_cell_occupation,
+        &runtime.simulation.substrate.entities,
+        &runtime.simulation.interner,
+        &runtime.simulation.terrain_objects,
+        &runtime.simulation.session,
+        &runtime.simulation.debug_tools,
+        &runtime.simulation.houses,
+        runtime.simulation.resolved_terrain.as_ref(),
+        runtime.simulation.overlay_grid.as_ref(),
         rules,
         Some(runtime.resources.rules.overlay_registry()),
         rules.object("GAPOWR").unwrap(),

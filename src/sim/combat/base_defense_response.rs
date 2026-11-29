@@ -531,7 +531,20 @@ pub(crate) fn respond_to_base_attack(
                 continue;
             };
             if !candidate_admitted(
-                sim,
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
                 rules,
                 candidate,
                 candidate_object,

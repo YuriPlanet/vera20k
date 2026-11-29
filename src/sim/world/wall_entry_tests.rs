@@ -115,7 +115,28 @@ fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
         .as_ref()
         .unwrap()
         .native_cell_identity((16, 15));
-    sim.foot_can_enter(id, cell, InfantryEntryArgs::REPAIR, rules)
+    foot_can_enter(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        id,
+        cell,
+        InfantryEntryArgs::REPAIR,
+        rules,
+    )
 }
 
 #[test]

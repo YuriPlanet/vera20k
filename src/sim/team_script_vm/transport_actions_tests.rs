@@ -447,7 +447,18 @@ fn the_passengers_are_sent_aboard_one_per_update_and_leave_the_team() {
     let first = f.spawn("E1", 12, 10);
     let second = f.spawn("E1", 12, 12);
     assert!(crate::sim::passenger::can_enter_transport(
-        &f.sim, &f.rules, first, apc,
+        f.sim.playfield_bounds(),
+        &f.sim.substrate.occupancy,
+        &f.sim.substrate.entities,
+        &f.sim.interner,
+        &f.sim.type_tech_levels,
+        &f.sim.house_alliances,
+        &f.sim.houses,
+        f.sim.resolved_terrain.as_ref(),
+        &f.sim.ares_tunnels,
+        &f.rules,
+        first,
+        apc,
     ));
     let team = f.team(&[apc, first, second]);
     assert_eq!(f.members(team), [apc, first, second]);

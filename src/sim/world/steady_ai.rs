@@ -55,17 +55,28 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::LogicVector;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::idle_sleep::IdleSleep;
 use crate::sim::world::idle_sleep::extension_steps_unsorted;
+use crate::sim::world::planning::PlanningState;
 use crate::sim::world::quiet_units::quiet_candidate;
 
 /// One object's resting marks to publish: its id, whether it goes quiet and
@@ -89,7 +100,30 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        if !self.substrate.entities.is_steady(id) || self.steady_visit_acts(id, rules) {
+        if !self.substrate.entities.is_steady(id)
+            || steady_visit_acts(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.terrain_objects,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.unit_voice_visit_interest,
+                &self.active_wave_links,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.power_states,
+                &self.planning,
+                id,
+                rules,
+            )
+        {
             return self.object_ai_visit_one_with_effects(id, rules, ctx);
         }
         self.idle_sleep.steady += 1;
@@ -109,49 +143,89 @@ impl Simulation {
         );
         ObjectAiOutcome::visited()
     }
+}
 
-    /// Whether steady `id`'s visit acts on more than its counter and stage
-    /// clock this frame: its mission handler or passive block is due, its
-    /// estimated health moves, the client waits on its voice, a target step
-    /// that reads more than the object asks, or a house heal arm heals it.
-    fn steady_visit_acts(&self, id: u64, rules: &RuleSet) -> bool {
-        use super::techno_ai::{
-            allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
-            target_reach_asks,
-        };
-        let frame = self.session.binary_frame();
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return true;
-        };
-        entity.mission_handler_due(frame)
-            || entity
-                .estimated_health
-                .recovers(entity.health.current(), frame)
-            || (entity.passive_scan.timer().due(frame)
-                && super::techno_ai::passive_block_acts(self, id, rules))
-            || self.unit_voice_visit_interest.contains(&id)
-            || (entity.attack_target.target().is_some()
-                && (illegal_target_drop_frame(frame)
-                    || target_reach_asks(&self.team_script_vm, id, entity)
-                    || allied_target_drops(
-                        self.playfield_bounds(),
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.type_tech_levels,
-                        &self.session,
-                        &self.house_alliances,
-                        &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        id,
-                        rules,
-                    )))
-            || (house_heal_frame(frame, rules)
-                && self
-                    .interner
-                    .object_type(entity.type_ref(), rules)
-                    .is_none_or(|object| house_heals(&self.houses, entity, object, frame, rules)))
-    }
+/// Whether steady `id`'s visit acts on more than its counter and stage
+/// clock this frame: its mission handler or passive block is due, its
+/// estimated health moves, the client waits on its voice, a target step
+/// that reads more than the object asks, or a house heal arm heals it.
+fn steady_visit_acts(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    unit_voice_visit_interest: &std::collections::BTreeSet<u64>,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    planning: &PlanningState,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    use super::techno_ai::{
+        allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
+        target_reach_asks,
+    };
+    let frame = session.binary_frame();
+    let Some(entity) = entities.get(id) else {
+        return true;
+    };
+    entity.mission_handler_due(frame)
+        || entity
+            .estimated_health
+            .recovers(entity.health.current(), frame)
+        || (entity.passive_scan.timer().due(frame)
+            && super::techno_ai::passive_block_acts(
+                occupancy,
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                teams,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                planning,
+                id,
+                rules,
+            ))
+        || unit_voice_visit_interest.contains(&id)
+        || (entity.attack_target.target().is_some()
+            && (illegal_target_drop_frame(frame)
+                || target_reach_asks(teams, id, entity)
+                || allied_target_drops(
+                    playfield_bounds,
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    session,
+                    alliances,
+                    houses,
+                    terrain,
+                    id,
+                    rules,
+                )))
+        || (house_heal_frame(frame, rules)
+            && interner
+                .object_type(entity.type_ref(), rules)
+                .is_none_or(|object| house_heals(houses, entity, object, frame, rules)))
+}
 
+impl Simulation {
     /// Check mode: what steady `id`'s visit must leave. Once a frame, on a
     /// visit that leaves the stage clock as it is, the state hash too.
     fn steady_check(&mut self, id: u64) -> super::idle_sleep::SleepCheck {

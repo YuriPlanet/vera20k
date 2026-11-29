@@ -342,7 +342,8 @@ fn last_reference_line_tag_preserves_the_arrival_cells_independent_tag() {
          [CellTags]\n15017=OTHER_TAG\n15019=LINE_TAG\n",
     );
     let mut terrain = sim.resolved_terrain.take().unwrap();
-    let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(&sim, &terrain);
+    let bounds =
+        crate::sim::scenario_bootstrap::NativeStartBounds::from_session(sim.session(), &terrain);
     let (width, height) = (terrain.width(), terrain.height());
     sim.trigger_runtime.initialize_cell_trigger_lines(
         bounds,

@@ -54,7 +54,18 @@ pub(super) fn prepare_powered_mover(
                 .copied()
                 .find(|&(rx, ry)| {
                     crate::sim::build_site::can_place_building_at(
-                        simulation,
+                        simulation.playfield_bounds(),
+                        simulation.object_placement_scope_depth(),
+                        &simulation.substrate.occupancy,
+                        &simulation.substrate.raw_cell_occupation,
+                        &simulation.substrate.entities,
+                        &simulation.interner,
+                        &simulation.terrain_objects,
+                        &simulation.session,
+                        &simulation.debug_tools,
+                        &simulation.houses,
+                        simulation.resolved_terrain.as_ref(),
+                        simulation.overlay_grid.as_ref(),
                         rules,
                         Some(resources.rules.overlay_registry()),
                         object,

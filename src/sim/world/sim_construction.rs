@@ -2,7 +2,6 @@
 //! resolution, the RNG stream accessors and entity and object store access.
 
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 
 use crate::map::resolved_terrain::RealCellBridgeFlags0x1180;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -293,7 +292,7 @@ impl Simulation {
             terminal_score_snapshot: Default::default(),
             lifecycle_test_events: Default::default(),
             receiver_fixture: Default::default(),
-            trigger_effects: Forked::new(Vec::new()),
+            trigger_effects: Forked::new(FrameChannel::default()),
             revision: Forked::new(0),
             frame_step_trace: Default::default(),
             house_ai_activation_order_test_trace: Default::default(),
@@ -305,7 +304,7 @@ impl Simulation {
             projectiles: Forked::new(crate::sim::projectile::ProjectileStore::new()),
             warhead_anim_runtime: Default::default(),
             waves: Forked::new(crate::sim::wave::WaveStore::new()),
-            active_wave_links: Forked::new(BTreeMap::new()),
+            active_wave_links: Forked::new(Default::default()),
             object_custom_sounds: Forked::new(BTreeMap::new()),
             bale_events: Default::default(),
             bunker_wall_events: Default::default(),
@@ -313,7 +312,7 @@ impl Simulation {
             houses: Forked::new(crate::sim::houses::Houses::default()),
             zone_grid: Forked::new(None),
             path_grid: Forked::new(None),
-            structure_navigation_cells: Forked::new(BTreeSet::new()),
+            structure_navigation_cells: Forked::new(Default::default()),
             resolved_terrain: Forked::new(None),
             shared_cell_dummy: Forked::new(SharedCellDummy::fresh()),
             native_local_cell_cursor: Forked::new(None),
@@ -347,7 +346,7 @@ impl Simulation {
             ares_chrono_warps: Default::default(),
             ares_firestorm: Default::default(),
             ares_tunnels: Default::default(),
-            ion_blasts: Forked::new(Vec::new()),
+            ion_blasts: Forked::new(Default::default()),
             alpha_shapes: Default::default(),
             terrain_speed_config: Forked::new(terrain_speed::TerrainSpeedConfig::default()),
             input_delay_ticks: Forked::new(u64::from(

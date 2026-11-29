@@ -55,6 +55,7 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::superweapon::targeting::ares_house_relation;
@@ -127,15 +128,28 @@ fn lightning_rod(
 /// its `Lightning.Duration` (else `LightningStormDuration=`) and
 /// `SW.Deferment` (else `LightningDeferment=`). The common Launch plays its
 /// EVA and cleanup (the Flags skip the message and radar event).
-pub(in crate::sim::superweapon) fn launch(
-    sim: &mut Simulation,
+pub(in crate::sim::superweapon) fn ares_launch(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    power_states: &mut PowerStates,
+    super_weapons: &SuperWeapons,
+    lightning_storm: &mut LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     (rx, ry): (u16, u16),
 ) -> bool {
-    if !crate::sim::superweapon::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !crate::sim::superweapon::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
     let Some(launch) = rules
@@ -144,7 +158,7 @@ pub(in crate::sim::superweapon) fn launch(
     else {
         return false;
     };
-    let storm = &mut sim.lightning_storm;
+    let storm = &mut *lightning_storm;
     storm.ares_super = Some((owner, sw_type));
     storm.ares_light = Some(launch.lighting());
     let general = &rules.general;
@@ -154,19 +168,19 @@ pub(in crate::sim::superweapon) fn launch(
         .unwrap_or(general.lightning_storm_duration);
     let deferment = launch.deferment().unwrap_or(general.lightning_deferment);
     super::start(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.interner,
-        &mut sim.session,
-        &mut sim.scenario_rng,
-        &sim.house_alliances,
-        &mut sim.sound_events,
-        &mut sim.lighting_sources,
-        &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
-        &mut sim.power_states,
-        &mut sim.lightning_storm,
-        &sim.psychic_dominator,
+        playfield_bounds,
+        playfield_size_height,
+        interner,
+        &mut *session,
+        &mut *rng,
+        alliances,
+        &mut *sounds,
+        &mut *lighting_sources,
+        &mut *houses,
+        terrain,
+        &mut *power_states,
+        &mut *lightning_storm,
+        psychic_dominator,
         rules,
         duration,
         deferment,
@@ -179,16 +193,16 @@ pub(in crate::sim::superweapon) fn launch(
 /// SW_LightningStorm::AbortFire (Ares 3.0 `10072AB0`), from ClickFire
 /// (10035130): a storm that rages or counts down (`0x0053A0E0`) refuses
 /// the launch; the owner's client prints `Message.Abort`.
-pub(in crate::sim::superweapon) fn abort_fire(
-    sim: &mut Simulation,
+pub(in crate::sim::superweapon) fn ares_abort_fire(
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lightning_storm: &LightningStorm,
     owner: InternedId,
     sw_type: InternedId,
 ) -> bool {
-    if !has_deferment(&sim.lightning_storm) {
+    if !has_deferment(lightning_storm) {
         return false;
     }
-    sim.sound_events
-        .emit(SimSoundEvent::AresSuperWeaponAborted { owner, sw_type });
+    sounds.emit(SimSoundEvent::AresSuperWeaponAborted { owner, sw_type });
     true
 }
 

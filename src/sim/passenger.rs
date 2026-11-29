@@ -87,12 +87,14 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -1017,6 +1019,31 @@ impl PassengerRole {
     }
 }
 
+impl Simulation {
+    /// [`can_enter_transport`] for the client, which holds the world.
+    pub fn can_enter_transport(
+        &self,
+        rules: &RuleSet,
+        passenger_id: u64,
+        transport_id: u64,
+    ) -> bool {
+        can_enter_transport(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.ares_tunnels,
+            rules,
+            passenger_id,
+            transport_id,
+        )
+    }
+}
+
 /// Whether `passenger_id` may enter `transport_id`: a `CanBeOccupied=`
 /// building asks its CanBeOccupiedBy owner; any other carrier needs
 /// `Passengers=` above 0, the passenger's house allied with the carrier's,
@@ -1025,19 +1052,23 @@ impl PassengerRole {
 /// of a `CanBeOccupied=` building, and a spy's Capture click leaves a building
 /// it may enter to the entry rows. The entry click and cursor ask the full
 /// passenger rows instead ([`crate::sim::world::Simulation::entry_click_action`]).
-pub fn can_enter_transport(
-    sim: &Simulation,
+pub(crate) fn can_enter_transport(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
     rules: &RuleSet,
     passenger_id: u64,
     transport_id: u64,
 ) -> bool {
-    let Some((passenger, transport, passenger_obj, transport_obj, cargo)) = garrison_parts(
-        &sim.substrate.entities,
-        &sim.interner,
-        rules,
-        passenger_id,
-        transport_id,
-    ) else {
+    let Some((passenger, transport, passenger_obj, transport_obj, cargo)) =
+        garrison_parts(entities, interner, rules, passenger_id, transport_id)
+    else {
         return false;
     };
     // These are order/UI lifecycle admission, not extra receiver0F gates.
@@ -1057,29 +1088,29 @@ pub fn can_enter_transport(
             transport_obj,
             cargo,
             rules,
-            sim.playfield_bounds(),
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            playfield_bounds,
+            interner,
+            type_tech_levels,
+            alliances,
+            houses,
+            terrain,
         );
     }
     // The receiver asks its own alliance too (Building 0x0043C2D0, Unit
     // 0x00737430). A Grinder answers ROGER but carries no one.
     transport_obj.passengers > 0
         && crate::sim::combat::combat_weapon::is_ally_by_object(
-            Some(&sim.house_alliances),
-            &sim.interner,
+            Some(alliances),
+            interner,
             passenger.owner(),
             transport.owner(),
         )
         && crate::sim::radio::receive::can_load_query(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.house_alliances,
-            &sim.ares_tunnels,
+            occupancy,
+            entities,
+            interner,
+            alliances,
+            ares_tunnels,
             transport_id,
             passenger_id,
             rules,

@@ -215,7 +215,18 @@ impl CombatStrike<'_, '_, '_> {
             Some(&world.house_alliances),
         )?;
         Some(ask(&fire_error_world::FireSubject {
-            world,
+            occupancy: &world.substrate.occupancy,
+            entities: &world.substrate.entities,
+            voxel_anims: &world.substrate.voxel_anims,
+            interner: &world.interner,
+            terrain_objects: &world.terrain_objects,
+            session: &world.session,
+            alliances: &world.house_alliances,
+            active_wave_links: &world.active_wave_links,
+            houses: &world.houses,
+            terrain: world.resolved_terrain.as_ref(),
+            overlays: world.overlay_grid.as_ref(),
+            power_states: &world.power_states,
             rules: self.rules,
             fog: self
                 .fog_enabled

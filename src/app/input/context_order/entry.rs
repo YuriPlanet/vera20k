@@ -66,7 +66,7 @@ pub(super) fn infantry_garrisons_with(
             modifier,
             force_move_key,
         ) != Some(ObjectKeyAction::ToggleSelect)
-        && crate::sim::passenger::can_enter_transport(sim, rules, actor_id, building_id)
+        && sim.can_enter_transport(rules, actor_id, building_id)
 }
 
 /// The garrison orders of the `selected` objects [`infantry_garrisons`]

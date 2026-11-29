@@ -724,7 +724,18 @@ fn the_mechanism_runs_on_a_real_map() {
             .find(|&(rx, ry)| {
                 terrain_cell_level(sim.resolved_terrain.as_ref(), rx as u16, ry as u16).is_some()
                     && crate::sim::build_site::can_place_building_at(
-                        sim,
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
                         rules,
                         registry,
                         hospital,

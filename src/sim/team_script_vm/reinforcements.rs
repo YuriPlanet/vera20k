@@ -44,6 +44,7 @@ use crate::sim::world::house_by_country_index;
 use crate::sim::world::house_by_trigger_selector;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::map_cell_in_bounds;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 use crate::util::native_x87::NativeF64Bits;
 
@@ -1303,7 +1304,23 @@ impl Simulation {
                             ) {
                                 return None;
                             }
-                            (sim.mover_can_enter(
+                            (mover_can_enter(
+                                sim.playfield_bounds(),
+                                sim.object_placement_scope_depth(),
+                                &sim.substrate.occupancy,
+                                &sim.substrate.raw_cell_occupation,
+                                &sim.substrate.entities,
+                                &sim.interner,
+                                &sim.terrain_objects,
+                                &sim.session,
+                                &sim.debug_tools,
+                                &sim.fog,
+                                &sim.house_alliances,
+                                &sim.team_script_vm,
+                                &sim.houses,
+                                sim.resolved_terrain.as_ref(),
+                                sim.overlay_grid.as_ref(),
+                                &sim.ares_firestorm,
                                 member,
                                 candidate,
                                 InfantryEntryArgs {

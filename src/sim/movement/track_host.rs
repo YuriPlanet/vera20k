@@ -33,6 +33,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameEffects, Simulation};
 use std::sync::Arc;
@@ -1266,7 +1267,23 @@ impl Simulation {
             );
             (height, cells.lookup(target))
         };
-        let code = self.foot_can_enter(
+        let code = foot_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             id,
             native,
             super::infantry_entry::InfantryEntryArgs {

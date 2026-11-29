@@ -1485,7 +1485,7 @@ fn collect_frame_output(
     frame_channel: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
     frame_overlay_updates: &mut Vec<OverlayEntry>,
     frame_overlay_removals: &mut Vec<(u16, u16)>,
-    vec: &mut Vec<crate::sim::trigger_runtime::TriggerEffect>,
+    trigger_effects_owner: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
     sounds: &mut FrameChannel<SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     fire_events_owner: &mut FrameChannel<SimFireEvent>,
@@ -1510,7 +1510,7 @@ fn collect_frame_output(
     let trigger_effects = if outcome_waiting {
         Vec::new()
     } else {
-        std::mem::take(&mut *vec)
+        trigger_effects_owner.take()
     };
     // Preserve the established terminal-frame gate: these are committed
     // light-vector facts and the next admitted frame clears the producer

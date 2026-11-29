@@ -682,7 +682,25 @@ fn double_owned_opens_a_foreign_factory_only_outside_campaign() {
     crate::sim::production::tests::spawn_structure(
         &mut sim, &rules, factory, "Self", "GAPILE", 20, 20,
     );
-    let query = |sim: &Simulation| find_factory(sim, &rules, owner, product, false, false, false);
+    let query = |sim: &Simulation| {
+        find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false,
+            false,
+        )
+    };
 
     sim.session.set_game_mode(ScenarioGameMode::Campaign);
     assert_eq!(query(&sim), None);

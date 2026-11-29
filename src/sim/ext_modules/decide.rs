@@ -145,6 +145,7 @@ use super::{ModuleEvent, ModuleSource, techno_type};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
+use crate::sim::ext_modules::disable_ext_module;
 use crate::sim::ext_modules::triggers::module_trigger_house;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -522,7 +523,14 @@ impl Simulation {
                 answer.map(Link::Answered)
             }
             Err(fault) => {
-                self.disable_ext_module(index, Export::Decide, fault);
+                disable_ext_module(
+                    &mut self.trigger_effects,
+                    &mut self.trigger_runtime,
+                    &mut self.ext_modules,
+                    index,
+                    Export::Decide,
+                    fault,
+                );
                 None
             }
         }

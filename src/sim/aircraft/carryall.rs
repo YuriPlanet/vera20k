@@ -53,6 +53,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::control_projection;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::refresh_object_sight_border;
+use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
 /// `FootClass+0x424` IsOnCarryall: the cargo a Carryall took aboard
@@ -589,7 +590,25 @@ impl Simulation {
                         ),
                     );
                 }
-                let Some((position, placement)) = sim.unlimbo_class_entry(
+                let Some((position, placement)) = unlimbo_class_entry(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
                     cargo,
                     requested,
                     PlacementEvidence::EvaluateMark,

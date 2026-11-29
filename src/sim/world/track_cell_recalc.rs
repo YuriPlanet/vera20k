@@ -34,7 +34,7 @@ pub(crate) fn recalculate_track_cell(
     playfield_bounds: Option<PlayfieldBounds>,
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
-    structure_navigation_cells: &std::collections::BTreeSet<(u16, u16)>,
+    structure_navigation_cells: &crate::sim::world::StructureNavigationCells,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     overlay_grid: &mut Option<OverlayGrid>,
     coord: (u16, u16),
@@ -59,7 +59,7 @@ pub(crate) fn recalculate_track_cell(
     };
     // Building Mark publishes its movement blockers synchronously. A Foot's
     // Recalc keeps that presence at the real receiver, including foundation aliases.
-    let structure_blocked = structure_navigation_cells.contains(&coord);
+    let structure_blocked = structure_navigation_cells.contains(coord);
     let terrain = resolved_terrain.as_mut().unwrap();
     let outcome =
         match terrain.recalc_resident_bridge_cell(index, overlay, -1, registry, playfield_bounds) {

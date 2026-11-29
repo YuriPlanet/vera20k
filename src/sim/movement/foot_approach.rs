@@ -516,10 +516,27 @@ impl Simulation {
         // CanFireAt answers true for a null Target (`0x006F77BB..0x006F77C6`),
         // which only the Phobos re-entry after a Foot body that cleared it
         // can bring here.
-        let in_reach = actor
-            .attack_target
-            .target()
-            .is_none_or(|target| crate::sim::world::can_fire_at(self, rules, id, target, slot));
+        let in_reach = actor.attack_target.target().is_none_or(|target| {
+            crate::sim::world::can_fire_at(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.active_wave_links,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.power_states,
+                rules,
+                id,
+                target,
+                slot,
+            )
+        });
         if crate::sim::world::weapon_at_index(
             &self.substrate.entities,
             &self.interner,

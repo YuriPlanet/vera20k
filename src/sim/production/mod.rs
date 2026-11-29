@@ -91,10 +91,9 @@ pub use self::production_types::*;
 // imported private submodules directly).
 pub(crate) use self::can_build::ares_build_limit_remaining;
 pub(crate) use self::can_build::can_build;
-pub use self::can_build::{
-    AresObjectFactory, ares_object_factory, can_select_factory_primary, find_factory,
-    object_find_factory,
-};
+pub(crate) use self::can_build::find_factory;
+pub(crate) use self::can_build::object_find_factory;
+pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_factory_primary};
 pub use self::can_build::{CanBuild, primary_factory_category};
 pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub(crate) use self::can_build::{buildable_by_player, owns_prerequisites};

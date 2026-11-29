@@ -32,6 +32,7 @@ use vera20k_wasm_ext::{EventRecord, Export, Fault};
 
 use super::ModuleEvent;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ext_modules::disable_ext_module;
 use crate::sim::ext_modules::triggers::module_trigger_house;
 use crate::sim::trigger_runtime::DeferredFiring;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -109,7 +110,14 @@ impl Simulation {
             let source = self.ext_modules.slots[index].source;
             let waiting = self.trigger_runtime.module_triggers().deferred_of(source);
             if waiting > MAX_DEFERRED && self.ext_modules.slots[index].disabled.is_none() {
-                self.disable_ext_module(index, Export::Events, Fault::Backlog(waiting));
+                disable_ext_module(
+                    &mut self.trigger_effects,
+                    &mut self.trigger_runtime,
+                    &mut self.ext_modules,
+                    index,
+                    Export::Events,
+                    Fault::Backlog(waiting),
+                );
             }
         }
         let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);

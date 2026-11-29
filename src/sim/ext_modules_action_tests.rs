@@ -337,7 +337,18 @@ fn range_and_disable_weapons_modifiers_reach_their_owners() {
     let firer = sim.entities().get(unit).expect("unit lives");
     let obj = sim.object_type(firer.type_ref(), rules).expect("type");
     let error = FireSubject {
-        world: sim,
+        occupancy: &sim.substrate.occupancy,
+        entities: &sim.substrate.entities,
+        voxel_anims: &sim.substrate.voxel_anims,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        alliances: &sim.house_alliances,
+        active_wave_links: &sim.active_wave_links,
+        houses: &sim.houses,
+        terrain: sim.resolved_terrain.as_ref(),
+        overlays: sim.overlay_grid.as_ref(),
+        power_states: &sim.power_states,
         rules,
         fog: None,
         firer,

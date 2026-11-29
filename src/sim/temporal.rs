@@ -125,6 +125,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::combat::building_death_announcement;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
@@ -1025,7 +1026,21 @@ impl Simulation {
         if category == EntityCategory::Structure {
             // 0x0071AA3A vtable +0x3B8: `BuildingClass::Death_Announcement @
             // 0x0044D760`, the warp's owner as its Killer.
-            self.building_death_announcement(target, true, unit_lost_suppressed, rules);
+            building_death_announcement(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.trigger_effects,
+                &mut self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                target,
+                true,
+                unit_lost_suppressed,
+                rules,
+            );
         } else if !unit_lost_suppressed
             && let Some(entity) = self.substrate.entities.get(target)
             && let Some(object) = self.object_type(entity.type_ref(), rules)

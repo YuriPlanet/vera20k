@@ -9,6 +9,7 @@ use super::*;
 use crate::sim::docking::building_dock::try_pending_entry;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::world::object_entry::foot_can_enter;
 
 fn waiter_corpus() -> &'static Value {
     crate::test_fixture::json("tools/spatial_oracle/building_repair.depot_waiters.json")
@@ -90,19 +91,33 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
         for entry in case["entry_cells"].as_array().unwrap() {
             let at = &entry["cell"];
             let terrain = marked.sim.resolved_terrain.as_ref().unwrap();
-            let result = marked
-                .sim
-                .foot_can_enter(
-                    marked.tank,
-                    terrain.native_cell_identity((int(&at[0]) as i16, int(&at[1]) as i16)),
-                    InfantryEntryArgs {
-                        direction: int(&entry["args"][0]),
-                        height: int(&entry["args"][1]),
-                        previous_cell: None,
-                    },
-                    &marked.rules,
-                )
-                .unwrap();
+            let result = foot_can_enter(
+                marked.sim.playfield_bounds(),
+                marked.sim.object_placement_scope_depth(),
+                &marked.sim.substrate.occupancy,
+                &marked.sim.substrate.raw_cell_occupation,
+                &marked.sim.substrate.entities,
+                &marked.sim.interner,
+                &marked.sim.terrain_objects,
+                &marked.sim.session,
+                &marked.sim.debug_tools,
+                &marked.sim.fog,
+                &marked.sim.house_alliances,
+                &marked.sim.team_script_vm,
+                &marked.sim.houses,
+                marked.sim.resolved_terrain.as_ref(),
+                marked.sim.overlay_grid.as_ref(),
+                &marked.sim.ares_firestorm,
+                marked.tank,
+                terrain.native_cell_identity((int(&at[0]) as i16, int(&at[1]) as i16)),
+                InfantryEntryArgs {
+                    direction: int(&entry["args"][0]),
+                    height: int(&entry["args"][1]),
+                    previous_cell: None,
+                },
+                &marked.rules,
+            )
+            .unwrap();
             assert_eq!(
                 u64::from(result),
                 entry["result"].as_u64().unwrap(),
@@ -250,19 +265,33 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
             .is_none()
     );
     let terrain = scene.sim.resolved_terrain.as_ref().unwrap();
-    let entry = scene
-        .sim
-        .foot_can_enter(
-            scene.tank,
-            terrain.native_cell_identity((8, 12)),
-            InfantryEntryArgs {
-                direction: 4,
-                height: 4,
-                previous_cell: None,
-            },
-            &scene.rules,
-        )
-        .unwrap();
+    let entry = foot_can_enter(
+        scene.sim.playfield_bounds(),
+        scene.sim.object_placement_scope_depth(),
+        &scene.sim.substrate.occupancy,
+        &scene.sim.substrate.raw_cell_occupation,
+        &scene.sim.substrate.entities,
+        &scene.sim.interner,
+        &scene.sim.terrain_objects,
+        &scene.sim.session,
+        &scene.sim.debug_tools,
+        &scene.sim.fog,
+        &scene.sim.house_alliances,
+        &scene.sim.team_script_vm,
+        &scene.sim.houses,
+        scene.sim.resolved_terrain.as_ref(),
+        scene.sim.overlay_grid.as_ref(),
+        &scene.sim.ares_firestorm,
+        scene.tank,
+        terrain.native_cell_identity((8, 12)),
+        InfantryEntryArgs {
+            direction: 4,
+            height: 4,
+            previous_cell: None,
+        },
+        &scene.rules,
+    )
+    .unwrap();
     assert_eq!(
         u64::from(entry),
         native["stationary_ally_entry"].as_u64().unwrap()

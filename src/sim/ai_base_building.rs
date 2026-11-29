@@ -73,6 +73,7 @@ use crate::sim::ai_base_site::{SiteKey, find_base_building_site, reserved_near};
 use crate::sim::ai_unit_choice::{self, UnitChoiceKind};
 use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell, unpack_base_plan_cell};
 use crate::sim::build_site::{Flush, can_place_building_at, flush_for_placement};
+use crate::sim::cell_rect::CellReservationGrid;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
@@ -83,12 +84,16 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::{PowerState, PowerStates};
 use crate::sim::production::ProductionState;
 use crate::sim::production::find_factory;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::FrameEffects;
@@ -408,45 +413,75 @@ pub(crate) fn economy_state_machine(
 ///   such factory (`0x004F91A4..0x004F9242`);
 /// - other modes: nothing.
 pub(crate) fn update_production_choices(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&OverlayTypeRegistry>,
 ) {
-    let policy = sim.session.rule_policy();
-    let Some(house) = sim.houses.get(&owner) else {
+    let policy = session.rule_policy();
+    let Some(house) = houses.get(&owner) else {
         return;
     };
     if house.is_controlled_by_human(policy) || house.multiplay_passive() {
         return;
     }
-    if (sim.session.binary_frame() as i32) % 8 != 0 {
+    if (session.binary_frame() as i32) % 8 != 0 {
         return;
     }
     // VERA: a Wasm module that claimed `Production` chooses instead
     // (RFC 0001 6i, `sim::ext_modules::claims`).
     if module_claims(
-        &sim.houses,
-        &sim.ext_modules,
+        &*houses,
+        ext_modules,
         owner,
         vera20k_wasm_ext::DOMAIN_PRODUCTION,
     ) {
         return;
     }
-    let choose_units = |sim: &mut Simulation, kinds: &[UnitChoiceKind]| {
+    let choose_units = |entities: &EntityStore,
+                        interner: &StringInterner,
+                        type_tech_levels: &TypeTechLevels,
+                        production: &ProductionState,
+                        session: &ScenarioSession,
+                        debug_tools: &DebugTools,
+                        rng: &mut SimRng,
+                        teams: &TeamScriptVm,
+                        houses: &mut Houses,
+                        triggers: &TriggerRuntime,
+                        ext_modules: &ExtModules,
+                        kinds: &[UnitChoiceKind]| {
         for &kind in kinds {
             ai_unit_choice::choose(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.production,
-                &sim.session,
-                &sim.debug_tools,
-                &mut sim.scenario_rng,
-                &sim.team_script_vm,
-                &mut sim.houses,
-                &sim.trigger_runtime,
-                &sim.ext_modules,
+                entities,
+                interner,
+                type_tech_levels,
+                production,
+                session,
+                debug_tools,
+                &mut *rng,
+                teams,
+                &mut *houses,
+                triggers,
+                ext_modules,
                 rules,
                 owner,
                 kind,
@@ -456,17 +491,17 @@ pub(crate) fn update_production_choices(
             // reads the original three choices only.
             if rules.npatch() && kind == UnitChoiceKind::Unit {
                 ai_unit_choice::choose(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.type_tech_levels,
-                    &sim.production,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &mut sim.scenario_rng,
-                    &sim.team_script_vm,
-                    &mut sim.houses,
-                    &sim.trigger_runtime,
-                    &sim.ext_modules,
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    session,
+                    debug_tools,
+                    &mut *rng,
+                    teams,
+                    &mut *houses,
+                    triggers,
+                    ext_modules,
                     rules,
                     owner,
                     UnitChoiceKind::NavalUnit,
@@ -480,35 +515,149 @@ pub(crate) fn update_production_choices(
         UnitChoiceKind::Aircraft,
     ];
     // A campaign runs mode 0's choices (`0x004F9099..0x004F90A1`).
-    let mode = if sim.session.rule_policy().uses_managed_ai_base() {
+    let mode = if session.rule_policy().uses_managed_ai_base() {
         house.ai_production().mode
     } else {
         0
     };
     match mode {
         0 => {
-            choose_building(sim, rules, owner, registry);
-            choose_units(sim, &ALL);
+            choose_building(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                type_tech_levels,
+                production,
+                terrain_objects,
+                session,
+                debug_tools,
+                rng,
+                houses,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                power_states,
+                triggers,
+                ext_modules,
+                rules,
+                owner,
+                registry,
+            );
+            choose_units(
+                &substrate.entities,
+                interner,
+                type_tech_levels,
+                production,
+                session,
+                debug_tools,
+                rng,
+                teams,
+                houses,
+                triggers,
+                ext_modules,
+                &ALL,
+            );
         }
         1 => {
-            choose_building(sim, rules, owner, registry);
-            let choice = sim
-                .houses
+            choose_building(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                type_tech_levels,
+                production,
+                terrain_objects,
+                session,
+                debug_tools,
+                rng,
+                houses,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                power_states,
+                triggers,
+                ext_modules,
+                rules,
+                owner,
+                registry,
+            );
+            let choice = houses
                 .get(&owner)
                 .map_or(-1, |house| house.ai_production().building_choice);
-            let buildable = rules
-                .building_type_at(choice)
-                .is_some_and(|ty| find_factory(sim, rules, owner, ty, true, true, true).is_some());
+            let buildable = rules.building_type_at(choice).is_some_and(|ty| {
+                find_factory(
+                    &substrate.entities,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    session,
+                    debug_tools,
+                    &*houses,
+                    triggers,
+                    ext_modules,
+                    rules,
+                    owner,
+                    ty,
+                    true,
+                    true,
+                    true,
+                )
+                .is_some()
+            });
             if !buildable {
-                choose_units(sim, &ALL);
+                choose_units(
+                    &substrate.entities,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    session,
+                    debug_tools,
+                    rng,
+                    teams,
+                    houses,
+                    triggers,
+                    ext_modules,
+                    &ALL,
+                );
             }
         }
         2 => {
-            choose_units(sim, &[UnitChoiceKind::Unit]);
-            if !unit_choice_is_harvester(&sim.interner, &sim.houses, rules, owner) {
-                choose_units(sim, &[UnitChoiceKind::Infantry, UnitChoiceKind::Aircraft]);
+            choose_units(
+                &substrate.entities,
+                interner,
+                type_tech_levels,
+                production,
+                session,
+                debug_tools,
+                rng,
+                teams,
+                houses,
+                triggers,
+                ext_modules,
+                &[UnitChoiceKind::Unit],
+            );
+            if !unit_choice_is_harvester(interner, &*houses, rules, owner) {
+                choose_units(
+                    &substrate.entities,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    session,
+                    debug_tools,
+                    rng,
+                    teams,
+                    houses,
+                    triggers,
+                    ext_modules,
+                    &[UnitChoiceKind::Infantry, UnitChoiceKind::Aircraft],
+                );
             }
-            let Some(choices) = sim.houses.get(&owner).map(|house| house.ai_unit_choices()) else {
+            let Some(choices) = houses.get(&owner).map(|house| house.ai_unit_choices()) else {
                 return;
             };
             let none_chosen = ALL.iter().all(|&kind| choices.get(kind) == -1);
@@ -518,11 +667,51 @@ pub(crate) fn update_production_choices(
                     && !rules
                         .type_array_at(kind.category(), index)
                         .is_some_and(|ty| {
-                            find_factory(sim, rules, owner, ty, true, true, true).is_some()
+                            find_factory(
+                                &substrate.entities,
+                                interner,
+                                type_tech_levels,
+                                production,
+                                session,
+                                debug_tools,
+                                &*houses,
+                                triggers,
+                                ext_modules,
+                                rules,
+                                owner,
+                                ty,
+                                true,
+                                true,
+                                true,
+                            )
+                            .is_some()
                         })
             });
             if none_chosen || unbuildable {
-                choose_building(sim, rules, owner, registry);
+                choose_building(
+                    playfield_bounds,
+                    playfield_size_height,
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    terrain_objects,
+                    session,
+                    debug_tools,
+                    rng,
+                    houses,
+                    zone_grid,
+                    path_grid,
+                    terrain,
+                    overlays,
+                    power_states,
+                    triggers,
+                    ext_modules,
+                    rules,
+                    owner,
+                    registry,
+                );
             }
         }
         _ => {}
@@ -549,12 +738,30 @@ fn unit_choice_is_harvester(
 
 /// `HouseClass::AI_Choose_Building @ 0x004FE3E0`.
 pub(crate) fn choose_building(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&OverlayTypeRegistry>,
 ) {
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = houses.get(&owner) else {
         return;
     };
     // `0x004FE3E9..0x004FE416`: a choice already waits, the house has no
@@ -564,10 +771,10 @@ pub(crate) fn choose_building(
     }
     let naval_allowed = house.ai_production().naval_allowed;
     let Some(mut index) = find_node(
-        &sim.substrate,
-        &sim.session,
-        &mut sim.houses,
-        sim.overlay_grid.as_ref(),
+        substrate,
+        session,
+        &mut *houses,
+        overlays,
         rules,
         owner,
         -1,
@@ -577,14 +784,14 @@ pub(crate) fn choose_building(
     };
     // `0x004FE41C..0x004FE4A4`: a naval node while naval building is off is
     // removed, and the lookup runs once more.
-    let node_type = plan_node(&sim.houses, owner, index).type_or_control;
+    let node_type = plan_node(&*houses, owner, index).type_or_control;
     if !naval_allowed && rules.building_type_at(node_type).is_some_and(|ty| ty.naval) {
-        remove_node(&mut sim.houses, owner, index);
+        remove_node(&mut *houses, owner, index);
         let Some(next) = find_node(
-            &sim.substrate,
-            &sim.session,
-            &mut sim.houses,
-            sim.overlay_grid.as_ref(),
+            substrate,
+            session,
+            &mut *houses,
+            overlays,
             rules,
             owner,
             -1,
@@ -594,20 +801,20 @@ pub(crate) fn choose_building(
         };
         index = next;
     }
-    let mut node = plan_node(&sim.houses, owner, index);
+    let mut node = plan_node(&*houses, owner, index);
     // Original ChooseBuilding4FE4B0..4FE518 removes the control, calls
     // ScanBasePerimeter5082C0 and returns. New nodes wait for a later choice.
     if node.type_or_control == -3 {
-        remove_node(&mut sim.houses, owner, index);
+        remove_node(&mut *houses, owner, index);
         scan_base_perimeter(
-            sim.playfield_bounds(),
-            &sim.substrate.occupancy,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            playfield_bounds,
+            &substrate.occupancy,
+            interner,
+            terrain_objects,
+            session,
+            &mut *houses,
+            terrain,
+            overlays,
             rules,
             owner,
         );
@@ -625,37 +832,50 @@ pub(crate) fn choose_building(
         // `0x004FE58C..0x004FE5B8`: below the difficulty's
         // `AIPickWallDefensePercent=` the house first tries walls; when they
         // go in, the node (found again by value) goes.
-        let draw = sim.scenario_rng.next_range_i32_inclusive(0, 99);
-        let percent = sim.houses.get(&owner).map_or(0, |house| {
+        let draw = rng.next_range_i32_inclusive(0, 99);
+        let percent = houses.get(&owner).map_or(0, |house| {
             house.difficulty_value(&rules.general.ai_pick_wall_defense_percent)
         });
-        if draw < percent
-            && build_walls(
-                &sim.interner,
-                &sim.substrate,
-                &mut sim.houses,
-                rules,
-                owner,
-                index,
-            )
-        {
-            if let Some(house) = sim.houses.get_mut(&owner) {
+        if draw < percent && build_walls(interner, substrate, &mut *houses, rules, owner, index) {
+            if let Some(house) = houses.get_mut(&owner) {
                 house.base_plan_mut().remove_equal(node);
             }
             return;
         }
-        if !crate::sim::ai_base_defense::choose_next_production(sim, rules, owner, index) {
+        if !crate::sim::ai_base_defense::choose_next_production(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.base_reservations,
+            &substrate.entities,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            houses,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            rules,
+            owner,
+            index,
+        ) {
             // `0x004FE640..0x004FE6D2`: a WallTower node goes first, then
             // the node at its index.
             if wall_tower.is_some() {
-                remove_node(&mut sim.houses, owner, index);
+                remove_node(&mut *houses, owner, index);
             }
-            remove_node(&mut sim.houses, owner, index);
+            remove_node(&mut *houses, owner, index);
             return;
         }
         // `0x004FE6E1`: the node now holds the defense (or the WallTower its
         // cell) and takes the ordinary path.
-        node = plan_node(&sim.houses, owner, index);
+        node = plan_node(&*houses, owner, index);
     }
     if node.type_or_control == -2 {
         return;
@@ -664,24 +884,24 @@ pub(crate) fn choose_building(
         return;
     };
     if let Some(plant) = power_plant_to_splice(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.houses,
-        &sim.power_states,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
+        &substrate.entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        &mut *rng,
+        &*houses,
+        power_states,
+        triggers,
+        ext_modules,
         rules,
         owner,
         ty,
     ) {
         // `0x004FE893..0x004FE943`: the plant takes the node's index, the
         // node and the rest shift up.
-        if let Some(house) = sim.houses.get_mut(&owner) {
+        if let Some(house) = houses.get_mut(&owner) {
             house.base_plan_mut().insert(
                 index,
                 BasePlanNode {
@@ -695,7 +915,7 @@ pub(crate) fn choose_building(
         return;
     }
     // `0x004FEA3C..0x004FEA42`.
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    if let Some(house) = houses.get_mut(&owner) {
         house.ai_production_mut().building_choice = node.type_or_control;
     }
 }
@@ -1151,7 +1371,28 @@ pub(crate) fn exit_building(
             registry,
         )
     });
-    let site = building_site(sim, rules, owner, ty, node);
+    let site = building_site(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.base_reservations,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        rules,
+        owner,
+        ty,
+        node,
+    );
     match flush_for_placement(sim, rules, registry, ty, site, owner, effects) {
         Flush::Scattered => {
             // `0x00445237..0x004452C3`.
@@ -1196,24 +1437,78 @@ pub(crate) fn exit_building(
 /// would take the upgrade arm at `0x00445614`, so a site of (0, 0) goes on to
 /// be refused.
 fn building_site(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    base_reservations: &CellReservationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &mut Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
     node: Option<usize>,
 ) -> (i16, i16) {
     let node_cell = node
-        .map(|index| plan_node(&sim.houses, owner, index).packed_cell)
+        .map(|index| plan_node(&*houses, owner, index).packed_cell)
         .filter(|&packed| packed != 0);
     if let Some(packed) = node_cell {
         let cell = unpack_base_plan_cell(packed);
-        if reserved_near(sim, rules, owner, ty, cell) {
+        if reserved_near(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            base_reservations,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &*houses,
+            terrain,
+            overlays,
+            rules,
+            owner,
+            ty,
+            cell,
+        ) {
             return cell;
         }
     }
-    let site = find_base_building_site(sim, rules, owner, ty, SiteKey::Ordinary);
+    let site = find_base_building_site(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        base_reservations,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &*houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        rules,
+        owner,
+        ty,
+        SiteKey::Ordinary,
+    );
     if let Some(index) = node
-        && let Some(house) = sim.houses.get_mut(&owner)
+        && let Some(house) = houses.get_mut(&owner)
     {
         house.base_plan_mut().assign_site(
             index,
@@ -1245,7 +1540,27 @@ fn place_building(
     registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !can_place_building_at(sim, rules, registry, ty, site, Some(owner), None, None) {
+    if !can_place_building_at(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        rules,
+        registry,
+        ty,
+        site,
+        Some(owner),
+        None,
+        None,
+    ) {
         return false;
     }
     let (Ok(rx), Ok(ry)) = (u16::try_from(site.0), u16::try_from(site.1)) else {

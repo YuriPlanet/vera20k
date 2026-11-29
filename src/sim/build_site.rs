@@ -114,6 +114,40 @@ impl LiftedUnit {
     }
 }
 
+impl Simulation {
+    /// [`can_place_building_at`] for a test outside the simulation, for no
+    /// house, on the canonical cells.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn can_place_building_at_for_test(
+        &self,
+        rules: &RuleSet,
+        ty: &ObjectType,
+        origin: (i16, i16),
+    ) -> bool {
+        can_place_building_at(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            rules,
+            Some(rules.overlay_registry()),
+            ty,
+            origin,
+            None,
+            None,
+            None,
+        )
+    }
+}
+
 /// `BuildingTypeClass::CanPlaceAt @ 0x00464AC0`: a `PlaceAnywhere=` type
 /// stands anywhere (`0x00464AC0..0x00464ACC`); otherwise
 /// `TechnoTypeClass::CanPlaceAt @ 0x00716150` walks the foundation list from
@@ -126,8 +160,19 @@ impl LiftedUnit {
 /// its isolated query through this same walk and every nested Cell decision.
 /// `lifted` reads the map as it stands while that Unit is lifted for the
 /// test ([`LiftedUnit`]).
-pub fn can_place_building_at(
-    sim: &Simulation,
+pub(crate) fn can_place_building_at(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
     ty: &ObjectType,
@@ -142,7 +187,7 @@ pub fn can_place_building_at(
     if origin == (0, 0) {
         return false;
     }
-    let Some(terrain) = sim.resolved_terrain.as_ref() else {
+    let Some(terrain) = resolved_terrain else {
         return false;
     };
     let canonical = NativeCellQuery::canonical(terrain);
@@ -153,18 +198,18 @@ pub fn can_place_building_at(
     for (dx, dy) in ty.foundation.cell_offsets() {
         let cell = cells.lookup((origin.0.wrapping_add(dx), origin.1.wrapping_add(dy)));
         if is_clear_to_build(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            resolved_terrain,
+            overlays,
             rules,
             registry,
             cell,

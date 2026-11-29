@@ -20,10 +20,16 @@ use crate::sim::world::FrameEffects;
 pub mod jumpjet_flight;
 
 use crate::sim::cell_kernel::{WorldCoordinate, cell_center};
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::mission::authority::mission_jumpjet_move_to_completion_exact;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::map_size_diamond;
 use crate::util::lepton::lepton_to_cell_packed;
@@ -449,22 +455,30 @@ pub(crate) fn infantry_destination_coordinate(
 /// Mutable owner/map receiver for one class order. The raw landing callback
 /// and NavCom publication execute before later reads in that same order.
 struct WorldOrderHost<'a> {
-    sim: &'a mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &'a mut ObjectSubstrate,
+    interner: &'a crate::sim::intern::StringInterner,
+    terrain_objects: &'a TerrainObjectStore,
+    rng: &'a mut crate::sim::rng::SimRng,
+    zone_grid: Option<&'a ZoneGrid>,
+    path_grid_slot: &'a Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &'a Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
+    binary_frame: u32,
     id: u64,
     rules: &'a crate::rules::ruleset::RuleSet,
 }
 
 impl WorldOrderHost<'_> {
     fn owner(&self) -> &crate::sim::game_entity::GameEntity {
-        self.sim
-            .substrate
+        self.substrate
             .entities
             .get(self.id)
             .expect("Jumpjet order owner exists")
     }
     fn terrain(&self) -> &crate::map::resolved_terrain::ResolvedTerrainGrid {
-        self.sim
-            .resolved_terrain
+        self.resolved_terrain
             .as_ref()
             .expect("Jumpjet order map admitted")
     }
@@ -476,17 +490,17 @@ impl WorldOrderHost<'_> {
     ) -> Option<(i16, i16)> {
         use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint};
         nearby_passable_cell(
-            self.sim.playfield_bounds(),
-            self.sim.playfield_size_height(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities,
-            &self.sim.terrain_objects,
-            self.sim.zone_grid.as_ref(),
-            self.sim.path_grid.as_deref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
-            self.sim.session.binary_frame(),
+            self.playfield_bounds,
+            self.playfield_size_height,
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            self.terrain_objects,
+            self.zone_grid,
+            self.path_grid_slot.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlays,
+            self.binary_frame,
             (i32::from(seed.0), i32::from(seed.1)),
             NearbyArgs {
                 allow_bridge_cells,
@@ -505,9 +519,9 @@ impl WorldOrderHost<'_> {
 impl JumpjetOrderHost for WorldOrderHost<'_> {
     fn withdraw_landing(&mut self, destination: DriveCoord) {
         Simulation::object_raw_receiver_at(
-            &mut self.sim.substrate,
-            &self.sim.path_grid,
-            &self.sim.resolved_terrain,
+            &mut *self.substrate,
+            self.path_grid_slot,
+            self.resolved_terrain,
             self.id,
             destination,
             false,
@@ -575,13 +589,13 @@ impl JumpjetOrderHost for WorldOrderHost<'_> {
     fn infantry_destination(&mut self, centre: DriveCoord) -> Option<DriveCoord> {
         infantry_destination_coordinate(
             centre,
-            self.sim.resolved_terrain.as_ref().unwrap(),
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.entities,
+            self.resolved_terrain.as_ref().unwrap(),
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.occupancy,
+            &self.substrate.entities,
             self.rules,
-            &self.sim.interner,
-            &mut self.sim.scenario_rng,
+            self.interner,
+            &mut *self.rng,
         )
     }
     /// Move_To's store of the reached cell into NavCom (`0x0054B44B`).
@@ -589,7 +603,7 @@ impl JumpjetOrderHost for WorldOrderHost<'_> {
         let (x, y) = self
             .terrain()
             .native_cell_coord(self.cell_identity([destination.x, destination.y]));
-        let entity = self.sim.substrate.entities.get_mut(self.id).unwrap();
+        let entity = self.substrate.entities.get_mut(self.id).unwrap();
         let note = entity.note_names();
         entity.navigation.store_nav_com(
             Some(crate::sim::components::NavTargetRef::cell(
@@ -676,7 +690,21 @@ impl Simulation {
         map_size_diamond(self.playfield_bounds(), self.playfield_size_height())?;
         self.resolved_terrain.as_ref()?;
         self.with_jumpjet_process(id, |runtime, sim| {
-            let mut host = WorldOrderHost { sim, id, rules };
+            let mut host = WorldOrderHost {
+                playfield_bounds: sim.playfield_bounds(),
+                playfield_size_height: sim.playfield_size_height(),
+                substrate: &mut sim.substrate,
+                interner: &sim.interner,
+                terrain_objects: &sim.terrain_objects,
+                rng: &mut sim.scenario_rng,
+                zone_grid: sim.zone_grid.as_ref(),
+                path_grid_slot: &sim.path_grid,
+                resolved_terrain: &sim.resolved_terrain,
+                overlays: sim.overlay_grid.as_ref(),
+                binary_frame: sim.session.binary_frame(),
+                id,
+                rules,
+            };
             order(runtime, &mut host)
         })
     }

@@ -7,14 +7,22 @@ use super::GameEntity;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::entity_store::EntityStore;
+#[cfg(test)]
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
+#[cfg(test)]
+use crate::sim::overlay_grid::OverlayGrid;
+#[cfg(test)]
+use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 #[cfg(test)]
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::voxel_anim::VoxelAnimStore;
+#[cfg(test)]
+use crate::sim::wave::ActiveWaveLinks;
 pub(crate) use receiver::ares_cell_spread_items;
 pub(crate) use receiver::ares_cell_spread_technos;
 pub(crate) use receiver::recover_ares_emp_foot_mission;
@@ -1746,14 +1754,36 @@ mod receiver {
         }
 
         fn tower_fire_error(
-            sim: &Simulation,
+            occupancy: &OccupancyGrid,
+            entities: &EntityStore,
+            voxel_anims: &VoxelAnimStore,
+            interner: &StringInterner,
+            terrain_objects: &TerrainObjectStore,
+            session: &ScenarioSession,
+            alliances: &HouseAlliances,
+            active_wave_links: &ActiveWaveLinks,
+            houses: &Houses,
+            terrain: Option<&ResolvedTerrainGrid>,
+            overlays: Option<&OverlayGrid>,
+            power_states: &PowerStates,
             rules: &RuleSet,
             tower: u64,
             target: u64,
         ) -> crate::sim::combat::fire_error::FireError {
-            let firer = sim.entities().get(tower).unwrap();
+            let firer = entities.get(tower).unwrap();
             crate::sim::combat::fire_error_world::FireSubject {
-                world: sim,
+                occupancy,
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                active_wave_links,
+                houses,
+                terrain,
+                overlays,
+                power_states,
                 rules,
                 fog: None,
                 firer,
@@ -1774,7 +1804,23 @@ mod receiver {
             let (mut sim, rules, target, source, slot) = building_scene("ImmuneToEMP=no\n");
             let owner = sim.entities().get(target).unwrap().owner();
             assert_eq!(
-                tower_fire_error(&sim, &rules, target, source),
+                tower_fire_error(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &rules,
+                    target,
+                    source
+                ),
                 FireError::Ok
             );
             let focus = Some(TargetKind::Entity(source));
@@ -1813,7 +1859,23 @@ mod receiver {
                 Some(false)
             );
             assert_eq!(
-                tower_fire_error(&sim, &rules, target, source),
+                tower_fire_error(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &rules,
+                    target,
+                    source
+                ),
                 FireError::Cant
             );
             assert!(sim.entities().get(target).unwrap().building_online());
@@ -1873,7 +1935,23 @@ mod receiver {
                 "delayed shared Guard clears Focus"
             );
             assert_eq!(
-                tower_fire_error(&sim, &rules, target, source),
+                tower_fire_error(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &rules,
+                    target,
+                    source
+                ),
                 FireError::Ok
             );
             // Re-enter the real tower attack handler after recovery and consume

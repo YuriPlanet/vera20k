@@ -2607,7 +2607,18 @@ fn a_weapon_attach_effect_requirement_gates_the_fire_error() {
             sim.update_phobos_attach_effects(victim, &rules);
         }
         crate::sim::combat::fire_error_world::FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: sim.substrate.entities.get(attacker).unwrap(),

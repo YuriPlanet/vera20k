@@ -72,14 +72,43 @@ fn stock_sniper_damage_retaliation_uses_wall_context_before_sight_fallback() {
         }
         *sim.overlay_grid = Some(overlays);
         assert!(
-            combat_targeting::should_retaliate(&sim, rules, victim, source),
+            combat_targeting::should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                rules,
+                victim,
+                source
+            ),
             "the non-range refusal gates must admit this source"
         );
         let actor = sim.substrate.entities.get(victim).unwrap();
         assert_eq!(actor.mission.current().known(), Some(MissionType::Guard));
         assert!(actor.attack_target.target().is_none());
         let subject = super::fire_error_world::FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules,
             fog: Some(sim.fog.fire_view(&sim.house_alliances)),
             firer: actor,
@@ -465,7 +494,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
     for human in [false, true] {
         let (sim, rules) = tank(human);
         assert!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             "baseline, human {human}"
         );
     }
@@ -480,7 +527,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
             .drain
             .set_target_for_test(Some(9));
         assert_eq!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             human,
             "draining, human {human}"
         );
@@ -494,7 +559,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
         .unwrap()
         .seldom
         .slave = crate::sim::slave_manager::SlaveLink::for_test(Some(9), Vec::new());
-    assert!(!should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE));
+    assert!(!should_retaliate(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        GATE_VICTIM,
+        GATE_SOURCE
+    ));
     // `0x00708899`: the source is disguised to the victim's house as one of
     // its own (vt+0xC8).
     let (mut sim, rules) = tank(false);
@@ -507,7 +590,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
         .disguise
         .get_or_insert_with(Default::default)
         .acquire(0, None, Some(victim_owner));
-    assert!(!should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE));
+    assert!(!should_retaliate(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        GATE_VICTIM,
+        GATE_SOURCE
+    ));
     // `0x00708905..0x007089A5`: a human's C4 infantryman leaves a building
     // alone; a computer's does not.
     for human in [false, true] {
@@ -519,7 +620,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
             human,
         );
         assert_eq!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             !human,
             "C4 against a building, human {human}"
         );
@@ -536,7 +655,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
             false,
         );
         assert_eq!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             !suicide,
             "Suicide={suicide}"
         );
@@ -550,7 +687,25 @@ fn gsi_04_07_should_retaliate_world_refusals() {
         EntityCategory::Unit,
         false,
     );
-    assert!(!should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE));
+    assert!(!should_retaliate(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        GATE_VICTIM,
+        GATE_SOURCE
+    ));
 }
 
 /// NPExt item 42: an AI victim that already holds an attack target keeps it
@@ -577,7 +732,25 @@ fn npatch_an_ai_victim_with_a_target_does_not_retaliate() {
             rules.set_npatch_for_test(true);
         }
         assert_eq!(
-            should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
+            should_retaliate(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                GATE_VICTIM,
+                GATE_SOURCE
+            ),
             !npatch,
             "held target, NPatch {npatch}"
         );
@@ -599,7 +772,20 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         false,
     );
     assert!(!combat_targeting::should_retaliate(
-        &sim,
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
         &rules,
         GATE_VICTIM,
         GATE_SOURCE
@@ -622,7 +808,20 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         .occupants_mut()
         .add_for_test(occupant_id);
     assert!(combat_targeting::should_retaliate(
-        &sim,
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
         &rules,
         GATE_VICTIM,
         GATE_SOURCE

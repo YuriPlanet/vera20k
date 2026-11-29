@@ -1455,7 +1455,26 @@ fn ares_prism_break_support_and_a_sale_break_up_the_network() {
         .attack_target
         .set_for_test(Some(target));
     assert_eq!(
-        fire_error_at(&fixture.sim, &fixture.rules, breaker, Some(target), 0, true,),
+        fire_error_at(
+            &fixture.sim.substrate.occupancy,
+            &fixture.sim.substrate.entities,
+            &fixture.sim.substrate.voxel_anims,
+            &fixture.sim.interner,
+            &fixture.sim.terrain_objects,
+            &fixture.sim.session,
+            &fixture.sim.fog,
+            &fixture.sim.house_alliances,
+            &fixture.sim.active_wave_links,
+            &fixture.sim.houses,
+            fixture.sim.resolved_terrain.as_ref(),
+            fixture.sim.overlay_grid.as_ref(),
+            &fixture.sim.power_states,
+            &fixture.rules,
+            breaker,
+            Some(target),
+            0,
+            true,
+        ),
         FireError::Ok
     );
     ares_attack(&mut fixture, breaker);

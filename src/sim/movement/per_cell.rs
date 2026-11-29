@@ -43,6 +43,7 @@ use crate::sim::world::cell_overlay;
 use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::each_represented_player_map;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::house_return_cell;
 use crate::sim::world::promote_entity_playfield_membership_after_move;
 use crate::sim::world::refresh_object_sight_border;
@@ -307,7 +308,23 @@ impl Simulation {
         }
         let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
             .lookup_world(location.x, location.y);
-        let refused = self.foot_can_enter(
+        let refused = foot_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             id,
             cell,
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,

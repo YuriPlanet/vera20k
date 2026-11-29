@@ -45,22 +45,38 @@
 //!   reads past the list natively; VERA shows no pod.
 
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{
     NearbyArgs, NearbyFootprint, NearbySearchOptions, PassabilityArgs,
 };
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::cell_grid;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
 };
@@ -225,7 +241,28 @@ pub(super) fn launch(
                 found.0.wrapping_add(dx as i16),
                 found.1.wrapping_add(dy as i16),
             );
-            if can_enter(sim, rules, id, neighbour, EntryQueryMode::CheckLocomotor) {
+            if can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                rules,
+                id,
+                neighbour,
+                EntryQueryMode::CheckLocomotor,
+            ) {
                 target = neighbour;
                 break;
             }
@@ -246,14 +283,51 @@ pub(super) fn launch(
 /// The object's IsCellOccupied (vt+0x1AC) at `cell` with `(-1, -1, NULL)`
 /// answers 0 (Move::OK).
 fn can_enter(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     id: u64,
     cell: (i16, i16),
     mode: EntryQueryMode,
 ) -> bool {
-    sim.mover_can_enter(id, cell, InfantryEntryArgs::REPAIR, mode, rules)
-        .is_ok_and(|code| code == 0)
+    mover_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        cell,
+        InfantryEntryArgs::REPAIR,
+        mode,
+        rules,
+    )
+    .is_ok_and(|code| code == 0)
 }
 
 /// TechnoExt::CreateWithDroppod (`0x10044030`): the Foot lands at `coord`
@@ -274,7 +348,28 @@ pub(crate) fn create_with_drop_pod(
 ) -> bool {
     // GetCellAt(CoordStruct), toward zero.
     let cell = ((coord.x / 256) as i16, (coord.y / 256) as i16);
-    if !can_enter(sim, rules, id, cell, EntryQueryMode::SkipLocomotor) {
+    if !can_enter(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        rules,
+        id,
+        cell,
+        EntryQueryMode::SkipLocomotor,
+    ) {
         return false;
     }
     let Some(entity) = sim.substrate.entities.get_mut(id) else {

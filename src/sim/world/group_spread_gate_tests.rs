@@ -6,6 +6,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::world::Simulation;
+use crate::sim::world::command_schedule::adjust_staged_megamission_destinations;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::command_schedule::take_frame_commands_for_test;
 use crate::sim::world::common_raw_test_terrain_cell;
@@ -147,7 +148,28 @@ fn a_run_on_coordinates_no_cell_token_expresses_keeps_its_records() {
         .map(super::QueuedCommand::from_envelope)
         .collect();
     let before = run.clone();
-    sim.adjust_staged_megamission_destinations(&mut run, &rules, None);
+    adjust_staged_megamission_destinations(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &mut run,
+        &rules,
+        None,
+    );
     assert_eq!(run, before);
 
     sim.apply_due_commands(&records, &rules, 0, &mut Default::default());
@@ -213,7 +235,28 @@ fn a_moving_member_takes_its_probe_ray_from_its_head() {
         .unwrap();
     assert!(loco.ensure_installed_track_state());
     assert!(loco.store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(16, 16, 0))));
-    sim.adjust_staged_megamission_destinations(&mut commands, &rules, None);
+    adjust_staged_megamission_destinations(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &mut commands,
+        &rules,
+        None,
+    );
     let destination = |command: &CommandEnvelope| match command.payload {
         Command::Move {
             target_rx,
@@ -269,7 +312,28 @@ fn planning_flags_use_the_production_group_destination_distributor() {
         })
         .collect();
     let mut ordinary = commands.clone();
-    sim.adjust_staged_megamission_destinations(&mut ordinary, &rules, None);
+    adjust_staged_megamission_destinations(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &mut ordinary,
+        &rules,
+        None,
+    );
     assert!(
         ordinary
             .iter()
@@ -298,7 +362,28 @@ fn planning_flags_use_the_production_group_destination_distributor() {
     let destination = i32::from_le_bytes(record.payload()[12..16].try_into().unwrap());
     record.payload_mut()[12..16].copy_from_slice(&(destination + 65536 * 1000).to_le_bytes());
     let before = distinct.clone();
-    sim.adjust_staged_megamission_destinations(&mut distinct, &rules, None);
+    adjust_staged_megamission_destinations(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &mut distinct,
+        &rules,
+        None,
+    );
     assert_eq!(
         distinct, before,
         "raw destination identity, not projected geometry, owns the run"
@@ -320,7 +405,28 @@ fn planning_flags_use_the_production_group_destination_distributor() {
                 CommandEnvelope::new(owner, 1, Command::PlanningRecord { record })
             })
             .collect();
-        sim.adjust_staged_megamission_destinations(&mut planned, &rules, None);
+        adjust_staged_megamission_destinations(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &mut planned,
+            &rules,
+            None,
+        );
         for (actual, expected) in planned.iter().zip(&ordinary) {
             let Command::PlanningRecord { record } = &actual.payload else {
                 unreachable!()

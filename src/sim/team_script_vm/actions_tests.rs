@@ -18,6 +18,7 @@ use crate::sim::team_script_vm::{
     TeamTaskForceEntry, TeamTypeDefinition, member_type_identity,
 };
 use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::answer_batched_direct_scans;
 use crate::sim::world::batch_target_scans;
 #[cfg(test)]
 use crate::sim::world::batched_scans_used;
@@ -754,7 +755,35 @@ fn a_patrol_takes_its_batched_answer_while_its_leader_stands() {
             )
             .unwrap();
             if answered {
-                sim.answer_batched_direct_scans(&[leader], ScanMission::Guard, &rules, None);
+                answer_batched_direct_scans(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.display,
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    &mut sim.scan_batch,
+                    sim.zone_grid.as_ref(),
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &[leader],
+                    ScanMission::Guard,
+                    &rules,
+                    None,
+                );
             }
             change(&mut sim, team, leader);
             sim.team_step_script(team, &rules, None, &mut FrameEffects::default());

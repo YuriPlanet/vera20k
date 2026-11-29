@@ -7,6 +7,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::Simulation;
 use crate::sim::world::cost_of;
+use crate::sim::world::greatest_threat_represented;
 use crate::sim::world::intern_rule_type_ids;
 
 fn scene() -> Option<(
@@ -88,15 +89,32 @@ fn retail_ai_engineer_takes_a_critically_damaged_own_building() {
     let Some((mut sim, rules, registry, engineer, building)) = scene() else {
         return;
     };
-    let pick = sim
-        .greatest_threat_represented(
-            &rules,
-            Some(&registry),
-            engineer,
-            super::super::ScanMission::AreaGuard,
-            None,
-        )
-        .and_then(crate::sim::combat::TargetKind::object_id);
+    let pick = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        Some(&registry),
+        engineer,
+        super::super::ScanMission::AreaGuard,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
     assert_eq!(pick, Some(building));
 }
 
@@ -113,15 +131,32 @@ fn retail_ai_engineer_refuses_a_friendly_building_above_condition_red() {
         .health
         .set_for_test(strength / 2);
     assert!(rules.general.condition_red < 0.5);
-    let pick = sim
-        .greatest_threat_represented(
-            &rules,
-            Some(&registry),
-            engineer,
-            super::super::ScanMission::AreaGuard,
-            None,
-        )
-        .and_then(crate::sim::combat::TargetKind::object_id);
+    let pick = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        Some(&registry),
+        engineer,
+        super::super::ScanMission::AreaGuard,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
     assert_eq!(pick, None);
 }
 
@@ -142,7 +177,25 @@ fn all_retail_engineers_obey_the_condition_red_boundary() {
                 .health
                 .set_for_test(health);
             assert_eq!(
-                sim.greatest_threat_represented(
+                greatest_threat_represented(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.zone_grid.as_ref(),
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
                     &rules,
                     Some(&registry),
                     engineer,
@@ -179,7 +232,25 @@ fn engineer_allied_cost_gate_is_nonzero_not_positive() {
             cost
         );
         assert_eq!(
-            sim.greatest_threat_represented(
+            greatest_threat_represented(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
                 &rules,
                 Some(&registry),
                 engineer,
@@ -207,7 +278,25 @@ fn enemy_buildings_bypass_engineer_allied_health_and_cost_gates() {
         .health
         .set_for_test(rules.object("GAPOWR").unwrap().strength);
     assert_eq!(
-        sim.greatest_threat_represented(
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
             &rules,
             Some(&registry),
             engineer,
@@ -238,7 +327,25 @@ fn engineer_gate_applies_to_other_allied_houses_too() {
             .health
             .set_for_test(health);
         assert_eq!(
-            sim.greatest_threat_represented(
+            greatest_threat_represented(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
                 &rules,
                 Some(&registry),
                 engineer,

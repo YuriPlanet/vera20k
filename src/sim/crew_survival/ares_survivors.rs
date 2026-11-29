@@ -15,6 +15,7 @@ use crate::sim::movement::{ScatterFlags, ground_pose, locomotor::MovementLayer, 
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::world::entity_object_type;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
 use crate::util::fixed_math::SimFixed;
@@ -450,7 +451,7 @@ impl Simulation {
                             sim.scenario_rng.next_range_u32_inclusive(1, 100) as i32 <= chance
                         } else if chance < 0 && unit_fallback {
                             cell.is_some_and(|cell| {
-                                matches!(sim.foot_can_enter(
+                                matches!(foot_can_enter(sim.playfield_bounds(), sim.object_placement_scope_depth(), &sim.substrate.occupancy, &sim.substrate.raw_cell_occupation, &sim.substrate.entities, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools, &sim.fog, &sim.house_alliances, &sim.team_script_vm, &sim.houses, sim.resolved_terrain.as_ref(), sim.overlay_grid.as_ref(), &sim.ares_firestorm,
                             id,
                             cell,
                             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,

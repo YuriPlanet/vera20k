@@ -27,6 +27,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 #[cfg(all(test, tests_sim_movement))]
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::update_techno_discovery_from_shroud;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO};
@@ -807,7 +808,29 @@ impl Simulation {
             height: 0,
             previous_cell: None,
         };
-        if self.foot_can_enter(id, cell, args, rules)? != 0 {
+        if foot_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            cell,
+            args,
+            rules,
+        )? != 0
+        {
             return self.tube_exit_blocked(id, rules, registry, effects);
         }
 

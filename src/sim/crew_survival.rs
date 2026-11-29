@@ -118,6 +118,7 @@ use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::{
@@ -1027,7 +1028,23 @@ impl Simulation {
         let code = match self.resolved_terrain.as_ref() {
             Some(terrain) => {
                 let cell = terrain.native_cell_identity((rx as i16, ry as i16));
-                self.foot_can_enter(
+                foot_can_enter(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
                     passenger,
                     cell,
                     crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,

@@ -554,7 +554,30 @@ fn restart_production(
         .base_plan_mut()
         .insert_rebuild_node(index, node, slot_zero, drop_later_same_type);
     house.ai_production_mut().set_mode(1);
-    choose_building(sim, rules, owner, registry);
+    choose_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner,
+        registry,
+    );
     true
 }
 

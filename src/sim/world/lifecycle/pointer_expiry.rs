@@ -1916,12 +1916,12 @@ impl Simulation {
                     "the expiry of {expired_id} changed wave {listener_id}, which the expiry \
                      index passes over"
                 );
-                if owner_cleared && self.active_wave_links.get(&expired_id) == Some(&listener_id) {
+                if owner_cleared {
                     // TechnoClass keeps the Wave link through the dying/deferred
                     // interval. Once the exact owner pointer expires, retaining
                     // this Rust projection would serialize a link whose Wave
                     // owner is now null.
-                    self.active_wave_links.remove(&expired_id);
+                    self.active_wave_links.unlink(expired_id, listener_id);
                 }
             } else {
                 // The one roster kind with no callback: a smudge's

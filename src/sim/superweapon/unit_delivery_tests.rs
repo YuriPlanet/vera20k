@@ -416,7 +416,13 @@ fn unit_delivery_base_override_survives_save_and_capture_without_affecting_ordin
     let other = restored.interner.get("Russians").unwrap();
     restored.change_owner_with_rules(id, other, &rules, None, &mut FrameEffects::default());
     assert!(!crate::sim::production::is_within_build_area(
-        &restored,
+        &restored.substrate.occupancy,
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &restored.debug_tools,
+        &restored.house_alliances,
+        &restored.houses,
         &rules,
         "Russians",
         rules.object("GAPOWR").unwrap(),
@@ -961,7 +967,13 @@ fn unit_delivery_no_base_normal_building_still_serves_build_off_ally() {
         sim.session.game_options_mut_for_test().build_off_ally = build_off_ally;
         assert_eq!(
             crate::sim::production::is_within_build_area(
-                &sim,
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.house_alliances,
+                &sim.houses,
                 &rules,
                 "Americans",
                 placed,

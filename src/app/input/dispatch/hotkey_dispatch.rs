@@ -408,7 +408,7 @@ pub(in crate::app::input) fn ready_tab_factory(
     rules: &crate::rules::ruleset::RuleSet,
     held: u64,
 ) -> Option<u64> {
-    crate::sim::production::object_find_factory(sim, rules, held, false, rules.ares_form())
+    sim.object_find_factory(rules, held, false, rules.ares_form())
 }
 
 /// Placement start centres the foundation on the Cell of `factory`, the

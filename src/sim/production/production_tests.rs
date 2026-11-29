@@ -977,7 +977,15 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     let americans = sim.interner.intern("Americans");
     assert_eq!(
         super::find_factory(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             americans,
             rules.object("MTNK").unwrap(),
@@ -990,7 +998,15 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     );
     assert_eq!(
         super::find_factory(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             americans,
             rules.object("DEST").unwrap(),

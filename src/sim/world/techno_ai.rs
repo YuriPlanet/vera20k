@@ -142,204 +142,197 @@ impl Simulation {
     /// The existing Techno+324 link, including its native dying/deferred
     /// interval. Readers must not reconstruct it from the Wave registry.
     pub fn active_wave_id(&self, owner_id: u64) -> Option<u64> {
-        active_wave_id(&self.active_wave_links, owner_id)
+        self.active_wave_links.wave_of(owner_id)
     }
 }
 
-/// The existing Techno+324 link, including its native dying/deferred
-/// interval. Readers must not reconstruct it from the Wave registry.
-pub fn active_wave_id(
-    active_wave_links: &std::collections::BTreeMap<u64, u64>,
-    owner_id: u64,
-) -> Option<u64> {
-    active_wave_links.get(&owner_id).copied()
-}
+/// `overlay_registry` reaches the range query an Ares Magnetron asks.
+pub(crate) fn wave_update_context(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    wave: &crate::sim::wave::Wave,
+    rules: &RuleSet,
+) -> crate::sim::wave::WaveUpdateContext {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::projectile::ProjectileCoord;
+    let ares_weapon = if rules.ares() {
+        ares_wave_weapon(interner, wave, rules)
+    } else {
+        None
+    };
+    // Ares WaveClass_Update_Beam (Ares.dll 10057290) asks GetFLH for the
+    // owner's wave slot (TechnoExt+8), not index 0.
+    let flh_index = |entity: &crate::sim::game_entity::GameEntity| {
+        ares_weapon.map_or(0, |_| i32::from(entity.ares_wave_weapon_slot()))
+    };
 
-pub(crate) fn clear_active_wave_link(
-    active_wave_links: &mut std::collections::BTreeMap<u64, u64>,
-    wave_id: u64,
-) {
-    active_wave_links.retain(|_, linked_wave_id| *linked_wave_id != wave_id);
+    // WaveClass keeps raw owner/target pointers through the represented
+    // dying interval. Only PointerExpired makes either identity null.
+    let owner = wave.owner_id().and_then(|owner_id| entities.get(owner_id));
+    // The tracking distance reads Location (`0x00762BB4`), independently
+    // of the GetFLH(0, null) geometry call (`0x00762AF0`).
+    let owner_position = owner.map(|entity| {
+        let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+        ProjectileCoord::new(location.x, location.y, location.z)
+    });
+    let owner_current_target = owner.and_then(|entity| entity.attack_target.target());
+    let owner_fire_coordinate = owner.and_then(|entity| {
+        let object = interner.object_type(entity.type_ref(), rules)?;
+        // GetFLH(0, null) still mirrors by the owner's current burst
+        // parity (+0x3B8, `0x006F3C82`), as FireAt's own call does.
+        let burst_index = (entity.seldom.weapon_burst.index() & 1) as u8;
+        Some(
+            crate::sim::combat::fire_coord::fire_coordinate(
+                entities,
+                interner,
+                terrain_objects,
+                terrain,
+                session.binary_frame(),
+                rules,
+                &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
+                object,
+                flh_index(entity),
+                burst_index,
+                crate::rules::flh::Flh::default(),
+            )
+            .coord,
+        )
+    });
+    // The target's vt+0x58 (`0x00762BD1`, `0x00762D2C`), which an object
+    // forwards to its GetCoords (`0x00410540`).
+    let target_position = match wave.target_ref() {
+        Some(target @ TargetKind::Entity(_)) => {
+            crate::sim::movement::ground_pose::target_get_target_coords(
+                target,
+                entities,
+                voxel_anims,
+                terrain_objects,
+                terrain,
+            )
+            .map(|coords| ProjectileCoord::new(coords.x, coords.y, coords.z))
+        }
+        Some(TargetKind::Cell(rx, ry)) => Some(wave_cell_target_position(
+            terrain,
+            shared_cell_dummy,
+            rx,
+            ry,
+        )),
+        None => None,
+    };
+    let target_is_unit = match wave.target_ref() {
+        Some(TargetKind::Entity(id)) => entities
+            .get(id)
+            .is_some_and(|entity| entity.category() == EntityCategory::Unit),
+        _ => false,
+    };
+    let ares = ares_weapon.map(|weapon| {
+        use crate::rules::ares_weapon::WaveReverseTarget;
+        let target_class = match wave.target_ref() {
+            Some(TargetKind::Entity(id)) => {
+                entities.get(id).map(|entity| match entity.category() {
+                    EntityCategory::Unit => WaveReverseTarget::Vehicle,
+                    EntityCategory::Aircraft => WaveReverseTarget::Aircraft,
+                    EntityCategory::Structure => WaveReverseTarget::Building,
+                    EntityCategory::Infantry => WaveReverseTarget::Infantry,
+                })
+            }
+            _ => None,
+        };
+        let in_range = match (owner, wave.target_ref(), target_position) {
+            (Some(entity), Some(target), Some(target_position)) => {
+                if wave.wave_type() == 3 {
+                    target_scan::can_fire_at(
+                        occupancy,
+                        entities,
+                        voxel_anims,
+                        interner,
+                        terrain_objects,
+                        session,
+                        fog,
+                        alliances,
+                        active_wave_links,
+                        houses,
+                        terrain,
+                        overlays,
+                        power_states,
+                        rules,
+                        entity.stable_id(),
+                        target,
+                        i32::from(entity.ares_wave_weapon_slot()),
+                    )
+                } else {
+                    // Owner GetCoords (vt+0x48) to the target's vt+0x58:
+                    // Range >= sqrt(dx²+dy²+dz²) / sqrt(2), compared
+                    // exactly as 2*Range² >= d² (x87 ulp ties aside).
+                    crate::sim::movement::ground_pose::target_get_coords(
+                        TargetKind::Entity(entity.stable_id()),
+                        entities,
+                        voxel_anims,
+                        terrain_objects,
+                        terrain
+                            .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+                            .as_ref(),
+                    )
+                    .is_some_and(|owner| {
+                        let squared = [
+                            owner.x - target_position.x,
+                            owner.y - target_position.y,
+                            owner.z - target_position.z,
+                        ]
+                        .map(|axis| i64::from(axis).pow(2))
+                        .iter()
+                        .sum::<i64>();
+                        let range = i64::from(weapon.range_leptons);
+                        range >= 0 && 2 * range * range >= squared
+                    })
+                }
+            }
+            _ => false,
+        };
+        crate::sim::wave::AresWaveTracking {
+            in_range,
+            reversed: weapon
+                .ares_visuals
+                .wave_reversed_against(target_class.unwrap_or(WaveReverseTarget::Other)),
+        }
+    });
+    // NPATCH (NPExt bug-fix changelog item 85, issue #2986): the magnetic
+    // wave's tracking bound is the owner's weapon 0 range, the slot the
+    // wave code reads (GetWeapon(0) at `0x0075F330`).
+    let magnetic_range_leptons = (rules.npatch_fixes() && wave.wave_type() == 3)
+        .then(|| {
+            let entity = owner?;
+            let object = interner.object_type(entity.type_ref(), rules)?;
+            crate::sim::combat::combat_weapon::get_weapon(
+                entity, object, 0, entities, rules, interner,
+            )
+            .map(|weapon| weapon.range_leptons)
+        })
+        .flatten();
+    crate::sim::wave::WaveUpdateContext {
+        owner_position,
+        owner_fire_coordinate,
+        owner_current_target,
+        target_position,
+        target_is_unit,
+        magnetic_range_leptons,
+        ares,
+    }
 }
 
 impl Simulation {
-    /// `overlay_registry` reaches the range query an Ares Magnetron asks.
-    pub(crate) fn wave_update_context(
-        &self,
-        wave: &crate::sim::wave::Wave,
-        rules: &RuleSet,
-    ) -> crate::sim::wave::WaveUpdateContext {
-        use crate::sim::combat::TargetKind;
-        use crate::sim::projectile::ProjectileCoord;
-        let ares_weapon = if rules.ares() {
-            ares_wave_weapon(&self.interner, wave, rules)
-        } else {
-            None
-        };
-        // Ares WaveClass_Update_Beam (Ares.dll 10057290) asks GetFLH for the
-        // owner's wave slot (TechnoExt+8), not index 0.
-        let flh_index = |entity: &crate::sim::game_entity::GameEntity| {
-            ares_weapon.map_or(0, |_| i32::from(entity.ares_wave_weapon_slot()))
-        };
-
-        // WaveClass keeps raw owner/target pointers through the represented
-        // dying interval. Only PointerExpired makes either identity null.
-        let owner = wave
-            .owner_id()
-            .and_then(|owner_id| self.substrate.entities.get(owner_id));
-        // The tracking distance reads Location (`0x00762BB4`), independently
-        // of the GetFLH(0, null) geometry call (`0x00762AF0`).
-        let owner_position = owner.map(|entity| {
-            let location = crate::sim::movement::ground_pose::object_location(
-                entity,
-                self.resolved_terrain.as_ref(),
-            );
-            ProjectileCoord::new(location.x, location.y, location.z)
-        });
-        let owner_current_target = owner.and_then(|entity| entity.attack_target.target());
-        let owner_fire_coordinate = owner.and_then(|entity| {
-            let object = self.interner.object_type(entity.type_ref(), rules)?;
-            // GetFLH(0, null) still mirrors by the owner's current burst
-            // parity (+0x3B8, `0x006F3C82`), as FireAt's own call does.
-            let burst_index = (entity.seldom.weapon_burst.index() & 1) as u8;
-            Some(
-                crate::sim::combat::fire_coord::fire_coordinate(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    rules,
-                    &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
-                    object,
-                    flh_index(entity),
-                    burst_index,
-                    crate::rules::flh::Flh::default(),
-                )
-                .coord,
-            )
-        });
-        // The target's vt+0x58 (`0x00762BD1`, `0x00762D2C`), which an object
-        // forwards to its GetCoords (`0x00410540`).
-        let target_position = match wave.target_ref() {
-            Some(target @ TargetKind::Entity(_)) => {
-                crate::sim::movement::ground_pose::target_get_target_coords(
-                    target,
-                    &self.substrate.entities,
-                    &self.substrate.voxel_anims,
-                    &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                )
-                .map(|coords| ProjectileCoord::new(coords.x, coords.y, coords.z))
-            }
-            Some(TargetKind::Cell(rx, ry)) => Some(wave_cell_target_position(
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
-                rx,
-                ry,
-            )),
-            None => None,
-        };
-        let target_is_unit = match wave.target_ref() {
-            Some(TargetKind::Entity(id)) => self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Unit),
-            _ => false,
-        };
-        let ares = ares_weapon.map(|weapon| {
-            use crate::rules::ares_weapon::WaveReverseTarget;
-            let target_class = match wave.target_ref() {
-                Some(TargetKind::Entity(id)) => {
-                    self.substrate
-                        .entities
-                        .get(id)
-                        .map(|entity| match entity.category() {
-                            EntityCategory::Unit => WaveReverseTarget::Vehicle,
-                            EntityCategory::Aircraft => WaveReverseTarget::Aircraft,
-                            EntityCategory::Structure => WaveReverseTarget::Building,
-                            EntityCategory::Infantry => WaveReverseTarget::Infantry,
-                        })
-                }
-                _ => None,
-            };
-            let in_range = match (owner, wave.target_ref(), target_position) {
-                (Some(entity), Some(target), Some(target_position)) => {
-                    if wave.wave_type() == 3 {
-                        target_scan::can_fire_at(
-                            self,
-                            rules,
-                            entity.stable_id(),
-                            target,
-                            i32::from(entity.ares_wave_weapon_slot()),
-                        )
-                    } else {
-                        // Owner GetCoords (vt+0x48) to the target's vt+0x58:
-                        // Range >= sqrt(dx²+dy²+dz²) / sqrt(2), compared
-                        // exactly as 2*Range² >= d² (x87 ulp ties aside).
-                        crate::sim::movement::ground_pose::target_get_coords(
-                            TargetKind::Entity(entity.stable_id()),
-                            &self.substrate.entities,
-                            &self.substrate.voxel_anims,
-                            &self.terrain_objects,
-                            self.resolved_terrain
-                                .as_ref()
-                                .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
-                                .as_ref(),
-                        )
-                        .is_some_and(|owner| {
-                            let squared = [
-                                owner.x - target_position.x,
-                                owner.y - target_position.y,
-                                owner.z - target_position.z,
-                            ]
-                            .map(|axis| i64::from(axis).pow(2))
-                            .iter()
-                            .sum::<i64>();
-                            let range = i64::from(weapon.range_leptons);
-                            range >= 0 && 2 * range * range >= squared
-                        })
-                    }
-                }
-                _ => false,
-            };
-            crate::sim::wave::AresWaveTracking {
-                in_range,
-                reversed: weapon
-                    .ares_visuals
-                    .wave_reversed_against(target_class.unwrap_or(WaveReverseTarget::Other)),
-            }
-        });
-        // NPATCH (NPExt bug-fix changelog item 85, issue #2986): the magnetic
-        // wave's tracking bound is the owner's weapon 0 range, the slot the
-        // wave code reads (GetWeapon(0) at `0x0075F330`).
-        let magnetic_range_leptons = (rules.npatch_fixes() && wave.wave_type() == 3)
-            .then(|| {
-                let entity = owner?;
-                let object = self.interner.object_type(entity.type_ref(), rules)?;
-                crate::sim::combat::combat_weapon::get_weapon(
-                    entity,
-                    object,
-                    0,
-                    &self.substrate.entities,
-                    rules,
-                    &self.interner,
-                )
-                .map(|weapon| weapon.range_leptons)
-            })
-            .flatten();
-        crate::sim::wave::WaveUpdateContext {
-            owner_position,
-            owner_fire_coordinate,
-            owner_current_target,
-            target_position,
-            target_is_unit,
-            magnetic_range_leptons,
-            ares,
-        }
-    }
-
     /// The weapon CreateWave (Ares.dll 10055160) registered in WaveExt for
     /// `wave`; every hooked wave reads it. `None` for a wave without one.
     pub fn ares_wave_weapon<'r>(
@@ -777,8 +770,24 @@ impl Simulation {
             );
             self.waves.return_damage_cells(request);
         }
-        let context =
-            self.wave_update_context(self.waves.get(id).expect("represented Wave"), rules);
+        let context = wave_update_context(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &self.active_wave_links,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.power_states,
+            self.waves.get(id).expect("represented Wave"),
+            rules,
+        );
         // NPatch (NPExt item 75, #2962): a wave that decays (a target switch
         // or a range end) must not leave its held victim aloft with no beam.
         let held_by_this_wave = rules
@@ -825,7 +834,7 @@ impl Simulation {
         // Fade-terminal UnInit dispatches exact pointer expiry before the
         // stale AI-20 cell vector is damaged on AI-21.
         if result.uninitialized {
-            clear_active_wave_link(&mut self.active_wave_links, id);
+            self.active_wave_links.clear_wave(id);
         }
         if let Some(request) = request {
             self.commit_logic_wave_damage_request(
@@ -1662,15 +1671,23 @@ mod mirage_disguise_tests;
 #[cfg(any(test, feature = "test-support"))]
 use super::bridge_test_evidence;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::projectiles::module_flight_active;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_host_promote;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::powered_unit::deactivated_unit_sparks;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
 use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;
@@ -1680,9 +1697,11 @@ use crate::sim::world::turret_rotate_sound::sample_building_turret_rotation;
 pub(crate) use building_missions::ares_prism_breaks_support;
 pub(crate) use building_missions::ares_prism_change_owner;
 pub(crate) use building_missions::ares_prism_shot_damage_add;
+pub(crate) use building_missions::building_admits_target;
 pub(crate) use common_body::object_seen_by;
 #[cfg(test)]
 pub(crate) use mission_handlers::infantry_idle_guard_pick_for_test;
+pub(crate) use scan_batch::answer_batched_direct_scans;
 pub(crate) use scan_batch::batch_target_scans;
 pub(in crate::sim::world) use scan_batch::batched_scan_objects;
 pub(in crate::sim::world) use scan_batch::batched_scans;
@@ -1692,6 +1711,10 @@ pub(crate) use scan_batch::finish_batched_scans;
 pub(in crate::sim::world) use scan_batch::install_scan_answers;
 pub(crate) use scan_batch::note_disguise_blink_started;
 pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
+pub(crate) use target_scan::engage_check;
+pub(crate) use target_scan::greatest_threat_represented;
+pub(crate) use target_scan::selected_weapon_fire_error;
+pub(crate) use target_scan::target_check;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/promotion_sound_tests.rs"]

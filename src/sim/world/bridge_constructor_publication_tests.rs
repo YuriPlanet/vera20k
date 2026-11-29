@@ -3,6 +3,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::object_entry::foot_can_enter;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
@@ -430,18 +431,33 @@ fn constructor_side_admission_matches_original_foot_receiver() {
                 query["candidate"][0].as_i64().unwrap() as i16,
                 query["candidate"][1].as_i64().unwrap() as i16,
             ));
-        let result = sim
-            .foot_can_enter(
-                id,
-                cell,
-                InfantryEntryArgs {
-                    direction: query["direction"].as_i64().unwrap() as i32,
-                    height: query["height"].as_i64().unwrap() as i32,
-                    previous_cell: None,
-                },
-                &rules,
-            )
-            .unwrap();
+        let result = foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            id,
+            cell,
+            InfantryEntryArgs {
+                direction: query["direction"].as_i64().unwrap() as i32,
+                height: query["height"].as_i64().unwrap() as i32,
+                previous_cell: None,
+            },
+            &rules,
+        )
+        .unwrap();
         assert_eq!(
             u64::from(result),
             row["can_enter_class"].as_u64().unwrap(),

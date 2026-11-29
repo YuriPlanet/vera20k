@@ -794,7 +794,7 @@ pub(crate) fn commit_terrain(
     let mut caller_damage =
         super::receiver_call::ReceiverDamage::new(event.damage, event.damage_writeback);
     let Some(warhead) = world.interner.warhead_type(event.warhead_ref, rules) else {
-        return (effects, caller_damage.read(world, rules));
+        return (effects, caller_damage.read(&world.voxel_type_damage, rules));
     };
     let mut packet = event.damage;
     let receive = world.terrain_objects.receive_damage(
@@ -809,7 +809,7 @@ pub(crate) fn commit_terrain(
         world.session.no_damage(),
         ignore_defenses,
     );
-    caller_damage.write(world, rules, packet);
+    caller_damage.write(&mut world.voxel_type_damage, rules, packet);
     // Ares 3.0 TerrainClass_ReceiveDamage_ForestFire (1004F4E0, hook
     // 0x71B99E): after ObjectClass::ReceiveDamage, a positive `Sparky=` hit
     // on a tree not yet burning calls Catch_Fire (vt+0x178), lethal or not.
@@ -825,7 +825,7 @@ pub(crate) fn commit_terrain(
         if ignites {
             world.terrain_catch_fire(event.stable_id, rules);
         }
-        return (effects, caller_damage.read(world, rules));
+        return (effects, caller_damage.read(&world.voxel_type_damage, rules));
     };
 
     // ObjectReceiveDamage5F57AF calls DetachAll before returning lethal4
@@ -919,7 +919,7 @@ pub(crate) fn commit_terrain(
         &mut run.finalizing_terrain,
         crate::sim::world::UninitContext::new(rules).with_effects(&mut run.effects),
     );
-    (effects, caller_damage.read(world, rules))
+    (effects, caller_damage.read(&world.voxel_type_damage, rules))
 }
 
 pub(crate) fn commit_entities(
@@ -1170,7 +1170,7 @@ fn commit_entity(
             .copied()
         {
             if world.infantry_take_web(target_id, &web, rules, run.effects()) {
-                caller_damage.write(world, rules, 0);
+                caller_damage.write(&mut world.voxel_type_damage, rules, 0);
                 break 'receiver;
             }
             // The zero hits a web gives everything else do nothing in
@@ -1183,7 +1183,7 @@ fn commit_entity(
             }
         }
         let event = &prepared_event;
-        caller_damage.write(world, rules, event.damage);
+        caller_damage.write(&mut world.voxel_type_damage, rules, event.damage);
         // FootClass::ReceiveDamage 0x004D7330..0x004D7413 runs its parasite
         // prefix on the raw damage before TechnoClass::ReceiveDamage.
         world.foot_receive_damage_parasite_prefix(
@@ -1197,7 +1197,7 @@ fn commit_entity(
         // Foot's synchronous parasite exit can re-enter damage and mutate the
         // same caller-owned field. Techno reads its current pointed value.
         let mut receiver_event = *event;
-        receiver_event.damage = caller_damage.read(world, rules);
+        receiver_event.damage = caller_damage.read(&world.voxel_type_damage, rules);
         let event = &receiver_event;
         // Firestorm 2.0 `TechnoClass::Take_Damage @ 0x006325A0` opens with a
         // heal taking every Tiberian Sun limpet off (`sim::limpet`).
@@ -1241,7 +1241,7 @@ fn commit_entity(
         };
         #[cfg(feature = "phobos")]
         if let Some(receipt) = &shield_receipt {
-            caller_damage.write(world, rules, receipt.remaining);
+            caller_damage.write(&mut world.voxel_type_damage, rules, receipt.remaining);
         }
         #[cfg(feature = "phobos")]
         if shield_receipt
@@ -1293,7 +1293,7 @@ fn commit_entity(
             current_tick,
         );
         if let Some(decided) = decided_incoming {
-            caller_damage.write(world, rules, decided);
+            caller_damage.write(&mut world.voxel_type_damage, rules, decided);
         }
         #[cfg(feature = "phobos")]
         let post_shield_input = decided_incoming.unwrap_or(incoming);
@@ -1313,7 +1313,7 @@ fn commit_entity(
         );
         #[cfg(feature = "phobos")]
         if unkillable_clamp {
-            caller_damage.write(world, rules, 0);
+            caller_damage.write(&mut world.voxel_type_damage, rules, 0);
         }
         // Phobos TechnoClass_ReceiveDamage_ArmorMultiplier (0x00701966): the
         // effects' armor chances belong to the positive, defended divide on
@@ -1418,7 +1418,7 @@ fn commit_entity(
         if let Some(value) =
             receiver_outcome.and_then(|resolved| resolved.outcome.post_object_damage)
         {
-            caller_damage.write(world, rules, value);
+            caller_damage.write(&mut world.voxel_type_damage, rules, value);
         }
         if let Some(effect) = receiver_outcome.and_then(|resolved| resolved.invulnerability_impact)
         {
@@ -1658,7 +1658,7 @@ fn commit_entity(
         // records the sign before defenses; callbacks may alter a pointed
         // damage field before the aftermath reads it again.
         if rules.ares() {
-            let current_damage = caller_damage.read(world, rules);
+            let current_damage = caller_damage.read(&world.voxel_type_damage, rules);
             world.ares_driver_kill_aftermath(
                 event,
                 receive_state,
@@ -1753,12 +1753,48 @@ fn commit_entity(
                 death
                     .receiver_stage_trace
                     .push(ReceiverStageTrace::ShouldRetaliate { target_id });
-                let native =
-                    combat_targeting::should_retaliate(world, rules, target_id, attacker_id);
+                let native = combat_targeting::should_retaliate(
+                    &world.substrate.occupancy,
+                    &world.substrate.entities,
+                    &world.substrate.voxel_anims,
+                    &world.interner,
+                    &world.terrain_objects,
+                    &world.session,
+                    &world.fog,
+                    &world.house_alliances,
+                    &world.active_wave_links,
+                    &world.team_script_vm,
+                    &world.houses,
+                    world.resolved_terrain.as_ref(),
+                    world.overlay_grid.as_ref(),
+                    &world.power_states,
+                    rules,
+                    target_id,
+                    attacker_id,
+                );
                 // Wasm module `Retaliate` (`ext_modules::control`).
                 world.module_retaliates(rules, target_id, attacker_id, event.warhead_ref, native)
             };
-            if retaliates && retaliation_reaches(world, rules, target_id, attacker_id) {
+            if retaliates
+                && retaliation_reaches(
+                    &world.substrate.occupancy,
+                    &world.substrate.entities,
+                    &world.substrate.voxel_anims,
+                    &world.interner,
+                    &world.terrain_objects,
+                    &world.session,
+                    &world.fog,
+                    &world.house_alliances,
+                    &world.active_wave_links,
+                    &world.houses,
+                    world.resolved_terrain.as_ref(),
+                    world.overlay_grid.as_ref(),
+                    &world.power_states,
+                    rules,
+                    target_id,
+                    attacker_id,
+                )
+            {
                 world.override_mission_on_damage_response(
                     target_id,
                     attacker_id,
@@ -2159,7 +2195,7 @@ fn commit_entity(
         finish_building_art_receiver(world, target_id, receive_state, building_entry_frame, rules);
     }
 
-    caller_damage.read(world, rules)
+    caller_damage.read(&world.voxel_type_damage, rules)
 }
 
 /// Building442A95 refreshes for nonzero returned result;442B37 independently
@@ -3005,7 +3041,16 @@ fn finish_concrete_death(
                 if ares_form {
                     let attacker =
                         killing_attacker(&world.substrate.entities, damage_events, dead_id);
-                    world.building_death_announcement(
+                    building_death_announcement(
+                        &world.substrate.entities,
+                        &world.substrate.voxel_anims,
+                        &mut world.interner,
+                        &world.terrain_objects,
+                        &world.session,
+                        &mut world.trigger_effects,
+                        &mut world.sound_events,
+                        &world.houses,
+                        world.resolved_terrain.as_ref(),
                         dead_id,
                         attacker.is_some(),
                         unit_lost_suppressed,

@@ -4256,7 +4256,18 @@ mod tests {
             RadioResponse::Roger
         );
         assert!(crate::sim::passenger::can_enter_transport(
-            &sim, &rules, 2, 1
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            2,
+            1
         ));
         assert_eq!(
             super::receive_radio(
@@ -4411,7 +4422,18 @@ mod tests {
             RadioResponse::Roger
         );
         assert!(crate::sim::passenger::can_enter_transport(
-            &sim, &rules, 2, 1
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            2,
+            1
         ));
         assert_eq!(
             super::can_load_query(

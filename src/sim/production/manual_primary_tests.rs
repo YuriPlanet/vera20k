@@ -347,7 +347,15 @@ fn assert_primary_native_state(
         "{context}: every retained +3D3 byte"
     );
     let found = super::can_build::find_factory(
-        sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
         rules,
         owners[0],
         rules.object("MTNK").unwrap(),

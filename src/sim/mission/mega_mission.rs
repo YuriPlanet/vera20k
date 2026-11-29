@@ -25,13 +25,20 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::resolve_event_token;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
 
@@ -357,7 +364,24 @@ impl Simulation {
         let Some(ArrivalStep::Scan {
             drop_tarcom,
             fallback,
-        }) = self.foot_arrival_step(id, rules, ctx.overlay_registry)
+        }) = foot_arrival_step(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &self.active_wave_links,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.power_states,
+            id,
+            rules,
+            ctx.overlay_registry,
+        )
         else {
             return;
         };
@@ -405,41 +429,73 @@ impl Simulation {
             entity.seldom.mega_mission.have_attack_move_target = true;
         }
     }
+}
 
-    /// What [`Self::foot_arrival_target_handler`] does with `id` as it
-    /// stands, before any of its writes; `None` without the object.
-    pub(crate) fn foot_arrival_step(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) -> Option<ArrivalStep> {
-        let entity = self.substrate.entities.get(id)?;
-        let mega = entity.seldom.mega_mission;
-        let tarcom = entity.attack_target.target();
-        let in_reach = |target| self.foot_in_auxiliary_search_range(id, target, rules, registry);
-        Some(if mega.destination.is_some() {
-            if mega.have_attack_move_target && in_reach(tarcom) {
-                ArrivalStep::Hold
-            } else {
-                // `0x004DF3D3`.
-                ArrivalStep::Scan {
-                    drop_tarcom: mega.have_attack_move_target,
-                    fallback: None,
-                }
-            }
-        } else if mega.target.is_some() && in_reach(mega.target)
-            || mega.have_attack_move_target && in_reach(tarcom)
-        {
+/// What [`Self::foot_arrival_target_handler`] does with `id` as it
+/// stands, before any of its writes; `None` without the object.
+pub(crate) fn foot_arrival_step(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> Option<ArrivalStep> {
+    let entity = entities.get(id)?;
+    let mega = entity.seldom.mega_mission;
+    let tarcom = entity.attack_target.target();
+    let in_reach = |target| {
+        foot_in_auxiliary_search_range(
+            occupancy,
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            fog,
+            alliances,
+            active_wave_links,
+            houses,
+            terrain,
+            overlays,
+            power_states,
+            id,
+            target,
+            rules,
+            registry,
+        )
+    };
+    Some(if mega.destination.is_some() {
+        if mega.have_attack_move_target && in_reach(tarcom) {
             ArrivalStep::Hold
         } else {
-            // `0x004DF46A`.
+            // `0x004DF3D3`.
             ArrivalStep::Scan {
-                drop_tarcom: true,
-                fallback: Some(mega.target),
+                drop_tarcom: mega.have_attack_move_target,
+                fallback: None,
             }
-        })
-    }
+        }
+    } else if mega.target.is_some() && in_reach(mega.target)
+        || mega.have_attack_move_target && in_reach(tarcom)
+    {
+        ArrivalStep::Hold
+    } else {
+        // `0x004DF46A`.
+        ArrivalStep::Scan {
+            drop_tarcom: true,
+            fallback: Some(mega.target),
+        }
+    })
 }
 
 /// `Queue_Mission(mission, 1)` (vt+0x1E8): queued, and committed at once
@@ -472,50 +528,72 @@ fn foot_queue_mission_now(
     );
 }
 
-impl Simulation {
-    /// `TechnoClass::InAuxiliarySearchRange @ 0x006F78D0` (vt+0x3B4), whose
-    /// one caller is Arrival_Target_Handler: when the weapon in slot 1
-    /// (vt+0x3E8, `0x0070DD90`) is `NeverUse=` (`+0x136`), CanFireAt with that
-    /// slot (vt+0x3A8); otherwise CanFireAtTarget (vt+0x3AC, the selected
-    /// weapon's InRange). Both answer true for no target
-    /// (`0x006F77BB..0x006F77C6`), so a found target that has since expired
-    /// still holds the handler off its scan.
-    fn foot_in_auxiliary_search_range(
-        &self,
-        id: u64,
-        target: Option<TargetKind>,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) -> bool {
-        let Some(target) = target else {
-            return true;
-        };
-        if crate::sim::world::weapon_at_index(
-            &self.substrate.entities,
-            &self.interner,
-            rules,
-            id,
-            1,
-        )
+/// `TechnoClass::InAuxiliarySearchRange @ 0x006F78D0` (vt+0x3B4), whose
+/// one caller is Arrival_Target_Handler: when the weapon in slot 1
+/// (vt+0x3E8, `0x0070DD90`) is `NeverUse=` (`+0x136`), CanFireAt with that
+/// slot (vt+0x3A8); otherwise CanFireAtTarget (vt+0x3AC, the selected
+/// weapon's InRange). Both answer true for no target
+/// (`0x006F77BB..0x006F77C6`), so a found target that has since expired
+/// still holds the handler off its scan.
+fn foot_in_auxiliary_search_range(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    id: u64,
+    target: Option<TargetKind>,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> bool {
+    let Some(target) = target else {
+        return true;
+    };
+    if crate::sim::world::weapon_at_index(entities, interner, rules, id, 1)
         .is_some_and(|weapon| weapon.never_use)
-        {
-            return crate::sim::world::can_fire_at(self, rules, id, target, 1);
-        }
-        techno_can_fire_at_target(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
+    {
+        return crate::sim::world::can_fire_at(
+            occupancy,
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            fog,
+            alliances,
+            active_wave_links,
+            houses,
+            terrain,
+            overlays,
+            power_states,
+            rules,
             id,
             target,
-            rules,
-            registry,
-        )
+            1,
+        );
     }
+    techno_can_fire_at_target(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        session.binary_frame(),
+        id,
+        target,
+        rules,
+        registry,
+    )
 }
 
 impl crate::sim::world::ObjectSubstrate {
@@ -529,7 +607,7 @@ impl crate::sim::world::ObjectSubstrate {
 }
 
 /// What Arrival_Target_Handler (`0x004DF3A0`) does with an attack-mover
-/// ([`Simulation::foot_arrival_step`]).
+/// ([`foot_arrival_step`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArrivalStep {
     /// A target in reach holds the handler off its scan.

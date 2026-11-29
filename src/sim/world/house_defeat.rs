@@ -100,7 +100,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::sim_frame_upkeep::update_house_anger_and_activation;
 use crate::sim::world::sim_house_ownership::house_by_country_index;
-use crate::sim::world::sim_map_services::publish_trigger_effects;
 use crate::sim::world::world_orders::control_projection;
 use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
@@ -365,7 +364,9 @@ impl Simulation {
                 // VERA's network state represents every human viewpoint;
                 // only this process's PlayerPtr owns its audio/exit wait.
                 if handles_house_outcome_locally(&self.session, owner) {
-                    frame_effects.consume_prefix_effects(&mut self.trigger_effects);
+                    if let Some(consumed) = frame_effects.prefix_effects_consumer() {
+                        self.trigger_effects.consume(consumed);
+                    }
                     frame_effects.flush_sound(self, rules);
                     if !frame_effects.outcome_wait_complete(owner, kind) {
                         return Err(HouseOutcomeCursor {
@@ -448,7 +449,31 @@ impl Simulation {
                 registry,
                 frame_effects,
             );
-            crate::sim::ai_base_building::update_production_choices(self, rules, owner, registry);
+            crate::sim::ai_base_building::update_production_choices(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.production,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.team_script_vm,
+                &mut self.houses,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.power_states,
+                &self.trigger_runtime,
+                &self.ext_modules,
+                rules,
+                owner,
+                registry,
+            );
             generated.extend(self.recheck_house_tech_tree(owner, rules, frame_effects));
             if let Some(house) = self.houses.get_mut(&owner) {
                 house.release_repair_latch(self.session.binary_frame());
@@ -951,15 +976,12 @@ impl Simulation {
         }
         if follow_player_control {
             let was_locked = self.session.lock_input();
-            publish_trigger_effects(
-                &mut self.trigger_effects,
-                vec![
-                    crate::sim::trigger_runtime::TriggerEffect::InputLockChanged {
-                        locked: true,
-                        was_locked,
-                    },
-                ],
-            );
+            self.trigger_effects.emit_all(vec![
+                crate::sim::trigger_runtime::TriggerEffect::InputLockChanged {
+                    locked: true,
+                    was_locked,
+                },
+            ]);
         }
         // VERA watching: on the observer's sidebar a watcher takes no side,
         // so the House it stands in has no verdict to say to it.

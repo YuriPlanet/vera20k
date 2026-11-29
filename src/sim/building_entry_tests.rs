@@ -1861,8 +1861,22 @@ fn an_order_into_an_absorber_is_admitted_by_its_can_load() {
     let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 16, 10);
     let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
     let guest = spawn(&mut sim, &rules, "INIT", "Americans", 10, 10);
-    let admits =
-        |sim: &Simulation, id| crate::sim::passenger::can_enter_transport(sim, &rules, id, reactor);
+    let admits = |sim: &Simulation, id| {
+        crate::sim::passenger::can_enter_transport(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            id,
+            reactor,
+        )
+    };
     assert!(!admits(&sim, tank), "a vehicle into an infantry absorber");
     assert!(!admits(&sim, guest), "an enemy house's infantryman");
     for (house, ally) in [("YURICOUNTRY", "AMERICANS"), ("AMERICANS", "YURICOUNTRY")] {
@@ -3070,8 +3084,22 @@ fn npatch_own_red_health_bunker_admits_its_owner_again() {
         .health
         .set_for_test(250);
 
-    let admits =
-        |sim: &Simulation, id| crate::sim::passenger::can_enter_transport(sim, &rules, id, bunker);
+    let admits = |sim: &Simulation, id| {
+        crate::sim::passenger::can_enter_transport(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            id,
+            bunker,
+        )
+    };
     assert!(
         admits(&sim, infantry),
         "the owner's own red bunker admits its occupier again"

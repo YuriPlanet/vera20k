@@ -752,7 +752,8 @@ pub fn lookup(view: &ClientView<'_>, kind: i32, name: &str) -> Result<(i32, Stat
         NAME_PROPERTY => found(property_id(name)),
         NAME_ACTION_KIND => found(action_kind_id(name)),
         _ => lookup_name(
-            view.sim(),
+            &view.runtime.simulation.trigger_runtime,
+            &view.runtime.simulation.ext_modules,
             &view.runtime.resources.rules,
             module_source(view.source),
             kind,
@@ -780,7 +781,13 @@ pub fn name_of(view: &ClientView<'_>, kind: i32, id: i32) -> Result<(String, Sta
         NAME_ACTION_KIND => action_kind_name(id)
             .map(named)
             .ok_or_else(|| Invalid(format!("unknown action kind {id}"))),
-        _ => name_of_id(view.sim(), &view.runtime.resources.rules, kind, id),
+        _ => name_of_id(
+            &view.runtime.simulation.trigger_runtime,
+            &view.runtime.simulation.ext_modules,
+            &view.runtime.resources.rules,
+            kind,
+            id,
+        ),
     }
 }
 

@@ -813,7 +813,7 @@ pub(super) fn restore_object_references(
             )?;
         }
     }
-    for (owner_id, wave_id) in sim.active_wave_links() {
+    for (owner_id, wave_id) in sim.active_wave_links.iter() {
         require_resolved_reference(
             entity_ids.contains(&owner_id),
             "ActiveWaveLinks",

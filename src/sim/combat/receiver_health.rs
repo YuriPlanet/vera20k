@@ -92,7 +92,8 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
 
     fn write_damage(&mut self, damage: i32) {
         if self.execute_world_callbacks {
-            self.caller_damage.write(self.world, self.rules, damage);
+            self.caller_damage
+                .write(&mut self.world.voxel_type_damage, self.rules, damage);
         }
     }
 
@@ -386,7 +387,7 @@ pub(super) fn commit_receiver_health(
     let reached_exact_zero = host.reached_exact_zero;
     // Techno701DF8 reads the caller's word after Object and its callbacks.
     let final_packet = if execute_world_callbacks {
-        caller_damage.read(world, rules)
+        caller_damage.read(&world.voxel_type_damage, rules)
     } else if receive_outcome.apply_object_damage {
         packet
     } else {

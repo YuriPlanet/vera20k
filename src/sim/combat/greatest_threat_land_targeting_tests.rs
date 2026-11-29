@@ -5,6 +5,7 @@
 use super::*;
 use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::world::Simulation;
+use crate::sim::world::greatest_threat_represented;
 use crate::sim::world::intern_rule_type_ids;
 
 /// A Russian Boomer on the western sea of a 48-cell rival arena (columns
@@ -40,8 +41,32 @@ fn a_guarding_boomer_takes_ships_but_not_land_targets() {
     assert_eq!(rules.object("BSUB").unwrap().land_targeting, 2);
     let (mut sim, boomer, _) = coast_scene(rules);
     let pick = |sim: &mut Simulation| {
-        sim.greatest_threat_represented(rules, None, boomer, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id)
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            None,
+            boomer,
+            ScanMission::Guard,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id)
     };
     assert_eq!(pick(&mut sim), None, "the Grizzly stands on land");
     let destroyer = sim

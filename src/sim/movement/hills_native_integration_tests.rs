@@ -11,6 +11,7 @@ use super::*;
 use crate::sim::movement::foot_path::astar_code2_chain;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::rng_state;
 
@@ -220,7 +221,23 @@ fn spawn_supplied_ground_mtnk(
         .unwrap();
     let terrain = sim.resolved_terrain.as_ref().unwrap();
     assert_eq!(
-        sim.foot_can_enter(
+        foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             id,
             terrain.native_cell_identity((cell.0 as i16, cell.1 as i16)),
             InfantryEntryArgs {
@@ -363,18 +380,33 @@ fn hills_native_fields_and_mtnk_admission_feed_an_ordinary_ramp_move() {
             row["coord"][1].as_i64().unwrap() as i16,
         );
         assert!(row["previous_cell"].is_null());
-        let result = sim
-            .foot_can_enter(
-                id,
-                terrain.native_cell_identity(coord),
-                InfantryEntryArgs {
-                    direction: row["direction"].as_i64().unwrap() as i32,
-                    height: row["height"].as_i64().unwrap() as i32,
-                    previous_cell: None,
-                },
-                &scenario.runtime.resources.rules,
-            )
-            .expect("live Unit entry receiver");
+        let result = foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            id,
+            terrain.native_cell_identity(coord),
+            InfantryEntryArgs {
+                direction: row["direction"].as_i64().unwrap() as i32,
+                height: row["height"].as_i64().unwrap() as i32,
+                previous_cell: None,
+            },
+            &scenario.runtime.resources.rules,
+        )
+        .expect("live Unit entry receiver");
         assert_eq!(
             u64::from(result),
             row["result"].as_u64().unwrap(),
@@ -791,20 +823,35 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 .foot_speed
                 .set_speed_fraction(speed);
             let terrain = sim.resolved_terrain.as_ref().unwrap();
-            let entry = sim
-                .foot_can_enter(
-                    mover,
-                    terrain.native_cell_identity((peer_cell.0 as i16, peer_cell.1 as i16)),
-                    InfantryEntryArgs {
-                        direction: 0,
-                        height: case["height"].as_i64().unwrap() as i32,
-                        previous_cell: Some(
-                            terrain.native_cell_identity((source.0 as i16, source.1 as i16)),
-                        ),
-                    },
-                    &resources.rules,
-                )
-                .unwrap();
+            let entry = foot_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                mover,
+                terrain.native_cell_identity((peer_cell.0 as i16, peer_cell.1 as i16)),
+                InfantryEntryArgs {
+                    direction: 0,
+                    height: case["height"].as_i64().unwrap() as i32,
+                    previous_cell: Some(
+                        terrain.native_cell_identity((source.0 as i16, source.1 as i16)),
+                    ),
+                },
+                &resources.rules,
+            )
+            .unwrap();
             assert_eq!(
                 u64::from(entry),
                 control["concrete_class"].as_u64().unwrap()

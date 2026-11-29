@@ -503,7 +503,7 @@ fn apply_resolved_skirmish_launch_session(
         );
     }
 
-    let bounds = NativeStartBounds::from_session(sim, resolved_terrain);
+    let bounds = NativeStartBounds::from_session(sim.session(), resolved_terrain);
     let (_starts, start_assignment) = match start_resolution {
         LaunchStartResolution::Prefix(plan) => {
             // The same immutable table already drove the first loading markers.

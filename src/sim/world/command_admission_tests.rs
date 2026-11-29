@@ -95,7 +95,28 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         // This test covers delivery, not the formation algorithm: ask its
         // production owner for the destinations the entire batch should get.
-        sim.adjust_staged_megamission_destinations(&mut expected, &rules, None);
+        adjust_staged_megamission_destinations(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &mut expected,
+            &rules,
+            None,
+        );
         let destinations: Vec<_> = expected
             .iter()
             .map(|command| {

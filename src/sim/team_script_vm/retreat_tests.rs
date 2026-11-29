@@ -4,6 +4,7 @@ use crate::rules::retail_ini_fixture::{retail_battle_rules_for_map, retail_ini};
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::components::NavTargetRef;
+use crate::sim::find_nearby_cell::foot_nearby_location;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::trigger_runtime::install_team_ai_registry;
@@ -271,7 +272,23 @@ fn foot_nearby_matches_original_whole_infantry_and_unit_admission() {
             .unwrap();
         set_slopes(&mut sim, row["slope"].as_u64().unwrap() as u8);
         let before_rng = rng(&sim);
-        let result = sim.foot_nearby_location(
+        let result = foot_nearby_location(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             member,
             pair(&row["source"]),
             pair(&row["target"]),

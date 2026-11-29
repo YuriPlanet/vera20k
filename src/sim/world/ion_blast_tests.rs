@@ -16,7 +16,7 @@ fn update_all_matches_native() {
         let mut sim = Simulation::new();
         // The X coordinate carries each blast's index in the row.
         for (index, frame) in row["frames"].as_array().unwrap().iter().enumerate() {
-            sim.ion_blasts.push(IonBlast {
+            sim.ion_blasts.0.push(IonBlast {
                 coord: [index as i32, 0, 0],
                 frame: frame.as_i64().unwrap() as i32,
                 skip_forces: true,
@@ -155,8 +155,8 @@ fn counted_action94_uses_ground_then_real_frame_damage_and_cleanup() {
             ("IONBEAM".into(), [5248, 5248, 213], 0x600, 0)
         ]
     );
-    assert_eq!(sim.ion_blasts[0].frame, 1);
-    sim.ion_blasts[0].frame = 79;
+    assert_eq!(sim.ion_blasts.0[0].frame, 1);
+    sim.ion_blasts.0[0].frame = 79;
     sim.advance_tick(&[], Some(&rules), None, None, 33);
     assert_eq!(ion_blasts(&sim.ion_blasts).count(), 0);
 }
@@ -311,7 +311,7 @@ fn pending_damaging_blasts_survive_save_and_hash_while_visual_blasts_do_not() {
     let default_hash = sim.state_hash();
     add_dominator_ion_blast(&mut sim.ion_blasts, [100, 200, 0]);
     assert_eq!(sim.state_hash(), default_hash);
-    sim.ion_blasts.push(IonBlast {
+    sim.ion_blasts.0.push(IonBlast {
         coord: [128, 128, 0],
         frame: 8,
         skip_forces: false,
@@ -328,18 +328,18 @@ fn pending_damaging_blasts_survive_save_and_hash_while_visual_blasts_do_not() {
         [([128, 128, 0], 8)]
     );
     // Put the live vector, including its visual, into the player file.
-    let saved_blasts = save_codec::serialize(&sim.ion_blasts[1..]).unwrap();
+    let saved_blasts = save_codec::serialize(&sim.ion_blasts.0[1..]).unwrap();
     let at = bytes
         .windows(saved_blasts.len())
         .position(|window| window == saved_blasts)
         .expect("the pending damaging blast is saved");
     let mut noncanonical = bytes;
-    let raw_blasts = save_codec::serialize(sim.ion_blasts.as_slice()).unwrap();
+    let raw_blasts = save_codec::serialize(sim.ion_blasts.0.as_slice()).unwrap();
     noncanonical.splice(at..at + saved_blasts.len(), raw_blasts);
     let admitted = GameSnapshot::load_validated(&noncanonical, 0, 0, "").unwrap();
     assert_eq!(
-        admitted.sim.ion_blasts.as_slice(),
-        restored.ion_blasts.as_slice()
+        admitted.sim.ion_blasts.0.as_slice(),
+        restored.ion_blasts.0.as_slice()
     );
 
     let rules = rules();

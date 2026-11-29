@@ -236,7 +236,18 @@ impl Simulation {
                 let object = self.object_type(actor.type_ref(), rules)?;
                 let target = actor.attack_target.target()?;
                 let subject = crate::sim::combat::fire_error_world::FireSubject {
-                    world: self,
+                    occupancy: &self.substrate.occupancy,
+                    entities: &self.substrate.entities,
+                    voxel_anims: &self.substrate.voxel_anims,
+                    interner: &self.interner,
+                    terrain_objects: &self.terrain_objects,
+                    session: &self.session,
+                    alliances: &self.house_alliances,
+                    active_wave_links: &self.active_wave_links,
+                    houses: &self.houses,
+                    terrain: self.resolved_terrain.as_ref(),
+                    overlays: self.overlay_grid.as_ref(),
+                    power_states: &self.power_states,
                     rules,
                     fog: None,
                     firer: actor,

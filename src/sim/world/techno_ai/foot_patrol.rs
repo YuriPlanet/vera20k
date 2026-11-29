@@ -29,11 +29,17 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
+use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::techno_ai::target_scan::greatest_threat_represented;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "foot_patrol_tests.rs"]
@@ -90,7 +96,30 @@ pub(super) fn mission_patrol(
                 sim.substrate.entities.get(id).unwrap(),
                 sim.resolved_terrain.as_ref(),
             );
-            let candidate = scan(sim, id, rules, ctx, point);
+            let candidate = scan(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                id,
+                rules,
+                ctx,
+                point,
+            );
             let weapon = target_scan::select_weapon(
                 &sim.substrate.entities,
                 &sim.interner,
@@ -104,7 +133,30 @@ pub(super) fn mission_patrol(
                 candidate,
             );
             if let Some(candidate) = candidate
-                && qualifies(sim, id, candidate, weapon, None, limit, rules)
+                && qualifies(
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.zone_grid.as_ref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    id,
+                    candidate,
+                    weapon,
+                    None,
+                    limit,
+                    rules,
+                )
             {
                 let mut post = object_navigation_cell_identity(
                     &sim.substrate.entities,
@@ -230,7 +282,22 @@ pub(super) fn mission_patrol(
                 ) {
                     target(sim, id, None, rules, ctx);
                 } else if qualifies(
-                    sim,
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.zone_grid.as_ref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
                     id,
                     object,
                     weapon,
@@ -271,7 +338,30 @@ pub(super) fn mission_patrol(
                 .is_none()
             {
                 let point = post_coords(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id);
-                let candidate = scan(sim, id, rules, ctx, point);
+                let candidate = scan(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.zone_grid.as_ref(),
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    id,
+                    rules,
+                    ctx,
+                    point,
+                );
                 let weapon = target_scan::select_weapon(
                     &sim.substrate.entities,
                     &sim.interner,
@@ -286,7 +376,22 @@ pub(super) fn mission_patrol(
                 );
                 if let Some(candidate) = candidate
                     && qualifies(
-                        sim,
+                        sim.playfield_bounds(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.entities,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &sim.active_wave_links,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.zone_grid.as_ref(),
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        &sim.power_states,
                         id,
                         candidate,
                         weapon,
@@ -377,7 +482,30 @@ pub(super) fn mission_patrol(
         }
         2 => {
             let point = post_coords(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id);
-            let candidate = scan(sim, id, rules, ctx, point);
+            let candidate = scan(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                id,
+                rules,
+                ctx,
+                point,
+            );
             let weapon = target_scan::select_weapon(
                 &sim.substrate.entities,
                 &sim.interner,
@@ -392,7 +520,22 @@ pub(super) fn mission_patrol(
             );
             if let Some(candidate) = candidate
                 && qualifies(
-                    sim,
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.zone_grid.as_ref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
                     id,
                     candidate,
                     weapon,
@@ -489,13 +632,48 @@ fn is_object(
 /// `0x004D49A3`) casts its pick to an object (`0x004D4326`, `0x004D4787`,
 /// `0x004D49B7`), so a wall cell reads as no candidate.
 fn scan(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     id: u64,
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
     point: DriveCoord,
 ) -> Option<TargetKind> {
-    sim.greatest_threat_represented(
+    greatest_threat_represented(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        type_tech_levels,
+        terrain_objects,
+        session,
+        rng,
+        fog,
+        alliances,
+        active_wave_links,
+        teams,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        power_states,
         rules,
         ctx.overlay_registry,
         id,
@@ -584,7 +762,22 @@ fn should_bridge(
 }
 
 fn qualifies(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     id: u64,
     candidate: TargetKind,
     weapon: i32,
@@ -592,18 +785,36 @@ fn qualifies(
     limit: i32,
     rules: &RuleSet,
 ) -> bool {
-    if target_scan::can_fire_at(sim, rules, id, candidate, weapon) {
+    if target_scan::can_fire_at(
+        occupancy,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        fog,
+        alliances,
+        active_wave_links,
+        houses,
+        terrain,
+        overlays,
+        power_states,
+        rules,
+        id,
+        candidate,
+        weapon,
+    ) {
         return true;
     }
     let TargetKind::Entity(candidate) = candidate else {
         return false;
     };
     let goal = navigation_target_coordinate(
-        &sim.substrate.entities,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        terrain,
         NavTargetRef::object(candidate),
         None,
         rules,
@@ -613,11 +824,11 @@ fn qualifies(
     let start = post.map_or_else(
         || {
             let own = navigation_target_coordinate(
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                terrain,
                 NavTargetRef::object(id),
                 None,
                 rules,
@@ -628,36 +839,36 @@ fn qualifies(
         ZoneQueryCell::Retained,
     );
     let goal_bridge = should_bridge(
-        &sim.substrate.entities,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        terrain,
         candidate,
         rules,
     );
     let start_bridge = post.map_or_else(
         || {
             should_bridge(
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                terrain,
                 id,
                 rules,
             )
         },
-        |post| cell_bridge(sim.resolved_terrain.as_ref(), post),
+        |post| cell_bridge(terrain, post),
     );
     zone_cost(
-        sim.playfield_bounds(),
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.team_script_vm,
-        &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
+        playfield_bounds,
+        entities,
+        interner,
+        teams,
+        houses,
+        zone_grid,
+        terrain,
         id,
         start,
         goal,

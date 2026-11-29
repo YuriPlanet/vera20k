@@ -65,7 +65,28 @@ fn campaign_trigger_difficulty_uses_the_scenario_row() {
     let trigger = easy.team_script_vm.ai_triggers_in_order().next().unwrap().0;
     let eligible = |sim: &Simulation, rules: &RuleSet, owner, trigger: &TeamAiTriggerDefinition| {
         let admission = AiTriggerAdmission::resolve(&sim.session, &sim.houses[&owner]);
-        is_eligible(sim, rules, trigger, owner, None, false, admission)
+        is_eligible(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            trigger,
+            owner,
+            None,
+            false,
+            admission,
+        )
     };
     assert!(eligible(&easy, &rules, owner, trigger));
 
@@ -149,7 +170,16 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         .unwrap();
     let admitted = |sim: &Simulation| {
         factories_admit(
-            sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             sim.team_script_vm.team_type_definition(team_type).unwrap(),
             owner,
@@ -270,7 +300,16 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         .team_type_definition(team_type_id)
         .unwrap();
     assert!(!factories_admit(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
         &rules,
         team_type,
         owner,
@@ -287,7 +326,16 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         .team_type_definition(team_type_id)
         .unwrap();
     assert!(factories_admit(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
         &rules,
         team_type,
         owner,
@@ -340,7 +388,16 @@ fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
         let team_type = sim.interner.get("TT").unwrap();
         let team_type = sim.team_script_vm.team_type_definition(team_type).unwrap();
         factories_admit(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             team_type,
             owner,

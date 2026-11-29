@@ -428,7 +428,21 @@ fn wave_context_keeps_terrain_object_coordinates_until_pointer_expiry() {
         ),
     );
     assert_eq!(
-        sim.wave_update_context(
+        wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
             sim.waves.get(3).unwrap(),
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
@@ -443,7 +457,21 @@ fn wave_context_keeps_terrain_object_coordinates_until_pointer_expiry() {
     tree.set_health_for_test(0);
     tree.set_lifecycle_for_test(TerrainObjectLifecycle::Limbo);
     assert_eq!(
-        sim.wave_update_context(
+        wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
             sim.waves.get(3).unwrap(),
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
@@ -452,7 +480,21 @@ fn wave_context_keeps_terrain_object_coordinates_until_pointer_expiry() {
     );
     sim.waves.pointer_expired(3, 2);
     assert_eq!(
-        sim.wave_update_context(
+        wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
             sim.waves.get(3).unwrap(),
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
@@ -1974,7 +2016,26 @@ fn common_ai_target_drops_run_the_infantry_class_effects() {
                 Some(target),
             );
             assert!(matches!(
-                target_scan::fire_error_at(&sim, &rules, 1, Some(target), weapon, false),
+                target_scan::fire_error_at(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &rules,
+                    1,
+                    Some(target),
+                    weapon,
+                    false
+                ),
                 crate::sim::combat::fire_error::FireError::Illegal
                     | crate::sim::combat::fire_error::FireError::Cant
             ));

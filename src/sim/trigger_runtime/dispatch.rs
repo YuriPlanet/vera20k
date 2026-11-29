@@ -522,8 +522,10 @@ impl Simulation {
             if terrain.native_cell_flags(identity) & flag == 0 {
                 continue;
             }
-            let bounds =
-                crate::sim::scenario_bootstrap::NativeStartBounds::from_session(self, terrain);
+            let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(
+                self.session(),
+                terrain,
+            );
             let count = if kind == 25 {
                 bounds.width
             } else {

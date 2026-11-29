@@ -164,10 +164,30 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
         let probe = |sim: &mut Simulation| {
             let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
             let [world, batched] = [None, Some(&kept)].map(|facts| {
-                sim.foot_entry_receiver(90, &rules, facts)
-                    .unwrap()
-                    .can_enter(cell, InfantryEntryArgs::REPAIR)
-                    .unwrap()
+                foot_entry_receiver(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                    90,
+                    &rules,
+                    facts,
+                )
+                .unwrap()
+                .can_enter(cell, InfantryEntryArgs::REPAIR)
+                .unwrap()
             });
             assert_eq!(world, batched, "kept facts answer as the world does");
             world
@@ -266,10 +286,30 @@ fn a_tethered_enter_mover_may_take_its_warped_out_navcom() {
         CellListInsertion::from_category(EntityCategory::Structure),
     );
     let entry = |sim: &mut Simulation| {
-        sim.foot_entry_receiver(90, &rules, None)
-            .unwrap()
-            .can_enter(cell, InfantryEntryArgs::REPAIR)
-            .unwrap()
+        foot_entry_receiver(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            90,
+            &rules,
+            None,
+        )
+        .unwrap()
+        .can_enter(cell, InfantryEntryArgs::REPAIR)
+        .unwrap()
     };
     assert_eq!(entry(&mut sim), 7);
     let mover = sim.substrate.entities.get_mut(90).unwrap();
@@ -295,10 +335,30 @@ fn an_engineer_patrolling_to_a_tree_cell_is_not_refused_by_the_tree() {
             &rules,
             false,
         );
-        sim.foot_entry_receiver(90, &rules, None)
-            .unwrap()
-            .can_enter(cell, InfantryEntryArgs::REPAIR)
-            .unwrap()
+        foot_entry_receiver(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            90,
+            &rules,
+            None,
+        )
+        .unwrap()
+        .can_enter(cell, InfantryEntryArgs::REPAIR)
+        .unwrap()
     };
     assert_eq!(probe(NavTargetRef::cell(11, 10)), 0);
     assert_eq!(probe(NavTargetRef::cell(12, 10)), 7);

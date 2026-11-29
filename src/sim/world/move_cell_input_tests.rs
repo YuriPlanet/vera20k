@@ -231,25 +231,115 @@ fn infantry_and_unit_click_through_a_tunnel_but_jumpjet_infantry_cannot() {
     );
     for unit in [gi, tank] {
         assert_eq!(
-            sim.cell_move_action(owner, unit, mouths[0], query(true, false), &rules)
-                .unwrap()
-                .native(),
+            cell_move_action(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                owner,
+                unit,
+                mouths[0],
+                query(true, false),
+                &rules
+            )
+            .unwrap()
+            .native(),
             0x23
         );
         assert_eq!(
-            sim.cell_click_destination(owner, unit, mouths[0], true, &rules)
-                .unwrap(),
+            cell_click_destination(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                owner,
+                unit,
+                mouths[0],
+                true,
+                &rules
+            )
+            .unwrap(),
             Some((12, 5))
         );
         assert!(
-            !sim.cell_click_flashes_move(owner, unit, mouths[0], true, &rules)
-                .unwrap()
+            !cell_click_flashes_move(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                owner,
+                unit,
+                mouths[0],
+                true,
+                &rules
+            )
+            .unwrap()
         );
     }
     assert_eq!(
-        sim.cell_move_action(owner, rocket, mouths[0], query(true, false), &rules)
-            .unwrap()
-            .native(),
+        cell_move_action(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            rocket,
+            mouths[0],
+            query(true, false),
+            &rules
+        )
+        .unwrap()
+        .native(),
         0
     );
 }
@@ -269,16 +359,61 @@ fn only_the_click_asks_can_enter_cell() {
         return;
     };
     let ask = |mouse_over, shift| {
-        sim.cell_move_action(owner, tank, (9, 5), query(mouse_over, shift), &rules)
-            .unwrap()
+        cell_move_action(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            tank,
+            (9, 5),
+            query(mouse_over, shift),
+            &rules,
+        )
+        .unwrap()
     };
     assert_eq!(ask(true, false), MoveAction::Move);
     assert_eq!(ask(false, false), MoveAction::NoMove);
     assert_eq!(ask(false, true), MoveAction::Move);
-    let goal = sim
-        .cell_click_destination(owner, tank, (9, 5), false, &rules)
-        .unwrap()
-        .unwrap();
+    let goal = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        tank,
+        (9, 5),
+        false,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
     assert!(goal.0 < 8, "{goal:?}");
 }
 
@@ -292,13 +427,60 @@ fn an_aircraft_click_keeps_a_river_cell() {
         return;
     };
     assert_eq!(
-        sim.cell_click_destination(owner, harrier, (9, 5), false, &rules),
+        cell_click_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            harrier,
+            (9, 5),
+            false,
+            &rules
+        ),
         Ok(Some((9, 5)))
     );
-    let goal = sim
-        .cell_click_destination(owner, gi, (9, 5), false, &rules)
-        .unwrap()
-        .unwrap();
+    let goal = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        gi,
+        (9, 5),
+        false,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
     assert!(goal.0 < 8, "{goal:?}");
     // ClickedAction_Cell4D806F resolves each destination independently, but
     // 4D8095 sends the original click as auxiliary to the shared plan node.
@@ -382,9 +564,32 @@ fn a_shrouded_aircraft_click_keeps_the_cell_when_its_fly_zone_is_split() {
     };
     assert_ne!(fly_zone((6, 4)), fly_zone(shrouded));
 
-    let goal = sim
-        .cell_click_destination(owner, eagle, shrouded, false, &rules)
-        .unwrap();
+    let goal = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        eagle,
+        shrouded,
+        false,
+        &rules,
+    )
+    .unwrap();
     assert_eq!(
         (goal, eagle_type.speed_type),
         (Some(shrouded), SpeedType::Winged)
@@ -402,13 +607,60 @@ fn a_teleporter_keeps_a_cell_it_can_enter() {
     };
     assert!(rules.object("CLEG").unwrap().teleporter);
     assert_eq!(
-        sim.cell_click_destination(owner, legionnaire, (11, 5), false, &rules),
+        cell_click_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            legionnaire,
+            (11, 5),
+            false,
+            &rules
+        ),
         Ok(Some((11, 5)))
     );
-    let goal = sim
-        .cell_click_destination(owner, legionnaire, (10, 5), false, &rules)
-        .unwrap()
-        .unwrap();
+    let goal = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        legionnaire,
+        (10, 5),
+        false,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
     assert!(goal.0 < 8, "{goal:?}");
 }
 
@@ -436,20 +688,90 @@ fn shroud_bars_a_type_without_move_to_shroud() {
     assert!(!sim.fog.is_cell_revealed(owner, shrouded.0, shrouded.1));
     for mouse_over in [true, false] {
         let ask = |id| {
-            sim.cell_move_action(owner, id, shrouded, query(mouse_over, false), &rules)
-                .unwrap()
+            cell_move_action(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                owner,
+                id,
+                shrouded,
+                query(mouse_over, false),
+                &rules,
+            )
+            .unwrap()
         };
         assert_eq!(ask(legionnaire), MoveAction::NoMove);
         assert_eq!(ask(tank), MoveAction::Move);
     }
     assert_eq!(
-        sim.cell_click_destination(owner, legionnaire, shrouded, false, &rules),
+        cell_click_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            legionnaire,
+            shrouded,
+            false,
+            &rules
+        ),
         Ok(None)
     );
     assert!(
-        sim.cell_click_destination(owner, tank, shrouded, false, &rules)
-            .unwrap()
-            .is_some()
+        cell_click_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            tank,
+            shrouded,
+            false,
+            &rules
+        )
+        .unwrap()
+        .is_some()
     );
 }
 
@@ -497,8 +819,30 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
     *sim.fog = crate::sim::vision::FogState::new(16, 16);
     sim.fog.reveal_cells_for_owner(owner, all());
     let ask = |sim: &Simulation, id, cell, mouse_over| {
-        sim.cell_move_action(owner, id, cell, query(mouse_over, false), &rules)
-            .unwrap()
+        cell_move_action(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            id,
+            cell,
+            query(mouse_over, false),
+            &rules,
+        )
+        .unwrap()
     };
     for id in [war, chrono, slave] {
         assert_eq!(ask(&sim, id, open, false), MoveAction::Harvest);
@@ -508,11 +852,57 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
     assert_eq!(ask(&sim, war, taken, false), MoveAction::NoMove);
     assert_eq!(ask(&sim, war, taken, true), MoveAction::Harvest);
     assert_eq!(
-        sim.cell_click_destination(owner, war, open, false, &rules),
+        cell_click_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            war,
+            open,
+            false,
+            &rules
+        ),
         Ok(None)
     );
     assert_eq!(
-        sim.cell_click_flashes_move(owner, war, open, false, &rules),
+        cell_click_flashes_move(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            war,
+            open,
+            false,
+            &rules
+        ),
         Ok(false)
     );
 
@@ -536,8 +926,34 @@ fn an_object_click_keeps_an_object_its_zone_reaches() {
         return;
     };
     let click = |id, target, action, force_move_key| {
-        sim.object_move_click(owner, id, target, action, force_move_key, &rules)
-            .unwrap()
+        object_move_click(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            id,
+            target,
+            action,
+            force_move_key,
+            &rules,
+        )
+        .unwrap()
     };
     let onto_tank = Some(TargetKind::Entity(tank));
     let near_tank = Some(TargetKind::Cell(5, 4));
@@ -571,8 +987,34 @@ fn an_object_across_the_river_sends_the_mover_to_its_own_bank() {
     let far = sim.spawn_object("MTNK", "Local", 11, 5, 0, &rules).unwrap();
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let click = |id, action| {
-        sim.object_move_click(owner, id, far, action, false, &rules)
-            .unwrap()
+        object_move_click(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            id,
+            far,
+            action,
+            false,
+            &rules,
+        )
+        .unwrap()
     };
     let Some(TargetKind::Cell(x, _)) = click(gi, MoveAction::Move) else {
         panic!("the GI's click must search its own zone");
@@ -609,8 +1051,34 @@ fn no_move_over_a_shrouded_object_needs_move_to_shroud() {
             .filter(|&cell| cell != (12, 5)),
     );
     let click = |id| {
-        sim.object_move_click(owner, id, hidden, MoveAction::NoMove, false, &rules)
-            .unwrap()
+        object_move_click(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            id,
+            hidden,
+            MoveAction::NoMove,
+            false,
+            &rules,
+        )
+        .unwrap()
     };
     assert_eq!(click(legionnaire), None);
     assert!(
@@ -632,8 +1100,34 @@ fn a_jumpjet_infantry_no_move_searches_near_the_object_in_any_zone() {
     let far = sim.spawn_object("MTNK", "Local", 11, 5, 0, &rules).unwrap();
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let click = |id, action| {
-        sim.object_move_click(owner, id, far, action, false, &rules)
-            .unwrap()
+        object_move_click(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            id,
+            far,
+            action,
+            false,
+            &rules,
+        )
+        .unwrap()
     };
     assert_eq!(
         click(rocketeer, MoveAction::Move),
@@ -667,10 +1161,34 @@ fn an_object_outside_the_playfield_sends_every_mover_to_a_cell() {
         None,
     ));
     for id in [gi, harrier] {
-        let Some(TargetKind::Cell(x, y)) = sim
-            .object_move_click(owner, id, outside, MoveAction::Move, false, &rules)
-            .unwrap()
-        else {
+        let Some(TargetKind::Cell(x, y)) = object_move_click(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            id,
+            outside,
+            MoveAction::Move,
+            false,
+            &rules,
+        )
+        .unwrap() else {
             panic!("{id} must search near the object");
         };
         assert!(

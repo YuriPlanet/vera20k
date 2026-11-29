@@ -417,7 +417,25 @@ pub(crate) fn dispatch_foot_mission(
                 .get(id)
                 .is_some_and(|entity| entity.seldom.tesla_charger.is_active())
                 && let Some(target) = super::target_scan::direct_greatest_threat(
-                    sim,
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    &mut sim.scan_batch,
+                    sim.zone_grid.as_ref(),
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
                     rules,
                     ctx.overlay_registry,
                     id,
@@ -578,7 +596,18 @@ pub(crate) fn dispatch_foot_mission(
                     let actor = sim.substrate.entities.get(id).expect("deployed shim actor");
                     let actual_target = actor.attack_target.target();
                     let error = crate::sim::combat::fire_error_world::FireSubject {
-                        world: sim,
+                        occupancy: &sim.substrate.occupancy,
+                        entities: &sim.substrate.entities,
+                        voxel_anims: &sim.substrate.voxel_anims,
+                        interner: &sim.interner,
+                        terrain_objects: &sim.terrain_objects,
+                        session: &sim.session,
+                        alliances: &sim.house_alliances,
+                        active_wave_links: &sim.active_wave_links,
+                        houses: &sim.houses,
+                        terrain: sim.resolved_terrain.as_ref(),
+                        overlays: sim.overlay_grid.as_ref(),
+                        power_states: &sim.power_states,
                         rules,
                         fog: None,
                         firer: actor,
@@ -3124,9 +3153,27 @@ fn infantry_deployed_attack_reacquire(
         .entities
         .get(id)
         .and_then(|actor| actor.attack_target.target());
-    if target
-        .is_some_and(|target| super::target_scan::can_fire_at(sim, rules, id, target, weapon_index))
-    {
+    if target.is_some_and(|target| {
+        super::target_scan::can_fire_at(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            id,
+            target,
+            weapon_index,
+        )
+    }) {
         return None;
     }
     // The raw scan, NOT `Retaliate_And_Scan`: that routine also stamps the

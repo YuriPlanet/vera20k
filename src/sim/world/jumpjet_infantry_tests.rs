@@ -127,7 +127,18 @@ pub(super) fn retail_dustbowl_rocketeer()
             .filter(|&(px, py)| px.abs_diff(x + 8).max(py.abs_diff(y)) >= 24)
             .find_map(|(px, py)| {
                 crate::sim::build_site::can_place_building_at(
-                    sim,
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
                     &resources.rules,
                     Some(resources.rules.overlay_registry()),
                     plant_type,

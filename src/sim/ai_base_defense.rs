@@ -61,18 +61,31 @@
 //!   there, nor is anything past the count ever read). A negative grid size
 //!   fails the allocation natively (VERA: an empty grid).
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_buildable::owner_allows;
 use crate::sim::base_plan::pack_base_plan_cell;
 use crate::sim::base_plan_generation::prerequisites_satisfied;
+use crate::sim::cell_rect::CellReservationGrid;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_tracking::ForceValues;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+#[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::gated::DebugTools;
 use crate::util::direction_tables::{facing16_from_delta, round_facing16_to_8};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X87, MaskedX87Ordering, MaskedX87Value, NativeF32Bits, NativeF64Bits,
@@ -561,28 +574,59 @@ fn weighted_pick<'r>(
 /// node at `index`, without a perimeter vector: whether the node now holds
 /// a defense (or the WallTower its cell).
 pub(crate) fn choose_next_production(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    base_reservations: &CellReservationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     owner: InternedId,
     index: usize,
 ) -> bool {
     let Some(choice) = DefenseChoice::of_house(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.houses,
+        entities,
+        interner,
+        type_tech_levels,
+        &*houses,
         rules,
         owner,
         index,
     ) else {
         return false;
     };
-    let Some(pick) = choice.pick(|low, high| sim.scenario_rng.next_range_i32_inclusive(low, high))
-    else {
+    let Some(pick) = choice.pick(|low, high| rng.next_range_i32_inclusive(low, high)) else {
         return false;
     };
     let site = crate::sim::ai_base_site::find_base_building_site(
-        sim,
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        base_reservations,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &*houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
         rules,
         owner,
         pick.place,
@@ -594,7 +638,7 @@ pub(crate) fn choose_next_production(
     if site == (0, 0) {
         return false;
     }
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    if let Some(house) = houses.get_mut(&owner) {
         house.base_plan_mut().place_defense(
             index,
             pick.defense.base_plan_type_index,

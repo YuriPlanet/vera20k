@@ -12,13 +12,28 @@
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::refresh_spatial_threat;
+use crate::sim::houses::Houses;
 #[cfg(all(test, tests_sim_p_s))]
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::infantry_entry::{InfantryEntryArgs, InfantryEntryClass};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::temporal::occupant_port_coord;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::infantry_can_enter;
+use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealRequest, Simulation, UninitContext,
 };
@@ -78,7 +93,22 @@ fn garrison_sellbuilding_exit_cells(rx: u16, ry: u16, width: u16, height: u16) -
 /// own Transporter link, which a killing hit's Destroy broadcast has already
 /// cleared (`0x007078C0..0x007078D5`: the transport has Health 0).
 fn choose_garrison_exit_cell(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     rx: u16,
     ry: u16,
@@ -86,12 +116,28 @@ fn choose_garrison_exit_cell(
     height: u16,
     first_occupant_id: u64,
 ) -> Option<(u16, u16)> {
-    let cells = NativeCellQuery::canonical(sim.resolved_terrain.as_ref()?);
+    let cells = NativeCellQuery::canonical(terrain?);
     garrison_sellbuilding_exit_cells(rx, ry, width, height)
         .into_iter()
         .find(|&(cx, cy)| {
             matches!(
-                sim.infantry_can_enter(
+                infantry_can_enter(
+                    playfield_bounds,
+                    object_placement_scope_depth,
+                    occupancy,
+                    raw_occupation,
+                    entities,
+                    interner,
+                    terrain_objects,
+                    session,
+                    debug_tools,
+                    fog,
+                    alliances,
+                    teams,
+                    houses,
+                    terrain,
+                    overlays,
+                    ares_firestorm,
                     first_occupant_id,
                     cells.lookup((cx as i16, cy as i16)),
                     InfantryEntryArgs::REPAIR,
@@ -195,7 +241,25 @@ fn place_garrison_passenger_at_cell(
     // InfantryClass::Unlimbo places the man in the exit Cell (`0x0051DFF0`
     // -> `0x00481180`, the priority arm inside the `0x00A8E7AC` bracket),
     // which also skips Object's class query. No spot leaves him in limbo.
-    let Some((position, placement)) = sim.unlimbo_class_entry(
+    let Some((position, placement)) = unlimbo_class_entry(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
         passenger_id,
         requested,
         PlacementEvidence::EvaluateMark,
@@ -295,13 +359,36 @@ fn eject_garrison_passengers_at_edges(
     };
     let initial_count = occupants.ids().len();
 
-    let exit_cell = choose_garrison_exit_cell(sim, rules, rx, ry, width, height, first_occupant_id)
-        .or_else(|| match mode {
-            GarrisonEjectMode::PlayerSell => {
-                Some(garrison_inside_foundation_fallback(rx, ry, width, height))
-            }
-            GarrisonEjectMode::Release | GarrisonEjectMode::Hunt => None,
-        });
+    let exit_cell = choose_garrison_exit_cell(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        rules,
+        rx,
+        ry,
+        width,
+        height,
+        first_occupant_id,
+    )
+    .or_else(|| match mode {
+        GarrisonEjectMode::PlayerSell => {
+            Some(garrison_inside_foundation_fallback(rx, ry, width, height))
+        }
+        GarrisonEjectMode::Release | GarrisonEjectMode::Hunt => None,
+    });
     let mut ejected: usize = 0;
     // The occupants that left, LIFO, with how many stayed inside after each
     // (Wasm module exit events, raised after the bracket).
@@ -1244,7 +1331,30 @@ pub(crate) mod tests {
         );
 
         assert_eq!(
-            choose_garrison_exit_cell(&sim, &rules, 10, 10, 2, 2, 11),
+            choose_garrison_exit_cell(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &rules,
+                10,
+                10,
+                2,
+                2,
+                11
+            ),
             None,
             "slot 0 drives the scan; a later valid passenger must not be probed"
         );
@@ -1257,7 +1367,30 @@ pub(crate) mod tests {
             "Neutral",
         );
         assert_eq!(
-            choose_garrison_exit_cell(&sim, &rules, 10, 10, 2, 2, 11),
+            choose_garrison_exit_cell(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &rules,
+                10,
+                10,
+                2,
+                2,
+                11
+            ),
             Some((12, 12))
         );
     }
@@ -1276,7 +1409,30 @@ pub(crate) mod tests {
         insert_map_infantry(&mut sim, &rules, 12, 12);
 
         assert_eq!(
-            choose_garrison_exit_cell(&sim, &rules, 10, 10, 2, 2, 11),
+            choose_garrison_exit_cell(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &rules,
+                10,
+                10,
+                2,
+                2,
+                11
+            ),
             Some((12, 12)),
             "one exterior infantry leaves a free sub-cell, so slot-0 Can_Enter_Cell accepts"
         );
@@ -1285,7 +1441,30 @@ pub(crate) mod tests {
         insert_map_infantry(&mut sim, &rules, 12, 12);
 
         assert_eq!(
-            choose_garrison_exit_cell(&sim, &rules, 10, 10, 2, 2, 11),
+            choose_garrison_exit_cell(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &rules,
+                10,
+                10,
+                2,
+                2,
+                11
+            ),
             Some((12, 11)),
             "full exterior infantry sub-cells reject the selected cell and continue the scan"
         );

@@ -506,7 +506,7 @@ fn run_hut_fallback(
         .as_ref()
         .expect("bridge damage terrain");
     let tiles = hut_tile_keys(terrain, family);
-    let bounds = NativeStartBounds::from_session(sim, terrain);
+    let bounds = NativeStartBounds::from_session(sim.session(), terrain);
     let Some(ramp) = find_hut_fallback_ramp(terrain, bounds, tiles, anchor, forward) else {
         return HutFallbackExecution {
             zones_dirty: true,
@@ -922,7 +922,7 @@ pub(crate) fn publish_bridge_navigation(
     interner: &StringInterner,
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
-    structure_navigation_cells: &mut std::collections::BTreeSet<(u16, u16)>,
+    structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
     terrain: Option<&ResolvedTerrainGrid>,
     bridge_state: Option<&BridgeRuntimeState>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,

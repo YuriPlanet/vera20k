@@ -33,6 +33,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::object_entry::foot_can_enter;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 #[cfg(any(test, feature = "test-support"))]
@@ -1575,8 +1576,29 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
             &mut |sim| {
                 let cell = NativeCellQuery::canonical(sim.resolved_terrain.as_ref().unwrap())
                     .lookup((11, 10));
-                sim.foot_can_enter(90, cell, InfantryEntryArgs::REPAIR, &rules)
-                    .unwrap()
+                foot_can_enter(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                    90,
+                    cell,
+                    InfantryEntryArgs::REPAIR,
+                    &rules,
+                )
+                .unwrap()
             },
         );
         assert_eq!(json!(result), row["result"], "{name}");

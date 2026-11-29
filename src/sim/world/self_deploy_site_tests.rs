@@ -7,6 +7,7 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::world::Simulation;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::world_orders::unit_self_deploy_site_refused;
 
 fn arena(rules: &RuleSet) -> Simulation {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x24);
@@ -28,11 +29,37 @@ fn an_mcv_offers_no_deploy_where_its_yard_cannot_stand() {
     let mcv = sim
         .spawn_object("AMCV", "Americans", 12, 12, 0, rules)
         .expect("mcv");
-    assert!(!sim.unit_self_deploy_site_refused(mcv, rules, None));
+    assert!(!unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        mcv,
+        rules,
+        None
+    ));
     let yard = rules.object("GACNST").expect("yard");
     assert!(
         !crate::sim::build_site::can_place_building_at(
-            &sim,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
             rules,
             None,
             yard,
@@ -45,7 +72,22 @@ fn an_mcv_offers_no_deploy_where_its_yard_cannot_stand() {
     );
     sim.spawn_object("HTNK", "Russians", 14, 14, 0, rules)
         .expect("tank on the foundation's far corner");
-    assert!(sim.unit_self_deploy_site_refused(mcv, rules, None));
+    assert!(unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        mcv,
+        rules,
+        None
+    ));
 }
 
 /// An Amphibious Transport (`[LCRF] SpeedType=Hover`) whose first passenger
@@ -83,11 +125,56 @@ fn a_loaded_transport_on_a_beach_offers_no_deploy() {
             .unwrap()
             .land_type = land.as_index();
     };
-    assert!(!sim.unit_self_deploy_site_refused(transport, rules, None));
+    assert!(!unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        transport,
+        rules,
+        None
+    ));
     land(&mut sim, LandType::Beach);
-    assert!(sim.unit_self_deploy_site_refused(transport, rules, None));
+    assert!(unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        transport,
+        rules,
+        None
+    ));
     land(&mut sim, LandType::Water);
-    assert!(!sim.unit_self_deploy_site_refused(transport, rules, None));
+    assert!(!unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        transport,
+        rules,
+        None
+    ));
 }
 
 /// A driving MCV's track holds the Cell ahead as well as its own, and the
@@ -144,12 +231,45 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             own.1,
             &yard.foundation,
         );
-        let read = !sim.unit_self_deploy_site_refused(mcv, rules, None);
+        let read = !unit_self_deploy_site_refused(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            mcv,
+            rules,
+            None,
+        );
         let effects = crate::sim::world::FrameEffects::default;
         assert!(sim.foot_mark_remove(mcv, rules, None, &mut effects()));
         sim.locomotor_mark_all_occupation_bits(mcv, false, rules.ares_form());
         let lifted = crate::sim::build_site::can_place_building_at(
-            &sim, rules, None, yard, origin, None, None, None,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            rules,
+            None,
+            yard,
+            origin,
+            None,
+            None,
+            None,
         );
         sim.locomotor_mark_all_occupation_bits(mcv, true, rules.ares_form());
         assert!(sim.foot_mark_put(mcv, rules, None, &mut effects()));

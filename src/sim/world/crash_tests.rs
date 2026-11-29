@@ -2218,7 +2218,18 @@ fn retail_dustbowl_flak_shoots_a_harrier_down() {
                 .flat_map(|ax| (y - 3..=y + 3).map(move |ay| (ax, ay)))
                 .find(|&(ax, ay)| {
                     crate::sim::build_site::can_place_building_at(
-                        sim,
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
                         &resources.rules,
                         None,
                         airfield,

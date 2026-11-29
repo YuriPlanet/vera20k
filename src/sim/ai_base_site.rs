@@ -47,16 +47,29 @@
 //! ordinary key. No retail BuildingType sets the key
 //! (`ai_base_building_tests.rs` checks the retail rules).
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_base_defense::CoverageGrid;
 use crate::sim::base_plan::unpack_base_plan_cell;
+use crate::sim::cell_rect::CellReservationGrid;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::{
     CellRect, CellRectOccupancyContext, check_occupancy_rect, get_cellclass_fallback,
 };
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
-use crate::sim::world::Simulation;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::base_reservation_house_index;
+use crate::sim::world::gated::DebugTools;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, facing16_from_delta};
 
@@ -154,7 +167,22 @@ pub(crate) struct SiteSearch<'a> {
 /// `HouseClass::FindBaseBuildingSite @ 0x005060B0` for BuildingType `ty` of
 /// house `owner` with `key`: the site's top-left cell, or (0, 0).
 pub(crate) fn find_base_building_site(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    base_reservations: &CellReservationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
@@ -162,28 +190,45 @@ pub(crate) fn find_base_building_site(
 ) -> (i16, i16) {
     if ty.naval {
         return crate::sim::naval_base_placement::find_naval_base_placement(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            playfield_bounds,
+            playfield_size_height,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            houses,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
             rules,
             owner,
         )
         .map_or((0, 0), |(x, y)| (x as i16, y as i16));
     }
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = houses.get(&owner) else {
         return (0, 0);
     };
-    let mut world = SimSiteWorld::new(sim, rules, owner, ty);
+    let mut world = SimSiteWorld::new(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        base_reservations,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        houses,
+        terrain,
+        overlays,
+        rules,
+        owner,
+        ty,
+    );
     let perimeter: Vec<(i16, i16)> = house
         .base_reservation()
         .perimeter_cells()
@@ -198,10 +243,7 @@ pub(crate) fn find_base_building_site(
         let base = if origin == (0, 0) {
             [0, 0, 0]
         } else {
-            let cells = sim
-                .resolved_terrain
-                .as_ref()
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             let coord = crate::sim::movement::target_cell_coord(origin.0, origin.1, cells.as_ref());
             [coord.x, coord.y, coord.z]
         };
@@ -219,7 +261,7 @@ pub(crate) fn find_base_building_site(
             width,
             height,
             extra_border: ty.protect_with_wall || ty.wants_extra_space,
-            requires_reservation_proximity: sim.session.rule_policy().uses_managed_ai_base(),
+            requires_reservation_proximity: session.rule_policy().uses_managed_ai_base(),
             key,
         },
     )
@@ -229,16 +271,45 @@ pub(crate) fn find_base_building_site(
 /// `owner` reservation within `AIBaseSpacing=` of the foundation of `ty` at
 /// `cell`. Stock campaign rules accept the site without a reservation.
 pub(crate) fn reserved_near(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    base_reservations: &CellReservationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
     cell: (i16, i16),
 ) -> bool {
-    if !sim.session.rule_policy().uses_managed_ai_base() {
+    if !session.rule_policy().uses_managed_ai_base() {
         return true;
     }
-    let mut world = SimSiteWorld::new(sim, rules, owner, ty);
+    let mut world = SimSiteWorld::new(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        base_reservations,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        houses,
+        terrain,
+        overlays,
+        rules,
+        owner,
+        ty,
+    );
     let (width, height) = foundation_size(ty);
     reserved_near_in(&mut world, rules.ai_base_spacing, width, height, cell, true)
 }
@@ -411,7 +482,19 @@ fn site_admits(
 /// scenario's house order (fixtures only; every native house has an index)
 /// holds no reservation and finds no clear site.
 struct SimSiteWorld<'a> {
-    sim: &'a Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &'a OccupancyGrid,
+    raw_occupation: &'a RawCellOccupationGrid,
+    base_reservations: &'a CellReservationGrid,
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    terrain_objects: &'a TerrainObjectStore,
+    session: &'a ScenarioSession,
+    debug_tools: &'a DebugTools,
+    houses: &'a Houses,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
     rules: &'a RuleSet,
     owner: InternedId,
     house_index: Option<i32>,
@@ -419,12 +502,41 @@ struct SimSiteWorld<'a> {
 }
 
 impl<'a> SimSiteWorld<'a> {
-    fn new(sim: &'a Simulation, rules: &'a RuleSet, owner: InternedId, ty: &'a ObjectType) -> Self {
+    fn new(
+        playfield_bounds: Option<PlayfieldBounds>,
+        object_placement_scope_depth: u32,
+        occupancy: &'a OccupancyGrid,
+        raw_occupation: &'a RawCellOccupationGrid,
+        base_reservations: &'a CellReservationGrid,
+        entities: &'a EntityStore,
+        interner: &'a StringInterner,
+        terrain_objects: &'a TerrainObjectStore,
+        session: &'a ScenarioSession,
+        debug_tools: &'a DebugTools,
+        houses: &'a Houses,
+        terrain: Option<&'a ResolvedTerrainGrid>,
+        overlays: Option<&'a OverlayGrid>,
+        rules: &'a RuleSet,
+        owner: InternedId,
+        ty: &'a ObjectType,
+    ) -> Self {
         Self {
-            sim,
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            base_reservations,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            terrain,
+            overlays,
             rules,
             owner,
-            house_index: base_reservation_house_index(&sim.houses, owner),
+            house_index: base_reservation_house_index(houses, owner),
             ty,
         }
     }
@@ -433,8 +545,8 @@ impl<'a> SimSiteWorld<'a> {
 impl SiteWorld for SimSiteWorld<'_> {
     fn reserved(&mut self, cell: (i16, i16)) -> bool {
         self.house_index.is_some_and(|house_index| {
-            self.sim.substrate.base_reservations.has_reservation(
-                self.sim.resolved_terrain.as_ref(),
+            self.base_reservations.has_reservation(
+                self.terrain,
                 cell.0.into(),
                 cell.1.into(),
                 house_index,
@@ -443,18 +555,10 @@ impl SiteWorld for SimSiteWorld<'_> {
     }
 
     fn level(&mut self, cell: (i16, i16)) -> i32 {
-        i32::from(
-            get_cellclass_fallback(
-                self.sim.resolved_terrain.as_ref(),
-                cell.0.into(),
-                cell.1.into(),
-            )
-            .signed_level(),
-        )
+        i32::from(get_cellclass_fallback(self.terrain, cell.0.into(), cell.1.into()).signed_level())
     }
 
     fn clear(&mut self, rect: CellRect) -> bool {
-        let sim = self.sim;
         let Some(house_index) = self.house_index else {
             return false;
         };
@@ -462,18 +566,29 @@ impl SiteWorld for SimSiteWorld<'_> {
             native_cells: None,
             rect,
             reservation_arg: house_index,
-            reservations: Some(&sim.substrate.base_reservations),
-            occupancy: Some(&sim.substrate.occupancy),
-            terrain_object_cells: Some(sim.terrain_objects.cell_index()),
-            resolved_terrain: sim.resolved_terrain.as_ref(),
-            overlay_grid: sim.overlay_grid.as_ref(),
-            playfield_bounds: sim.playfield_bounds(),
+            reservations: Some(self.base_reservations),
+            occupancy: Some(self.occupancy),
+            terrain_object_cells: Some(self.terrain_objects.cell_index()),
+            resolved_terrain: self.terrain,
+            overlay_grid: self.overlays,
+            playfield_bounds: self.playfield_bounds,
         })
     }
 
     fn can_place(&mut self, site: (i16, i16)) -> bool {
         crate::sim::build_site::can_place_building_at(
-            self.sim,
+            self.playfield_bounds,
+            self.object_placement_scope_depth,
+            self.occupancy,
+            self.raw_occupation,
+            self.entities,
+            self.interner,
+            self.terrain_objects,
+            self.session,
+            self.debug_tools,
+            self.houses,
+            self.terrain,
+            self.overlays,
             self.rules,
             Some(self.rules.overlay_registry()),
             self.ty,

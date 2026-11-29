@@ -747,7 +747,7 @@ fn building_mark_skips_missing_cells_and_blocks_real_foundation_aliases() {
         assert!(!sim.path_grid().unwrap().is_walkable(x, y), "{x},{y}");
     }
     assert_eq!(
-        *sim.structure_navigation_cells,
+        *sim.structure_navigation_cells.cells(),
         std::collections::BTreeSet::from(real_cells)
     );
     assert_eq!(normal_zone_storage(&sim), zones_before);
@@ -818,7 +818,7 @@ fn structure_mark_publishes_presence_and_preserves_other_marked_blockers() {
     assert!(!sim.unmark_entity_remove(10, context));
     assert_eq!(*path_grid_snapshot(&sim.path_grid).unwrap(), *empty);
     assert_eq!(
-        *sim.structure_navigation_cells,
+        *sim.structure_navigation_cells.cells(),
         super::navigation::structure_movement_cells(
             &sim.substrate.entities,
             &sim.interner,

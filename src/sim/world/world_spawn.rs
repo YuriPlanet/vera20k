@@ -24,6 +24,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::{Ability, ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::base_plan::pack_base_plan_cell;
 use crate::sim::base_plan_generation::{preflight_recalc, recalc_base_plan};
 use crate::sim::bomb::transfer_ivan_bomb;
@@ -39,6 +40,7 @@ use crate::sim::factory_owners::transfer_factory_country;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit, TechnoConstructorInit};
+use crate::sim::house_diplomacy::HouseAlliances;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::begin_phobos_map_objects;
 #[cfg(feature = "phobos")]
@@ -51,16 +53,21 @@ use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::production;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::vision::FogState;
 use crate::sim::vision::MAX_SIGHT_RANGE;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_entry::aircraft_can_enter_cell;
+use crate::sim::world::object_entry::foot_can_enter;
 use crate::sim::world::planning::initialize_planning_token;
 use crate::sim::world::sim_combat_commit::terrain_cell_level;
 use crate::sim::world::sim_frame_upkeep::move_unit_voice;
@@ -959,7 +966,22 @@ impl Simulation {
         if let Some(terrain) = self.resolved_terrain.as_ref() {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             let _ = super::object_entry::classify_object(
-                self,
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 rules,
                 crate::sim::occupancy::CellObjectMember::Entity(temporary),
                 cells.lookup_world(x, y),
@@ -1793,8 +1815,30 @@ impl Simulation {
             .entities
             .get(stable_id)
             .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
-        let (requested_position, placement) =
-            self.unlimbo_class_entry(stable_id, requested_position, placement, rules)?;
+        let (requested_position, placement) = unlimbo_class_entry(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            stable_id,
+            requested_position,
+            placement,
+            rules,
+        )?;
         if placement == PlacementEvidence::RejectedEarly {
             let _ = self.try_reveal_entity_with_context(
                 stable_id,
@@ -2452,9 +2496,30 @@ impl Simulation {
         ) {
             return (stable_id, outcome);
         }
-        let Some((position, placement)) =
-            self.unlimbo_class_entry(stable_id, position, PlacementEvidence::EvaluateMark, rules)
-        else {
+        let Some((position, placement)) = unlimbo_class_entry(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            stable_id,
+            position,
+            PlacementEvidence::EvaluateMark,
+            rules,
+        ) else {
             return (
                 stable_id,
                 RevealOutcome::Failed(super::lifecycle::RevealFailure::RejectedEarly),
@@ -2507,156 +2572,252 @@ impl Simulation {
         }
         (stable_id, outcome)
     }
+}
 
-    /// The class half of an Unlimbo whose caller runs the class admission:
-    /// InfantryClass::Unlimbo's floor-gated PlaceInfantryInCell (`0x0051DFF0`
-    /// -> `0x00481180`), then, for `EvaluateMark`, ObjectClass::Unlimbo's
-    /// class +1AC query (`0x005F4F1B..0x005F4F49`). Other evidence passes
-    /// through. `None` when the placement finds no spot (`0x0051E0A8..0x0051E0C4`).
-    /// An infantryman the query does not reject takes the selected spot as
-    /// his sub-cell.
-    pub(crate) fn unlimbo_class_entry(
-        &mut self,
-        stable_id: u64,
-        requested: RevealPosition,
-        placement: PlacementEvidence,
-        rules: &RuleSet,
-    ) -> Option<(RevealPosition, PlacementEvidence)> {
-        let infantry = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
-        let position = if infantry {
-            infantry_unlimbo_position(
-                self.playfield_bounds(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.interner,
-                *self.object_placement_scope_depth,
-                &mut self.scenario_rng,
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                requested,
-                rules,
-            )?
-        } else {
-            requested
-        };
-        let placement = match placement {
-            PlacementEvidence::EvaluateMark => {
-                self.constructor_unlimbo_placement(stable_id, position, rules)
-            }
-            _ => placement,
-        };
-        if infantry
-            && placement != PlacementEvidence::RejectedEarly
-            && let Some(entity) = self.substrate.entities.get_mut(stable_id)
-        {
-            entity
-                .seldom
-                .sub_cell
-                .hold_offset(position.sub_x(), position.sub_y());
-        }
-        Some((position, placement))
-    }
-
-    /// Object5F4F1B..5F4F49 shares movement/search's native class receiver.
-    /// Foot4D9C60 query-local plane outputs do not write OnBridge or Location.
-    fn constructor_unlimbo_placement(
-        &self,
-        stable_id: u64,
-        position: RevealPosition,
-        rules: &RuleSet,
-    ) -> PlacementEvidence {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return PlacementEvidence::RejectedEarly;
-        };
-        // Map-less fixtures keep Object's generic Mark. Every gameplay world
-        // (app, headless, replay, sim-bench) comes from a map load.
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return PlacementEvidence::EvaluateMark;
-        };
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&position);
-        if entity.category() == EntityCategory::Aircraft {
-            // An Aircraft's +1AC is AircraftClass::Can_Enter_Cell (vtable
-            // slot 0x007E2450 -> 0x004196B0), the only admission its Unlimbo
-            // chain makes: the admitted Aircraft takes no playfield gate.
-            return if object_placement_scope_active(*self.object_placement_scope_depth)
-                || aircraft_can_enter_cell(
-                    self.playfield_bounds(),
-                    &self.substrate.entities,
-                    &self.session,
-                    &self.fog,
-                    &self.team_script_vm,
-                    self.resolved_terrain.as_ref(),
-                    stable_id,
-                    cells.lookup_world(x, y),
-                ) == 0
-            {
-                PlacementEvidence::FootEntryAdmitted
-            } else {
-                PlacementEvidence::RejectedEarly
-            };
-        }
-        if entity.category() != EntityCategory::Structure
-            && object_placement_scope_active(*self.object_placement_scope_depth)
-        {
-            return PlacementEvidence::FootEntryAdmitted;
-        }
-        let cell = cells.lookup_world(x, y);
-        if entity.category() == EntityCategory::Structure {
-            // Building4405A5 performs its own449440 before Techno/Object,
-            // even with A8E7AC raised.47C632 supplies the inner scope bypass.
-            // Object5F4F22 performs a second +1AC when the scope is clear;
-            // retain that second Map lookup and foundation-query order.
-            let admitted = super::object_entry::classify_object(
-                self,
-                rules,
-                crate::sim::occupancy::CellObjectMember::Entity(stable_id),
-                cell,
-                crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-            );
-            if !matches!(admitted, Ok(0)) {
-                return PlacementEvidence::RejectedEarly;
-            }
-            if !object_placement_scope_active(*self.object_placement_scope_depth)
-                && !matches!(
-                    super::object_entry::classify_object(
-                        self,
-                        rules,
-                        crate::sim::occupancy::CellObjectMember::Entity(stable_id),
-                        cells.lookup_world(x, y),
-                        crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-                    ),
-                    Ok(0)
-                )
-            {
-                return PlacementEvidence::RejectedEarly;
-            }
-            // These admissions hold the building's only playfield refusal:
-            // CanPlaceAt asks Is_Clear_To_Build (`0x0047C620`) of each
-            // foundation cell unless the type is PlaceAnywhere. No later
-            // Unlimbo layer asks; Mark(PUT) owns the rest.
-            return PlacementEvidence::EvaluateMark;
-        }
-        match self.foot_can_enter(
+/// The class half of an Unlimbo whose caller runs the class admission:
+/// InfantryClass::Unlimbo's floor-gated PlaceInfantryInCell (`0x0051DFF0`
+/// -> `0x00481180`), then, for `EvaluateMark`, ObjectClass::Unlimbo's
+/// class +1AC query (`0x005F4F1B..0x005F4F49`). Other evidence passes
+/// through. `None` when the placement finds no spot (`0x0051E0A8..0x0051E0C4`).
+/// An infantryman the query does not reject takes the selected spot as
+/// his sub-cell.
+pub(crate) fn unlimbo_class_entry(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    stable_id: u64,
+    requested: RevealPosition,
+    placement: PlacementEvidence,
+    rules: &RuleSet,
+) -> Option<(RevealPosition, PlacementEvidence)> {
+    let infantry = entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+    let position = if infantry {
+        infantry_unlimbo_position(
+            playfield_bounds,
+            occupancy,
+            raw_occupation,
+            &*entities,
+            interner,
+            object_placement_scope_depth,
+            &mut *rng,
+            path_grid,
+            terrain,
+            requested,
+            rules,
+        )?
+    } else {
+        requested
+    };
+    let placement = match placement {
+        PlacementEvidence::EvaluateMark => constructor_unlimbo_placement(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            &*entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            terrain,
+            overlays,
+            ares_firestorm,
             stable_id,
+            position,
+            rules,
+        ),
+        _ => placement,
+    };
+    if infantry
+        && placement != PlacementEvidence::RejectedEarly
+        && let Some(entity) = entities.get_mut(stable_id)
+    {
+        entity
+            .seldom
+            .sub_cell
+            .hold_offset(position.sub_x(), position.sub_y());
+    }
+    Some((position, placement))
+}
+
+/// Object5F4F1B..5F4F49 shares movement/search's native class receiver.
+/// Foot4D9C60 query-local plane outputs do not write OnBridge or Location.
+fn constructor_unlimbo_placement(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    stable_id: u64,
+    position: RevealPosition,
+    rules: &RuleSet,
+) -> PlacementEvidence {
+    let Some(entity) = entities.get(stable_id) else {
+        return PlacementEvidence::RejectedEarly;
+    };
+    // Map-less fixtures keep Object's generic Mark. Every gameplay world
+    // (app, headless, replay, sim-bench) comes from a map load.
+    let Some(terrain) = resolved_terrain else {
+        return PlacementEvidence::EvaluateMark;
+    };
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&position);
+    if entity.category() == EntityCategory::Aircraft {
+        // An Aircraft's +1AC is AircraftClass::Can_Enter_Cell (vtable
+        // slot 0x007E2450 -> 0x004196B0), the only admission its Unlimbo
+        // chain makes: the admitted Aircraft takes no playfield gate.
+        return if object_placement_scope_active(object_placement_scope_depth)
+            || aircraft_can_enter_cell(
+                playfield_bounds,
+                entities,
+                session,
+                fog,
+                teams,
+                resolved_terrain,
+                stable_id,
+                cells.lookup_world(x, y),
+            ) == 0
+        {
+            PlacementEvidence::FootEntryAdmitted
+        } else {
+            PlacementEvidence::RejectedEarly
+        };
+    }
+    if entity.category() != EntityCategory::Structure
+        && object_placement_scope_active(object_placement_scope_depth)
+    {
+        return PlacementEvidence::FootEntryAdmitted;
+    }
+    let cell = cells.lookup_world(x, y);
+    if entity.category() == EntityCategory::Structure {
+        // Building4405A5 performs its own449440 before Techno/Object,
+        // even with A8E7AC raised.47C632 supplies the inner scope bypass.
+        // Object5F4F22 performs a second +1AC when the scope is clear;
+        // retain that second Map lookup and foundation-query order.
+        let admitted = super::object_entry::classify_object(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            resolved_terrain,
+            overlays,
+            ares_firestorm,
+            rules,
+            crate::sim::occupancy::CellObjectMember::Entity(stable_id),
             cell,
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-            rules,
-        ) {
-            Ok(0) => PlacementEvidence::FootEntryAdmitted,
-            Ok(_) => PlacementEvidence::RejectedEarly,
-            Err(cause) => {
-                log::debug!("Foot {stable_id} Unlimbo admission: {cause}");
-                PlacementEvidence::RejectedEarly
-            }
+        );
+        if !matches!(admitted, Ok(0)) {
+            return PlacementEvidence::RejectedEarly;
+        }
+        if !object_placement_scope_active(object_placement_scope_depth)
+            && !matches!(
+                super::object_entry::classify_object(
+                    playfield_bounds,
+                    object_placement_scope_depth,
+                    occupancy,
+                    raw_occupation,
+                    entities,
+                    interner,
+                    terrain_objects,
+                    session,
+                    debug_tools,
+                    fog,
+                    alliances,
+                    teams,
+                    houses,
+                    resolved_terrain,
+                    overlays,
+                    ares_firestorm,
+                    rules,
+                    crate::sim::occupancy::CellObjectMember::Entity(stable_id),
+                    cells.lookup_world(x, y),
+                    crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+                ),
+                Ok(0)
+            )
+        {
+            return PlacementEvidence::RejectedEarly;
+        }
+        // These admissions hold the building's only playfield refusal:
+        // CanPlaceAt asks Is_Clear_To_Build (`0x0047C620`) of each
+        // foundation cell unless the type is PlaceAnywhere. No later
+        // Unlimbo layer asks; Mark(PUT) owns the rest.
+        return PlacementEvidence::EvaluateMark;
+    }
+    match foot_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        stable_id,
+        cell,
+        crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+        rules,
+    ) {
+        Ok(0) => PlacementEvidence::FootEntryAdmitted,
+        Ok(_) => PlacementEvidence::RejectedEarly,
+        Err(cause) => {
+            log::debug!("Foot {stable_id} Unlimbo admission: {cause}");
+            PlacementEvidence::RejectedEarly
         }
     }
+}
 
+impl Simulation {
     /// Materialize constructor-owned Technos in native manager order. The
     /// parent has already consumed its own constructor word; every child uses
     /// the same FreshScenario funnel and remains a stable limbo identity.
@@ -2958,7 +3119,25 @@ impl Simulation {
         let yard = rules.object(&yard_type);
         let placeable = yard.is_some_and(|yard| {
             crate::sim::build_site::can_place_building_at(
-                self, rules, registry, yard, origin, None, None, None,
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                rules,
+                registry,
+                yard,
+                origin,
+                None,
+                None,
+                None,
             )
         });
         // `0x0073950F..0x00739536`: refused for an owner no human controls,

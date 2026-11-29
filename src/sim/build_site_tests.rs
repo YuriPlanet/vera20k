@@ -98,7 +98,18 @@ impl Arena {
 
     fn can_place(&self, ty: &str, origin: (i16, i16), house: Option<InternedId>) -> bool {
         can_place_building_at(
-            &self.sim,
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
             &self.rules,
             Some(&self.registry),
             self.ty(ty),
