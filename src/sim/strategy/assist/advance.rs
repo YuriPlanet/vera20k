@@ -2564,7 +2564,8 @@ pub(super) fn advance(
     if execute_siege_charge(brain, rules, obs, out) { return true; }
     // Every remaining branch (staging, march, ordinary target, local guard)
     // belongs only to the legacy specialist partition.
-    fighters.retain(|unit| !ordinary::member(brain,unit.entity_id));
+    fighters.retain(|unit| !ordinary::member(brain,unit.entity_id)
+        && !super::siege_counter::fixed_wing_actor(rules,obs,unit.entity_id));
     if fighters.is_empty() {
         brain.push_gate="m1-ordinary-owned";
         return false;

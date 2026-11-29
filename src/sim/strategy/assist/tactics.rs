@@ -71,8 +71,7 @@ pub(super) fn personnel_resistant(rules:&RuleSet,enemy:&ObjectType,ours:&ObjectT
 }
 
 pub(super) fn psychic_immune(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->bool {
-    obs.entity_type(rules,actor).is_some_and(|ty|
-        ty.immune_to_psionics)
+    obs.own_control_immune(rules,actor)
 }
 
 pub(super) fn actor_control_reach(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->Option<i32> {
@@ -321,6 +320,36 @@ pub(super) fn shots_to_finish(rules:&RuleSet,obs:&Observation<'_>,actor:u64,targ
             Some((f64::from(w.damage)*mult*f64::from(w.burst.max(1))).clamp(0.0,100000.0) as u32)
         }).max().unwrap_or(0);
     if volley==0 {u32::MAX}else{(hp as u32).div_ceil(volley)}
+}
+
+/// A conservative opportunity to complete one already reachable exchange,
+/// not permission to charge an enemy or to ignore a controller. Engage::Ready
+/// means range, so explicitly check the own reload clock as well.
+pub(super) fn finish_window(rules:&RuleSet,obs:&Observation<'_>,
+    actor:u64,target:u64,cell:(u16,u16),visible:&[crate::sim::control::observation::EnemyEntity])->bool {
+    use crate::sim::control::observation::Engage;
+    if !obs.is_hostile(target) || obs.visible_enemy_invulnerable(target)
+        || obs.visible_liberation_target(target).is_some()
+        || !obs.weapon_ready(actor) || obs.out_of_ammo(actor)
+        || obs.engage(rules,actor,target)!=Engage::Ready
+        || !obs.can_hurt(rules,actor,target) || shots_to_finish(rules,obs,actor,target)!=1
+        || !obs.entity_type(rules,target).is_some_and(|ty|
+            ty.category!=ObjectCategory::Building)
+        || (!psychic_immune(rules,obs,actor) && controller_covering(rules,obs,cell).is_some())
+    {return false;}
+    // No other live nearby attacker is allowed to turn this estimate into
+    // a license to stand in concentrated fire. Use actual weapon ranges.
+    if visible.iter().any(|e|e.entity_id!=target
+        && distance(e.cell,cell)<=24
+        && obs.can_hurt(rules,e.entity_id,actor)
+        && {let reach=actual_threat_reach(rules,obs,e.entity_id,actor);
+            reach>0 && distance(e.cell,cell)<=reach+1})
+    {return false;}
+    // A loaded lethal opposing volley is not a reliable finish.
+    let retaliates=shots_to_finish(rules,obs,target,actor);
+    !obs.can_hurt(rules,target,actor) || !obs.weapon_ready(target)
+        || obs.engage(rules,target,actor)!=Engage::Ready
+        || (retaliates>1 && retaliates!=u32::MAX)
 }
 
 pub(super) fn actual_threat_reach(

@@ -1356,7 +1356,6 @@ impl Brain for AssistBrain {
             asset_ops::Director::muster(self, rules, obs, out);
             orders::captures(self, rules, obs, out);
             orders::repair_garrisons(self,rules,obs,out);
-            orders::protect_engineer_prizes(self, rules, obs, out);
         }
         if obs.production_enabled() {
             orders::pack_captured_yard(self, rules, obs, out);
@@ -1399,6 +1398,7 @@ impl Brain for AssistBrain {
                 orders::bomb_errand(self, rules, obs, out);
             }
             composition::respond_to_threats(self,rules,obs,out);
+            siege_counter::air_strike(self, rules, obs, out);
             advance::trailing_siege(self,rules,obs,out);
             advance::local_contacts(self,rules,obs,out);
             orders::naval_operations(self,rules,obs,out);
@@ -1424,7 +1424,6 @@ impl Brain for AssistBrain {
             // Specialist passes may have claimed new actors since the
             // strategic sample. Refresh before the assault's final roster.
             readiness::refresh(self, rules, obs);
-            siege_counter::air_strike(self, rules, obs, out);
             siege_counter::standoff_strike(self, rules, obs, out);
             // One small front + fire-support detachment may protect a
             // currently observed strategic prize. Ordinary advance excludes

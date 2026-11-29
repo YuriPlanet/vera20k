@@ -568,8 +568,8 @@ pub(super) fn captures(
                 // V37: an operation retains its high-value objective across
                 // frames and engineers. It still passes this exact same native
                 // Capture, path/guard and TaskLedger admission pipeline.
-                .or_else(|| free.iter().filter(|site|obs.object_type(rules,site.type_id)
-                    .is_some_and(public_capture_asset))
+                .or_else(|| free.iter().filter(|site|
+                    brain.tracked.capture_purchase_live(tick,site.entity_id))
                     .max_by_key(|site|(super::asset_ops::capture_priority(rules,obs,site,
                         unit.cell,brain.census.refineries<2),std::cmp::Reverse(site.entity_id)))
                     .copied())
@@ -577,6 +577,14 @@ pub(super) fn captures(
                     rules, obs, unit.entity_id, unit.cell, &free, &guards, &structures,
                     brain.joint_ops.prize(), &brain.tracked,
                 ))
+                .or_else(|| free.iter().filter(|site|
+                    obs.object_type(rules,site.type_id).is_some_and(|ty|
+                        ty.build_const_eligible() || ty.factory_type().is_some()
+                        || rules.build_tech_types.iter().any(|name|*name==ty.id)
+                        || public_capture_asset(ty)))
+                    .max_by_key(|site|(super::asset_ops::capture_priority(rules,obs,site,
+                        unit.cell,brain.census.refineries<2),std::cmp::Reverse(site.entity_id)))
+                    .copied())
                 .or_else(|| engineer_preference(
                     rules, obs, &free, &hostile, &guards, &structures,
                     unit.cell, brain.census.refineries < DERRICK_WORTH_REFINERIES,
@@ -878,34 +886,6 @@ pub(super) fn resume_specialist_jobs(
 /// the objective. Filtering future target choices alone does not stop that
 /// existing native Attack mission. Issue one urgent Stop; the normal target
 /// selectors are already prevented from acquiring this engineer's prize.
-pub(super) fn protect_engineer_prizes(
-    brain: &mut AssistBrain, rules: &RuleSet,
-    obs: &Observation<'_>, out: &mut Outbox,
-) {
-    let mut stopped = 0;
-    for unit in &brain.census.units {
-        if stopped >= FORCE_ORDERS_PER_FRAME { break; }
-        if !unit.controllable() || !unit.traits.combat
-            || ordered_this_frame(out, unit.entity_id) { continue; }
-        let Some(target) = obs.attack_target(unit.entity_id) else { continue; };
-        let Some(enemy) = brain.census.enemies.iter()
-            .find(|enemy| enemy.entity_id == target) else { continue; };
-        if !reclamation_reserved(rules, obs, &brain.census, &brain.tracked, *enemy) {
-            continue;
-        }
-        // L2's per-frame priority also prevents the later micro and advance
-        // passes from replacing this emergency ceasefire with a new Attack.
-        if out.want(unit.entity_id, 0, Goal::Stop) {
-            brain.tracked.void(unit.entity_id, TrackedKind::Attack);
-            brain.tracked.void(unit.entity_id, TrackedKind::Engage);
-            brain.tracked.forget_primary(unit.entity_id);
-            stopped += 1;
-            log::info!("auto play: cease fire on engineer prize {} by {}",
-                target, unit.entity_id);
-        }
-    }
-}
-
 /// Final capture-prize arbitration: ordinary combat proposals must not
 /// undo an engineering reservation later in the same frame.
 /// Passive tech structures are not demolition targets. A passive building
@@ -1065,6 +1045,9 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
             _=>return false,
         };
         let Some(at)=at else{return false;};
+        if !protected.iter().any(|(id,cell)|Some(*id)!=target
+            && (target.is_none() || !direct_only.contains(id))
+            && cell_distance(at,*cell)<=16) {return false;}
         // Direct and area shots around an engineer's prize need a separate
         // collateral check. Use actual current weapon records; don't apply
         // an IFV's possible passenger modes to the empty chassis.
@@ -1098,12 +1081,14 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
     });
     // V63 only revisited actors whose *new* order was vetoed. An old native
     // Attack can otherwise continue to destroy the building for minutes.
+    let mut ordered:BTreeSet<_>=out.orders.iter().map(|o|o.actor).collect();
     for u in &brain.census.units {
         let id=u.entity_id;
         if !u.controllable() || u.in_service() || !u.traits.combat {continue;}
-        if obs.attack_target(id).is_some_and(|target|unsafe_attack(id,Goal::Attack{target}))
-            && !out.orders.iter().any(|o|o.actor==id) {
+        if !ordered.contains(&id)
+            && obs.attack_target(id).is_some_and(|target|unsafe_attack(id,Goal::Attack{target})) {
             blocked.insert(id);
+            ordered.insert(id);
             out.orders.push(crate::sim::control::intent::Order{actor:id,goal:Goal::Stop});
         }
     }
@@ -1936,6 +1921,9 @@ pub(super) fn garrison(
     out: &mut Outbox,
 ) {
     let tick=obs.tick();
+    // Building entry planning is strategic; the accepted native Capture
+    // advances between scans, and final safety still reviews every frame.
+    if tick%15!=0 {return;}
     let regional=brain.census.yards>0;
     // House repair and emergency home defence remain legal; an empty
     // house near a friendly oil derrick is not an opening objective.
@@ -1957,6 +1945,11 @@ pub(super) fn garrison(
         .map(|unit| unit.cell).collect();
     let anchors:Vec<_>=home_cells(brain).collect();
     let enemy_cells:Vec<_>=obs.visible_enemy_entities().map(|e|e.cell).collect();
+    let preparing=enemy_cells.is_empty() && !home_threat && regional;
+    let prep_cover=|cell|preparing && brain.census.base_cell.is_some_and(|home|
+        squared_distance(home,cell)<=24*24 && squared_distance(home,cell)>=4*4)
+        && (within(anchors.iter().copied(),cell,14)
+            || occupier_cells.iter().any(|from|squared_distance(*from,cell)<=10*10));
     let ore_buckets = ore_garrison_buckets(&brain.ore_known);
     let asset_cells:Vec<_>=obs.own_entities().filter(|own|
         obs.object_type(rules,own.type_id).is_some_and(strategic_public_asset))
@@ -1974,11 +1967,13 @@ pub(super) fn garrison(
         .filter(|billet|obs.is_cell_visible(billet.cell.0,billet.cell.1))
         .filter(|billet|!regional || useful_home_billet(brain.census.base_cell,
             billet.cell,home_threat)
+            || prep_cover(billet.cell)
             || brain.campaign_restored_cover.get(&billet.building_id)
                 .is_some_and(|end|tick<*end))
         .filter(|billet| brain.garrison_release_after.get(&billet.building_id)
             .is_none_or(|until|tick>=*until))
-        .filter(|billet| within(asset_cells.iter().copied(),billet.cell,8)
+        .filter(|billet| prep_cover(billet.cell)
+            || within(asset_cells.iter().copied(),billet.cell,8)
             || within(anchors.iter().copied(), billet.cell, HOME_REACH_CELLS)
             || ore_garrison_score(&ore_buckets, billet.cell) >= ORE_GARRISON_MIN_CELLS
             || enemy_buildings.iter().any(|enemy|
@@ -2069,6 +2064,7 @@ pub(super) fn garrison(
         brain.campaign_restored_cover.get(&b.building_id).is_some_and(|end|tick<*end))
         .map(|b|b.building_id).collect();
     front_ids.extend(restored_cover.iter().copied());
+    front_ids.extend(billets.iter().filter(|b|prep_cover(b.cell)).map(|b|b.building_id));
     let front_available = !front_ids.is_empty();
     // Garrison capacity belongs to *buildings*, not a global population cap.
     // Count active Capture missions against the empty seats before arrival.
@@ -2099,6 +2095,10 @@ pub(super) fn garrison(
                 covered,mobile);
             let policy_room=if restored_cover.contains(&billet.building_id) {
                 legal_room
+            } else if prep_cover(billet.cell) {
+                // Establish two-person protected posts before contact.
+                // Real seat count and total mobile reserve still dominate.
+                2usize.saturating_sub(obs.passengers(billet.building_id)+pending)
             } else {
                 cap.saturating_sub(obs.passengers(billet.building_id)+pending)
             };
@@ -2181,7 +2181,7 @@ pub(super) fn garrison(
         });
         if !unit.traits.occupier
             || !brain.census.available(unit)
-            || (regional && !home_threat && brain.squads.squad(super::squads::Role::Defend)
+            || (regional && !home_threat && !preparing && brain.squads.squad(super::squads::Role::Defend)
                 .is_some_and(|team|team.members.contains(&unit.entity_id)))
             || brain.crate_claims.contains_key(&unit.entity_id)
             || brain.crate_returns.contains_key(&unit.entity_id)
@@ -2225,6 +2225,7 @@ pub(super) fn garrison(
                     || (squared_distance(unit.cell,billet.cell)<=6*6
                         && approach_cover.contains(&(billet.building_id,unit.type_id)))
                     || within(asset_cells.iter().copied(),billet.cell,reach)
+                    || prep_cover(billet.cell)
                     || restored_cover.contains(&billet.building_id))))
             .filter(|billet| !brain.cover_detail.contains_key(&billet.building_id))
             .filter(|billet| !brain.director.under_attack_now()
@@ -2235,7 +2236,7 @@ pub(super) fn garrison(
                 let important = garrison_priority(
                     enemy_front_ids.contains(&billet.building_id), ore,
                     front_ids.contains(&billet.building_id)) < 3;
-                if restored_cover.contains(&billet.building_id) {true}
+                if restored_cover.contains(&billet.building_id) || prep_cover(billet.cell) {true}
                 else if regional {
                     !is_home(billet.cell) || (home_threat
                         && enemy_front_ids.contains(&billet.building_id)
@@ -2263,7 +2264,7 @@ pub(super) fn garrison(
             })
             .filter(|billet| obs.can_garrison(rules, unit.entity_id, billet.building_id)
                 && obs.entity_type(rules, unit.entity_id).is_some_and(|ty|
-                    building_approachable(obs, ty.movement_zone, unit.cell, billet.cell)))
+                    building_perimeter_reachable(rules,obs,ty.movement_zone,unit.cell,billet.building_id)))
             .min_by_key(|billet| {
                 // Rich central cover first, then other defended approach
                 // lanes, then ordinary home houses. The final distance is a
@@ -2856,6 +2857,7 @@ pub(super) fn forces(
         // not told to guard where it was standing.
         if ordered_this_frame(out, unit.entity_id)
             || super::advance::ordinary::member(brain, unit.entity_id)
+            || super::siege_counter::fixed_wing_actor(rules,obs,unit.entity_id)
             || unit.traits.suicide
             || super::doctrine::actor_duty(rules,obs,unit.entity_id)
                 == Some(super::doctrine::Duty::BombPlanter)
@@ -5122,54 +5124,76 @@ fn chrono_partner<'r>(
 /// A teleporting assault is only useful if the 3x3 source contains a real
 /// armoured group and the destination has a safe landing area near a known
 /// enemy asset. Do not select harvesters, MCVs or unarmed transports.
+/// Select a real local, healthy group, then a clear landing that has an
+/// actual reachable and useful enemy objective. Do not choose a landing
+/// solely because only one enemy is standing within six cells of it.
 fn chrono_assault_cells(
     brain: &AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
 ) -> Option<((u16,u16), (u16,u16))> {
     use super::census::Slot;
-    let (group, source) = brain.census.units.iter()
-        .filter(|unit| unit.slot == Slot::Vehicle && unit.controllable()
-            && unit.traits.combat && !unit.traits.harvester && !unit.traits.yard_maker
-            && !unit.in_service())
-        .filter_map(|leader| {
-            let group: Vec<_> = brain.census.units.iter()
-                .filter(|mate| mate.slot == Slot::Vehicle && mate.controllable()
-                    && mate.traits.combat && !mate.traits.harvester && !mate.traits.yard_maker
-                    && super::advance::cell_distance(mate.cell, leader.cell) <= 1)
-                .collect();
-            (group.len() >= 2).then_some((group.len(), group.iter()
-                .map(|unit| unit.points.max(0)).sum::<i32>(), leader.cell))
-        })
-        .max_by_key(|(n, points, cell)| (*n, *points, std::cmp::Reverse(*cell)))
-        .map(|(n,_,cell)| (n,cell))?;
-    if group < 2 { return None; }
-    let target = brain.census.enemies.iter()
-        .filter(|enemy| obs.is_cell_visible(enemy.cell.0, enemy.cell.1))
-        .filter_map(|enemy| {
-            let ty = obs.object_type(rules, enemy.type_id)?;
-            (ty.category == ObjectCategory::Building
-                && (ty.build_const_eligible() || ty.resource_destination || ty.is_base_defense))
-                .then_some((enemy.cell, (ty.build_const_eligible(), ty.resource_destination,
-                    ty.is_base_defense, ty.strength)))
-        })
-        .max_by_key(|(cell, weight)| (*weight, std::cmp::Reverse(*cell)))?.0;
-    let offsets = [(-7,0),(7,0),(0,-7),(0,7),(-6,-5),(-6,5),(6,-5),(6,5)];
-    let destination = offsets.into_iter().filter_map(|(dx,dy)| {
-        let (Ok(x), Ok(y)) = (
-            u16::try_from(i32::from(target.0)+dx),
-            u16::try_from(i32::from(target.1)+dy),
-        ) else { return None; };
-        let cell = (x,y);
-        if !obs.is_cell_in_playfield(x,y) || !obs.is_ground_walkable(x,y)
-            || super::advance::cell_distance(source, cell) <= 18
-        { return None; }
-        let danger = obs.visible_enemy_entities().filter(|enemy| {
-            super::advance::cell_distance(enemy.cell,cell) <= 6
-        }).count();
-        // A clear landing zone is part of the attack plan, not a gamble on
-        // teleporting an entire heavy tank column into a friendly-fire blast.
-        (danger <= 1).then_some((danger,cell))
-    }).min_by_key(|(danger,cell)| (*danger,*cell))?.1;
-    Some((source,destination))
+    let now=obs.tick();
+    let ready=|unit:&super::census::Unit|unit.slot==Slot::Vehicle
+        && brain.census.main_available(unit) && unit.health_permille>=650
+        && unit.traits.combat && !unit.traits.harvester && !unit.traits.yard_maker
+        && !unit.traits.irreplaceable && !unit.traits.carries && !unit.in_service()
+        && !brain.tracked.held(now,unit.entity_id)
+        && brain.tracked.tasks.get(unit.entity_id).is_none()
+        && !brain.joint_ops.reserves(unit.entity_id)
+        && !super::advance::siege_member(brain,now,unit.entity_id);
+    let pool:Vec<_>=brain.census.units.iter().filter(|u|ready(u)).collect();
+    let (_,_,source)=pool.iter().filter_map(|leader|{
+        let group:Vec<_>=pool.iter().filter(|mate|
+            super::advance::cell_distance(mate.cell,leader.cell)<=1).collect();
+        (group.len()>=2).then_some((group.len(),group.iter()
+            .map(|u|u.points.max(0)).sum::<i32>(),leader.cell))
+    }).max_by_key(|(n,points,cell)|(*n,*points,std::cmp::Reverse(*cell)))?;
+    // A native source selection can include neighboring actors. Reject
+    // known nearby vulnerable/specialist vehicles instead of intentionally
+    // sending them into the same expedition.
+    if brain.census.units.iter().any(|u|
+        u.slot==Slot::Vehicle && super::advance::cell_distance(u.cell,source)<=1
+            && !ready(u)) {return None;}
+    let group:Vec<_>=pool.into_iter().filter(|u|
+        super::advance::cell_distance(u.cell,source)<=1).collect();
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    let mut targets:Vec<_>=visible.iter().copied().filter_map(|e|{
+        let ty=obs.object_type(rules,e.type_id)?;
+        (ty.category==ObjectCategory::Building && !obs.visible_enemy_invulnerable(e.entity_id)
+            && (ty.build_const_eligible() || ty.resource_destination || ty.is_base_defense)
+            && !reclamation_reserved(rules,obs,&brain.census,&brain.tracked,e))
+            .then_some(((ty.build_const_eligible(),ty.resource_destination,ty.is_base_defense,
+                ty.strength,std::cmp::Reverse(e.entity_id)),e))
+    }).collect();
+    targets.sort_unstable_by_key(|(rank,_)|std::cmp::Reverse(*rank));
+    for (_,target) in targets.into_iter().take(8) {
+        let mut best=None;
+        for (dx,dy) in [(-8,0),(8,0),(0,-8),(0,8),(-7,-6),(-7,6),(7,-6),(7,6),
+            (-12,0),(12,0),(0,-12),(0,12)] {
+            let (Ok(x),Ok(y))=(u16::try_from(i32::from(target.cell.0)+dx),
+                u16::try_from(i32::from(target.cell.1)+dy)) else{continue;};
+            let cell=(x,y);
+            if !obs.is_cell_visible(x,y) || !obs.is_ground_walkable(x,y)
+                || !obs.is_cell_in_playfield(x,y)
+                || super::advance::cell_distance(source,cell)<=18 {continue;}
+            let mut legal=true;
+            for unit in &group {
+                let id=unit.entity_id;
+                let Some(ty)=obs.object_type(rules,unit.type_id) else{legal=false;break;};
+                if !obs.can_hurt(rules,id,target.entity_id)
+                    || !building_perimeter_reachable(rules,obs,ty.movement_zone,cell,target.entity_id)
+                    || (!super::tactics::psychic_immune(rules,obs,id)
+                        && super::tactics::controller_covering(rules,obs,cell).is_some())
+                    || !super::safety::safe_leg(&super::safety::envelopes(rules,obs,id,&visible,true),
+                        cell,cell,false)
+                {legal=false;break;}
+            }
+            if !legal {continue;}
+            let rank=(super::advance::cell_distance(cell,target.cell),cell);
+            if best.is_none_or(|old|rank<old){best=Some(rank);}
+        }
+        if let Some((_,destination))=best {return Some((source,destination));}
+    }
+    None
 }
 
 fn complete_chrono_trip(
@@ -6093,7 +6117,7 @@ mod v41_defense_regression_tests {
         assert_eq!(garrison_priority(false, ORE_GARRISON_MIN_CELLS, false), 1);
         assert_eq!(garrison_priority(false, 0, true), 2);
         assert_eq!(garrison_priority(false, 0, false), 3);
-        assert_eq!(HOME_GARRISON_OPENING_CAP, 1);
+        assert_eq!(HOME_GARRISON_OPENING_CAP, 3);
     }
 
     #[test]

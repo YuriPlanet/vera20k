@@ -132,7 +132,7 @@ pub(super) fn envelopes(rules: &RuleSet, obs: &Observation<'_>, actor: u64,
             let reach=orders::spy_threat_reach(rules,obs,actor,enemy.entity_id);
             return (reach>0).then_some(Envelope{at:enemy.cell,reach});
         }
-        let control = if victim.immune_to_psionics {
+        let control = if tactics::psychic_immune(rules,obs,actor) {
             0
         } else { tactics::actor_control_reach(rules,obs,enemy.entity_id).unwrap_or(0) };
         if !all_weapons && ty.category != ObjectCategory::Building && control <= 0 {
@@ -518,6 +518,13 @@ fn front_escape_step(rules:&RuleSet,obs:&Observation<'_>,unit:&Unit,guns:&[Envel
     best.map(|(_,_,_,cell)|cell)
 }
 
+pub(super) fn local_reset_post(rules:&RuleSet,obs:&Observation<'_>,unit:&Unit,
+    visible:&[EnemyEntity],rear:Cell)->Option<Cell> {
+    let guns=envelopes(rules,obs,unit.entity_id,visible,true);
+    retreat_step(rules,obs,unit,&guns,rear,false)
+        .or_else(||front_escape_step(rules,obs,unit,&guns,rear,false))
+}
+
 pub(super) fn safe_attack_leg(rules:&RuleSet,obs:&Observation<'_>,unit:&Unit,
     cell:Cell,visible:&[EnemyEntity])->bool {
     safe_leg(&envelopes(rules,obs,unit.entity_id,visible,true),unit.cell,cell,false)
@@ -636,6 +643,35 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
             && !brain.safety.repair_visits.contains_key(&id)
             && super::advance::decisive_member(brain,tick,id) {continue;}
         let enemies=visible.get_or_insert_with(||obs.visible_enemy_entities().collect::<Vec<_>>());
+        if !already && !parasite && !servicing && unit.controllable()
+            && !unit.in_service() && !unit.traits.irreplaceable
+            && unit.health_permille<=600
+            && brain.tracked.tasks.get(id).is_none()
+            && !brain.tracked.held(tick,id)
+            && !brain.census.factory_handoffs.contains_key(&id)
+            && !brain.specialist_shuttles.contains_key(&id)
+            && !brain.specialist_shuttles.values().any(|trip|trip.passenger==id)
+        {
+            let finish=enemies.iter().filter(|e|
+                distance(unit.cell,e.cell)<=16
+                    && (obs.attack_target(id)==Some(e.entity_id)
+                        || obs.attack_target(e.entity_id)==Some(id))
+                    && tactics::finish_window(rules,obs,id,e.entity_id,unit.cell,enemies)
+                    && !orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,**e))
+                .min_by_key(|e|(distance(unit.cell,e.cell),e.entity_id));
+            if let Some(e)=finish {
+                let goal=Goal::Attack{target:e.entity_id};
+                if obs.attack_target(id)==Some(e.entity_id)
+                    || orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+                        id,TrackedKind::Engage,Some(e.entity_id),Some(e.cell),goal)
+                {
+                    if tick%60==id%60 {
+                        log::info!("auto play: stable_u3_finish_window tick={tick} actor={id} target={}",e.entity_id);
+                    }
+                    continue;
+                }
+            }
+        }
         let guns=envelopes(rules,obs,id,enemies,true);
         let mut depot=repair_depot(brain,rules,obs,unit,&guns,&bay_claims);
         let mut failed_visit=false;
@@ -1100,12 +1136,17 @@ fn review_front(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
             && (safe_leg(guns,unit.cell,cell,true)||escape_reduces(guns,unit.cell,cell))
             && valid_cell(rules,obs,unit,cell));
         let native_bad=native.is_some_and(|g| bad(g))
-            || (exposed && !native.is_some_and(|g| mobile_shot(g)||leaving(g)));
+            || (exposed && !native.is_some_and(|g| mobile_shot(g)||leaving(g)
+                || supported_ready_fire(brain,rules,obs,unit,g)));
         if !next_bad && !native_bad { continue; }
+        if next_bad && !native_bad {
+            replacements.insert(id,None);
+            continue;
+        }
         // A safe explicit replacement already supersedes the old pursuit;
         // Stop by itself does not get a tank out of a cannon envelope.
         if native_bad && !next_bad && next.is_some_and(|g| if exposed {
-            mobile_shot(g)||leaving(g)
+            mobile_shot(g)||leaving(g)||supported_ready_fire(brain,rules,obs,unit,g)
         } else { matches!(g,Goal::Move {..}|Goal::Attack {..}|Goal::AttackMove {..}|Goal::Stop) }) { continue; }
         if brain.census.main_available(unit) { brain.tracked.cancel_for_safety(id); }
         else { brain.tracked.forget_primary(id); }
@@ -1213,11 +1254,22 @@ fn review_isolated(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         let next=proposed.get(&id).copied();
         let native=native_goal(obs,unit);
         let attack=|g:Goal|matches!(g,Goal::Attack{..}|Goal::AttackMove{..});
-        let next_bad=next.is_some_and(|g|unreachable_attack(rules,obs,unit,g));
-        let native_bad=native.is_some_and(|g|unreachable_attack(rules,obs,unit,g));
-        // Do not cancel an already valid retreat or a different service.
-        if native_bad && next.is_some_and(|g|!unreachable_attack(rules,obs,unit,g)) {continue;}
-        let mut overmatched=false;
+        let losing=|g:Goal|matches!(g,Goal::Attack{target}
+            if obs.observed_object_cell(target).is_some()
+                && tactics::unfavourable_vehicle_duel(rules,obs,id,target)
+                && !tactics::armored_support(&brain.census,rules,obs,id,target,unit.cell)
+                && !tactics::finish_window(rules,obs,id,target,unit.cell,&visible));
+        let next_duel=next.is_some_and(losing);
+        let native_duel=(tick%15==id%15 || next_duel) && native.is_some_and(losing);
+        let next_bad=next_duel || next.is_some_and(|g|unreachable_attack(rules,obs,unit,g));
+        let native_bad=native_duel || native.is_some_and(|g|unreachable_attack(rules,obs,unit,g));
+        // A new sound order may replace a bad native pursuit. A bad new
+        // duel alone must not trigger extraction from an otherwise good job.
+        if native_bad && next.is_some_and(|g|!unreachable_attack(rules,obs,unit,g))
+            && !next_duel {continue;}
+        let mut overmatched=native_duel && native.is_some_and(|g|matches!(g,Goal::Attack{target}
+            if obs.observed_object_cell(target).is_some_and(|at|
+                distance(at,unit.cell)<=tactics::actual_threat_reach(rules,obs,target,id)+2)));
         if tick%15==id%15 && next.or(native).is_some_and(attack) {
             let threats:Vec<_>=visible.iter().filter(|e|
                 obs.object_type(rules,e.type_id).is_some_and(|ty|ty.category!=ObjectCategory::Building)
@@ -1233,10 +1285,14 @@ fn review_isolated(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
                 let hostile=threats.iter().filter_map(|e|obs.object_type(rules,e.type_id))
                     .map(|ty|ty.strength.max(1)).fold(0i32,i32::saturating_add);
                 let own=obs.object_type(rules,unit.type_id).map_or(1,|ty|ty.strength.max(1));
-                overmatched=isolated_overmatched(own,hostile,threats.len(),allies);
+                overmatched|=isolated_overmatched(own,hostile,threats.len(),allies);
             }
         }
         if !next_bad && !native_bad && !overmatched {continue;}
+        if next_bad && !native_bad && !overmatched {
+            replacements.insert(id,None);
+            continue;
+        }
         clear_task(brain,id);
         brain.tracked.hold(id,tick.saturating_add(90));
         brain.avoid_retreat_until.insert(id,tick.saturating_add(90));
@@ -1297,7 +1353,8 @@ fn safe_air_alternative(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         }).collect();
     candidates.sort_by_key(|(low,d,id,_)|(*low,*d,*id));
     candidates.into_iter().take(24).filter_map(|(low,d,id,e)|{
-        if !super::siege_counter::air_sortie_safe(rules,obs,u.entity_id,u.cell,e.cell,guns)
+        if !(super::siege_counter::air_contact_safe(rules,obs,u.entity_id,id,u.cell,e.cell,guns)
+            || super::siege_counter::air_sortie_safe(rules,obs,u.entity_id,u.cell,e.cell,guns))
             || !orders::admits(rules,obs,u.entity_id,&Goal::Attack{target:id})
             || orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,e)
         {return None;}
@@ -1309,6 +1366,15 @@ fn safe_air_alternative(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         let shots=tactics::shots_to_finish(rules,obs,u.entity_id,id);
         Some((assigned>0,low,shots,d,id))
     }).min().map(|(_,_,_,_,id)|id)
+}
+
+/// Shared observed/remembered AA for the actual sortie planner and arbiter.
+pub(super) fn sortie_envelopes(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    actor:u64)->Vec<Envelope> {
+    let mut guns=super::siege_counter::air_envelopes(rules,obs,actor);
+    guns.extend(super::siege_counter::remembered_air_envelopes(rules,obs,actor,
+        brain.safety.air_batteries.values().copied()));
+    guns
 }
 
 fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
@@ -1326,13 +1392,16 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         let native=native_goal(obs,u);
         let native_target=obs.attack_target(id);
         if next.is_none() && native.is_none() && native_target.is_none(){continue;}
-        let mut guns=super::siege_counter::air_envelopes(rules,obs,id);
-        guns.extend(super::siege_counter::remembered_air_envelopes(rules,obs,id,
-            brain.safety.air_batteries.values().copied()));
+        let fixed=super::siege_counter::fixed_wing_actor(rules,obs,id);
+        // Native ongoing sorties are reviewed on a short staggered cadence;
+        // every new proposal still receives an immediate safety review.
+        if fixed && next.is_none() && now%5!=id%5 {continue;}
+        let guns=sortie_envelopes(brain,rules,obs,id);
         let bad=|g:Goal| match g {
             Goal::Attack{target}=>!obs.is_hostile(target)
                 || obs.observed_object_cell(target).is_none_or(|at|
-                    !super::siege_counter::air_sortie_safe(rules,obs,id,u.cell,at,&guns)),
+                    !(super::siege_counter::air_contact_safe(rules,obs,id,target,u.cell,at,&guns)
+                        || super::siege_counter::air_sortie_safe(rules,obs,id,u.cell,at,&guns))),
             Goal::AttackMove{cell}|Goal::AttackCell{cell}|Goal::GuardAt{cell}=>
                 !super::siege_counter::air_sortie_safe(rules,obs,id,u.cell,cell,&guns),
             Goal::Move{cell}=>!safe_leg(&guns,u.cell,cell,true),
@@ -1340,6 +1409,20 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
                 .is_none_or(|at|!safe_leg(&guns,u.cell,at,true)),
             _=>false
         };
+        if fixed && obs.out_of_ammo(id) {
+            if next.is_some_and(|g|matches!(g,Goal::Attack{..}|Goal::AttackMove{..}|Goal::GuardAt{..})) {
+                replacements.insert(id,None);
+            }
+            continue;
+        }
+        if fixed && native_target.is_some_and(|target|!bad(Goal::Attack{target}))
+            && next.is_some_and(|g|matches!(g,Goal::AttackMove{..}|Goal::GuardAt{..}|Goal::Guard|Goal::Stop))
+        {
+            // A valid sortie must not be replaced by a ground posture.
+            // Explicit escape Move/Enter and superweapon dodge remain.
+            replacements.insert(id,None);
+            continue;
+        }
         let next_bad=next.is_some_and(bad);
         // Native automatic acquisition can occur without an Outbox order.
         // Empty aircraft and an ongoing Enter belong to native reload/return.

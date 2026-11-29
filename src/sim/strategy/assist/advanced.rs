@@ -299,6 +299,13 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
         brain.liberation_retry.insert(victim,now.saturating_add(LIBERATION_RETRY));
     }
     brain.liberation_retry.retain(|_,end|now<*end);
+    for &(victim,controller) in &pairs {
+        if !brain.liberation_retry.contains_key(&victim)
+            && !brain.liberation_window.contains_key(&victim) {
+            open_liberation_window(&mut brain.liberation_window,victim,controller,now);
+            log::info!("auto play: stable_u3_liberation_observed tick={now} victim={victim} controller={controller}");
+        }
+    }
     // A controller must be answered before it acquires the first victim.
     // Keep existing rescues first, then only controllers threatening a
     // currently present ground force. Share the original four-order budget.
@@ -354,7 +361,7 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
             let id=u.entity_id;
             let Some(ours)=obs.object_type(rules,u.type_id) else {continue;};
             let airborne=super::siege_counter::combat_air_actor(rules,obs,id);
-            let immune=ours.immune_to_psionics;
+            let immune=super::tactics::psychic_immune(rules,obs,id);
             let psychic=super::tactics::actor_control_reach(rules,obs,target).unwrap_or(0);
             let range=super::tactics::actual_threat_reach(rules,obs,id,target);
             let enemy_range=super::tactics::actual_threat_reach(rules,obs,target,id);
@@ -448,7 +455,13 @@ pub(super) fn protect_controlled_friend(brain:&AssistBrain,rules:&RuleSet,obs:&O
     let Some((controller,end))=brain.liberation_window.get(&victim) else{return false;};
     obs.tick()<*end && obs.visible_liberation_target(victim)==Some(*controller)
         && !(obs.attack_target(victim)==Some(actor)
-            && obs.engage(rules,victim,actor)==crate::sim::control::observation::Engage::Ready)
+            && obs.engage(rules,victim,actor)==crate::sim::control::observation::Engage::Ready
+            && obs.can_hurt(rules,victim,actor)
+            && !(obs.engage(rules,actor,*controller)==crate::sim::control::observation::Engage::Ready
+                && obs.can_hurt(rules,actor,*controller)
+                && (super::tactics::psychic_immune(rules,obs,actor)
+                    || obs.observed_object_cell(actor).is_some_and(|at|
+                        super::tactics::controller_covering(rules,obs,at).is_none()))))
 }
 
 /// Reconcile after ordinary attack planners. This only blocks explicit
@@ -528,7 +541,7 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
     // never by hostile_mining_ground or the miner's safety veto.
     let mut contacts:std::collections::BTreeMap<u64,((u16,u16),bool)>=
         brain.mine_incidents.iter().map(|(id,(cell,_))|(*id,(*cell,false))).collect();
-    if !obs.is_campaign() && !brain.director.under_attack_now()
+    if !brain.director.under_attack_now()
         && !brain.director.recovering_under_fire() && !brain.mobilization.active()
         && !brain.campaign.economy_resting() && !brain.census.refinery_cells.is_empty()
     {

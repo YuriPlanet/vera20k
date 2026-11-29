@@ -209,6 +209,15 @@ pub(super) fn combat_air_actor(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->b
             || ty.movement_zone==MovementZone::Fly))
 }
 
+/// Conventional airport-bound armed aircraft own their native sortie,
+/// not the ground squad's destination. Other aircraft (transports,
+/// jumpjets, spawned missiles) keep their own existing lifecycle.
+pub(super) fn fixed_wing_actor(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->bool {
+    obs.entity_type(rules,actor).is_some_and(|ty|
+        ty.category==ObjectCategory::Aircraft && ty.airport_bound && !ty.spawned
+            && ty.passengers<=0)
+}
+
 /// Rule/actor-specific AA, including a gunner's current weapon and mobile
 /// AA. Only visible operational enemies contribute. A fixed-wing sortie
 /// must reach the target area, not just be nominally within weapon range.
@@ -325,11 +334,27 @@ pub(super) fn air_sortie_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
     }else{true}
 }
 
+/// A sortie already at a visible, native-reachable target has completed
+/// its reconnaissance approach. Do not require the imaginary surrounding
+/// fog-sampling ring again before it is allowed to drop its payload.
+pub(super) fn air_contact_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
+    target:u64,from:(u16,u16),to:(u16,u16),guns:&[super::safety::Envelope])->bool {
+    if !fixed_wing_actor(rules,obs,actor) || obs.out_of_ammo(actor)
+        || !obs.is_cell_visible(to.0,to.1) || !obs.is_hostile(target)
+        || obs.engage(rules,actor,target)!=crate::sim::control::observation::Engage::Ready
+        || !obs.can_hurt(rules,actor,target)
+        || !super::safety::safe_leg(guns,from,to,false) {return false;}
+    obs.own_air_sortie_dock(rules,actor).is_some_and(|(_,dock)|
+        super::safety::safe_leg(guns,to,dock,false))
+}
+
 pub(super) fn air_attack_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u64,target:u64)->bool {
     if !combat_air_actor(rules,obs,actor){return true;}
     let (Some(from),Some(to))=(obs.observed_object_cell(actor),obs.observed_object_cell(target))
         else{return false;};
-    air_sortie_safe(rules,obs,actor,from,to,&air_envelopes(rules,obs,actor))
+    let guns=air_envelopes(rules,obs,actor);
+    air_contact_safe(rules,obs,actor,target,from,to,&guns)
+        || air_sortie_safe(rules,obs,actor,from,to,&guns)
 }
 
 pub(super) fn air_attack_move_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
@@ -581,6 +606,59 @@ pub(super) fn standoff_strike(brain: &mut AssistBrain, rules: &RuleSet,
 /// flight engine still decide whether a sortie launches and hits.
 pub(super) fn air_strike(brain: &mut AssistBrain, rules: &RuleSet,
     obs: &Observation<'_>, out: &mut Outbox) {
+    // Fixed-wing aircraft use the same native target and service feedback
+    // whether or not the ground army is assembling for an assault.
+    let now=obs.tick();
+    let planes:Vec<_>=brain.census.units.iter().copied().filter(|u|
+        u.controllable() && u.traits.combat && !u.in_service()
+            && fixed_wing_actor(rules,obs,u.entity_id)
+            && now%30==u.entity_id%30
+            && !brain.joint_ops.reserves(u.entity_id)
+            && !brain.census.factory_handoffs.contains_key(&u.entity_id)).collect();
+    if !planes.is_empty() {
+        let visible:Vec<_>=obs.visible_enemy_entities().collect();
+        for unit in planes {
+            let id=unit.entity_id;
+            if super::orders::ordered_this_frame(out,id) || obs.out_of_ammo(id)
+                || brain.tracked.tasks.get(id).is_some()
+                || brain.tracked.held(now,id)
+                || brain.specialist_shuttles.contains_key(&id)
+                || brain.specialist_shuttles.values().any(|t|t.passenger==id)
+                || obs.own_factory_handoff(rules,id).is_some()
+                || unit.health_permille<500
+            {continue;}
+            // A live valid native target owns the sortie, including turn,
+            // approach, attack animation and release. Do not restart it.
+            if obs.attack_target(id).is_some_and(|target|
+                obs.is_hostile(target) && obs.observed_object_cell(target).is_some()
+                    && obs.can_hurt(rules,id,target)) {continue;}
+            let guns=super::safety::sortie_envelopes(brain,rules,obs,id);
+            let mut targets:Vec<_>=visible.iter().copied().filter(|e|
+                cell_distance(unit.cell,e.cell)<=72
+                    && !obs.visible_enemy_invulnerable(e.entity_id)
+                    && obs.visible_liberation_target(e.entity_id).is_none()
+                    && !orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+                    && obs.can_hurt(rules,id,e.entity_id)).collect();
+            targets.sort_by_cached_key(|e|{
+                let priority=obs.object_type(rules,e.type_id).map_or(3,|ty|
+                    if super::tactics::actor_control_reach(rules,obs,e.entity_id).is_some(){0}
+                    else if ty.is_base_defense || ty.factory_type().is_some() || ty.resource_destination {1}
+                    else if ty.category==ObjectCategory::Vehicle {2}else{3});
+                (priority,cell_distance(unit.cell,e.cell),e.entity_id)
+            });
+            for e in targets.into_iter().take(24) {
+                if !(air_contact_safe(rules,obs,id,e.entity_id,unit.cell,e.cell,&guns)
+                    || air_sortie_safe(rules,obs,id,unit.cell,e.cell,&guns)) {continue;}
+                let goal=Goal::Attack{target:e.entity_id};
+                if orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+                    id,TrackedKind::Attack,Some(e.entity_id),Some(e.cell),goal) {
+                    log::debug!("auto play: stable_u3_sortie tick={now} actor={id} target={}",e.entity_id);
+                    break;
+                }
+            }
+        }
+    }
+    // Persistent air units keep the old standoff/AA counter owner.
     if brain.director.under_attack_now() || brain.director.recovering_under_fire()
         || brain.mobilization.active() || brain.campaign.economy_resting() { return; }
     let Some(battery) = focus(brain,rules,obs) else { return; };
@@ -590,6 +668,7 @@ pub(super) fn air_strike(brain: &mut AssistBrain, rules: &RuleSet,
     for unit in &brain.census.units {
         if issued >= AIR_RAID_ORDERS { break; }
         if !attack_members.contains(&unit.entity_id)
+            || fixed_wing_actor(rules,obs,unit.entity_id)
             || brain.joint_ops.reserves(unit.entity_id)
             || !brain.census.main_available(unit)
             || super::orders::ordered_this_frame(out, unit.entity_id)

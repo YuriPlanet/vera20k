@@ -371,7 +371,8 @@ pub(super) fn run(
                     && obs.can_hurt(rules, item.entity_id, target)
                     && (!super::tactics::unfavourable_vehicle_duel(
                         rules, obs, item.entity_id, target)
-                        || aimed_at.get(&target) == Some(&item.entity_id)
+                        || super::tactics::finish_window(rules,obs,item.entity_id,target,
+                            item.cell,&obs.visible_enemy_entities().collect::<Vec<_>>())
                         || super::tactics::armored_support(&brain.census, rules, obs,
                             item.entity_id, target, item.cell))
             },
@@ -818,6 +819,7 @@ fn collect(
         });
         for unit in &brain.census.units {
             if !squad.members.contains(&unit.entity_id) || !unit.controllable()
+                || super::siege_counter::fixed_wing_actor(rules,obs,unit.entity_id)
                 || unit.traits.yard_maker
                 || super::advanced::field_healer(rules,obs,unit.entity_id)
                 || obs.entity_type(rules,unit.entity_id).is_some_and(|ty| matches!(
