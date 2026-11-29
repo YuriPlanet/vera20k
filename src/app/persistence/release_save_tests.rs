@@ -46,6 +46,7 @@ released_saves! {
     main_0b918d053: "main-0b918d053", 0x9909_B4E7, Skirmish;
     main_c3609b58a: "main-c3609b58a", 0xD5A9_6CCA, Skirmish;
     main_a17a144ca: "main-a17a144ca", 0xC0BB_86C8, Skirmish;
+    npatch_1ec2905bba: "npatch-1ec2905bba", 0xC347_5E7D, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -298,6 +299,16 @@ fn resume_changed_digest(name: &str, layout: u32, check: impl Fn(&crate::rules::
     );
 }
 
+// Both historical APC fixtures are Short Games with no base. Keep their house
+// out of the defeat pass while running the ticks that exercise its saved units.
+fn keep_fixture_apcs_alive(sim: &mut Simulation) {
+    assert!(sim.session().game_options().short_game);
+    let player = sim.session().current_house().expect("saved APC house");
+    let house = sim.houses_mut_for_test().get_mut(&player).unwrap();
+    assert_eq!(house.tracking().buildings(), 0);
+    house.make_multiplay_passive();
+}
+
 #[test]
 fn released_alpha_shapes_retain_their_owners_and_purge_only_the_expired_glow() {
     crate::test_fixture::on_game_stack(|| {
@@ -318,6 +329,7 @@ fn released_alpha_shapes_retain_their_owners_and_purge_only_the_expired_glow() {
                         (2, [-31, 44], "COMPATGLOW", false, false),
                     ]
                 );
+                keep_fixture_apcs_alive(&mut runtime.simulation);
                 let commands = runtime.simulation.take_due_commands();
                 runtime.advance_frame_for_tooling(&commands, 67).unwrap();
                 remaining(&runtime.simulation);
@@ -361,6 +373,7 @@ fn check_released_transit() {
                     .active_tube()
                     .is_some()
             );
+            keep_fixture_apcs_alive(&mut runtime.simulation);
             for _ in 0..400 {
                 let commands = runtime.simulation.take_due_commands();
                 runtime.advance_frame_for_tooling(&commands, 67).unwrap();

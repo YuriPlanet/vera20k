@@ -945,6 +945,17 @@ impl App {
         }
         match screen {
             ScreenPage::CoopScore => return crate::app::input::coop_score::key(state, event),
+            ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
+                if pressed
+                    && let PhysicalKey::Code(code) = event.physical_key
+                    && let Some(key) = crate::ui::shell::controller::gui_key(code, false)
+                    && (key != vera20k_gui::Key::Enter || fresh_press)
+                {
+                    Self::campaign_catalog_key(state, key);
+                    state.platform.window.request_redraw();
+                }
+                return;
+            }
             ScreenPage::LanLobby => return crate::app::shell_lan::key(state, event),
             // VERA: typing in Choose Map fills its search line.
             _ if zoom_page
@@ -1271,6 +1282,7 @@ impl App {
             ScreenPage::NetworkSetup if !chooser_open => {
                 crate::app::input::multiplayer_setup::wheel(state, lines);
             }
+            ScreenPage::Campaign => Self::campaign_catalog_wheel(&mut state.frontend, lines),
             ScreenPage::Mods => {
                 Self::handle_mods_wheel(&state.renderer.gpu, &mut state.frontend, lines)
             }
@@ -1340,6 +1352,9 @@ impl App {
     ) -> Option<Instant> {
         match crate::app::input::precedence::route_page(frontend) {
             ScreenPage::MovieList | ScreenPage::Mods => {
+                Self::poll_family_list(window, &mut frontend.shell_controller)
+            }
+            ScreenPage::Campaign if process_assets.client_campaigns().is_some() => {
                 Self::poll_family_list(window, &mut frontend.shell_controller)
             }
             ScreenPage::Campaign => Self::poll_campaign(frontend, process_assets, sfx_player),

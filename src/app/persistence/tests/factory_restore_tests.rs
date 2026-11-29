@@ -446,7 +446,20 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                             .collect::<Vec<_>>()
                     }),
                     entity.seldom.slave.owner(),
-                    entity.slave_manager.clone(),
+                    entity.slave_manager.clone().map(|mut manager| {
+                        // SlaveManagerClass::Load (0x6B11AC) leaves the worker
+                        // graph and its timers intact and starts the AI timer due.
+                        manager.set_for_test(
+                            manager.state(),
+                            manager.frame(),
+                            manager.nodes().to_vec(),
+                            crate::sim::timer::CdTimer::started(
+                                saved.session().binary_frame() as i32,
+                                0,
+                            ),
+                        );
+                        manager
+                    }),
                 )
             })
             .collect();

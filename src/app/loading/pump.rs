@@ -2351,7 +2351,11 @@ fn pump_presentation(
         .pending_atlases
         .as_mut()
         .expect("pending presentation owner")
-        .poll(&renderer.gpu, &mut result.presentation);
+        .poll(
+            &renderer.gpu,
+            &renderer.batch_renderer,
+            &mut result.presentation,
+        );
     match polled {
         Err(error) => {
             session.retire(process_assets);

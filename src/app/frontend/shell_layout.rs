@@ -245,6 +245,12 @@ pub(crate) fn campaign_layout(gpu: &GpuContext) -> crate::ui::campaign_shell::Ca
     pick(gpu, crate::ui::campaign_shell::compute_layout)
 }
 
+pub(crate) fn campaign_catalog_layout(
+    gpu: &GpuContext,
+) -> crate::ui::campaign_shell::catalog::Layout {
+    pick(gpu, crate::ui::campaign_shell::catalog::layout)
+}
+
 /// Single Player's Load Saved Game `0xB7`.
 pub(crate) fn load_saved_game_layout(
     gpu: &GpuContext,
