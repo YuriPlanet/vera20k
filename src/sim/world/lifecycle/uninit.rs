@@ -585,21 +585,13 @@ impl Simulation {
             // Building43BE47..43BEF0 rechecks existing grants when one of its
             // actual457630/457690 providers departs. This is a destructor
             // hold/revoke callback, not an event-time grant pass.
-            let rules = context.rules();
-            if (game_state as u8) != 0
-                && let Some(owner) = self
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .filter(|entity| {
-                        crate::sim::superweapon::provided_supers(self, rules, entity, false)
-                            .next()
-                            .is_some()
-                    })
-                    .map(|entity| entity.owner())
-            {
-                crate::sim::superweapon::update_owned_supers(self, rules, owner, context.effects());
-            }
+            crate::sim::superweapon::recheck_owned_supers_on_building_destruction(
+                self,
+                context.rules(),
+                stable_id,
+                context.effects(),
+                (game_state as u8) != 0,
+            );
             // Active-frame Building43BEF5..43BF11 compares Health+6C with
             // the retained AI sample+544 after its slot/fire destructors.
             // A mismatch dirties power only, without publishing a sample or
