@@ -37,7 +37,8 @@ impl Simulation {
 
 /// `HasStealthAbility`: the live `+0x3D2` byte; Phobos'
 /// `TechnoClass_IsReadyToCloak_Wrapper` / `ShouldNotCloak_Wrapper` OR the
-/// active effects' `Cloakable` into it.
+/// active effects' `Cloakable` into it, with Wasm module `Cloakable`
+/// modifiers composed on (`ext_modules::modifiers`).
 fn has_stealth_ability(
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
@@ -47,7 +48,7 @@ fn has_stealth_ability(
         entity.category(),
         object,
         ares,
-    )) || entity.phobos_cloakable()
+    )) || entity.effect_cloakable()
 }
 
 /// `FootClass::IsCloakable @ 0x004DBDA0` (vtable +0x288) while Ares plays:
@@ -246,7 +247,7 @@ fn stock_cloak_tick_facts(
             || crate::sim::movement::air_movement::current_fly_height(entity, sim.resolved_terrain.as_ref()) < 1)
         // `IsReadyToCloak_Wrapper`: a ready object still refuses while any
         // active effect forces a decloak.
-        && !entity.phobos_force_decloak();
+        && !entity.effect_force_decloak();
 
     // `TechnoClass::ShouldUncloak @ 0x006FBC90`:
     //   if ((IsCloakable() || +0x3D2) && !EMP && !vt+0x380 && !WarpIn && !WarpOut)
@@ -272,7 +273,7 @@ fn stock_cloak_tick_facts(
     };
     // `ShouldNotBeCloaked_Wrapper`: a passing object still reports
     // should-uncloak while an active effect forces the decloak.
-    let should_uncloak = should_uncloak || entity.phobos_force_decloak();
+    let should_uncloak = should_uncloak || entity.effect_force_decloak();
     Some(crate::sim::cloak_disguise::CloakTickFacts::new(
         current_frame,
         // CloakingTick6FB7FD..6FB823 applies this contact exclusion before
@@ -379,6 +380,12 @@ fn tick_building_cloak(
     else {
         return;
     };
+    // Wasm module `Cloaked` / `Decloaked` at the fade's edges.
+    match edge {
+        Some(BuildingFadeEdge::Cloaked) => sim.raise_module_cloak_edge(rules, effects, id, true),
+        Some(BuildingFadeEdge::Uncloaked) => sim.raise_module_cloak_edge(rules, effects, id, false),
+        None => {}
+    }
     match edge {
         // 0x00454E7F..0x00454E9E: the system goes through its vt+0x20 with 1.
         Some(BuildingFadeEdge::Cloaked) => {
@@ -939,7 +946,7 @@ pub(crate) fn cloak_producer_ticks(
         .cloak
         .as_ref()
         .is_some_and(|cloak| cloak.state() != 0)
-        || entity.phobos_cloakable()
+        || entity.effect_cloakable()
 }
 
 /// The cloak virtual (vt+0x410): `TechnoClass::CloakingTick @ 0x006FB740`
@@ -994,6 +1001,11 @@ pub(super) fn tick_stock_cloak_producer(
     if result.is_some_and(|result| result.began_cloaking) {
         start_cloaking_detach(sim, id, rules, effects);
     }
+    // Wasm module `Decloaked` once wholly visible again (`Cloaked` follows
+    // the cloak completion's own work below).
+    if result.is_some_and(|result| result.completed_uncloak) {
+        sim.raise_module_cloak_edge(rules, effects, id, false);
+    }
     if result.is_some_and(|result| result.completed_cloak) {
         // The 1 → 2 completion at `0x006FBA98` snapshots the still-admitted
         // targeters (sensed-or-same-owner), runs `Detach_All(false)` again, then
@@ -1040,6 +1052,9 @@ pub(super) fn tick_stock_cloak_producer(
             )
             .unwrap_or_else(|cause| panic!("cloak completion Scatter: {cause}"));
         }
+    }
+    if result.is_some_and(|result| result.completed_cloak) {
+        sim.raise_module_cloak_edge(rules, effects, id, true);
     }
     if let Some(result) = result.filter(|result| result.play_cloak_sound) {
         // CloakingTick's only sounding transitions are StartCloaking(0) from

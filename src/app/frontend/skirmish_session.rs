@@ -1947,9 +1947,7 @@ fn draw_native_shell_country(
         }
         Err(CooperativeError::NoEligibleRandomCountries)
     } else {
-        Ok(LaunchCountry::from_country_index(
-            rng.next_range_u32_inclusive(0, 9),
-        ))
+        Ok(LaunchCountry::draw_stock(rng))
     }
 }
 

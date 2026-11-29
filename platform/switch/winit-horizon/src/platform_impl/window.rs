@@ -247,19 +247,23 @@ impl Window {
     }
 
     pub fn set_ime_allowed(&self, allowed: bool) {
-        // Polling owns the blocking swkbd call so opening it cannot stall a
-        // state transition. While this is set, a fresh Plus edge opens it.
-        // Tapping an edit control should also open it, so clearing to false
-        // and then back to true (one focus acquisition) queues one open.
         self.shared.ime_allowed.store(allowed, Ordering::Release);
-        if allowed {
-            self.shared
-                .ime_open_requested
-                .store(true, std::sync::atomic::Ordering::Release);
+        if !allowed {
+            self.shared.ime_open_requested.store(false, Ordering::Release);
         }
     }
 
-    pub fn set_ime_purpose(&self, _purpose: ImePurpose) {}
+    pub fn request_ime_open(&self) {
+        if self.shared.ime_allowed.load(Ordering::Acquire) {
+            self.shared.ime_open_requested.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn set_ime_purpose(&self, purpose: ImePurpose) {
+        self.shared
+            .ime_password
+            .store(purpose == ImePurpose::Password, Ordering::Release);
+    }
 
     pub fn focus_window(&self) {}
 

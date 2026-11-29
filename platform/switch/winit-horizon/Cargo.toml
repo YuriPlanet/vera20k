@@ -17,6 +17,7 @@ wayland = []
 wayland-dlopen = []
 wayland-csd-adwaita-notitle = []
 android-native-activity = []
+android-game-activity = []
 serde = ["dep:serde", "cursor-icon/serde", "smol_str/serde", "dpi/serde"]
 mint = ["dpi/mint"]
 
@@ -24,6 +25,7 @@ mint = ["dpi/mint"]
 bitflags = "2"
 cursor-icon = "1.1"
 dpi = "0.1.2"
+log = "0.4"
 smol_str = "0.2"
 tracing = { version = "0.1.40", default-features = false }
 serde = { version = "1", optional = true, features = ["derive"] }

@@ -78,7 +78,7 @@ fn repeated_redraws_cannot_multiply_offline_input_polls() {
                 let decision = decide_runtime_pass(ordinary_pass(mode, admitted));
                 if decision.run_sim {
                     frames += 1;
-                    pacer.record_admitted_frame(now_ms, game_speed);
+                    pacer.record_admitted_frame(now_ms);
                 }
                 input_polls += usize::from(decision.scroll_input);
             }

@@ -27,21 +27,29 @@ WGPU_ARCHIVES = {
     "wgpu-hal": "b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58",
     "wgpu-core-deps-windows-linux-android": "7586165fd5f6d881cb9ce4bb71f40d6caab2c0f1837e3fc1d9788a197fb6004f",
 }
-CLIENT_VERSION = "0.0.14"
-# NACP application title shown in the Switch menu (Yuri's Revenge build).
-CLIENT_TITLE = "VER20K:红警2"
+CLIENT_VERSION = "0.0.19"
+os.environ["VERA20K_SWITCH_VERSION"] = CLIENT_VERSION
+CLIENT_TITLE = "VER20K:红警2启动器"
+CLIENT_AUTHOR = "无言独上西楼"
 PROFILE_FEATURES = "horizon-frame-profile,telemetry"
 
 
-def configure_client_savedata(nacp: Path, title_id: str):
+def configure_client_control(nacp: Path, title_id: str):
     """Set NacpStruct fields from the SDK's switch/nacp.h layout."""
     data = bytearray(nacp.read_bytes())
     if len(data) != 0x4000:
         raise SystemExit(f"Unexpected NACP size: {len(data):#x}")
+    # nacptool only initializes the older language entries. Use the same
+    # HOME title in every NacpLanguageEntry.
+    title = CLIENT_TITLE.encode("utf-8").ljust(0x200, b"\0")
+    author = CLIENT_AUTHOR.encode("utf-8").ljust(0x100, b"\0")
+    for offset in range(0, 0x3000, 0x300):
+        data[offset:offset + 0x200] = title
+        data[offset + 0x200:offset + 0x300] = author
     data[0x3025] = 1  # StartupUserAccount: Required.
     # SaveDataOwnerId, UserAccountSaveDataSize, UserAccountSaveDataJournalSize.
     struct.pack_into("<QQQ", data, 0x3078, int(title_id, 16),
-                     256 * 1024 * 1024, 64 * 1024 * 1024)
+                     64 * 1024 * 1024, 16 * 1024 * 1024)
     nacp.write_bytes(data)
 
 
@@ -56,6 +64,29 @@ def client_nsp_artifact(version: str) -> str:
 def run(*arguments, **kwargs):
     print("+", " ".join(map(str, arguments)), flush=True)
     return subprocess.run(list(map(str, arguments)), cwd=ROOT, check=True, **kwargs)
+
+
+def build_guide_romfs(sdk: Path, work: Path, nacp: Path) -> Path:
+    from PIL import Image
+
+    romfs = work / "guide-romfs"
+    romfs.mkdir(exist_ok=True)
+    for name in ("page1", "page2"):
+        with Image.open(ROOT / "guide_assets" / f"{name}.png") as page:
+            if page.size != (1280, 720):
+                raise SystemExit(f"{name}.png must be 1280x720")
+            (romfs / f"{name}.rgba").write_bytes(page.convert("RGBA").tobytes())
+
+    cc = sdk / "devkitA64/bin/aarch64-none-elf-gcc"
+    flags = ["-march=armv8-a", "-mtune=cortex-a57", "-mtp=soft", "-fPIE"]
+    elf = work / "vera20k-client-forwarder.elf"
+    run(cc, f"-specs={sdk / 'libnx/switch.specs'}", *flags, "-g", "-Wall", "-O2",
+        "-ffunction-sections", "-D__SWITCH__", '-DVERSION="v2.4.3"',
+        "-I", sdk / "libnx/include", ROOT / "forwarder/source/main.c",
+        ROOT / "forwarder/source/trampoline.s", "-L", sdk / "libnx/lib", "-lnx", "-o", elf)
+    package(ROOT, sdk, elf, nacp, title_id=CLIENT_TITLE_ID, artifact="vera20k-client-forwarder",
+            output_path=romfs / "nsp_forwarder.nsp")
+    return romfs
 
 
 def horizon_ring(work: Path, config: Path) -> Path:
@@ -295,7 +326,11 @@ def main():
     original = original.replace("--nx-module-name", "--nx-module-name " + wrappers)
     specs.write_text(original)
     cc = sdk / "devkitA64/bin/aarch64-none-elf-gcc"
+    cxx = sdk / "devkitA64/bin/aarch64-none-elf-g++"
     artifact = "vera20k-client" if args.client else "vera20k-gpu" if args.gpu else "vera20k-core"
+    version = (CLIENT_VERSION + "-profile") if args.client and args.profile_sim else (
+        CLIENT_VERSION if args.client else "0.1.0"
+    )
     graphics = ["-DVERA_WGPU"] if args.gpu or args.client else []
     if args.client:
         graphics.append("-DVERA_CLIENT")
@@ -305,6 +340,15 @@ def main():
     cflags = [*architecture, *graphics, "-O2", "-g", "-Wall", "-Wextra", "-Werror", "-D__SWITCH__",
         "-ffunction-sections", "-fdata-sections", "-I", sdk / "libnx/include",
         "-I", sdk / "portlibs/switch/include"]
+    nspmini_libraries = []
+    if args.client:
+        nspmini = ROOT / "third_party/nspmini"
+        if not (nspmini / "include/nspmini.hpp").is_file():
+            raise SystemExit("Missing nspmini source; see the Switch README build instructions.")
+        if not (nspmini / "lib/libnsp.a").is_file():
+            run("make", "-C", nspmini)
+        nspmini_libraries = ["-L", nspmini / "lib", "-lnsp"]
+
     runtime_objects = [work / "runtime.o"]
     run(cc, *cflags, "-c", "runtime.c", "-o", runtime_objects[0])
     if args.profile_sim:
@@ -313,6 +357,14 @@ def main():
     if args.client:
         runtime_objects.append(work / "fps_report.o")
         run(cc, *cflags, "-c", "fps_report.c", "-o", runtime_objects[-1])
+        runtime_objects.append(work / "guide.o")
+        run(cc, *cflags, "-c", "guide.c", "-o", runtime_objects[-1])
+        runtime_objects.append(work / "guide_install.o")
+        cxxflags = [*architecture, *graphics, "-O2", "-g", "-std=gnu++17", "-fexceptions",
+                    "-D__SWITCH__", f'-DVERA_CLIENT_VERSION="{version}"',
+                    "-ffunction-sections", "-fdata-sections", "-I", sdk / "libnx/include", "-I", sdk / "portlibs/switch/include",
+                    "-I", "third_party/nspmini/include"]
+        run(cxx, *cxxflags, "-c", "guide_install.cpp", "-o", runtime_objects[-1])
     if args.gpu or args.client:
         runtime_objects.append(work / "memory.o")
         run(cc, *cflags, "-c", "memory.c", "-o", runtime_objects[-1])
@@ -325,12 +377,13 @@ def main():
                 "Missing localized NVK archive; set VERA_SWITCH_NVK_LIB to the "
                 "directory containing libvulkan_bh.a. See README.md."
             )
-        libraries = ["-L", nvk, "-Wl,--start-group", "-lvulkan_bh", "-lexpat", "-lzstd", "-lz",
-                     "-lnx", "-Wl,--end-group"]
+        libraries = ["-L", nvk, "-Wl,--start-group", "-lvulkan_bh",
+                     "-lexpat", "-lzstd", "-lz", *nspmini_libraries, "-lmbedtls", "-lmbedx509",
+                     "-lmbedcrypto", "-lnx", "-Wl,--end-group"]
     else:
         libraries = ["-Wl,--start-group", "-lEGL", "-lGLESv2", "-lglapi", "-ldrm_nouveau", "-lnx",
                      "-Wl,--end-group"]
-    run(cc, *architecture, f"-specs={specs}", "-g", *runtime_objects,
+    run(cxx if args.client else cc, *architecture, f"-specs={specs}", "-g", *runtime_objects,
         "target/aarch64-nintendo-horizon/release/libvera20k_switch.a",
         "-L", sdk / "libnx/lib", "-L", sdk / "portlibs/switch/lib",
         *libraries, "-lstdc++", "-lm", "-o", elf)
@@ -351,9 +404,6 @@ def main():
         else "VERA20k Core Probe"
     )
     title_id = CLIENT_TITLE_ID if args.client else GPU_TITLE_ID if args.gpu else TITLE_ID
-    version = (CLIENT_VERSION + "-profile") if args.client and args.profile_sim else (
-        CLIENT_VERSION if args.client else "0.1.0"
-    )
     output_artifact = (
         "vera20-client-profile"
         if args.client and args.profile_sim
@@ -361,13 +411,17 @@ def main():
         if args.client
         else None
     )
-    run(sdk / "tools/bin/nacptool", "--create", title, "Homebrew", version, nacp,
+    run(sdk / "tools/bin/nacptool", "--create", title, CLIENT_AUTHOR, version, nacp,
         f"--titleid={title_id}")
     if args.client:
-        configure_client_savedata(nacp, title_id)
+        configure_client_control(nacp, title_id)
     nro_artifact = "vera20k-client-profile" if args.profile_sim else artifact
-    run(sdk / "tools/bin/elf2nro", elf, dist / f"{nro_artifact}.nro", f"--nacp={nacp}",
-        f"--icon={icon_path(ROOT, sdk, artifact)}")
+    elf2nro_args = [str(dist / f"{nro_artifact}.nro"), f"--nacp={nacp}",
+        f"--icon={icon_path(ROOT, sdk, artifact)}"]
+    if args.client:
+        guide_romfs = build_guide_romfs(sdk, work, nacp)
+        elf2nro_args.append(f"--romfsdir={guide_romfs}")
+    run(sdk / "tools/bin/elf2nro", elf, *elf2nro_args)
     if args.nsp:
         package(
             ROOT,

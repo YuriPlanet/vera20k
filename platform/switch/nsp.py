@@ -16,7 +16,9 @@ CLIENT_TITLE_ID = "0100f52556454000"  # 尤里的复仇（全数字ID；与共�
 
 
 def icon_path(root: Path, sdk: Path, artifact: str) -> Path:
-    return root / "yuris-revenge-icon.jpg" if artifact == "vera20k-client" else sdk / "libnx/default_icon.jpg"
+    if artifact in {"vera20k-client", "vera20k-client-forwarder"}:
+        return root / "yuris-revenge-icon.jpg"
+    return sdk / "libnx/default_icon.jpg"
 
 
 def file_sha256(path: Path) -> str:
@@ -94,7 +96,7 @@ def verify_runtime_file(runtime: Path, *, max_bytes: int = 32 * 1024 * 1024):
 
 def package(root: Path, sdk: Path, elf: Path, nacp: Path, *,
             artifact: str = "vera20k-core", title_id: str = TITLE_ID,
-            output_artifact: str | None = None):
+            output_artifact: str | None = None, output_path: Path | None = None):
     keys = Path(os.environ.get("SWITCH_KEYS", Path.home() / ".switch/prod.keys"))
     if not keys.is_file():
         raise SystemExit("NRO built. Set SWITCH_KEYS to a local device key file for NSP packaging.")
@@ -122,6 +124,9 @@ def package(root: Path, sdk: Path, elf: Path, nacp: Path, *,
         # service list aborts in __appInit before rust_main runs.
         if "*" not in metadata.get("service_access", []):
             raise SystemExit("Client NSP requires wildcard service access")
+    elif artifact == "vera20k-client-forwarder":
+        metadata["name"] = "vera20k-forwarder"
+        metadata["main_thread_stack_size"] = "0x800000"
     npdm_source = work / "npdm.json"
     npdm_source.write_text(json.dumps(metadata, indent=2) + "\n")
     subprocess.run([str(sdk / "tools/bin/npdmtool"), str(npdm_source),
@@ -144,9 +149,9 @@ def package(root: Path, sdk: Path, elf: Path, nacp: Path, *,
     for line in process.stdout.splitlines():
         print("Key area key: [redacted]" if line.startswith("Key area key") else line)
     process.check_returncode()
-    target = root / f"dist/{output_artifact or artifact}.nsp"
+    target = output_path or root / f"dist/{output_artifact or artifact}.nsp"
     produced = output / f"{title_id}.nsp"
     verify_package(produced, keys, sdk, title_id, work / "verification",
                    expect_wildcard_services=artifact == "vera20k-client")
     produced.replace(target)
-    print(f"Built standalone NSP: {target} (title ID {title_id})")
+    print(f"Built NSP: {target} (title ID {title_id})")

@@ -1316,6 +1316,11 @@ impl Window {
             .maybe_queue_on_main(move |w| w.set_ime_allowed(allowed))
     }
 
+    /// Horizon extension: request the system keyboard for the active edit.
+    pub fn request_ime_open(&self) {
+        self.window.maybe_queue_on_main(|w| w.request_ime_open())
+    }
+
     /// Horizon extension: the text the software keyboard should start from.
     /// An edit opens the keyboard pre-filled with its own content so that
     /// confirming replaces the value instead of appending to it.

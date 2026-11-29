@@ -29,14 +29,25 @@ unsafe extern "C" {
     fn platform_commit_user_save() -> u32;
     fn platform_unmount_user_save();
     fn platform_commit_sdmc() -> u32;
+    fn ver20k_applet_guide() -> i32;
 }
 
 fn run() -> Result<()> {
     unsafe { platform_console_init() };
-    anyhow::ensure!(
-        unsafe { platform_applet_type() } == 0,
-        "the full client requires Application mode"
-    );
+    let applet_type = unsafe { platform_applet_type() };
+    if applet_type != 0 && applet_type != 4 {
+        // Album / homebrew-menu launches are LibraryApplets. The full client
+        // (GPU + retail atlas) cannot run there, so never start the game:
+        // show the bundled guide and offer to install the desktop forwarder.
+        let choice = unsafe { ver20k_applet_guide() };
+        return match choice {
+            0 => Ok(()),  // user chose to exit
+            1 => Ok(()),  // forwarder installed, relaunching as Application
+            -2 => Err(anyhow::anyhow!("applet launch: installed desktop-icon version could not be verified")),
+            -3 => Err(anyhow::anyhow!("applet launch: HOME still reports older desktop-icon control data")),
+            _ => Err(anyhow::anyhow!("applet launch: desktop-icon install failed")),
+        };
+    }
     let save_result = unsafe { platform_mount_user_save() };
     anyhow::ensure!(
         save_result == 0,
@@ -48,9 +59,12 @@ fn run() -> Result<()> {
     // the run's log on the card.
     log::logger().flush();
     // App::run has returned and dropped its file handles before the final commit.
-    let commit = commit_user_save();
+    if let Err(error) = commit_user_save() {
+        // A save commit failure must never turn a clean exit into an error.
+        log::warn!("Committing user save data on exit failed: {error:#}");
+    }
     unsafe { platform_unmount_user_save() };
-    result.and(commit)
+    result
 }
 
 fn run_mounted() -> Result<()> {
@@ -114,31 +128,39 @@ fn import_legacy_saves() -> Result<()> {
     let legacy = std::path::Path::new("sdmc:/switch/vera20k/saves");
     let savedata = std::path::Path::new("vera20k-user:/saves");
     let marker = savedata.join(".legacy-import-complete");
-    if marker
-        .try_exists()
-        .context("inspect legacy import marker")?
-    {
+    // A fresh Switch user has no save data yet: never let the legacy import
+    // abort startup. Every failure below is logged and skipped.
+    if marker.try_exists().unwrap_or(false) {
         return Ok(());
     }
     if !legacy.is_dir() {
         return Ok(());
     }
-    std::fs::create_dir_all(savedata).context("create user save directory")?;
+    if let Err(error) = std::fs::create_dir_all(savedata) {
+        log::warn!("legacy save import: cannot create user save directory: {error}");
+        return Ok(());
+    }
     let mut imported = false;
-    for entry in std::fs::read_dir(legacy).context("read legacy SD save directory")? {
-        let entry = entry.context("read legacy save entry")?;
-        if !entry
-            .file_type()
-            .context("inspect legacy save entry")?
-            .is_file()
-        {
+    let entries = match std::fs::read_dir(legacy) {
+        Ok(entries) => entries,
+        Err(error) => {
+            log::warn!("legacy save import: cannot read {legacy:?}: {error}");
+            return Ok(());
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                log::warn!("legacy save import: bad directory entry: {error}");
+                continue;
+            }
+        };
+        if !entry.file_type().map(|kind| kind.is_file()).unwrap_or(false) {
             continue;
         }
         if !matches!(
-            entry
-                .path()
-                .extension()
-                .and_then(|extension| extension.to_str()),
+            entry.path().extension().and_then(|extension| extension.to_str()),
             Some("bin" | "sav")
         ) {
             continue;
@@ -147,41 +169,58 @@ fn import_legacy_saves() -> Result<()> {
         match std::fs::symlink_metadata(&destination) {
             Ok(_) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).context("inspect existing user save"),
+            Err(error) => {
+                log::warn!("legacy save import: inspect {}: {error}", destination.display());
+                continue;
+            }
         }
         // A partial copy must never look like a published save on the next run.
         let stage = savedata.join(".legacy-import-stage");
-        match std::fs::remove_file(&stage) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).context("remove interrupted import stage"),
+        let _ = std::fs::remove_file(&stage);
+        let result = (|| -> std::io::Result<()> {
+            let mut source = std::fs::File::open(entry.path())?;
+            let mut output = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&stage)?;
+            std::io::copy(&mut source, &mut output)?;
+            // Durability goes through fsdevCommitDevice (commit_user_save), not
+            // a per-file fsync: libnx fsdev has no working fsync and reports EIO,
+            // which is what made the old import fail for a brand-new user.
+            drop(output);
+            std::fs::rename(&stage, &destination)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                if let Err(error) = commit_user_save() {
+                    log::warn!("legacy save import: commit failed: {error:#}");
+                }
+                imported = true;
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&stage);
+                log::warn!(
+                    "legacy save import: skipped {}: {error}",
+                    entry.file_name().to_string_lossy()
+                );
+            }
         }
-        let mut source = std::fs::File::open(entry.path()).context("open legacy save")?;
-        let mut output = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&stage)
-            .context("create legacy import stage")?;
-        let copied = std::io::copy(&mut source, &mut output).and_then(|_| output.sync_all());
-        drop(output);
-        if let Err(error) = copied {
-            let _ = std::fs::remove_file(&stage);
-            return Err(error).context("copy legacy save into user data");
-        }
-        std::fs::rename(&stage, &destination).context("publish imported legacy save")?;
-        commit_user_save()?;
-        imported = true;
     }
-    // Record completion per account so deleted saves do not reappear at launch.
-    let marker_file = std::fs::OpenOptions::new()
+    // Record completion per account. A marker failure stays non-fatal: the next
+    // launch just re-checks the already-copied files.
+    match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(marker)
-        .context("create legacy import marker")?;
-    let synced = marker_file.sync_all();
-    drop(marker_file);
-    synced.context("sync legacy import marker")?;
-    commit_user_save()?;
+        .open(&marker)
+    {
+        Ok(marker_file) => {
+            drop(marker_file);
+            let _ = commit_user_save();
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => log::warn!("legacy save import: cannot write marker: {error}"),
+    }
     if imported {
         log::info!("Imported legacy SD saves into the selected user's save data");
     }
@@ -201,6 +240,7 @@ pub extern "C" fn rust_main() -> i32 {
             1
         }
     };
+    log::info!("Horizon client shutdown: status={status}");
     log::logger().flush();
     unsafe { platform_commit_sdmc() };
     status

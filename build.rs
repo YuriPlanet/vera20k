@@ -102,6 +102,10 @@ fn multiplayer_build_identity() {
 /// when unset). Neither is in the network build: the sources are.
 fn source_location() {
     println!("cargo::rerun-if-env-changed=VERA20K_COMMIT");
+    println!("cargo::rerun-if-env-changed=VERA20K_SWITCH_VERSION");
+    if let Ok(version) = std::env::var("VERA20K_SWITCH_VERSION") {
+        println!("cargo::rustc-env=VERA20K_SWITCH_VERSION={version}");
+    }
     let commit = std::env::var("VERA20K_COMMIT")
         .unwrap_or_default()
         .trim()

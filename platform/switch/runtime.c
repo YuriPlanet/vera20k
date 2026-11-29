@@ -15,6 +15,9 @@
 
 extern int rust_main(void);
 extern void *__aarch64_read_tp(void);
+#ifdef VERA_CLIENT
+extern u32 __nx_applet_exit_mode;
+#endif
 static PadState pad;
 static bool user_save_mounted;
 typedef struct {
@@ -99,7 +102,23 @@ int main(int argc, char **argv) {
 #ifdef VERA_PERF
     platform_perf_thread_enter("main");
 #endif
-    return rust_main();
+    int status = rust_main();
+#ifdef VERA_CLIENT
+    AppletType type = appletGetAppletType();
+    if (type == AppletType_Application || type == AppletType_SystemApplication) {
+        // Rust has flushed logs and committed saves. Keep shared devices alive
+        // until the system stops the process: detached workers may still close
+        // sockets while exiting, so libnx's socketExit() would race them.
+        LoaderReturnFn loader_exit = envGetExitFuncPtr();
+        __nx_applet_exit_mode = 1; // Enable applet exit commands for forwarded NROs too.
+        appletExit();
+        LoaderReturnFn application_exit = envGetExitFuncPtr();
+        if (application_exit != loader_exit) application_exit(status);
+        // Without an applet exit callback, terminate instead of reloading the NRO.
+        svcExitProcess();
+    }
+#endif
+    return status;
 }
 
 typedef struct { ThreadFunc entry; void *argument; } ThreadStart;
@@ -366,7 +385,7 @@ uint64_t platform_keyboard(uint64_t *keys) {
     for (uint32_t index = 0; index < 4; ++index) keys[index] = state.keys[index];
     return state.modifiers;
 }
-Result platform_soft_keyboard_show(const char *initial_text, char *output, size_t output_size) {
+Result platform_soft_keyboard_show(const char *initial_text, bool password, char *output, size_t output_size) {
     if (!output || output_size < 2) return 1;
     output[0] = '\0';
     SwkbdConfig config;
@@ -374,6 +393,7 @@ Result platform_soft_keyboard_show(const char *initial_text, char *output, size_
     if (R_FAILED(result)) return result;
     swkbdConfigMakePresetDefault(&config);
     swkbdConfigSetType(&config, SwkbdType_All);
+    swkbdConfigSetPasswordFlag(&config, password);
     swkbdConfigSetStringLenMax(&config, 1024);
     swkbdConfigSetHeaderText(&config, "VERA20k");
     swkbdConfigSetGuideText(&config, "A 确定   B 取消");

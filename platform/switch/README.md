@@ -1,78 +1,75 @@
-# VERA20k Switch 移植
+# VERA20K Switch 版
 
-这是原生 Horizon / 大气层移植入口，使用独立 Cargo workspace 构建。
-当前分支为 `feature/yuris-wgpu30`，Switch 客户端版本为 `0.0.6`。本分支也调整了共享
-渲染代码及桌面依赖；Horizon 专用依赖补丁通过生成的 Switch Cargo 配置启用。
+Switch 版运行于 Horizon / 大气层，支持战役、遭遇战、音频、手柄、触摸和账号存档。发布包从 [Gitee Release](https://gitee.com/chumenzuoguai/vera20k-switch/releases) 获取，下载后可以用同名 `.sha256` 核对文件。
 
-客户端包含菜单、战役、遭遇战、音频和账号 SaveData 支持，仍处于实验阶段。
-菜单与部分对局已有 Eden 冒烟验证，完整战术操作、长时间运行稳定性和真机兼容性
-仍需验证。已知问题包括帧率波动、冻结或闪退报告，以及部分单位显示问题。
+[点击链接加入群聊【VERA20K-switch】](https://qm.qq.com/q/A8cUp4f28w)（群号 **1132025619**）
 
-本版 Horizon 输入新增 USB Hub 键鼠、右摇杆镜头平移和双指中点拖动地图；
-鼠标键位同时支持中键与前进/后退，滚轮复用现有滚轮语义。剧情影片会从资源根
-读取 UTF-16LE `subtitlemd.txt` / `subtitle.txt`，按影片自身帧时钟绘制字幕。
-零售字幕、MIX 和其他游戏资源不入 Git。
-右摇杆按摇杆力度提供镜头速度，绘制前按经过的时间结算位移。
+## 下载与安装
 
-当前 Switch 客户端由主线程调度共享 Rust 游戏核心和 wgpu/Vulkan 绘制；Rayon
-三线程池用于部分寻路和目标扫描，体素图集用 scoped `std::thread` 分摊姿态光栅化，
-没有独立模拟/渲染线程。实际性能取决于地图、资源和运行环境。
+| 安装方式 | 使用哪个文件 | 如何启动 |
+| --- | --- | --- |
+| 独立 NSP | `ver20k-Yuris-Revenge-v0.0.19.nsp` | 用 NSP 安装器安装，回 HOME 选中游戏并选择用户。程序包含在 NSP 内。 |
+| NRO + HOME 转发器 | `vera20k-client.nro` | 把 NRO 放到 `SD:/switch/vera20k/vera20k-client.nro`。从相册的 hbmenu 打开它，按 `A` 翻到安装页，再按 `A` 安装 HOME 图标。以后从 HOME 启动，转发器会读取这个固定路径的 NRO。 |
 
-## 完整客户端入口
-
-`--client` 直接编译共享 `vera20k` 客户端库，以 Horizon 窗口后端驱动同一个
-`App`，保留完整菜单、对局、输入、音频与存档代码。此入口没有 GPU 探针的
-60 秒超时。整体编译、链接和菜单到对局的流程已有初步验证。
-
-```bash
-python3 build.py --client
-```
-
-NSP 命名格式为 `dist/ver20k-Yuris-Revenge-v<VERSION>.nsp`，
-本版产物为 `dist/ver20k-Yuris-Revenge-v0.0.6.nsp`，主机菜单中的名称为
-`VER20K:红警2`，标题 ID
-`0100f52556454000`。运行日志在客体 `sdmc:/switch/vera20k/logs/client.log`，
-错误结果在 `sdmc:/switch/vera20k/client.last-error.txt`。配置和日志目录为
-`sdmc:/switch/vera20k`。存档根为 `vera20k-user:/saves`，挂载到所选账号的
-系统 SaveData；NACP 要求选择用户，预设 256 MiB 数据空间和 64 MiB 日志空间。
-随构建生成的 NRO 留作诊断，当前客户端启动要求 NSP 的账号上下文。
-窗口后端来源与当前手柄映射见 [winit-horizon/UPSTREAM.md](winit-horizon/UPSTREAM.md)。
-
-完整客户端的 NSP 主机菜单图标和 NRO 图标统一使用 `yuris-revenge-icon.jpg`，
-格式为 256×256 RGB JPEG。
+两种方式共用 Title ID `0100F52556454000` 和账号存档。选一种安装方式即可。相册入口用于安装转发器，完整游戏从 HOME 启动。
 
 ## 手动放置游戏资源
 
-从 `0.0.5` 起，NSP 只交付客户端程序和安装元数据，不包含游戏资源。
-
-1. 从自己的《红色警戒 2：尤里的复仇》安装目录准备游戏文件。
-2. 在 Switch SD 卡的根目录创建 `game` 文件夹。
-3. 将安装目录中的游戏资源直接复制到 `game`，不要再套一层安装目录。
-4. 从 [Release 页面](https://github.com/Fisheatingcats/vera20k-switch/releases/latest)下载并安装 NSP，然后启动游戏。
-
-两套主 MIX 文件必须直接放在 `game` 下，使用小写文件名：
+从自己的《红色警戒 2：尤里的复仇》安装目录复制游戏资源到 **SD 卡根目录的 `game/`**。`ra2.mix` 和 `ra2md.mix` 要直接放在 `game/` 下，文件名使用小写。语言、补丁和媒体归档也要一起复制，例如 `language.mix`、`langmd.mix`、`expandmd01.mix`、`theme.mix`、`thememd.mix`、`movies01.mix`、`movies02.mix`、`movmd03.mix`。如有 UTF-16LE 编码的 `subtitle.txt` 或 `subtitlemd.txt`，也放在 `game/`。NSP 和 NRO 均不附带零售游戏资源。
 
 ```text
 SD:/
-└── game/
-    ├── ra2.mix
-    ├── ra2md.mix
-    ├── language.mix
-    ├── langmd.mix
-    └── ...
+├── game/
+│   ├── ra2.mix
+│   ├── ra2md.mix
+│   ├── language.mix
+│   ├── langmd.mix
+│   └── 其他游戏资源
+└── switch/
+    └── vera20k/
+        └── vera20k-client.nro   （NRO + HOME 转发器方式）
 ```
 
-主 MIX 以外，请一并复制安装目录中的语言、补丁和媒体归档，例如 `language.mix`、
-`langmd.mix`、`expandmd01.mix`、`theme.mix`、`thememd.mix`、`movmd03.mix`、
-`movies01.mix` 和 `movies02.mix`。如有 UTF-16LE 的 `subtitlemd.txt` 或
-`subtitle.txt`，放在同一目录。使用实际资源文件，避免复制零字节占位文件。
+如果旧 `SD:/switch/vera20k/config.toml` 里设置了 `[paths] ra2_dir`，客户端优先使用那个路径。可以把它改为 `ra2_dir = "sdmc:/game"`，或备份并移开旧配置以恢复默认路径。
 
-客户端默认从 `sdmc:/game` 读取。旧 `sdmc:/switch/vera20k/config.toml` 的
-`[paths] ra2_dir` 继续具有优先权；如果它指向旧路径，请先备份配置，再改为
-`ra2_dir = "sdmc:/game"` 或移开旧配置，以使用 SD 卡默认目录。
-配置、日志和录像保存在 `sdmc:/switch/vera20k`。
-首次发现旧 SD `saves` 目录时，
-导入其中 `.bin` / `.sav` 文件，保留原件及账号下已有文件；导入完成标记按账号保存。
+## 升级与 HOME 版本
+
+- 用 **独立 NSP** 升级时，先关闭游戏，再覆盖安装新版本的 NSP，最后从 HOME 打开。游戏内的更新器只替换 SD 卡上的 NRO。
+- 用 **NRO + HOME 转发器** 升级时，关闭游戏后替换 `SD:/switch/vera20k/vera20k-client.nro`，文件名保持不变。有更高版本已发布时，也可以在游戏的 VERA 选项中用「检查更新」下载 NRO，再退出重开。同版本号重新打包时，手动替换 NRO 或覆盖安装 NSP。
+- **HOME 仍显示 `0.0.14`** 时，可以先检查两处版本。HOME 显示已安装转发器的版本，游戏内显示实际运行的 NRO 版本。升级 NRO 后，若要同步 HOME 版本，必须从相册打开刚替换的 NRO，在安装页重新安装转发器。若验证安装失败，查看 `SD:/switch/vera20k/client.last-error.txt`。也可以覆盖安装独立 NSP，让 HOME 直接使用新包的版本。升级时保留 `game/`、配置和用户存档。
+
+新版 NRO 内置转发器的显示版本为 `0.0.19`。安装器会核对落盘版本，并尝试刷新这个标题的 HOME 控制数据缓存。同一台机器覆盖安装后的显示仍待真机确认。
+
+## 性能与频率
+
+下图是 Switch 真机上的一次高频测试。表格取截图中的「目标频率」。
+
+| 项目 | 目标频率 |
+| --- | ---: |
+| CPU | 1683 MHz |
+| GPU | 768 MHz |
+| 内存 | 1600 MHz |
+
+![Switch 真机性能监控截图，目标频率为 CPU 1683 MHz、GPU 768 MHz、内存 1600 MHz](../../docs/images/switch/clock-profile.jpg)
+
+这些是截图所用机器的测试设置。实际频率和帧率随机型、供电模式、温度及对局负载变化。游戏可以使用主机默认频率。
+
+## 日志与存档
+
+- 配置、日志和录像在 `SD:/switch/vera20k/`，主日志为 `logs/client.log`，启动或安装错误写入 `client.last-error.txt`。
+- 正式存档保存在所选 Switch 用户的系统 SaveData。首次导入 `SD:/switch/vera20k/saves/` 下的旧 `.bin` / `.sav` 时，会保留原件和账号下已有文件。
+
+## 构建与模拟器验证
+
+在本目录准备 [nspmini](https://github.com/StarDustCFW/nspmini) 源码和 Pillow，并按下方构建环境配置 devkitPro、NVK、hacBrewPack 和本地设备密钥。
+
+```bash
+git clone https://github.com/StarDustCFW/nspmini.git third_party/nspmini
+git -C third_party/nspmini checkout --detach 452419ef2936ab5d884741e3788737f427c92a9e
+python3 build.py --client --nsp
+```
+
+构建会编译安装库并用当前版本的 NACP 生成内置转发器。NRO 和独立 NSP 输出至 `dist/`。窗口后端来源见 [winit-horizon/UPSTREAM.md](winit-horizon/UPSTREAM.md)，转发器来源见 [forwarder/README.md](forwarder/README.md)。
 
 用 `run_client_eden.sh` 验证时，也需手动把资源放到
 `target/emulator/master-xdg-data/eden/sdmc/game/`。首次配置需沿用现有的
@@ -80,6 +77,8 @@ SD:/
 `\default` 设为 `false`，否则 Eden 会恢复默认值。
 `run_eden.sh --client` 仍是旧 NRO 诊断入口；验证当前客户端须将 Eden 的 `-g`
 指向上述 NSP，以提供账号存档上下文。
+
+## 输入与帧率
 
 USB 键盘仅底座/TV 模式启用。鼠标掌机模式也可用：显示模式不再限制它，但鼠标只在
 正在使用时才有优先权，连续 10 秒没有移动、滚轮或按键就自动交还给摇杆和触摸屏；
@@ -122,7 +121,9 @@ cc -std=gnu11 -Wall -Wextra -Werror -Iplatform/switch/tests/include \
 
 这些检查验证上报器的状态和字段写入，不能代替真机插件读数验收。
 
-## 已实现并验证
+## 开发记录
+
+以下记录涵盖早期移植探针、构建环境与验证流程。当前正式版的安装与升级见本文开头。
 
 `dist/vera20k-core.nro` 是运行 **原项目 vera20k-core** 的移植探针，
 不是之前独立的 Rust hello-world，也还不是可玩的图形客户端。
@@ -352,7 +353,3 @@ Horizon 使用解压后的模组目录，桌面端支持 ZIP 模组导入。
 
 下一阶段是接入生产地形与 SHP/VXL 渲染，并逐步接通客户端事件、菜单与音频。
 需要原版资源后再执行真实地图加载、渲染和游戏操作验证。
-
-## 交流
-
-VERA20K Switch 交流 QQ 群：**1132025619**（安装、更新与真机问题在这里讨论）。

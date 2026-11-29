@@ -38,6 +38,7 @@ unsafe extern "C" {
     fn platform_focused() -> bool;
     fn platform_soft_keyboard_show(
         initial_text: *const c_char,
+        password: bool,
         output: *mut c_char,
         output_size: usize,
     ) -> u32;
@@ -74,6 +75,7 @@ pub struct Shared {
     pub touch_pan: Mutex<TouchPan>,
     pub camera_pan: Mutex<CameraPan>,
     pub ime_allowed: AtomicBool,
+    pub ime_password: AtomicBool,
     pub pending_ime: Mutex<VecDeque<String>>,
     /// Set once when an edit gains focus. The polling thread performs the
     /// blocking swkbd call, so focus acquisition never stalls a transition.
@@ -152,6 +154,7 @@ impl<T> EventLoop<T> {
             touch_pan: Mutex::new(TouchPan::default()),
             camera_pan: Mutex::new(CameraPan::default()),
             ime_allowed: AtomicBool::new(false),
+            ime_password: AtomicBool::new(false),
             pending_ime: Mutex::new(VecDeque::new()),
             ime_open_requested: AtomicBool::new(false),
             ime_initial_text: Mutex::new(String::new()),
@@ -389,11 +392,13 @@ fn show_soft_keyboard(shared: &Shared) -> Option<String> {
             initial
                 .as_ref()
                 .map_or(std::ptr::null(), |text| text.as_ptr()),
+            shared.ime_password.load(Ordering::Acquire),
             output.as_mut_ptr().cast::<c_char>(),
             output.len(),
         )
     };
     if result != 0 {
+        log::info!("Switch software keyboard returned {result:#x}");
         return None;
     }
     let length = output
@@ -415,7 +420,7 @@ struct Input {
     touch_pan: TouchPanGesture,
     position: PhysicalPosition<f64>,
     focused: bool,
-    last_sample: Instant,
+    last_stick_sample: Instant,
 }
 
 impl Input {
@@ -429,7 +434,7 @@ impl Input {
             touch_pan: TouchPanGesture::default(),
             position: PhysicalPosition::new(640.0, 360.0),
             focused: unsafe { platform_focused() },
-            last_sample: Instant::now(),
+            last_stick_sample: Instant::now(),
         }
     }
 
@@ -445,9 +450,6 @@ impl Input {
         for text in pending_ime {
             events.push(WindowEvent::Ime(Ime::Commit(text)));
         }
-        let now = Instant::now();
-        let dt = now.duration_since(self.last_sample).as_secs_f64().min(0.05);
-        self.last_sample = now;
         // `platform_buttons` updates the pad and returns this sample's new
         // controller edges. Held state is queried separately after that.
         let pressed_buttons = unsafe { platform_buttons() };
@@ -585,15 +587,28 @@ impl Input {
             unsafe { platform_sticks(&mut lx, &mut ly, &mut rx, &mut ry) };
         }
         {
+            let now = Instant::now();
             let mut position = shared.cursor_position.lock().unwrap();
+            let stick = (stick_axis(lx), -stick_axis(ly));
+            let mouse_moved = focused && (mouse_dx != 0 || mouse_dy != 0);
+            if touched || mouse_moved || stick == (0.0, 0.0) {
+                self.last_stick_sample = now;
+            }
             if touched {
                 *position = touches[0].1;
-            } else if focused && (mouse_dx != 0 || mouse_dy != 0) {
+            } else if mouse_moved {
                 position.x = (position.x + f64::from(mouse_dx)).clamp(0.0, 1279.0);
                 position.y = (position.y + f64::from(mouse_dy)).clamp(0.0, 719.0);
-            } else if focused {
-                position.x = (position.x + stick_axis(lx) * 850.0 * dt).clamp(0.0, 1279.0);
-                position.y = (position.y - stick_axis(ly) * 850.0 * dt).clamp(0.0, 719.0);
+            } else if stick != (0.0, 0.0) {
+                let elapsed = now.duration_since(self.last_stick_sample);
+                // Keep subpixel motion, but avoid dispatching it every time
+                // the event loop services a frame that is still waiting.
+                if elapsed >= Duration::from_millis(4) {
+                    self.last_stick_sample = now;
+                    let dt = elapsed.as_secs_f64().min(0.05);
+                    position.x = (position.x + stick.0 * 850.0 * dt).clamp(0.0, 1279.0);
+                    position.y = (position.y + stick.1 * 850.0 * dt).clamp(0.0, 719.0);
+                }
             }
             if *position != self.position {
                 self.position = *position;
@@ -629,16 +644,16 @@ impl Input {
         self.pointer_buttons = synthetic_buttons | mouse_buttons;
         // Opening the keyboard blocks, so both triggers run here, after the
         // click that may have focused an edit has been delivered: an explicit
-        // Plus edge, and the one-shot request raised when focus was acquired.
+        // Plus edge, and the one-shot request raised by a click on the active edit.
         // A panning gesture never focuses a text field, so it cancels the
-        // automatic request instead of deferring it to a later poll.
+        // click request instead of deferring it to a later poll.
         if touch_pan.active {
             shared.ime_open_requested.store(false, Ordering::Release);
         }
-        let auto_open = ime_allowed
+        let requested = ime_allowed
             && !touch_pan.active
             && shared.ime_open_requested.swap(false, Ordering::AcqRel);
-        if ime_allowed && (auto_open || pressed_buttons & (1 << 10) != 0) {
+        if ime_allowed && (requested || pressed_buttons & (1 << 10) != 0) {
             if let Some(text) = show_soft_keyboard(shared) {
                 events.push(WindowEvent::Ime(Ime::Commit(text)));
             }
@@ -1029,6 +1044,11 @@ mod tests {
     }
 
     #[unsafe(no_mangle)]
+    extern "C" fn platform_window_init() -> *mut std::ffi::c_void {
+        std::ptr::dangling_mut()
+    }
+
+    #[unsafe(no_mangle)]
     extern "C" fn platform_buttons() -> u64 {
         DEVICES.with(|d| d.borrow().buttons_down)
     }
@@ -1087,6 +1107,8 @@ mod tests {
     }
     #[unsafe(no_mangle)]
     unsafe extern "C" fn platform_soft_keyboard_show(
+        _initial_text: *const c_char,
+        _password: bool,
         output: *mut c_char,
         output_size: usize,
     ) -> u32 {
@@ -1195,7 +1217,7 @@ mod tests {
     }
 
     #[test]
-    fn focusing_an_edit_opens_the_software_keyboard_once() {
+    fn explicit_edit_open_can_be_repeated_without_a_focus_change() {
         DEVICES.with(|d| {
             *d.borrow_mut() = Devices {
                 keyboard_text: Some("玩家"),
@@ -1203,6 +1225,11 @@ mod tests {
             }
         });
         let event_loop = EventLoop::<()>::new(&mut PlatformSpecificEventLoopAttributes).unwrap();
+        let window = super::super::Window::new(
+            &event_loop.active.p,
+            crate::window::WindowAttributes::default(),
+        )
+        .unwrap();
         let shared = &event_loop.active.p.shared;
         let mut input = Input::new();
         // No focus yet: an idle edit must not raise the keyboard.
@@ -1210,9 +1237,11 @@ mod tests {
         assert!(!events.iter().any(|e| matches!(e, WindowEvent::Ime(_))));
         DEVICES.with(|d| assert_eq!(d.borrow().keyboard_calls, 0));
 
-        // The app toggles IME on when an edit takes focus.
-        shared.ime_allowed.store(true, Ordering::Release);
-        shared.ime_open_requested.store(true, Ordering::Release);
+        // The app enables IME on focus and requests a keyboard on click.
+        window.set_ime_allowed(true);
+        assert!(!input.poll(shared).iter().any(|e| matches!(e, WindowEvent::Ime(_))));
+        DEVICES.with(|d| assert_eq!(d.borrow().keyboard_calls, 0));
+        window.request_ime_open();
         let events = input.poll(shared);
         assert!(events.iter().any(|event| matches!(
             event,
@@ -1226,6 +1255,10 @@ mod tests {
             assert!(!events.iter().any(|e| matches!(e, WindowEvent::Ime(_))));
         }
         DEVICES.with(|d| assert_eq!(d.borrow().keyboard_calls, 1));
+
+        window.request_ime_open();
+        input.poll(shared);
+        DEVICES.with(|d| assert_eq!(d.borrow().keyboard_calls, 2));
     }
 
     #[test]

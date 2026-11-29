@@ -2,6 +2,8 @@
 //! command scheduling, camera, cursor, entity picking, sidebar gadget input,
 //! in-game options input, tooltips, and messages.
 
+#[cfg(any(target_os = "android", test))]
+pub mod android_mouse;
 pub(crate) mod autoload;
 pub(crate) mod smart_command;
 pub(crate) mod build_repeat;
@@ -30,7 +32,6 @@ pub(crate) mod hotkeys;
 pub(crate) mod ime;
 pub(crate) mod in_game_options;
 pub(crate) mod messages;
-pub(crate) mod page_user;
 pub(crate) mod pause_menu;
 pub(crate) mod planning_mode;
 pub(crate) mod precedence;

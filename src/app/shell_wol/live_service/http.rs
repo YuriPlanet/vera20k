@@ -967,8 +967,16 @@ impl Client {
             }
             request.call()
         };
-        let mut response = response.map_err(|_| RequestFailure::Status(0))?;
+        let mut response = response.map_err(|error| {
+            if path == "/v1/sessions" {
+                log::warn!("VERA20K Online sign-in transport failed: {error}");
+            }
+            RequestFailure::Status(0)
+        })?;
         let status = response.status().as_u16();
+        if path == "/v1/sessions" {
+            log::info!("VERA20K Online sign-in HTTP status: {status}");
+        }
         let mut bytes = Vec::new();
         response
             .body_mut()
@@ -1034,7 +1042,18 @@ pub(super) fn run(
         .https_only(base.starts_with("https://"))
         .max_redirects(0)
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(12)))
+        // The Switch socket path uses IPv4. Give the reachable addresses the
+        // full connect budget even when the lobby also publishes AAAA records.
+        .ip_family(if cfg!(target_os = "horizon") {
+            ureq::config::IpFamily::Ipv4Only
+        } else {
+            ureq::config::IpFamily::Any
+        })
+        .timeout_resolve(cfg!(target_os = "horizon").then(|| Duration::from_secs(6)))
+        .timeout_connect(cfg!(target_os = "horizon").then(|| Duration::from_secs(12)))
+        .timeout_send_request(cfg!(target_os = "horizon").then(|| Duration::from_secs(10)))
+        .timeout_recv_response(cfg!(target_os = "horizon").then(|| Duration::from_secs(15)))
+        .timeout_global(Some(Duration::from_secs(if cfg!(target_os = "horizon") { 27 } else { 12 })))
         .build();
     let client = Client::new(stopping, config.into(), base);
     let translator = spawn_translator(&client, &output);

@@ -1,31 +1,28 @@
 //! The match's text at the window's own pixels.
 //!
-//! A zoomed match draws its frame at the window's size divided by the zoom,
-//! and the zoom pass scales it up (`render::upscale_pass`), so text drawn
-//! into the frame would show the frame's pixels enlarged; an active-game
-//! menu's text would also grow with the Sidebar size. The battlefield's
-//! screen-fixed text (the timers, the outcome text when its art is missing,
-//! messages and chat, tooltips, Phobos's build description) is laid out in
-//! the frame as ever, emitted for the window ([`TextRaster`]) with the boxes
-//! and frames behind it, and drawn here after the zoom and the sidebar's
-//! window copy ([`draw_battlefield`]), first the sidebar column's own text
-//! when its copy would resample it (`sidebar_surface::column_text`). An active-game menu's text and its
-//! open list come here the same way after the menu's copy
-//! (`skirmish_shell_render::in_game_shell`). The software cursor comes last,
-//! as gamemd draws the mouse.
+//! A zoomed match lays out its frame at the window's size divided by the
+//! zoom. Its composition is drawn at the window's pixels, but the frame's
+//! interface in it scales the frame's pixels (`render::upscale_pass`,
+//! `docs/zoom-one-pass.md`), so text drawn there would show them enlarged;
+//! an active-game menu's text would also grow with the Sidebar size. The
+//! battlefield's screen-fixed text (the timers, the outcome text when its art
+//! is missing, messages and chat, tooltips, Phobos's build description) is
+//! laid out in the frame as ever, emitted for the window ([`TextRaster`])
+//! with the boxes and frames behind it, and drawn here after the composition
+//! went into the window ([`draw_battlefield`]), first the sidebar column's
+//! own text when its copy would resample it (`sidebar_surface::column_text`).
+//! An active-game menu's text and its open list come here the same way after
+//! the menu's copy (`skirmish_shell_render::in_game_shell`). The software
+//! cursor comes last, as gamemd draws the mouse.
 //!
-//! While the in-match page or the Surrender box is open over the
-//! battlefield, the battlefield's text stays in the frame under it, as
-//! gamemd draws the page after it, and only the page's text comes here.
+//! While the Surrender box is open, battlefield text stays underneath it
+//! and the box's text is drawn here.
 //!
 //! The screenshot key's copy of the previous frame (`render::screenshot`)
 //! takes this frame's draws here, all but the cursor's
 //! ([`WindowUi::draw_screenshot_text`]). Outside a zoomed match, at the
 //! Normal Sidebar size, the frame is the window and everything stays in it.
 
-use std::cell::RefCell;
-
-use crate::app::AppState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -41,12 +38,15 @@ use crate::ui::game_screen::GameScreen;
 pub(crate) struct WindowUi {
     camera_buffer: wgpu::Buffer,
     camera: wgpu::BindGroup,
-    /// The in-match page's text, laid out for the window. A `RefCell`, like
-    /// `drawn`: the window passes record into it through `&RendererState`.
-    page_texts: RefCell<Vec<(ScissorRect, Option<(wgpu::Buffer, u32)>)>>,
-    /// This frame's draws but the cursor's.
-    drawn: RefCell<Vec<WindowDraw>>,
+    /// The Surrender box's text, laid out for the window.
+    surrender_texts: SurrenderTexts,
+    /// This frame's draws but the cursor's, which each window pass hands
+    /// back when it ends ([`WindowUi::keep`]).
+    drawn: Vec<WindowDraw>,
 }
+
+/// The Surrender box's text for the window: each run's clip and buffer.
+pub(crate) type SurrenderTexts = Vec<(ScissorRect, Option<(wgpu::Buffer, u32)>)>;
 
 /// A draw in the window, kept for the screenshot key's copy.
 struct WindowDraw {
@@ -62,27 +62,27 @@ impl WindowUi {
         Self {
             camera_buffer,
             camera,
-            page_texts: RefCell::default(),
-            drawn: RefCell::default(),
+            surrender_texts: Vec::new(),
+            drawn: Vec::new(),
         }
     }
 
     /// Forget the previous frame's draws.
-    pub(crate) fn begin_frame(&self) {
-        self.page_texts.borrow_mut().clear();
-        self.drawn.borrow_mut().clear();
+    pub(crate) fn begin_frame(&mut self) {
+        self.surrender_texts.clear();
+        self.drawn.clear();
     }
 
-    /// The in-match page's text, laid out for the window, to draw after the
+    /// The Surrender box's text, laid out for the window, to draw after the
     /// zoom ([`draw_battlefield`]).
-    pub(crate) fn set_page_texts(&self, texts: Vec<(ScissorRect, Option<(wgpu::Buffer, u32)>)>) {
-        *self.page_texts.borrow_mut() = texts;
+    pub(crate) fn set_surrender_texts(&mut self, texts: SurrenderTexts) {
+        self.surrender_texts = texts;
     }
 
     /// Whether this frame drew here what a screenshot's copy of the frame
     /// lacks.
     pub(crate) fn drew_text(&self) -> bool {
-        !self.drawn.borrow().is_empty()
+        !self.drawn.is_empty()
     }
 
     /// A pass over the window `view`, after everything drawn there, its
@@ -132,10 +132,16 @@ impl WindowUi {
         });
         WindowPass {
             pass,
-            ui: self,
+            camera: &self.camera,
             batch: &renderer.batch_renderer,
             window,
+            drawn: Vec::new(),
         }
+    }
+
+    /// Keep an ended pass's draws for the screenshot key's copy.
+    pub(crate) fn keep(&mut self, draws: WindowDraws) {
+        self.drawn.extend(draws.0);
     }
 
     /// This frame's draws but the cursor's, over `target`, a screenshot's
@@ -149,7 +155,7 @@ impl WindowUi {
     ) {
         let view = target.create_view(&Default::default());
         let mut pass = self.begin_pass(renderer, encoder, &view);
-        for draw in self.drawn.borrow().iter() {
+        for draw in &self.drawn {
             pass.draw_group(&draw.texture, &draw.buffer, draw.count, draw.scissor);
         }
     }
@@ -158,10 +164,15 @@ impl WindowUi {
 /// A render pass over the window ([`WindowUi::begin_pass`]).
 pub(crate) struct WindowPass<'a> {
     pass: wgpu::RenderPass<'a>,
-    ui: &'a WindowUi,
+    camera: &'a wgpu::BindGroup,
     batch: &'a BatchRenderer,
     window: (u32, u32),
+    /// The draws a screenshot takes, handed back by [`WindowPass::end`].
+    drawn: Vec<WindowDraw>,
 }
+
+/// An ended window pass's draws, for [`WindowUi::keep`].
+pub(crate) struct WindowDraws(Vec<WindowDraw>);
 
 impl WindowPass<'_> {
     /// `count` sprites of `buffer`, from `texture`, within `scissor` in
@@ -177,7 +188,7 @@ impl WindowPass<'_> {
             return;
         };
         self.draw_group(&texture.bind_group, buffer, count, scissor);
-        self.ui.drawn.borrow_mut().push(WindowDraw {
+        self.drawn.push(WindowDraw {
             texture: texture.bind_group.clone(),
             buffer: buffer.clone(),
             count,
@@ -199,6 +210,11 @@ impl WindowPass<'_> {
         }
     }
 
+    /// End the pass, handing back the draws a screenshot takes.
+    pub(crate) fn end(self) -> WindowDraws {
+        WindowDraws(self.drawn)
+    }
+
     /// `rect` cut to the window; `None` when nothing of it is left.
     fn cut(&self, rect: ScissorRect) -> Option<[u32; 4]> {
         let (width, height) = self.window;
@@ -216,19 +232,14 @@ impl WindowPass<'_> {
         [x, y, w, h]: [u32; 4],
     ) {
         self.pass.set_scissor_rect(x, y, w, h);
-        self.batch.draw_passthrough_group(
-            &mut self.pass,
-            texture,
-            buffer,
-            &self.ui.camera,
-            0..count,
-        );
+        self.batch
+            .draw_passthrough_group(&mut self.pass, texture, buffer, self.camera, 0..count);
     }
 }
 
 /// The zoom's raster: a frame pixel, in the UI camera's units (its camera
-/// included), at the window pixel the zoom pass shows it on. `None` outside
-/// a zoomed match.
+/// included), at the window pixel the composition shows it on. `None`
+/// outside a zoomed match.
 pub(crate) fn zoom_raster(
     renderer: &RendererState,
     screen: &GameScreen,
@@ -243,24 +254,21 @@ pub(crate) fn zoom_raster(
 }
 
 /// The raster the battlefield's screen-fixed text takes this frame: the
-/// zoom's, unless the in-match page or the Surrender box is open over it.
+/// zoom's, unless the Surrender box is open over it.
 pub(crate) fn battlefield_raster(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
 ) -> Option<TextRaster> {
     use crate::ui::pause_menu::InGameMenuState;
-    if matches!(
-        match_state.match_presentation.in_game_menu,
-        InGameMenuState::Page | InGameMenuState::Surrender
-    ) {
+    if match_state.match_presentation.in_game_menu == InGameMenuState::Surrender {
         return None;
     }
     zoom_raster(renderer, screen, &match_state.input)
 }
 
 /// The raster for a dialog drawn over the battlefield at frame pixels with
-/// its camera at the origin: the in-match page, the Surrender box, and the
+/// its camera at the origin: the Surrender box and the
 /// software cursor over an active-game menu.
 pub(crate) fn dialog_raster(
     renderer: &RendererState,
@@ -324,57 +332,53 @@ fn window_rect(raster: TextRaster, (x, y, width, height): (u32, u32, u32, u32)) 
     )
 }
 
-/// The battlefield's window layers in the frame's order, the in-match
-/// page's text, then the software cursor: after the zoom pass and the
-/// sidebar's window copy put the frame in the window `view` (`app::frame`).
+/// Draw the battlefield UI, surrender text and software cursor over the composed frame.
 pub(crate) fn draw_battlefield(
-    state: &AppState,
+    platform: &PlatformState,
+    renderer: &mut RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     software_cursor: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
 ) {
-    let Some(zoom) = zoom_raster(
-        &state.renderer,
-        &state.frontend.screen,
-        &state.match_state.input,
-    ) else {
+    let Some(zoom) = zoom_raster(renderer, screen, &match_state.input) else {
         return;
     };
-    let renderer = &state.renderer;
     let pool = &renderer.instance_pool;
-    let white = state
-        .match_state
+    let white = match_state
         .match_presentation
         .selection_overlay
         .as_ref()
         .map(|overlay| overlay.white_texture());
     let atlas = renderer.bit_font.atlas();
-    let frame = frame_rect(
-        &state.renderer,
-        &state.frontend.screen,
-        &state.match_state.input,
-    );
+    let frame = frame_rect(renderer, screen, &match_state.input);
     let layer = |pass: &mut WindowPass<'_>, texture: Option<&BatchTexture>, key, scissor| {
         if let (Some(texture), Some((buffer, count))) = (texture, pool.get(key)) {
             pass.draw(texture, buffer, count, scissor);
         }
     };
-    let mut pass = renderer
-        .window_ui
-        .begin_pass(&state.renderer, encoder, view);
-    if battlefield_raster(&state.renderer, &state.frontend.screen, &state.match_state).is_some() {
+    let mut pass = renderer.window_ui.begin_pass(renderer, encoder, view);
+    if battlefield_raster(renderer, screen, match_state).is_some() {
         use crate::app::presentation::sidebar_surface::{self, ColumnText};
         // The sidebar column's text, where its copy would resample it, over
-        // the window copy within the column; the timers keep to the
+        // the copy within the column; the timers keep to the
         // tactical view, so drawing them after it changes nothing.
-        if let ColumnText::Window(_) = sidebar_surface::column_text(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.screen,
-            &state.match_state,
-            &state.persistence,
-        ) {
-            let column = window_rect(zoom, state.sidebar_frame().column());
+        if let ColumnText::Window(_) =
+            sidebar_surface::column_text(platform, renderer, screen, match_state, persistence)
+        {
+            let column = window_rect(
+                zoom,
+                crate::app::state::sidebar_frame(
+                    platform,
+                    persistence,
+                    renderer,
+                    screen,
+                    &match_state.match_presentation.sidebar_layout_spec,
+                )
+                .column(),
+            );
             for key in sidebar_surface::TEXT_LAYERS {
                 layer(&mut pass, Some(atlas), key, column);
             }
@@ -383,11 +387,11 @@ pub(crate) fn draw_battlefield(
         let tactical = window_rect(
             zoom,
             crate::app::input::camera::tactical_viewport_px(
-                &state.platform,
-                &state.renderer,
-                &state.frontend.screen,
-                &state.match_state.match_presentation,
-                &state.persistence,
+                platform,
+                renderer,
+                screen,
+                &match_state.match_presentation,
+                persistence,
             ),
         );
         layer(&mut pass, white, "super_timer_fill", tactical);
@@ -405,7 +409,7 @@ pub(crate) fn draw_battlefield(
             layer(&mut pass, texture, key, frame);
         }
     }
-    for (scissor, buffer) in renderer.window_ui.page_texts.borrow().iter() {
+    for (scissor, buffer) in &renderer.window_ui.surrender_texts {
         if let Some((buffer, count)) = buffer {
             pass.draw(atlas, buffer, *count, *scissor);
         }
@@ -413,7 +417,7 @@ pub(crate) fn draw_battlefield(
     if let (Some(texture), Some((buffer, count))) = (
         software_cursor.and_then(|draw| {
             crate::app::presentation::ui_overlays::software_cursor_texture(
-                &state.match_state.match_presentation,
+                &match_state.match_presentation,
                 draw,
             )
         }),
@@ -421,6 +425,8 @@ pub(crate) fn draw_battlefield(
     ) {
         pass.draw_cursor(texture, buffer, count, frame);
     }
+    let draws = pass.end();
+    renderer.window_ui.keep(draws);
 }
 
 /// The frame's rect in the window, where a zoomed match shows it; the
