@@ -153,7 +153,7 @@ impl Simulation {
 
 /// [`install_bunker_link`] for client tests.
 #[cfg(any(test, feature = "test-support"))]
-pub fn install_bunker_link_for_test(
+pub(crate) fn install_bunker_link_for_test(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,

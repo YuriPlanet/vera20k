@@ -1130,7 +1130,7 @@ impl Simulation {
 /// effective mission, so a building whose current mission is still -1 with
 /// either queued (its placement frame, a sale's queue frame) refuses one
 /// frame early.
-pub fn can_dock_occupier_garrison(
+pub(crate) fn can_dock_occupier_garrison(
     passenger: &GameEntity,
     building: &GameEntity,
     passenger_obj: &ObjectType,
