@@ -739,6 +739,18 @@ impl Simulation {
         context: &mut UninitContext<'_>,
         kind: Option<ObjectKind>,
     ) {
+        self.release_common_destructor_runtime_state(stable_id, context);
+        if kind == Some(ObjectKind::Entity) {
+            self.release_entity_destructor_assets(stable_id, context);
+        }
+        self.release_object_registrations(stable_id, context, kind);
+    }
+
+    fn release_common_destructor_runtime_state(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+    ) {
         // The ObjectClass destructor's defensive Defuse (`0x005F3BA6`).
         Self::bomb_defuse(
             &mut self.substrate,
@@ -779,28 +791,31 @@ impl Simulation {
         if context.rules.ares() {
             self.destroy_ares_attach_effects(stable_id, context.rules());
         }
+    }
+
+    fn release_entity_destructor_assets(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+    ) {
         // Techno destructor6F452C destroys its planning token after the Foot
         // tail, then6F4571 frees any slave manager without a GameState gate.
         // Direct scalar entry has no earlier UnInit to supply either phase.
-        if kind == Some(ObjectKind::Entity) {
-            self.destroy_planning_token(stable_id);
-            self.free_slaves(
-                stable_id,
-                None,
-                None,
-                context.rules(),
-                context.registry(),
-                context.effects(),
-            );
-        }
+        self.destroy_planning_token(stable_id);
+        self.free_slaves(
+            stable_id,
+            None,
+            None,
+            context.rules(),
+            context.registry(),
+            context.effects(),
+        );
         // Foot4D3701 delegates to Techno6F4500 only after its own sound
         // tail. Techno6F4607 destroys the distinct voice handle via405C00,
         // before its attached/deploy Anims6F468B. Keep the disposal marker in
         // the same stream as AI visits and those Anim sound callbacks.
-        if kind == Some(ObjectKind::Entity) {
-            self.sound_events
-                .emit(super::SimSoundEvent::UnitVoiceDestroyed { owner: stable_id });
-        }
+        self.sound_events
+            .emit(super::SimSoundEvent::UnitVoiceDestroyed { owner: stable_id });
         // Techno destructor6F4667..6F4679 UnInits its Behind Anim, then
         //6F467F..6F4691 its retained deploy Anim. Pointer-expiry may already
         // have cleared either through the Anim owner.
@@ -820,6 +835,14 @@ impl Simulation {
         {
             self.destroy_anim_with_context(anim, context.rules());
         }
+    }
+
+    fn release_object_registrations(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        kind: Option<ObjectKind>,
+    ) {
         self.lighting_sources.destroy_building_light(stable_id);
         if kind == Some(ObjectKind::Anim) {
             self.notify_anim_pointer_expired(stable_id);
