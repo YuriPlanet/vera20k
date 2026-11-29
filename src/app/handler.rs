@@ -397,7 +397,10 @@ impl App {
         if platform.capture_client_size.is_some() {
             return;
         }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let size = platform.window.inner_size();
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let size = crate::browser_render_scale::window_render_size(&platform.window);
         let config = &renderer.gpu.config;
         if size.width == 0
             || size.height == 0
@@ -1738,6 +1741,10 @@ impl ApplicationHandler for App {
             }
             return;
         }
+        // The browser's window size and pointer positions in render pixels
+        // (`browser_render_scale`); events startup held arrive here again.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let event = crate::browser_render_scale::event(event);
         // The hidden window only waits for its network goodbyes to finish.
         if self
             .state
@@ -1834,7 +1841,10 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let in_game = state.frontend.screen == GameScreen::InGame;
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 let scale = state.platform.window.scale_factor();
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let scale = crate::browser_render_scale::scale_factor(&state.platform.window);
                 let output = state.match_state.input.touch_mapper.translate(
                     touch,
                     Instant::now(),
