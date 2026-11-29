@@ -1,5 +1,7 @@
 # VERA20K Switch 开发文档
 
+玩家安装与升级步骤见 [README.md](README.md)。本文件记录构建环境、模拟器验证和早期探针归档。
+
 ## 构建环境
 
 准备 devkitA64、libnx 及 Switch portlibs，并用 `DEVKITPRO` 指向 SDK 根目录。

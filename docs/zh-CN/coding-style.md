@@ -38,4 +38,4 @@ python -m tools.cargo_run -- test -p vera20k --lib app::input::hardware_cursor::
 
 ## Switch 分支补充
 
-- Switch 专用依赖、链接和打包逻辑放在 `platform/switch/`。共享代码里的 Horizon 分支应注明系统能力及受影响的调用。跨 Rust/C 的接口沿用现有 `platform_*` 名称，协议结构用尺寸和偏移断言检查。修改平台路径后用 Switch 构建入口验证，画面和输入以实机或模拟器观察为准。 [Switch 构建说明](../../platform/switch/README.md) · [C 协议布局](../../platform/switch/fps_report.c) · [光标适配](../../src/app/input/hardware_cursor.rs)
+- Switch 专用依赖、链接和打包逻辑放在 `platform/switch/`。共享代码里的 Horizon 分支应注明系统能力及受影响的调用。跨 Rust/C 的接口沿用现有 `platform_*` 名称，协议结构用尺寸和偏移断言检查。修改平台路径后用 Switch 构建入口验证，画面和输入以实机或模拟器观察为准。 [Switch 构建说明](../../platform/switch/DEVELOPMENT.md) · [C 协议布局](../../platform/switch/fps_report.c) · [光标适配](../../src/app/input/hardware_cursor.rs)
