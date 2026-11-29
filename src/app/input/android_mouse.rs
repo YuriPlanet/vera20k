@@ -105,6 +105,27 @@ impl PointerTracker {
         in_game: bool,
         out: &mut Vec<WindowEvent>,
     ) {
+        // The activity's hold timer (`StylusInput.kt`) knows no device, so a
+        // hold belongs to the stylus that is down; with none down it is stale.
+        if event.action == STYLUS_HOLD && matches!(event.tool, TOOL_STYLUS | TOOL_ERASER) {
+            let assist = self
+                .pen_pan_until
+                .is_some_and(|until| event.event_time <= until);
+            let Some(device) = self
+                .devices
+                .values_mut()
+                .find(|device| device.stylus.contact)
+            else {
+                return;
+            };
+            if in_game && !assist && !device.stylus.pan_only && !device.stylus.side {
+                translate_stylus_hold(device, event, out);
+            } else {
+                device.stylus.pending = None;
+                device.stylus.tap = None;
+            }
+            return;
+        }
         let device = self.devices.entry(event.device_id).or_default();
         let id = DeviceId::dummy();
         if event.pencil && event.action == SCROLL && in_game {
@@ -115,18 +136,6 @@ impl PointerTracker {
             device_id: id,
             position: PhysicalPosition::new(f64::from(event.x), f64::from(event.y)),
         };
-        if event.action == STYLUS_HOLD && matches!(event.tool, TOOL_STYLUS | TOOL_ERASER) {
-            let assist = self
-                .pen_pan_until
-                .is_some_and(|until| event.event_time <= until);
-            if in_game && !assist && !device.stylus.pan_only && !device.stylus.side {
-                translate_stylus_hold(device, event, out);
-            } else {
-                device.stylus.pending = None;
-                device.stylus.tap = None;
-            }
-            return;
-        }
         if matches!(event.tool, TOOL_STYLUS | TOOL_ERASER) {
             let assist = self
                 .pen_pan_until
@@ -247,7 +256,7 @@ pub(super) fn push_button_edges(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_input_a_c))]
 mod tests {
     use super::*;
 

@@ -7,13 +7,13 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, TouchPhase, WindowEvent};
 
 use super::android_mouse::{
-    BUTTON_PRESS, BUTTON_RELEASE, CANCEL, DOWN, Device, HOVER_ENTER, HOVER_EXIT,
-    HOVER_MOVE, MOVE, POINTER_DOWN, POINTER_UP, PointerEvent, UP, push, push_button_edges,
+    BUTTON_PRESS, BUTTON_RELEASE, CANCEL, DOWN, Device, HOVER_ENTER, HOVER_EXIT, HOVER_MOVE, MOVE,
+    POINTER_DOWN, POINTER_UP, PointerEvent, UP, push, push_button_edges,
 };
 
 pub(super) const STYLUS_HOLD: i32 = 100;
 pub(super) const TOOL_STYLUS: i32 = 2;
-#[cfg(test)]
+#[cfg(all(test, tests_app_input_a_c))]
 pub(super) const TOOL_MOUSE: i32 = 3;
 pub(super) const TOOL_ERASER: i32 = 4;
 pub(super) const BUTTON_STYLUS_PRIMARY: i32 = 32;
@@ -54,7 +54,14 @@ pub fn pencil_assist(event_time: i64) -> bool {
 /// A heavy stylus press held still for the touch mapper's 400 ms long press:
 /// a right click, which unselects with the default right-click setting.
 pub fn pencil_hold(x: f32, y: f32, event_time: i64) -> bool {
-    push(PointerEvent {
+    push(hold_event(x, y, event_time))
+}
+
+/// The event [`pencil_hold`] queues. The activity's hold timer
+/// (`StylusInput.kt`) knows no device, so it carries none, and
+/// `PointerTracker::translate` gives it to the stylus that is down.
+fn hold_event(x: f32, y: f32, event_time: i64) -> PointerEvent {
+    PointerEvent {
         action: STYLUS_HOLD,
         x,
         y,
@@ -62,11 +69,12 @@ pub fn pencil_hold(x: f32, y: f32, event_time: i64) -> bool {
         tool: TOOL_STYLUS,
         pencil: true,
         ..Default::default()
-    })
+    }
 }
 
-/// A held stylus press: cancel the pending drag and right-click, which clears
-/// the selection under the default right-click setting.
+/// A held stylus press: end the drag, letting go of its left button, and
+/// right-click, which clears the selection under the default right-click
+/// setting.
 pub(super) fn translate_stylus_hold(
     device: &mut Device,
     event: PointerEvent,
@@ -74,11 +82,9 @@ pub(super) fn translate_stylus_hold(
 ) {
     let id = DeviceId::dummy();
     if device.stylus.heavy {
-        out.push(WindowEvent::MouseInput {
-            device_id: id,
-            state: ElementState::Released,
-            button: MouseButton::Left,
-        });
+        let held = device.held & !1;
+        push_button_edges(id, held, device.held, out);
+        device.held = held;
     }
     device.stylus.heavy = false;
     device.stylus.tap = None;
@@ -291,7 +297,7 @@ pub(super) fn translate_stylus(
     device.held = held;
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_input_a_c))]
 mod tests {
     use super::*;
     use crate::app::input::android_mouse::{PointerEvent, PointerTracker, SCROLL};
@@ -751,5 +757,65 @@ mod tests {
             "the pencil wheel pulse starts a map pan"
         );
         assert!(mouse_edges(&out).is_empty(), "the pencil does not select");
+    }
+
+    /// A heavy pen contact on an input device of its own, as Android numbers
+    /// it, rather than the device 0 a hold carries.
+    fn pen(action: i32, event_time: i64, x: f32) -> PointerEvent {
+        PointerEvent {
+            device_id: 7,
+            action,
+            event_time,
+            tool: TOOL_STYLUS,
+            x,
+            y: 60.0,
+            pressure: 0.6,
+            ..Default::default()
+        }
+    }
+
+    /// The hold arrives without a device, as `pencil_hold` queues it; it still
+    /// ends the press of the pen that is down, so the pen's release clicks
+    /// nothing after the right click.
+    #[test]
+    fn a_hold_ends_the_press_of_the_pen_that_is_down() {
+        let mut pointer = PointerTracker::default();
+        let mut out = Vec::new();
+        pointer.translate(pen(DOWN, 0, 40.0), true, &mut out);
+        pointer.translate(hold_event(40.0, 60.0, 400), true, &mut out);
+        pointer.translate(pen(UP, 500, 40.0), true, &mut out);
+        assert!(out.iter().any(|event| matches!(
+            event,
+            WindowEvent::MouseInput {
+                button: MouseButton::Right,
+                state: ElementState::Pressed,
+                ..
+            }
+        )));
+        assert!(mouse_edges(&out).is_empty(), "the release does not click");
+    }
+
+    /// A hold that ends a selection drag lets go of the drag's left button, so
+    /// the next drag presses it again.
+    #[test]
+    fn a_hold_during_a_drag_lets_the_next_drag_press() {
+        let mut pointer = PointerTracker::default();
+        let mut out = Vec::new();
+        pointer.translate(pen(DOWN, 0, 40.0), true, &mut out);
+        pointer.translate(pen(MOVE, 100, 50.0), true, &mut out);
+        pointer.translate(hold_event(50.0, 60.0, 400), true, &mut out);
+        pointer.translate(pen(UP, 500, 50.0), true, &mut out);
+        pointer.translate(pen(DOWN, 600, 40.0), true, &mut out);
+        pointer.translate(pen(MOVE, 700, 80.0), true, &mut out);
+        pointer.translate(pen(UP, 800, 80.0), true, &mut out);
+        assert_eq!(
+            mouse_edges(&out),
+            [
+                ElementState::Pressed,
+                ElementState::Released,
+                ElementState::Pressed,
+                ElementState::Released
+            ]
+        );
     }
 }
