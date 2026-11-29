@@ -151,6 +151,12 @@ Payouts to contributors:
   Create Yuri’s Revenge maps and playtest them in VERA20K.<br clear="all">
 </p>
 
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> by THAI RA2 LOVERS<br>
+  Make Yuri’s Revenge maps in your browser with your own game files.<br clear="all">
+</p>
+
 ## Credits and legal
 
 Thanks to OpenRA, XCC Mixer, the ModEnc wiki, Project Perfect Mod, EA's GPL source release of

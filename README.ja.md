@@ -132,6 +132,12 @@ VERA20K は標準で Yuri's Revenge オリジナル版のルールを使いま�
   「Yuri’s Revenge」のマップを作成し、VERA20K でテストプレイできます。<br clear="all">
 </p>
 
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a>（THAI RA2 LOVERS 制作）<br>
+  ご自身のゲームファイルを使って、ブラウザーで「Yuri’s Revenge」のマップを作成できます。<br clear="all">
+</p>
+
 ## 謝辞と法的事項
 
 OpenRA、XCC Mixer、ModEnc wiki、Project Perfect Mod、EA が GPL で公開した Command & Conquer と Red Alert のソースコード、World-Altering Editor、Final Alert、YRpp、Ares、Phobos、そのほか多くの皆さんに感謝します。

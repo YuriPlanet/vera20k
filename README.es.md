@@ -155,6 +155,12 @@ Pagos a los colaboradores:
   Crea mapas para Yuri’s Revenge y pruébalos en VERA20K.<br clear="all">
 </p>
 
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> de THAI RA2 LOVERS<br>
+  Crea mapas para Yuri’s Revenge en tu navegador con tus propios archivos del juego.<br clear="all">
+</p>
+
 ## Créditos y aviso legal
 
 Gracias a OpenRA, XCC Mixer, la wiki ModEnc, Project Perfect Mod, la publicación por parte de EA del
