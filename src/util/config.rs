@@ -285,6 +285,19 @@ pub const fn default_input_delay_ticks() -> u32 {
     15
 }
 
+/// Whether `path` names a place of its own rather than one under another.
+///
+/// Horizon spells the SD card's root `sdmc:/`, which `Path::is_absolute`
+/// does not recognise: it only knows a leading `/`. A config.toml value
+/// written there must stay as it is, or the settings folder becomes
+/// `sdmc:/switch/vera20k/sdmc:/switch/vera20k` and VERA.INI cannot be opened.
+fn is_rooted(path: &Path) -> bool {
+    path.is_absolute()
+        || path
+            .to_str()
+            .is_some_and(|text| text.to_ascii_lowercase().starts_with("sdmc:"))
+}
+
 impl GameConfig {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     pub fn load() -> Result<Self> {
@@ -443,14 +456,14 @@ impl GameConfig {
 
         // A packaged config must mean the same thing after Finder changes cwd.
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
-        if config.paths.ra2_dir.is_relative() {
+        if !is_rooted(&config.paths.ra2_dir) {
             config.paths.ra2_dir = directory.join(&config.paths.ra2_dir);
         }
         for path in [
             &mut config.paths.settings_dir,
             &mut config.paths.legacy_settings_dir,
         ] {
-            if path.is_relative() {
+            if !is_rooted(path) {
                 *path = directory.join(&*path);
             }
         }
@@ -788,6 +801,23 @@ fn retail_asset_root_from_executable(executable: &Path) -> Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::util::ini_roots::IniProfile;
+
+    /// A config.toml beside the client keeps `sdmc:` paths as they are:
+    /// joining one to the file's folder made Horizon's settings folder
+    /// unopenable and stopped the game at startup.
+    #[test]
+    fn horizon_sd_paths_are_not_joined_to_the_config_folder() {
+        let config = GameConfig::parse_from(
+            "[paths]\nra2_dir = \"sdmc:/game\"\nsettings_dir = \"sdmc:/switch/vera20k\"\n",
+            Path::new("sdmc:/switch/vera20k/config.toml"),
+        )
+        .unwrap();
+        assert_eq!(config.paths.ra2_dir(), Path::new("sdmc:/game"));
+        assert_eq!(
+            config.paths.settings_dir(),
+            Path::new("sdmc:/switch/vera20k")
+        );
+    }
 
     #[test]
     fn ini_roots_config_defaults_and_profiles_are_explicit() {
