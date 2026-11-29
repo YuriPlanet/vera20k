@@ -206,6 +206,8 @@ fn fighters(rules: &RuleSet, steady: bool) -> Simulation {
     let mut sim = Simulation::with_seed(0x51EE_9000_0004);
     sim.session_mut_for_test()
         .set_game_mode(ScenarioGameMode::Skirmish);
+    // Neither house has a building. Its infantry and tanks must keep it in play.
+    sim.session.game_options_mut_for_test().short_game = false;
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
     // Both owners' houses, the fighters' to heal them.
     for name in ["Americans", "Russians"] {

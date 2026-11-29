@@ -143,7 +143,10 @@ pub(crate) fn on<L>(gpu: &GpuContext, layout: impl FnOnce(i32, i32, ShellScale) 
 
 /// Main menu dialog `0xE2`.
 pub(crate) fn main_menu_layout(gpu: &GpuContext) -> MainMenuShellLayout {
-    pick(gpu, compute_layout)
+    let (w, h) = shell_screen_size(gpu);
+    let fitted =
+        fills_window(gpu) || !crate::ui::main_menu_shell::retail_column_fits(w as i32, h as i32);
+    pick_at(fitted, (w, h), compute_layout)
 }
 
 /// A front-end box's rects on the window's mapping.
@@ -240,6 +243,12 @@ pub(crate) fn setups_layout(renderer: &RendererState, screen: &GameScreen) -> Sa
 /// Campaign selection `0x94`, the page behind Single Player's New Campaign.
 pub(crate) fn campaign_layout(gpu: &GpuContext) -> crate::ui::campaign_shell::CampaignLayout {
     pick(gpu, crate::ui::campaign_shell::compute_layout)
+}
+
+pub(crate) fn campaign_catalog_layout(
+    gpu: &GpuContext,
+) -> crate::ui::campaign_shell::catalog::Layout {
+    pick(gpu, crate::ui::campaign_shell::catalog::layout)
 }
 
 /// Single Player's Load Saved Game `0xB7`.

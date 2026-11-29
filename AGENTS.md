@@ -124,7 +124,8 @@ ships it. With retail data the game plays as gamemd. Ares has its switch
 get their switches the same way; until then their wrapped code stays as it is, and the
 first PR that adds code for one of them adds its switch. A VERA
 feature stays off until a player option or an INI key turns it on; a bug gamemd itself
-has stays unless the maintainer asks for an opt-in fix (`npbug`). A change in or beside
+has stays unless the maintainer asks for an opt-in fix (NPatch's NPExt bug-fix
+chains). A change in or beside
 a [capability](docs/capabilities.md) compiles with it on as well as off
 (`python -m tools.capability_tests build <name>`; `focus <name>` runs its tests).
 
@@ -151,6 +152,14 @@ named for players, so a refused start says what differs and not only that someth
 does. A new part or setting keeps the parts' old form for a game without it (left
 out while off), and its PR says what the launcher's `src/lib/rulesDiff.ts` must add
 to name it; `every_personal_rules_switch_is_a_setting` holds `PersonalRules` to this.
+A VERA.INI key whose value changes that digest (a launch setting such as `Ares` or
+`Kratos`, or a switch the player's own network match plays) is also named, in the
+same PR, in `rules_parts::agreed_ini` with the value as VERA.INI writes it: a launcher
+copies the host's `settings.ini` into its player's VERA.INI and names a differing key
+by itself, so it needs no change to follow the host's game, and a key left out is
+one players can differ on with nothing to fix it.
+`agreed_ini_values_read_back_as_the_settings_they_name` holds the values to reading
+back as the settings they name.
 
 ## Architecture and delivery
 
@@ -298,9 +307,8 @@ Rust, plus native execution only where Exactness and evidence calls for it, and
 Never run gamemd as a whole game under Wine to compare.
 
 Performance work: find waste by reading the code, starting where existing profiles
-point, and fix it. Measure once per chain, at the end: one `--release` before/after,
-with sim-bench's final state hash unchanged for a simulation change. No timing per
-step.
+point, and fix it. Run one `--release` before/after comparison at the end of the chain.
+No timing per step.
 
 A check counts only if it ran: the test filter matched tests, no retail test printed
 `SKIPPED`, each build printed `Finished`, and an empty search counts only after the

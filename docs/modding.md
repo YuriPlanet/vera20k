@@ -106,6 +106,11 @@ Later parts replace files at the same path.
 **Install & Play** makes one ready-to-use folder in `Mods` and restarts into it.
 **Install Only** adds the mod to the list for later. Both keep the original downloads.
 
+To extend an installed mod, select it and choose **Add Mod → Add parts**.
+Pick the patch ZIPs or folders and confirm **Append**. Existing filenames match
+regardless of letter case. The mod keeps its own `mod.ini` and Android shortcut.
+If you are already playing that mod, restart the game to load the added files.
+
 You can also install a mod manually.
 
 1. Make a folder inside `Mods` and give it your mod's name, such as `Mods/MyMod`.
@@ -258,19 +263,28 @@ The folder name is only the choice saved by the menu. Its loading rules come fro
 
 An extracted CnCNet client folder can go straight into `Mods`. Put the folder
 containing `Resources/ClientDefinitions.ini` and the game archives there, then
-choose it as above. VERA uses its `MPMapsPath` catalog. A client whose files
-use other names declares them in `mod.ini`; VERA doesn't guess them. A folder
+choose it as above. VERA uses its `MPMapsPath` catalog. It can read static
+filename changes from a DLL’s patch table, or use the names supplied in
+`mod.ini`. See [INI roots and archive names](ini-roots.md). A folder
 that ships the Ares DLL and its injection list uses VERA's own Ares reader.
 VERA also uses the client theme's `splashScreen.png` and skirmish lobby
 background when present. It reads the configured `BackgroundTexture` from
 `SkirmishLobby.ini` or looks for `gamelobbybg.png`, and draws its setup controls
 over the artwork.
 
-This import opens offline Skirmish with the supported maps and modes. It applies
-their plain mode INIs and uses VERA's game options. Client-only forced settings,
-random maps, campaigns specific to the client, and multiplayer through the
-imported catalog are outside this path. An explicit loading section in
-`mod.ini` takes precedence over the client folder's files.
+In **Single Player → New Campaign**, VERA shows the missions listed by the
+client, in the order the author chose. VERA reads the client’s battle list in
+`INI/`, including `BattleFSFileName` and numbered campaign buttons. A story
+selector can name a separate list for each entry in `[ChapterButtons]`.
+Select a mission and press
+**Start**. The map itself must be present as a readable file or in a mounted
+game archive. The client folder does not need a multiplayer map list for this.
+
+Offline Skirmish uses the supported maps and modes from the multiplayer
+catalog. A missing or unreadable catalog leaves those maps unavailable.
+Client-only forced settings, random maps and multiplayer through the imported
+catalog remain outside this path. An explicit loading section in `mod.ini`
+takes precedence over the client folder's files.
 
 The menu keeps your choice in `config.toml`, as a `mod` line under `[paths]`, and makes
 the file beside the program if there is none yet. You can write the line yourself:
@@ -396,7 +410,8 @@ mod's.
 Put your version in your mod's folder under the same name, such as `rulesmd.ini` or
 `aimd.ini`. To add new units, buildings or weapons, add them to `rulesmd.ini` and
 `artmd.ini` as in the original, and put their art in the same folder. A mod using other
-root names declares them in `[Files]`.
+root names declares them in `[Files]`. A sound or music track can also be replaced by an
+Ogg Opus file named after it, such as `igisea.opus`; see [Opus sounds and music](opus-audio.md).
 
 ### Add to every map
 

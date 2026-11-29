@@ -24,7 +24,8 @@
 //! off-mission clear (`0x006FA5E8`) and a healer's drops (`0x006FA9D8`), a
 //! hurt self-healer's pulse (`0x006FA743`) and a hurt type's damage sparks.
 //!
-//! At the end of a turn the pass asks [`ai_rests`], and whether a trigger
+//! After the object pass every Unit and Infantryman is asked [`ai_rests`]
+//! ([`Simulation::mark_resting_after_pass`]), and whether a trigger
 //! has given the object a sound for `ObjectClass::AI`'s sound block
 //! (`0x005F3E78`); when it rests without one, the store marks it steady.
 //! Every mutable hand-out clears the mark, and so does a new sound
@@ -55,8 +56,10 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::MissionId;
 
-/// One object's published resting decisions: id, sleep, quiet, steady.
-type RestMark = (u64, super::idle_sleep::SleepDecision, bool, bool);
+/// One object's resting marks to publish: its id, whether it goes quiet and
+/// then whether its ground Process rests too
+/// ([`Simulation::quiet_candidate`]), and whether it goes steady.
+type RestMark = (u64, Option<bool>, bool);
 
 impl Simulation {
     /// Whether `id` is steady now: its AI visit may be counted while nothing
@@ -146,9 +149,10 @@ impl Simulation {
         self.sleep_check("steady AI", id, expected, hash)
     }
 
-    /// Whether `id`'s end-of-turn state satisfies the steady gates and
-    /// [`ai_rests`]. Read-only, so the rest pass may ask every object side by
-    /// side before it publishes the marks.
+    /// Whether `id` goes steady: the steady gates and [`ai_rests`] hold for
+    /// the state the pass left it in, and no trigger has given it a sound.
+    /// Read-only, so [`Self::mark_resting_after_pass`] may ask every object
+    /// side by side before it publishes the marks.
     pub(super) fn steady_candidate(&self, id: u64, rules: &RuleSet) -> bool {
         if !self.idle_sleep.is_on()
             || !matches!(
@@ -184,62 +188,57 @@ impl Simulation {
         })
     }
 
-    /// The resting decisions of the object at `index` in the live Logic
-    /// order, or `None` when it has no mark to publish. Read-only, so a
-    /// parallel pass may ask it beside its other work.
+    /// The resting marks of the object at `index` in the live Logic order,
+    /// or `None` when it has none to publish. Read-only.
     fn resting_candidate_at(
         &self,
         index: usize,
         rules: &RuleSet,
-        speed: super::super::movement::SpeedRules,
+        speed: crate::sim::movement::SpeedRules<'_>,
     ) -> Option<RestMark> {
-        if !self.idle_sleep.is_on() {
-            return None;
-        }
         let id = *self.substrate.logic.as_slice().get(index)?;
-        let sleep = self.sleep_candidate(id, rules);
         let quiet = self.quiet_candidate(id, rules, speed);
         let steady = self.steady_candidate(id, rules);
-        (quiet || steady || !matches!(sleep, super::idle_sleep::SleepDecision::NotApplicable))
-            .then_some((id, sleep, quiet, steady))
+        (quiet.is_some() || steady).then_some((id, quiet, steady))
     }
 
-    /// Publish one [`Self::resting_candidate_at`] answer, sleep first as a
-    /// turn's own end did (`idle_sleep::sleep_after_turn`).
-    fn apply_rest_mark(&mut self, mark: RestMark) {
-        let (id, sleep, quiet, steady) = mark;
-        self.apply_sleep_decision(id, sleep);
-        if quiet {
-            self.substrate.entities.set_quiet(id);
-        }
-        if steady {
-            self.substrate.entities.set_steady(id);
-        }
-    }
-
-    /// Publish every object's end-of-turn resting marks after the live pass
-    /// has run. Candidates are read side by side against the pass's final
-    /// world; the marks only let the object's own next visit skip steps whose
-    /// state still satisfies them, and any later write clears the mark.
+    /// Ask every live object, after the object pass, whether it goes quiet
+    /// or steady, and publish the marks in Logic order (VERA-only,
+    /// sim-scale; results unchanged). The questions only read, so they are
+    /// asked side by side on every core.
     ///
-    /// Sim-scale: native asks at the end of each object's own turn, VERA
-    /// asks once for all of them after the pass. A later object can write one
-    /// this pass already visited, which clears its mark; the final world is
-    /// what the next visit reads, so the set it sees is the same.
+    /// They were asked at the end of each object's own turn. [`rests`] and
+    /// [`ai_rests`] hold for an object's state at whatever moment they are
+    /// asked, and every mutable hand-out after that clears the mark, so
+    /// asking once the pass is over marks an object by the state its next
+    /// turn starts from: one a later object wrote after its turn is asked
+    /// about what that write left. A mark only lets the object's own next
+    /// turn skip steps that would find their state off.
+    ///
+    /// The sleep mark is not asked here (`idle_sleep::sleep_after_turn`):
+    /// its owner note has to be the power the object's own turn ran under.
+    ///
+    /// [`rests`]: super::quiet_units::rests
     pub(super) fn mark_resting_after_pass(&mut self, rules: &RuleSet) {
         if !self.idle_sleep.is_on() {
             return;
         }
-        let candidates = {
-            let ids = self.substrate.logic.as_slice();
-            let speed =
-                super::super::movement::SpeedRules::new(rules, &self.interner, &self.houses);
-            crate::sim::parallel::filter_map_indices(ids.len(), |index| {
+        let marks = {
+            let speed = crate::sim::movement::SpeedRules::new(rules, &self.interner, &self.houses);
+            crate::sim::parallel::filter_map_indices(self.substrate.logic.len(), |index| {
                 self.resting_candidate_at(index, rules, speed)
             })
         };
-        for mark in candidates {
-            self.apply_rest_mark(mark);
+        for (id, quiet, steady) in marks {
+            if let Some(locomotor_rests) = quiet {
+                self.substrate.entities.set_quiet(id);
+                if locomotor_rests {
+                    self.substrate.entities.set_locomotor_resting(id);
+                }
+            }
+            if steady {
+                self.substrate.entities.set_steady(id);
+            }
         }
     }
 }
@@ -248,7 +247,7 @@ impl Simulation {
 /// type `object`) but those [`Simulation::steady_ai_visit`] asks about finds
 /// it off at `frame` and at every later frame while its state stays as it
 /// is. The healer drops and the Behind indicator's Cell are asked apart
-/// ([`Simulation::steady_after_turn`]).
+/// ([`Simulation::steady_candidate`]).
 ///
 /// What a busy object fails comes first, so most answer after a few reads
 /// (every term only reads, so the order changes no answer).
@@ -276,9 +275,7 @@ fn ai_rests(entity: &GameEntity, object: &ObjectType, frame: u32, rules: &RuleSe
         && entity.drain.is_idle()
         // The Temporal prologue: no chain warping it, neither warped out nor
         // warping in.
-        && !entity.temporal.is_warped()
-        && !entity.is_warped_out()
-        && !entity.is_warping_in()
+        && !entity.needs_warp_ai()
         // A Unit's death count (`0x0073635B`) and firing counter
         // (Unit7363C9); the Hunt queue (`0x007363DE`) asks only a type that
         // deploys into a building.

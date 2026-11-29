@@ -3006,19 +3006,8 @@ impl Simulation {
             // Phobos `[General] GatherWhenMCVDeploy=` skips the native
             // regroup (hook at `0x739920`) while keeping every earlier write.
             let gather = !rules.phobos() || rules.general.gather_when_mcv_deploy;
-            // A command-layer-driven house manages its own forces: the
-            // regroup overwrites every own ground unit's NavCom, which the
-            // external controller only observes a tick later. Every write
-            // above this gate stays.
-            // VERA: so does a house whose `Forces` a Wasm module claimed
-            // (RFC 0001 6i, `sim::ext_modules::claims`).
-            if gather
-                && !self
-                    .houses
-                    .get(&owner_id)
-                    .is_some_and(|house| house.command_driven())
-                && !self.module_claims(owner_id, vera20k_wasm_ext::DOMAIN_FORCES)
-            {
+            // A Wasm module that claims Forces owns this house's unit orders.
+            if gather && !self.module_claims(owner_id, vera20k_wasm_ext::DOMAIN_FORCES) {
                 self.move_ground_forces_to_base(owner_id, rules, frame_effects);
             }
         }
@@ -3250,6 +3239,19 @@ impl Simulation {
                 sid,
                 super::UninitContext::new(rules).with_effects(frame_effects),
             );
+            // NPatch (NPExt bug-fix changelog item 6, issue #2965): the refused
+            // conversion's limbo Unit is unreachable — no later code ever
+            // retries its placement — yet its retained Add_Tracking count
+            // (`0x004FF700`) feeds ShortGame's BaseUnit sum, so the defeat
+            // gate (`HouseClass::Update` `0x004F8E92..0x004F8F77`) keeps the
+            // empty house alive forever. Delete the phantom with the
+            // building. Native retains the limbo identity.
+            if rules.npatch_fixes() {
+                self.uninit_with_context(
+                    new_sid,
+                    super::UninitContext::new(rules).with_effects(frame_effects),
+                );
+            }
             return;
         }
         Self::initialize_cloak_after_unlimbo(
@@ -3465,3 +3467,7 @@ mod techno_constructor_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "failed_yard_repack_tests.rs"]
 mod failed_yard_repack_tests;
+
+#[cfg(test)]
+#[path = "failed_undeploy_defeat_tests.rs"]
+mod failed_undeploy_defeat_tests;

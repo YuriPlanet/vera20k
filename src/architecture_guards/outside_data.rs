@@ -72,6 +72,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "map/lighting.rs",
     "map/map_file.rs",
     "map/overlay.rs",
+    "map/packed.rs",
     "map/preview.rs",
     "map/source.rs",
     "map/source/cache.rs",
@@ -211,8 +212,8 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "assets/mix_crypto.rs",
         "index",
-        5,
-        "fixed RSA key-block sizes over a block the header reader length-checked",
+        2,
+        "the copy takes the smaller of the decoded block and destination lengths for both slices",
     ),
     (
         "assets/pal_file.rs",
@@ -339,12 +340,6 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
         "index",
         3,
         "cell and sample arrays built together, and RGB channels 0..3",
-    ),
-    (
-        "map/map_file.rs",
-        "index",
-        5,
-        "every cell record read follows the remaining-length check",
     ),
     (
         "map/overlay.rs",

@@ -874,6 +874,8 @@ fn house_fixture(human: bool, land: &str) -> (Simulation, RuleSet, u64) {
 fn install_base_building_house(sim: &mut Simulation, human: bool) {
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    // The houses here start with ground units and no buildings.
+    sim.session.game_options_mut_for_test().short_game = false;
     let owner = sim.interner.intern("Americans");
     let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, human, 5000, 10);
     house.set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches {

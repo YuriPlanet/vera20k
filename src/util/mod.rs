@@ -15,6 +15,7 @@ pub mod archive_names;
 pub mod base64;
 pub mod android_ime;
 pub mod kratos_launch;
+pub mod npatch_launch;
 #[cfg(target_os = "android")]
 pub mod app_icon;
 #[cfg(target_os = "android")]
@@ -80,6 +81,7 @@ pub mod native_affine;
 // Platform services retain the standard-library types on native targets.
 pub mod file_system;
 pub mod sync;
+pub mod thread_stack;
 pub mod time;
 
 pub mod debug_checks;

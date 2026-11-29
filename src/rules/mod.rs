@@ -171,9 +171,6 @@ pub const PHOBOS_ENABLED: bool = cfg!(feature = "phobos");
 /// Whether this binary includes VERA20K's own extension behaviors. INIs cannot
 /// change it; builds without the feature keep every stock path.
 pub const VERAX_ENABLED: bool = cfg!(feature = "verax");
-/// Whether this binary includes the NPBUG bug-fix extension. INIs cannot
-/// change it; builds without the feature keep every native path.
-pub const NPBUG_ENABLED: bool = cfg!(feature = "npbug");
 pub mod ares_switch;
 pub(crate) mod ares_prerequisites;
 pub(crate) mod ares_armor;
@@ -211,6 +208,7 @@ mod ares_type_selection_tests;
 pub mod compatibility;
 pub mod animation_sequence;
 pub mod art_data;
+pub mod art_problems;
 pub mod bridge_warheads;
 pub mod building_extra_power;
 pub mod building_light;
@@ -282,6 +280,7 @@ pub mod shp_vehicle_sequence;
 pub mod skirmish_colors;
 pub mod smudge_type;
 pub mod sound_ini;
+pub mod team_colors;
 pub mod theme_ini;
 pub(crate) mod superweapon_influence;
 pub mod superweapon_targeting;
@@ -291,6 +290,7 @@ pub mod team_ai_ini;
 pub mod terrain_asset_catalog;
 pub mod terrain_object_type;
 pub mod terrain_rules;
+pub(crate) mod theater;
 pub mod tiberium_type;
 pub mod voxel_anim_type;
 pub mod voxel_asset_catalog;

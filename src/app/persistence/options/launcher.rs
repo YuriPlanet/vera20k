@@ -33,6 +33,7 @@ fn stored_box(profile: &mut RetailOptionsProfile, id: C) -> Option<&mut bool> {
         C::YrOriginalStyle => &mut profile.yr_original_style,
         C::ShiftQueue => &mut profile.shift_queue,
         C::AutoRepair => &mut profile.auto_repair,
+        #[cfg(target_os = "android")]
         C::Ra2Mode => &mut profile.ra2_mode,
         C::MouseWheelZoom => &mut profile.mouse_wheel_zoom,
         C::RightClickOrders => &mut profile.right_click_orders,
@@ -43,6 +44,7 @@ fn stored_box(profile: &mut RetailOptionsProfile, id: C) -> Option<&mut bool> {
         C::SmoothSidebar => &mut profile.smooth_sidebar,
         C::SmoothOnlineMenus => &mut profile.smooth_online_menus,
         C::VSync => &mut profile.vsync,
+        C::RenderInterpolation => &mut profile.render_interpolation,
         C::HighRefreshRateInBattle => &mut profile.high_refresh_rate_in_battle,
         C::HdMapPreviews => &mut profile.hd_map_previews,
         C::SkipIntro => &mut profile.skip_intro,
@@ -75,6 +77,7 @@ pub(crate) fn launcher_values_from_profile(
         health_bars: profile.health_bars,
         ares: profile.ares,
         kratos: profile.kratos,
+        npatch: profile.npatch,
         graphics_api: profile.graphics_api,
         color_vision: profile.color_vision,
         // Without an HD art pack the list shows Off whatever was saved.
@@ -163,6 +166,7 @@ pub(crate) fn dispatch_launcher_preview_event(
         // opened its files with.
         E::AresSelected(setting) => profile.ares = setting,
         E::KratosSelected(setting) => profile.kratos = setting,
+        E::NpatchSelected(setting) => profile.npatch = setting,
         // Read at the next start (`startup_backend`): this launch keeps the
         // API it draws through.
         E::GraphicsApiSelected(api) => profile.graphics_api = api,

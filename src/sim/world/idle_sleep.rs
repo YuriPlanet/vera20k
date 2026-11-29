@@ -60,6 +60,8 @@ pub(crate) struct IdleSleep {
     /// Steady objects' AI visits counted instead of run (or, when checking,
     /// run and compared; `world::steady_ai`).
     pub(super) steady: u64,
+    /// Quiet ground locomotor visits that took the resting fast path.
+    pub(super) locomotor: u64,
     /// When checking: the frame after the last whose steady visit had the
     /// state hash compared too (`world::steady_ai`).
     pub(super) steady_hashed: u32,
@@ -73,17 +75,6 @@ pub(super) enum SleepVisit {
     Counted,
     /// Run the turn and compare ([`Simulation::finish_sleep_check`]).
     Check(Box<SleepCheck>),
-}
-
-/// Whether an object sleeps after its turn ([`Simulation::sleep_candidate`]).
-#[derive(Clone, Copy)]
-pub(super) enum SleepDecision {
-    /// A category that never sleeps.
-    NotApplicable,
-    /// It stays awake.
-    Wake,
-    /// It sleeps until `wake_at`, with the owner note.
-    Sleep { wake_at: u32, note: u8 },
 }
 
 /// An object's state before a checked turn or visit
@@ -147,6 +138,11 @@ impl Simulation {
     /// (`world::steady_ai`).
     pub fn steady_ai_visits(&self) -> u64 {
         self.idle_sleep.steady
+    }
+
+    /// How many quiet ground locomotor visits took the resting fast path.
+    pub fn locomotor_rest_visits(&self) -> u64 {
+        self.idle_sleep.locomotor
     }
 
     /// The pass reached `id`'s slot: count its visit if it sleeps on.
@@ -298,42 +294,28 @@ impl Simulation {
         }
     }
 
-    /// Whether `id`'s full turn ends asleep. Read-only, so the rest pass may
-    /// ask every object side by side before it publishes the sleep marks.
-    /// [`SleepDecision::NotApplicable`] for a category that never sleeps.
-    pub(super) fn sleep_candidate(&self, id: u64, rules: &RuleSet) -> SleepDecision {
-        if !self.idle_sleep.on || self.substrate.entities.sleeps_until(id).is_some() {
-            return SleepDecision::NotApplicable;
+    /// `id`'s full turn is over: mark it asleep if its next turns can change
+    /// nothing until a timer of its own.
+    pub(super) fn sleep_after_turn(&mut self, id: u64, rules: &RuleSet) {
+        if !self.idle_sleep.on {
+            return;
         }
-        match self.substrate.entities.category_of(id) {
-            Some(EntityCategory::Structure) => self
-                .building_sleep(id, rules)
-                .map_or(SleepDecision::Wake, |(wake_at, note)| {
-                    SleepDecision::Sleep { wake_at, note }
-                }),
-            Some(EntityCategory::Infantry) => self
-                .infantry_sleep(id, rules)
-                .map_or(SleepDecision::Wake, |(wake_at, note)| {
-                    SleepDecision::Sleep { wake_at, note }
-                }),
-            _ => SleepDecision::NotApplicable,
-        }
-    }
-
-    /// Publish [`Self::sleep_candidate`]'s answer. The rule reads the state
-    /// this turn ended in, but the turn's samplers ran before its later steps
-    /// (a repair's last step follows the power health sample). A second
-    /// resting turn in a row has sampled the resting state.
-    pub(super) fn apply_sleep_decision(&mut self, id: u64, decision: SleepDecision) {
-        match decision {
-            SleepDecision::NotApplicable => {}
-            SleepDecision::Wake => self.substrate.entities.unfit_to_sleep(id),
-            SleepDecision::Sleep { wake_at, note } => {
-                let frame = self.session.binary_frame();
-                if self.substrate.entities.fit_to_sleep(id, frame) {
-                    self.substrate.entities.sleep_until(id, wake_at, note);
-                }
-            }
+        let sleep = match self.substrate.entities.category_of(id) {
+            Some(EntityCategory::Structure) => self.building_sleep(id, rules),
+            Some(EntityCategory::Infantry) => self.infantry_sleep(id, rules),
+            _ => return,
+        };
+        let Some((wake_at, note)) = sleep else {
+            self.substrate.entities.unfit_to_sleep(id);
+            return;
+        };
+        // The rule reads the state this turn ended in, but the turn's
+        // samplers ran before its later steps (a repair's last step follows
+        // the power health sample). A second resting turn in a row has
+        // sampled the resting state.
+        let frame = self.session.binary_frame();
+        if self.substrate.entities.fit_to_sleep(id, frame) {
+            self.substrate.entities.sleep_until(id, wake_at, note);
         }
     }
 
@@ -429,7 +411,7 @@ impl Simulation {
             && entity.invulnerability.is_none()
             && entity.airstrike_link().is_none()
             && entity.emp_remaining() == 0
-            && !entity.ai_frozen()
+            && !entity.needs_warp_ai()
             && !entity.temporal.is_warping_someone()
             && entity.bomb.is_none()
             && !entity.constructing_or_selling()
@@ -539,7 +521,6 @@ impl Simulation {
             && entity.ion_blast_lift_pixels() == 0
             && entity.flashing.frames() == 0
             && entity.emp_remaining() == 0
-            && !entity.ai_frozen()
             && !entity.temporal.is_warping_someone()
             && !entity.berserk.is_active()
             && !entity.deactivated.is_offline()
@@ -588,8 +569,7 @@ fn infantry_rests(entity: &crate::sim::game_entity::GameEntity, object: &ObjectT
         && entity.lifecycle.object_alive()
         && !entity.lifecycle.in_limbo()
         && !entity.death.is_dying()
-        && !entity.is_warped_out()
-        && !entity.is_warping_in()
+        && !entity.needs_warp_ai()
         // The tube tests return before the AI counter.
         && entity.active_tube().is_none()
         && entity.drain.is_idle()

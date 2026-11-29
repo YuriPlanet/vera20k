@@ -55,7 +55,10 @@ impl RuleSet {
         rules.ares_kept_off = processed.ares_inputs().kept_off(&reads);
         rules.phobos = crate::rules::phobos_switch::decide(&reads);
         rules.kratos = processed.kratos_inputs().decide(&reads);
-        rules.npatch = processed.npatch_inputs().decide(&reads);
+        let npatch_inputs = processed.npatch_inputs();
+        let npatch_global = rules.general.npatch_enabled;
+        rules.npatch = npatch_inputs.decide(npatch_global, &reads);
+        rules.npatch_fixes = npatch_inputs.fixes(npatch_global);
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
         rules.apply_ra2(crate::util::ra2_launch::enabled());
         Ok(rules)
@@ -1589,6 +1592,16 @@ impl RuleSet {
             crate::rules::skirmish_colors::SkirmishColorMode::from_ini(ini, &mut color_schemes);
         let house_color_ramps =
             crate::rules::house_colors::HouseColorRamps::from_schemes(&color_schemes);
+        // VERA's team-colour view (Alt+T) draws enemies by team; the palette
+        // comes from the same lobby colours, so a mod's [Colors] decides it.
+        let enemy_team_palette = crate::rules::team_colors::EnemyTeamPalette::from_rules(
+            skirmish_color_mode,
+            &color_schemes,
+        );
+        log::info!(
+            "VERA team colours: {} warm colour(s) for enemy teams",
+            enemy_team_palette.entries().len()
+        );
         let color_add = processed.color_add_state().0.clone();
 
         // Step 1: Parse each type registry and load object sections.
@@ -1943,6 +1956,7 @@ impl RuleSet {
             side_indices: country_side_registry.side_indices,
             country_sides: country_side_registry.country_sides,
             color_schemes,
+            enemy_team_palette,
             house_color_ramps,
             color_add,
             production,
@@ -1992,6 +2006,7 @@ impl RuleSet {
             phobos: false,
             kratos: false,
             npatch: false,
+            npatch_fixes: false,
             ra2: false,
             reads_ares_way: false,
             ares_global_controls: processed.ares_global_controls().clone(),

@@ -1028,6 +1028,8 @@ fn a_non_player_object_leaves_the_selection_as_it_cloaks_and_while_unsensed() {
     let mut sim = Simulation::with_seed(0xC10A_C003);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    // Each house has a submarine as its only unit.
+    sim.session.game_options_mut_for_test().short_game = false;
     for (name, side) in [("Americans", 0), ("Russians", 1)] {
         let house = sim.interner.intern(name);
         sim.houses

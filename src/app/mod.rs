@@ -72,6 +72,11 @@ mod hidden_run;
 mod in_game;
 mod initialize;
 pub(crate) mod input;
+
+/// Android's hardware pointing-device bridge (the JNI entry point in the
+/// `vera20k-android` cdylib).
+#[cfg(target_os = "android")]
+pub use input::android_mouse;
 pub(crate) mod lan_service;
 pub(crate) mod loading;
 #[cfg(target_os = "macos")]
@@ -151,11 +156,10 @@ pub(crate) mod worker;
 /// Main window title. The single-instance gate finds a running copy's window by
 /// this exact title, so `main` hands the same constant to
 /// `util::single_instance::acquire`.
-pub const WINDOW_TITLE: &str = match (crate::rules::PHOBOS_ENABLED, crate::rules::NPBUG_ENABLED) {
-    (true, false) => "VERA20K [Phobos]",
-    (false, false) => "VERA20K",
-    (true, true) => "VERA20K [Phobos+NPBug]",
-    (false, true) => "VERA20K [NPBug]",
+pub const WINDOW_TITLE: &str = if crate::rules::PHOBOS_ENABLED {
+    "VERA20K [Phobos]"
+} else {
+    "VERA20K"
 };
 
 /// Identity stamp shared by the status screen and the telemetry capture. Not a
@@ -196,6 +200,8 @@ pub struct App {
     /// (`input::touch`). A synthetic `CursorMoved` must not pass for the OS
     /// pointer, which is what clears the touch-parked cursor.
     dispatching_touch: bool,
+    #[cfg(target_os = "android")]
+    android_pointer: input::android_mouse::PointerTracker,
     /// docs/sim-thread.md: window events that came while a tick was on the
     /// simulation thread, in order, for the pass that finds it back
     /// ([`Self::release_held_events`]).
@@ -258,6 +264,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(target_os = "android")]
+            android_pointer: Default::default(),
             held_window_events: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             sim_wake: None,
@@ -284,6 +292,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(target_os = "android")]
+            android_pointer: Default::default(),
             held_window_events: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             sim_wake: None,
@@ -312,6 +322,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(target_os = "android")]
+            android_pointer: Default::default(),
             held_window_events: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             sim_wake: None,
@@ -340,6 +352,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(target_os = "android")]
+            android_pointer: Default::default(),
             held_window_events: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             sim_wake: None,

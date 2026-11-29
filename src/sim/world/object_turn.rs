@@ -594,13 +594,12 @@ impl Simulation {
     }
 }
 
-/// One post-order read of the ground mover: the active kind, whether it is a
-/// Walk piggyback, and the containing cell the slope sample reads.
+/// One post-order read of the ground mover: the active kind and whether it
+/// is a Walk piggyback.
 #[derive(Clone, Copy)]
 struct GroundMoverFacts {
     kind: Option<crate::rules::locomotor_type::LocomotorKind>,
     walk_piggyback: bool,
-    cell: (u16, u16),
 }
 
 impl Simulation {
@@ -671,12 +670,18 @@ impl Simulation {
                 bridge_state_changed: false,
             });
         }
+        // Sleep-check keeps the full native Process in the loop.
+        if !self.idle_sleep.check && self.substrate.entities.is_locomotor_resting(stable_id) {
+            self.idle_sleep.locomotor += 1;
+            self.sample_ground_locomotor_slope(stable_id);
+            return Ok(GroundLocomotorOutcome::default());
+        }
         self.complete_pending_order(stable_id, rules, effects);
         // Walk75AC80..75AC93 keeps the walking controller installed for its
         // whole Process, including arrival and new-destination callbacks.
-        // One post-order read answers the three guards the corridor would
-        // otherwise look up separately: the Walk piggyback latch, Mech's head,
-        // and the Drive/Ship slope sample.
+        // One post-order read answers the two guards the corridor would
+        // otherwise look up separately: the Walk piggyback latch and Mech's
+        // head.
         let facts = self
             .substrate
             .entities
@@ -687,7 +692,6 @@ impl Simulation {
                     loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk
                         && loco.piggyback().is_some()
                 }),
-                cell: (entity.position.rx(), entity.position.ry()),
             });
         let guard_walk = facts.is_some_and(|facts| facts.walk_piggyback)
             && self
@@ -718,6 +722,34 @@ impl Simulation {
         result
     }
 
+    /// Drive4B050B..0557 / Ship69FC1B..FC67 samples the containing cell
+    /// slope before any active-track, destination or turn return.
+    fn sample_ground_locomotor_slope(&mut self, stable_id: u64) {
+        let Some(entity) = self.substrate.entities.get(stable_id) else {
+            return;
+        };
+        if movement::slope_transition::state_for_entity(entity).is_none() {
+            return;
+        }
+        let Some(slope) = self
+            .resolved_terrain
+            .as_ref()
+            .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
+            .map(|cell| cell.slope_type)
+        else {
+            return;
+        };
+        if let Some(entity) = self.substrate.entities.get_mut_if(stable_id, |entity| {
+            movement::slope_transition::process_entry_changes(entity, slope)
+        }) {
+            movement::slope_transition::sample_process_entry(
+                entity,
+                slope,
+                self.session.binary_frame(),
+            );
+        }
+    }
+
     fn process_ground_movement(
         &mut self,
         stable_id: u64,
@@ -737,25 +769,7 @@ impl Simulation {
             outcome.movement.movers_total += 1;
             return Ok(outcome);
         }
-        // Drive4B050B..0557 / Ship69FC1B..FC67 samples the containing
-        // cell slope before any active-track, destination or turn return.
-        let slope = facts.and_then(|facts| {
-            sim.resolved_terrain
-                .as_ref()?
-                .cell(facts.cell.0, facts.cell.1)
-                .map(|cell| cell.slope_type)
-        });
-        if let Some(slope) = slope
-            && let Some(entity) = sim.substrate.entities.get_mut_if(stable_id, |entity| {
-                movement::slope_transition::process_entry_changes(entity, slope)
-            })
-        {
-            movement::slope_transition::sample_process_entry(
-                entity,
-                slope,
-                sim.session.binary_frame(),
-            );
-        }
+        sim.sample_ground_locomotor_slope(stable_id);
         match sim.process_track_turn(
             stable_id,
             rules,
@@ -1101,6 +1115,11 @@ impl Simulation {
             if let Some(check) = check {
                 sim.finish_sleep_check(stable_id, *check);
             }
+            // Sleep is asked here, at the end of the object's own turn: its
+            // owner note must be the power this turn ran under. The quiet
+            // and steady marks are asked after the pass
+            // (`mark_resting_after_pass`).
+            sim.sleep_after_turn(stable_id, rules);
             #[cfg(feature = "debug-tools")]
             if let Some(before) = debug_before
                 && let Some(entity) = sim.substrate.entities.get_mut(stable_id)

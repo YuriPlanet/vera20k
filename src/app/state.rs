@@ -46,6 +46,7 @@ pub(crate) fn reset_scenario_exit_runtime(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    npatch: bool,
 ) {
     match_state.scenario_outcome = None;
     match_state.scenario_exit = None;
@@ -58,6 +59,17 @@ pub(crate) fn reset_scenario_exit_runtime(
     crate::app::ui_modules::drop_modules(match_state);
     crate::app::lan_service::return_transport(frontend, match_state);
     audio.restore_sound_master();
+    // NPATCH (NPExt bug-fix changelog item 79, issue #2931): a mid-shake
+    // exit carries the offset into the next scenario, as native's Map
+    // `+4`/`+8` only decays while battle input runs (`0x004F4BB0`). Clear it
+    // at every transition. The caller reads the active rules before its
+    // mutable borrows.
+    if npatch {
+        match_state
+            .match_presentation
+            .screen_shake
+            .reset_for_scenario();
+    }
 }
 
 /// The correction matrix for `[VERA] ColorVisionMode=`, or `None` for `Off`.
@@ -76,6 +88,16 @@ pub(crate) fn color_vision_matrix_for(
     }
 }
 
+/// The shell and offline matches honor the focus-pause setting. Network matches
+/// keep running when another window takes focus.
+pub(crate) fn focus_freeze_from_flags(
+    pause_on_focus_loss: bool,
+    window_active: bool,
+    session: Option<crate::app::match_runtime::session::SessionMode>,
+) -> bool {
+    pause_on_focus_loss && !window_active && session.is_none_or(|mode| mode.is_single_player())
+}
+
 /// Is the match frozen because the window is not the foreground? Only the
 /// configured freeze, and only offline: `Main_Tick` (`0x0055D38D`) sleeps
 /// until reactivated in GameMode 0 or 5, but a network game sleeps 10 ms
@@ -84,7 +106,11 @@ pub(crate) fn focus_freeze_active(
     platform: &PlatformState,
     match_state: &crate::app::match_runtime::state::MatchState,
 ) -> bool {
-    platform.focus_freeze_configured() && match_state.session_mode().is_single_player()
+    focus_freeze_from_flags(
+        platform.pause_on_focus_loss,
+        platform.window_active,
+        Some(match_state.session_mode()),
+    )
 }
 
 /// Store a pointer position given in window pixels, in the space this
