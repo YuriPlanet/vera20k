@@ -4224,6 +4224,12 @@ fn load_map_first_step(
                                                                     // `PostDestructionWallCleanup @ 0x00480630` in that grid. Taken before
                                                                     // the post-map tail places scenario-start crates, which are appended
                                                                     // from the live grid below.
+                                                                    // The browser build's: rubble for the match's
+                                                                    // building types alone.
+                                                                    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                                                                    let match_types = simulation.as_ref().map(|sim| {
+                                                                        crate::render::sprite_atlas_demand::sim_match_object_types(sim, &rules)
+                                                                    });
                                                                     let overlay_assets =
                                                             build_overlay_presentation(
                                                                 &overlays_connected,
@@ -4237,6 +4243,8 @@ fn load_map_first_step(
                                                                 overlay_iso_palette.as_ref(),
                                                                 unit_palette.as_ref(),
                                                                 overlay_tiberium_palette.as_ref(),
+                                                                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                                                                match_types.as_ref(),
                                                             );
 
                                                                     Ok(FreshMapLoadStep::Continue(

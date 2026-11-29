@@ -217,6 +217,13 @@ impl RubbleAssetCatalog {
         self.art.values()
     }
 
+    /// The browser build's [`Self::iter`] with each art's upper-case
+    /// building type id, so the atlases can take the match's types alone.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn iter_by_type(&self) -> impl Iterator<Item = (&str, &RubbleArt)> {
+        self.art.iter().map(|(id, art)| (id.as_str(), art))
+    }
+
     /// Install one type's art directly (test fixtures without assets).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn insert_for_test(&mut self, type_id: &str, art: RubbleArt) {

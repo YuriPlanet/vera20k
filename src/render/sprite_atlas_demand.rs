@@ -68,15 +68,7 @@ impl AnimDemand {
                 deferred_deploy_targets: 0,
             };
         };
-        let countries = sim
-            .houses()
-            .values()
-            .map(|house| interner.resolve(house.house_type_id()));
-        let present = sim
-            .entities()
-            .values()
-            .map(|entity| interner.resolve(entity.type_ref()));
-        let match_types = match_object_types(rules, countries, present);
+        let match_types = sim_match_object_types(sim, rules);
         let before = deploy_targets.len();
         deploy_targets.retain(|target| match_types.contains(&target.to_ascii_uppercase()));
         Self {
@@ -85,6 +77,25 @@ impl AnimDemand {
             live,
         }
     }
+}
+
+/// [`match_object_types`] of `sim`'s match: its houses' countries and the
+/// types of the objects it holds. The overlay and bridge atlases take the
+/// rubble of these building types alone (`build_overlay_presentation`).
+pub(crate) fn sim_match_object_types(
+    sim: &crate::sim::world::Simulation,
+    rules: &RuleSet,
+) -> HashSet<String> {
+    let interner = sim.interner();
+    let countries = sim
+        .houses()
+        .values()
+        .map(|house| interner.resolve(house.house_type_id()));
+    let present = sim
+        .entities()
+        .values()
+        .map(|entity| interner.resolve(entity.type_ref()));
+    match_object_types(rules, countries, present)
 }
 
 /// Upper-case ids of the object types a match fields: `present` (the types
