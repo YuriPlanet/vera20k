@@ -2850,6 +2850,7 @@ pub(super) fn forces(
         // A unit already given this frame's order — a step out of a shell — is
         // not told to guard where it was standing.
         if ordered_this_frame(out, unit.entity_id)
+            || super::advance::ordinary::member(brain, unit.entity_id)
             || unit.traits.suicide
             || super::doctrine::actor_duty(rules,obs,unit.entity_id)
                 == Some(super::doctrine::Duty::BombPlanter)

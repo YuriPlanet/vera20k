@@ -282,6 +282,19 @@ pub(super) fn run(
             }
             continue;
         }
+        // Stable S1: keep a real native shot. A new ordinary target ranking
+        // must not restart a weapon cycle or divert the assault from its goal.
+        let ordinary = super::advance::ordinary::member(brain, item.entity_id);
+        let objective = super::advance::ordinary::objective(brain);
+        if ordinary && obs.attack_target(item.entity_id).is_some_and(|target|
+            visible_enemies.contains(&target)
+                && !obs.visible_enemy_invulnerable(target)
+                && (Some(target) == objective || !structures.contains(&target)
+                    || aimed_at.get(&target) == Some(&item.entity_id))
+                && obs.engage(rules,item.entity_id,target)==Engage::Ready
+                && obs.can_hurt(rules,item.entity_id,target)
+                && !super::advanced::protect_controlled_friend(brain,rules,obs,item.entity_id,target))
+        { continue; }
         // Emergency extraction and psychic avoidance above retain first
         // refusal. Ordinary target ranking must not discard a real safe
         // stationary siege shot merely because another building is nearer.
@@ -334,7 +347,9 @@ pub(super) fn run(
                 // pass undo the whole campaign by engaging an undefended
                 // building with one lonely tank. Mobile enemies and any gun
                 // currently firing at this actor remain legitimate defence.
-                (!brain.campaign.holding_fist() || item.role != Role::Attack
+                (!ordinary || Some(target) == objective || !structures.contains(&target)
+                    || aimed_at.get(&target) == Some(&item.entity_id))
+                    && (!brain.campaign.holding_fist() || item.role != Role::Attack
                     || !structures.contains(&target)
                     || aimed_at.get(&target) == Some(&item.entity_id))
                     // The long-term siege plan is not allowed to fall apart
@@ -493,6 +508,9 @@ pub(super) fn run(
                 }
             }
         }
+        // A migrated member may receive actual local fire and emergency
+        // responses above, but never another ordinary march/guard objective.
+        if ordinary { continue; }
         // The main fist is not a free pool of solo demolition crews during
         // campaign accumulation. Local *mobile* threats and self-defence were
         // handled above; any further voluntary combat/march belongs to the
@@ -1146,6 +1164,7 @@ pub(super) fn idle_miner_pressure(brain:&mut AssistBrain,rules:&RuleSet,
         && !brain.census.mobile_aa.contains(&u.entity_id)
         && brain.tracked.tasks.get(u.entity_id).is_none()
         && !super::advance::siege_member(brain,now,u.entity_id)
+        && !super::advance::ordinary::member(brain, u.entity_id)
         && !brain.squads.squad(Role::Defend).is_some_and(|s|s.members.contains(&u.entity_id))
         && !out.ordered_this_frame(u.entity_id)
         && obs.destination(u.entity_id).is_none() && obs.attack_target(u.entity_id).is_none())

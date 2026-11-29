@@ -824,6 +824,7 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
         let id=unit.entity_id;
         let service=obs.own_repair_service(rules,id) || brain.safety.wounded.contains(&id);
         let occupied=brain.tracked.tasks.get(id).is_some()
+            || super::advance::ordinary::member(brain, id)
             || brain.crate_claims.contains_key(&id) || brain.crate_returns.contains_key(&id)
             || brain.asset_guards.contains_key(&id) || brain.outpost_guards.contains_key(&id)
             || brain.cover_detail.values().any(|(actor,_,_)|*actor==id)

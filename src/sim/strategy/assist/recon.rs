@@ -332,6 +332,7 @@ impl Director {
             && !brain.joint_ops.reserves(u.entity_id)
             && !brain.cover_detail.values().any(|(id,_,_)|*id==u.entity_id)
             && !super::advance::siege_member(brain,now,u.entity_id)
+            && !super::advance::ordinary::member(brain, u.entity_id)
             && !obs.is_deployed(u.entity_id)
             && !out.ordered_this_frame(u.entity_id)
             && obs.attack_target(u.entity_id).is_none()
