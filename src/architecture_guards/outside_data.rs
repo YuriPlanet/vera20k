@@ -49,6 +49,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "assets/hva_file.rs",
     "assets/ima_adpcm.rs",
     "assets/mix_archive.rs",
+    "assets/mix_archive/external.rs",
     "assets/mix_crypto.rs",
     "assets/pal_file.rs",
     "assets/pcx_file.rs",
