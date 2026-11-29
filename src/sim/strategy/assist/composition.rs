@@ -141,6 +141,36 @@ pub(super) fn basic_miner_floor(brain:&AssistBrain,rules:&RuleSet,
         .map(|(ty,_)|obs.cost_of(rules,ty)).filter(|cost|*cost>0)
 }
 
+/// Is the standing power problem actionable by the current legal native
+/// construction line? A low-power field base with no producer cannot be
+/// repaired merely by withholding every engineer purchase forever.
+fn power_recovery_available(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->bool {
+    if !obs.production_enabled() {return false;}
+    let line=brain.census.line(ProductionCategory::Building);
+    if line.product.or(line.ready).is_some_and(|id|
+        obs.object_type(rules,id).is_some_and(|ty|ty.power>0)) {
+        return true;
+    }
+    if brain.census.units.iter().any(|u|
+        obs.object_type(rules,u.type_id).is_some_and(|ty|ty.power>0)
+            && obs.building_under_construction(u.entity_id)) {
+        return true;
+    }
+    // Actual rules and native producer/prerequisite admission, not the map
+    // name, campaign mode, or a nominal power-plant type on a build list.
+    build::all_class_types(rules,obs,ObjectCategory::Building).any(|(ty,id)|
+        ty.power>0 && !ty.is_1x1_with_undeploy()
+            && (obs.in_production(rules,id)
+                || obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty)))
+}
+
+/// A feasible emergency recovery retains first refusal. An unrepairable
+/// power shortage alone must not monopolise the independent infantry line.
+fn engineering_procurement_allowed(raided:bool,recovery:bool,
+    low_power:bool,power_recoverable:bool)->bool {
+    !raided && !recovery && !(low_power && power_recoverable)
+}
+
 pub(super) fn fill_lines(
     brain: &mut AssistBrain,
     rules: &RuleSet,
@@ -380,7 +410,12 @@ pub(super) fn fill_lines(
     // a mobile force actually exists, allow this bounded specialist choice
     // to compete for the discretionary quality reserve. Essential
     // construction/last-miner debt is already removed from budget.free.
-    let capture_free=if !hard_emergency && !brain.director.under_attack_now()
+    let low_power=obs.power_balance()<0 && !obs.power_blackout_active();
+    let power_recoverable=low_power && power_recovery_available(brain,rules,obs);
+    let engineering_allowed=engineering_procurement_allowed(
+        brain.director.under_attack_now(),brain.director.recovery_spending(),
+        low_power,power_recoverable);
+    let capture_free=if engineering_allowed
         && !brain.director.recovering_income() && brain.census.available_fighters()>=8 {
         budget.free
     } else {budget.free.saturating_sub(prior_quality_hold)};
@@ -390,20 +425,26 @@ pub(super) fn fill_lines(
     // Same valuable-asset selector for both game modes. Scenario cover
     // repair and other native engineer tasks remain the fallback, not
     // a competing strategic purchase policy.
-    let capture_purchase=if capture_line_open && !hard_emergency
-        && !brain.director.under_attack_now() && !brain.director.recovering_income() {
+    let capture_purchase=if capture_line_open && engineering_allowed
+        && !brain.director.recovering_income() {
         asset_engineer_choice(brain,rules,obs,capture_free)
             .map(|(ty,id,site)|{capture_target=Some(site);(ty,id)})
     }else{None};
     let capture_purchase=capture_purchase.or_else(||{
-        if capture_line_open && !hard_emergency && !brain.director.under_attack_now() {
-            campaign_engineer(brain,rules,obs,capture_free)
+        if capture_line_open && engineering_allowed {
+            engineering_demand(brain,rules,obs,capture_free)
                 .map(|(ty,id,site)|{capture_target=site;(ty,id)})
         }else{None}
     });
     let capture_purchase=capture_purchase.or_else(||
-        (capture_line_open && !hard_emergency)
+        (capture_line_open && engineering_allowed)
             .then(||initial_map_engineer(brain,rules,obs,capture_free)).flatten());
+    if obs.tick()%600==0 && low_power {
+        let (field,idle)=capture_engineer_stock(brain,obs);
+        log::info!("auto play: stable_u2_engineering tick={} power={} recoverable={} allowed={} line_open={} field={} idle={} free={} selected={}",
+            obs.tick(),obs.power_balance(),power_recoverable,engineering_allowed,
+            capture_line_open,field,idle,capture_free,capture_purchase.is_some());
+    }
     let capture_claimed = queue_unit(rules,obs,&mut budget,out,capture_purchase);
     if capture_claimed {
         brain.engineers.note_bought(obs.tick());
@@ -444,6 +485,9 @@ pub(super) fn fill_lines(
                 obs.tick(),site.entity_id,site.cell);
         }
         log::info!("auto play: neutral_asset_purchase tick={} free={}",obs.tick(),budget.free);
+        log::info!("auto play: stable_u2_engineer_purchase tick={} type={} target={:?} free={}",
+            obs.tick(),capture_purchase.map_or("?",|(ty,_)|ty.id.as_str()),
+            capture_target.map(|site|site.entity_id),budget.free);
     }
     let mut counter_line = None;
     if !hard_emergency && !vehicle_claimed && air_claimed.is_empty()
@@ -1084,15 +1128,15 @@ fn tool<'r>(
         .map(|(ty, id, _)| (ty, id))
 }
 
-/// Campaign objectives may be ordinary capturable buildings with no
-/// economic role, and the scenario may deliberately have no construction
-/// yard or mining chain. Use only the native infantry producer and wallet.
-fn campaign_engineer<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,
+/// A visible engineering job may exist before it is safe to approach.
+/// Immediate capture and one prepared specialist share the same selector,
+/// stock limit, native infantry producer, and wallet in both game modes.
+fn engineering_demand<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,
     obs:&Observation<'_>,free:i32)->Option<(&'r ObjectType,InternedId,
         Option<crate::sim::control::observation::EnemyEntity>)> {
     let now=obs.tick();
-    if now<brain.campaign_engineer_after {return None;}
-    brain.campaign_engineer_after=now.saturating_add(30);
+    if now<brain.engineering_scan_after {return None;}
+    brain.engineering_scan_after=now.saturating_add(30);
     if !brain.engineers.may_buy(now) || !brain.engineers.siege_retry_ready(now) {return None;}
     let (field,_)=capture_engineer_stock(brain,obs);
     if field>=4 {return None;}
@@ -1106,11 +1150,17 @@ fn campaign_engineer<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,
     legal.sort_by_key(|(ty,id)|(obs.cost_of(rules,ty),*id));
     if legal.is_empty() {return None;}
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
-    let mut sites:Vec<_>=obs.campaign_engineer_sites(rules).collect();
+    let mut sites:Vec<_>=obs.engineering_sites(rules).collect();
     let from=brain.census.base_cell.or(brain.census.rally).unwrap_or((0,0));
     sites.sort_by_key(|(site,repair)|(*repair,
         std::cmp::Reverse(super::asset_ops::capture_priority(rules,obs,site,from,true)),
         site.entity_id));
+    // A threatened or temporarily covered target is not a reason to train
+    // several idle engineers. With no field stock, retain at most one
+    // preparation candidate; actual ready jobs still win this same scan.
+    let prepare=field==0 && obs.forces_enabled()
+        && brain.census.available_ground_fighters(rules,obs)>=4;
+    let mut standby=None;
     for (site,repair) in sites {
         let id=site.entity_id;
         if brain.tracked.tasks.pending_at(super::tasks::JobKind::Engineer,id)>0
@@ -1118,9 +1168,18 @@ fn campaign_engineer<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,
             || (!repair && !brain.tracked.capture_purchase_due(now,id)) {continue;}
         if repair {
             if !super::orders::campaign_repair_needed(brain,rules,obs,&site,&visible) {continue;}
-        } else if !brain.asset_ops.purchase_ready(id)
-            || !super::asset_ops::capture_opportunity(brain,rules,obs,&site,&visible)
-        {continue;}
+        } else {
+            if !brain.asset_ops.purchase_ready(id)
+                || !super::asset_ops::capture_opportunity(brain,rules,obs,&site,&visible)
+            {
+                if prepare && standby.is_none() {
+                    standby=legal.iter().copied().find(|(ty,_)|
+                        super::orders::engineer_preparation_route(rules,obs,ty,&site,&visible))
+                        .map(|(ty,type_id)|(ty,type_id,id));
+                }
+                continue;
+            }
+        }
         // An idle specialist on another island is not stock for this prize.
         let available=brain.census.units.iter().any(|u|{
             let actor=u.entity_id;
@@ -1137,6 +1196,17 @@ fn campaign_engineer<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,
             log::info!("auto play: v59_engineer_need tick={now} target={id} repair={repair} field={field}");
             return Some((engineer.0,engineer.1,(!repair).then_some(site)));
         }
+        if prepare && !repair && standby.is_none() {
+            standby=legal.iter().copied().find(|(ty,_)|
+                super::orders::engineer_preparation_route(rules,obs,ty,&site,&visible))
+                .map(|(ty,type_id)|(ty,type_id,id));
+        }
+    }
+    if let Some((ty,id,site))=standby {
+        log::info!("auto play: stable_u2_engineer_prepare tick={now} type={} site={site}",ty.id);
+        // Only produce a standby engineer. No future unsafe capture click
+        // and no prize/fire reservation before an actual safe assignment.
+        return Some((ty,id,None));
     }
     None
 }
@@ -1168,8 +1238,8 @@ fn asset_engineer_choice<'r>(
     {
         let Some(from)=obs.current_producer(rules,engineer)
             .and_then(|producer|obs.observed_object_cell(producer)) else {continue;};
-        for site in obs.capturable_buildings(rules).filter(|site|
-            obs.is_cell_visible(site.cell.0,site.cell.1)) {
+        for site in obs.engineering_sites(rules)
+            .filter_map(|(site,repair)|(!repair).then_some(site)) {
             let Some(ty)=obs.object_type(rules,site.type_id) else {continue;};
             let target=site.entity_id;
             let repairable=if rules.ares() {
@@ -4331,4 +4401,14 @@ fn v83_extra_siege_guns_need_a_live_screen() {
     assert!(siege_screen_sufficient(2,1));
     assert!(!siege_screen_sufficient(5,3));
     assert!(siege_screen_sufficient(6,3));
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn u2_independent_engineering_does_not_wait_for_impossible_power_recovery() {
+    assert!(engineering_procurement_allowed(false,false,false,false));
+    assert!(engineering_procurement_allowed(false,false,true,false));
+    assert!(!engineering_procurement_allowed(false,false,true,true));
+    assert!(!engineering_procurement_allowed(true,false,true,false));
+    assert!(!engineering_procurement_allowed(false,true,true,false));
 }

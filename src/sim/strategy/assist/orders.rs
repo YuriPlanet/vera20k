@@ -191,23 +191,11 @@ pub(super) fn captures(
     // Neutral structures are public map objectives (v2 requirement). Enemy
     // buildings are not: an enemy-owned factory in unexplored fog cannot be
     // chosen for an engineer simply because the native list knows it exists.
-    let passive_cover:BTreeSet<_>=obs.neutral_structures()
-        .filter(|site|obs.is_cell_visible(site.cell.0,site.cell.1))
-        .filter(|site|obs.object_type(rules,site.type_id).is_some_and(|ty|ty.can_be_occupied))
-        .map(|site|site.entity_id).collect();
-    // Strategic capture candidates use one visible/native rule path.
-    // The campaign-specific query still supplies additional scenario
-    // targets and repairs, but cannot hide a legal public prize.
-    let visible_hostiles:BTreeSet<_>=obs.visible_enemy_entities()
-        .map(|e|e.entity_id).collect();
-    let mut engineer_targets:Vec<_>=obs.capturable_buildings(rules).filter(|target|
-        obs.is_cell_visible(target.cell.0,target.cell.1)
-            && (!obs.is_hostile(target.entity_id) || visible_hostiles.contains(&target.entity_id))
-            && !passive_cover.contains(&target.entity_id)).collect();
-    if obs.is_campaign() {
-        engineer_targets.extend(obs.campaign_engineer_sites(rules)
-            .filter_map(|(site,repair)|(!repair).then_some(site)));
-    }
+    // Procurement and dispatch see the same candidate set. A known type
+    // with Capturable=yes is not permission to click a shrouded building,
+    // a native repair target or a building with an invalid lifecycle.
+    let mut engineer_targets:Vec<_>=obs.engineering_sites(rules)
+        .filter_map(|(site,repair)|(!repair).then_some(site)).collect();
     engineer_targets.sort_by_key(|site|site.entity_id);
     engineer_targets.dedup_by_key(|site|site.entity_id);
     // Book the captures that landed since the last look. A building that was
@@ -1771,7 +1759,21 @@ pub(super) fn engineer_building_approachable(rules:&RuleSet,obs:&Observation<'_>
     building_perimeter_reachable(rules,obs,zone,from,site.entity_id)
 }
 
-/// An engineer purchase requires a real reachable producer-side approach.
+/// Preparing one engineer is distinct from authorizing its Capture walk.
+/// Require a safe producer-side exit and a connected visible objective.
+/// The subsequent capture must still pass the actual specialist risk gate.
+/// This grants no target reservation, no ceasefire and no movement order.
+pub(super) fn engineer_preparation_route(rules:&RuleSet,obs:&Observation<'_>,
+    engineer:&ObjectType,site:&EnemyEntity,visible:&[EnemyEntity])->bool {
+    if !obs.is_cell_visible(site.cell.0,site.cell.1) {return false;}
+    let Some(producer)=obs.current_producer(rules,engineer) else {return false;};
+    building_perimeter(rules,obs,producer).into_iter().any(|from|
+        building_perimeter_reachable(rules,obs,engineer.movement_zone,from,site.entity_id)
+        && super::site_risk::prospective_ground_leg(rules,obs,engineer,visible,from,from))
+}
+
+/// An engineer purchase for immediate capture requires a safe reachable
+/// producer-side approach all the way to the actual objective.
 pub(super) fn engineer_recruitment_route(rules:&RuleSet,obs:&Observation<'_>,
     engineer:&ObjectType,site:&EnemyEntity,visible:&[EnemyEntity])->bool {
     if !obs.is_cell_visible(site.cell.0,site.cell.1) {return false;}
@@ -4165,7 +4167,7 @@ fn repair_campaign_cover(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<
         && brain.tracked.tasks.get(u.entity_id).is_none()
         && !brain.specialist_shuttles.values().any(|t|t.passenger==u.entity_id)).collect();
     if engineers.is_empty(){return;}
-    let mut sites:Vec<_>=obs.campaign_engineer_sites(rules).filter_map(|(site,repair)|
+    let mut sites:Vec<_>=obs.engineering_sites(rules).filter_map(|(site,repair)|
         (repair && campaign_repair_needed(brain,rules,obs,&site,&visible)).then_some(site)).collect();
     sites.sort_by_key(|site|(!brain.cover_detail.contains_key(&site.entity_id),
         brain.census.base_cell.map_or(0,|home|squared_distance(home,site.cell)),site.entity_id));

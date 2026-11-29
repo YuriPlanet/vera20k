@@ -239,10 +239,17 @@ impl Director {
         self.rebuilding_force() && self.under_attack_now()
     }
 
-    pub(super) fn emergency_spending(&self, obs: &Observation<'_>) -> bool {
-        (self.initialized && (self.recovering_under_fire()
+    /// Loss of the yard, income chain or a force under current fire is
+    /// independent of a power shortfall. Keep the reasons distinct so an
+    /// independent specialist purchase does not wait on an impossible job.
+    pub(super) fn recovery_spending(&self) -> bool {
+        self.initialized && (self.recovering_under_fire()
             || self.objective == Objective::RecoverYard
-            || (self.had_income_chain && self.recovering_income())))
+            || (self.had_income_chain && self.recovering_income()))
+    }
+
+    pub(super) fn emergency_spending(&self, obs: &Observation<'_>) -> bool {
+        self.recovery_spending()
             || (obs.power_balance() < 0 && !obs.power_blackout_active())
     }
 

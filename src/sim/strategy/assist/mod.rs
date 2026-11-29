@@ -309,7 +309,7 @@ pub struct AssistBrain {
     /// Engineer repairs of occupied structures consume the engineer. Do not
     /// buy/dispatch a second while the first is walking to that same target.
     pub(super) engineer_repair_after: BTreeMap<u64, u64>,
-    pub(super) campaign_engineer_after: u64,
+    pub(super) engineering_scan_after: u64,
     /// Repair receipt candidates: actual HP is rechecked, not inferred from
     /// the engineer disappearing. (actor, HP before request, deadline).
     pub(super) campaign_repairs: BTreeMap<u64,(u64,i32,u64)>,
@@ -673,7 +673,7 @@ impl AssistBrain {
             repairing: BTreeMap::new(),
             repaired: BTreeSet::new(),
             engineer_repair_after: BTreeMap::new(),
-            campaign_engineer_after: 0,
+            engineering_scan_after: 0,
             campaign_repairs: BTreeMap::new(),
             campaign_restored_cover: BTreeMap::new(),
             cover_detail: BTreeMap::new(),

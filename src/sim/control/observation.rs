@@ -1587,10 +1587,11 @@ impl<'a> Observation<'a> {
         })
     }
 
-    /// Campaign recruitment candidates: ordinary capture or repair of
-    /// friendly/passive occupiable cover. The native actor-specific action
+    /// Visible engineering candidates: ordinary capture or repair of
+    /// friendly/passive occupiable cover. Both modes use the effective
+    /// rules and current observation. The native actor-specific action
     /// remains authoritative when an actual engineer exists.
-    pub fn campaign_engineer_sites<'r>(&'r self, rules: &'r RuleSet)
+    pub fn engineering_sites<'r>(&'r self, rules: &'r RuleSet)
         -> impl Iterator<Item = (EnemyEntity, bool)> + 'r
     {
         let allied = crate::map::houses::ally_test(
@@ -1623,9 +1624,16 @@ impl<'a> Observation<'a> {
                 return (ty.strength>0 && hp<full && hp<=full*red)
                     .then_some((site,true));
             }
-            (self.is_campaign() && owner!=self.house && !allied(self.sim.interner().resolve(owner))
+            (owner!=self.house && !allied(self.sim.interner().resolve(owner))
                 && ty.capturable).then_some((site,false))
         })
+    }
+
+    /// Compatibility name for the same visible engineering observation.
+    pub fn campaign_engineer_sites<'r>(&'r self, rules:&'r RuleSet)
+        -> impl Iterator<Item=(EnemyEntity,bool)> + 'r
+    {
+        self.engineering_sites(rules)
     }
 
     /// Whether `actor` may be told to take `building`: the click's own answer,
