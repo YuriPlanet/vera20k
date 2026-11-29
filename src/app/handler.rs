@@ -2533,7 +2533,7 @@ impl App {
 }
 
 /// Camera displacement in screen pixels. The normal camera clamp runs per frame.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "android")]
 fn pan_touch_camera(input: &mut MatchInputState, dx: f32, dy: f32) {
     let zoom = input.zoom_level.max(0.01);
     let position = (input.camera_x + dx / zoom, input.camera_y + dy / zoom);
@@ -2888,10 +2888,12 @@ impl ApplicationHandler for App {
                         return;
                     }
                 }
-                if let Some((dx, dy)) = output.pan
+                if let Some(pinch) = output.pinch
                     && in_game
                 {
-                    pan_touch_camera(&mut state.match_state.input, dx, dy);
+                    // The map follows the fingers and their spread zooms it;
+                    // the camera clamp keeps the view on the playable area.
+                    crate::app::input::camera::apply_touch_pinch(state, pinch);
                 }
                 // The browser touch HUD aims a building or a superweapon
                 // with taps and fires from its own button.
@@ -2905,25 +2907,9 @@ impl ApplicationHandler for App {
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
                 ))]
                 let (held, tapped) = (output.held, output.tapped);
-                #[cfg(target_os = "android")]
-                let pinch = output.pinch;
                 self.dispatching_touch = true;
                 for event in output.events.into_iter().flatten() {
                     self.window_event(event_loop, _id, event);
-                }
-                #[cfg(target_os = "android")]
-                if let Some(factor) = pinch
-                    && let Some(state) = self.state.as_mut()
-                    && crate::app::mobile_hud::gestures(state)
-                    && crate::app::input::camera::cursor_over_battlefield(
-                        &state.platform,
-                        &state.renderer,
-                        &state.frontend.screen,
-                        &state.match_state,
-                        &state.settings,
-                    )
-                {
-                    crate::app::input::camera::pinch_zoom(&mut state.match_state.input, factor);
                 }
                 // The touch HUD's long press shows what is under the finger
                 // or draws the select box; its taps pair into double taps.
