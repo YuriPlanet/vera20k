@@ -262,6 +262,26 @@ pub(super) fn spend(
         queue_defense_in_parallel(brain,rules,obs,budget,out);
         return;
     }
+    // Any house may hold a finite treasury with a small fielded army.
+    // A poor trailing income sample must not make a fully paid first lab
+    // impossible. The shared wallet protects the next basic miner and tank.
+    // Use the existing placement/preflight and construction funnel.
+    if foundation_tech(brain,rules,obs,budget,out) {return;}
+    // Protect one additional productive miner before competing optional
+    // expansion/research/repair infrastructure. Composition owns the buy.
+    if let Some(price)=super::composition::basic_miner_floor(brain,rules,obs)
+        && !brain.director.under_attack_now()
+        && !plan::power_short(rules,obs,&brain.census)
+        && budget.free>=price
+    {
+        brain.income_bank.interrupt(obs.tick());
+        brain.expansion_bank.interrupt(obs.tick());
+        brain.research_bank.interrupt(obs.tick());
+        brain.quality_bank.interrupt(obs.tick());
+        brain.quality_reserve=0;
+        queue_defense_in_parallel(brain,rules,obs,&budget.reserving(price),out);
+        return;
+    }
     // Existing optional development/income banks yield to the ground
     // screen. Core power/first infrastructure and genuine home defence
     // still use their native build path. This is a phase in the existing
@@ -308,6 +328,77 @@ pub(super) fn spend(
     queue_defense_in_parallel(brain, rules, obs, budget, out);
     // Expansion has its own bounded appointment before optional spending.
     // Do not reserve a second, conflicting amount after the build pass.
+}
+
+/// Only the first legal tech stage, only paid from real uncommitted
+/// funds. No speculative income projection and no map/type-name whitelist.
+fn foundation_tech(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    budget:&Budget,out:&mut Outbox)->bool {
+    if brain.census.yards==0 || brain.census.refineries==0
+        || brain.census.harvesters==0 || brain.director.field_operation()
+        || brain.director.under_attack_now() || brain.director.recovering_income()
+        || brain.director.recovering_under_fire() || obs.power_blackout_active()
+        || plan::power_short(rules,obs,&brain.census)
+        || count_in(obs,rules,&brain.census,&rules.build_barracks_types)==0
+        || count_in(obs,rules,&brain.census,&rules.build_weapons_types)==0
+        || count_in(obs,rules,&brain.census,&rules.build_tech_types)>0
+        || brain.census.available_ground_fighters(rules,obs)<4
+        || brain.census.line(ProductionCategory::Building).busy()
+        || plan::line_proposed(rules,obs,out,ProductionCategory::Building)
+        || super::composition::local_air_emergency(brain,rules,obs,budget.free)
+    {return false;}
+    let legal=|ty:&ObjectType,id:InternedId|obs.can_build(rules,ty,true)==CanBuild::Yes
+        && obs.has_producer(rules,ty) && !obs.in_production(rules,id)
+        && brain.site_preflight_after.get(&id).is_none_or(|end|obs.tick()>=*end);
+    let lab=class_types(rules,obs,ObjectCategory::Building).filter(|(ty,id)|
+        rules.build_tech_types.iter().any(|name|*name==ty.id) && legal(ty,*id))
+        .min_by_key(|(ty,id)|(obs.cost_of(rules,ty),*id));
+    let chosen=lab.map(|(ty,type_id)|plan::Chosen{step:None,item:Item::Tech,ty,type_id})
+        .or_else(||{
+            if count_in(obs,rules,&brain.census,&rules.build_radar_types)>0 {return None;}
+            class_types(rules,obs,ObjectCategory::Building)
+                .filter(|(ty,id)|rules.build_radar_types.iter().any(|name|*name==ty.id)
+                    && legal(ty,*id))
+                .min_by_key(|(ty,id)|(obs.cost_of(rules,ty),*id))
+                .map(|(ty,type_id)|plan::Chosen{step:None,item:Item::Radar,ty,type_id})
+        });
+    let Some(mut chosen)=chosen else{return false;};
+    if !brain.director.permits_build(chosen.item) {return false;}
+    let truck=harvester(rules,obs).filter(|(ty,_)|
+        obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty))
+        .map_or(0,|(ty,_)|obs.cost_of(rules,ty).max(0));
+    let armour=super::economy::line_vehicle_floor(rules,obs).unwrap_or(0);
+    // A finite starting wallet funds the actual tech price AND a modest
+    // protected operating reserve. Not another permanent savings bank.
+    let reserve=truck.saturating_mul(2).saturating_add(armour.saturating_mul(3));
+    let funds=budget.reserving(reserve);
+    let tech_price=obs.cost_of(rules,chosen.ty);
+    if tech_price<=0 || funds.free<tech_price {return false;}
+    let objective=chosen.ty.id.clone();
+    if plan::power_deficit(rules,obs,&brain.census,chosen.ty.power.min(0))>0 {
+        let Some((ty,type_id))=emergency_generator(rules,obs).filter(|(ty,id)|legal(ty,*id))
+        else{return false;};
+        let power_price=obs.cost_of(rules,ty);
+        if power_price<=0 || funds.free<tech_price.saturating_add(power_price) {return false;}
+        chosen=plan::Chosen{step:None,item:Item::Power,ty,type_id};
+    }
+    let price=obs.cost_of(rules,chosen.ty);
+    let name=chosen.ty.id.clone();
+    let quality=brain.quality_reserve;
+    brain.quality_reserve=0;
+    build_next(brain,rules,obs,&funds,out,Some(chosen));
+    if plan::line_proposed(rules,obs,out,ProductionCategory::Building) {
+        brain.income_bank.interrupt(obs.tick());
+        brain.expansion_bank.interrupt(obs.tick());
+        brain.research_bank.interrupt(obs.tick());
+        brain.quality_bank.interrupt(obs.tick());
+        log::info!("auto play: stable_u1_tech tick={} type={name} objective={objective} cost={price} protected={reserve} free={}",
+            obs.tick(),budget.free);
+        true
+    } else {
+        brain.quality_reserve=quality;
+        false
+    }
 }
 
 /// With a genuinely usable ground force and serviced economy, reserve
@@ -860,8 +951,12 @@ fn income_investment(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let targets=brain.census.ore_targets;
     let miners=brain.census.harvesters;
     let bays=brain.census.refineries;
-    let raw=budget.without_reserve(obs.credits())
-        .after_commitment(plan::proposed_cost(rules,obs,out));
+    let mut raw=budget.after_commitment(plan::proposed_cost(rules,obs,out));
+    if miners>=2 && brain.census.available_ground_fighters(rules,obs)>=4
+        && raw.income.is_none_or(|rate|rate<1200) {
+        let floor=super::economy::line_vehicle_floor(rules,obs).unwrap_or(0);
+        raw=raw.reserving(floor.saturating_mul(2).min(raw.free.max(0)));
+    }
     if obs.power_blackout_active() || super::composition::local_air_emergency(brain,rules,obs,raw.free) {
         brain.income_bank.interrupt(now); return false;
     }
@@ -878,7 +973,9 @@ fn income_investment(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     // observed ore supports it. Do not wait for the entire three-truck quota.
     // A second bay also supplies the native free miner when rules grant one.
     let refinery=(screen && targets.is_some_and(|t|bays<t.refineries)
-        && miners>=2*bays).then(||first_buildable(rules,obs,&rules.build_refinery_types))
+        && miners>=2*bays
+        && raw.income.is_some_and(|rate|rate>=500))
+        .then(||first_buildable(rules,obs,&rules.build_refinery_types))
         .flatten().filter(|(ty,id)|ready(ty,*id));
     let miner=targets.is_some_and(|t|miners<t.harvesters)
         .then(||harvester(rules,obs)).flatten().filter(|(ty,id)|ready(ty,*id));

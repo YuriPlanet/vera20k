@@ -483,26 +483,6 @@ pub(super) fn run(
     // Walls an unarmed unit ran into this frame. They are opened by this
     // house's own guns, not by the engineer that found them.
     let mut breaches: Vec<(u16, u16)> = Vec::new();
-    // What each team is walking at, as a cell: the only reading this pass has
-    // of which way is "forward" for a unit. A unit no team holds aims at what
-    // it is already shooting, and failing both at the nearest hostile.
-    let mut squad_targets: BTreeMap<u64, (u16, u16)> = BTreeMap::new();
-    for squad in brain.squads.all() {
-        let Some(target) = squad.target else {
-            continue;
-        };
-        let Some(enemy) = brain
-            .census
-            .enemies
-            .iter()
-            .find(|enemy| enemy.entity_id == target)
-        else {
-            continue;
-        };
-        for member in &squad.members {
-            squad_targets.insert(*member, enemy.cell);
-        }
-    }
     let extent = obs.map_extent();
     let house = obs.house();
     // What a walker can stand on, in the projection the pathfinder walks on.
@@ -529,6 +509,7 @@ pub(super) fn run(
         // this pass earned: a `Move` around a "wall" the cargo plane could not
         // walk was an order that ended the paradrop's own route.
         if super::advance::charge_member(brain, tick, unit.entity_id)
+            || super::orders::ore_truck(rules,obs,unit)
             || !unit.controllable() || brain.tracked.held(tick, unit.entity_id)
             || brain.avoid_retreat_until.contains_key(&unit.entity_id) {
             continue;
@@ -557,7 +538,7 @@ pub(super) fn run(
         // site and a lost/changed uniform. Do not add this generic combat
         // envelope again; it cannot know which house the disguise fools.
         if ty.agent {continue;}
-        let Some(objective) = objective(brain, obs, unit.entity_id, unit.cell, &squad_targets)
+        let Some(objective) = objective(obs, unit.entity_id)
         else {
             continue;
         };
@@ -581,7 +562,13 @@ pub(super) fn run(
         if walks_its_own_way(ty.movement_zone) {
             continue;
         }
-        if !walkable(heading.0, heading.1) {
+        if !walkable(heading.0, heading.1)
+            && !obs.can_reach(ty.movement_zone,unit.cell,objective)
+            && obs.is_cell_visible(heading.0,heading.1)
+        {
+            // A closed straight-line cell is not a blocked native path.
+            // Let connected routes run; explicit walls/blockers and the
+            // actual-stall recovery remain the common fallback.
             // Around it first. A segment across a road is walked around the
             // way a player walks around it, and a shot spent on a wall that
             // could have been walked is a shot spent for nothing.
@@ -1155,31 +1142,10 @@ fn answer_breaches(
 /// Where the unit is walking: what its team is aimed at, else what it is
 /// already shooting, else the nearest hostile. `None` when the house can see
 /// nothing at all.
-fn objective(
-    brain: &AssistBrain,
-    obs: &Observation<'_>,
-    entity_id: u64,
-    from: (u16, u16),
-    squad_targets: &BTreeMap<u64, (u16, u16)>,
-) -> Option<(u16, u16)> {
-    let enemies = &brain.census.enemies;
-    squad_targets
-        .get(&entity_id)
-        .copied()
-        .or_else(|| {
-            obs.attack_target(entity_id).and_then(|target| {
-                enemies
-                    .iter()
-                    .find(|enemy| enemy.entity_id == target)
-                    .map(|enemy| enemy.cell)
-            })
-        })
-        .or_else(|| {
-            enemies
-                .iter()
-                .min_by_key(|enemy| (super::squared_distance(enemy.cell, from), enemy.entity_id))
-                .map(|enemy| enemy.cell)
-        })
+/// The executor must not choose a strategic mission for this actor.
+fn objective(obs:&Observation<'_>,actor:u64)->Option<(u16,u16)> {
+    obs.destination(actor).or_else(||
+        obs.attack_target(actor).and_then(|target|obs.observed_object_cell(target)))
 }
 
 #[cfg(all(test, tests_sim_p_s))]

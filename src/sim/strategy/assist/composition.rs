@@ -126,17 +126,32 @@ pub(super) fn core_armour_floor(brain:&AssistBrain,rules:&RuleSet,
         .filter(|price|*price>0).min()
 }
 
+/// One legal additional miner for a viable first income chain. A large
+/// campaign starting wallet is not sustainable income; do not let the
+/// armour floor postpone the second worker indefinitely.
+pub(super) fn basic_miner_floor(brain:&AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>)->Option<i32> {
+    if brain.census.yards==0 || brain.census.refineries==0
+        || brain.census.harvesters!=1 || brain.director.field_operation()
+        || brain.census.ore_targets.is_none_or(|t|t.harvesters<2)
+    {return None;}
+    build::harvester(rules,obs).filter(|(ty,id)|
+        ty.enslaves.is_none() && obs.can_build(rules,ty,true)==CanBuild::Yes
+            && obs.has_producer(rules,ty) && !obs.in_production(rules,*id))
+        .map(|(ty,_)|obs.cost_of(rules,ty)).filter(|cost|*cost>0)
+}
+
 pub(super) fn fill_lines(
     brain: &mut AssistBrain,
     rules: &RuleSet,
     obs: &Observation<'_>,
     budget: &Budget,
     out: &mut Outbox,
-) {
+) -> Budget {
     // What the yard is saving for is not the lines' money: it decided on a
     // structure, and paying for it is what "decided" means. Taken here, once,
     // so no line below can spend it.
-    if obs.has_pending_production_commands() { return; }
+    if obs.has_pending_production_commands() { return *budget; }
     let prior_quality_hold=brain.quality_reserve;
     brain.quality_reserve=0;
     // A locally observed raid may need the money before the base director
@@ -172,7 +187,7 @@ pub(super) fn fill_lines(
         && brain.census.refineries == 0
         && !brain.director.under_attack_now()
     {
-        return;
+        return budget.reserving(budget.free.max(0));
     }
     // The first miner is a hard dependency of every future purchase. Save
     // for its *actual rules price* and give the vehicle line first refusal;
@@ -275,6 +290,23 @@ pub(super) fn fill_lines(
             }
         }
     }
+    // The real emergency counter/replacement purchases above retain
+    // priority. A second basic worker now precedes discretionary armour
+    // and infantry expenditure in a campaign with usable nearby stock.
+    if let Some(price)=basic_miner_floor(brain,rules,obs)
+        && !vehicle_claimed && !brain.director.under_attack_now()
+        && !hard_emergency && budget.free>=price
+    {
+        if !brain.census.line(ProductionCategory::Vehicle).busy() {
+            if queue_unit(rules,obs,&mut budget,out,build::harvester(rules,obs)) {
+                vehicle_claimed=true;
+                log::info!("auto play: stable_u1_miner_purchase tick={} price={price}",obs.tick());
+            }
+        } else {
+            // Preserve funds for this actual legal truck; no overdraw.
+            budget=budget.reserving(price);
+        }
+    }
     // Core armour owns the next optional vehicle slot. A genuine local
     // counter and the last miner/yard purchases above have first refusal.
     // No additional miners while the economy already runs but its direct
@@ -285,9 +317,6 @@ pub(super) fn fill_lines(
     if let Some(floor)=core_floor
         && !vehicle_claimed && !brain.census.line(ProductionCategory::Vehicle).busy()
     {
-        if brain.yard_reserve==0 && budget.free<floor {
-            budget.free=budget.free.max(budget.without_reserve(obs.credits()).free.min(floor));
-        }
         let wanted=super::mobilization::vehicle(rules,obs,budget.free);
         if queue_unit(rules,obs,&mut budget,out,wanted) {
             vehicle_claimed=true;
@@ -296,7 +325,8 @@ pub(super) fn fill_lines(
         } else if !brain.director.under_attack_now() && !hard_emergency {
             // Hold only a legal next tank's actual price. The ordinary
             // purchase loop cannot turn this saved slot into a miner.
-            budget=budget.reserving(floor);
+            let hold=floor.min(budget.free.max(0));
+            budget=budget.reserving(hold);
             vehicle_claimed=true;
             if obs.tick()%600==0 {
                 log::info!("auto play: stable_m1_armour_wait tick={} floor={} free={}",
@@ -324,6 +354,23 @@ pub(super) fn fill_lines(
             }
         }
     }
+    // A finite campaign treasury with a fielded screen should not drain
+    // into unrelated specialists and aircraft while the ore chain is weak.
+    // Keep the cost of the next miner and two line vehicles for actual
+    // recovery/reinforcement. Genuine current raids retain full discretion.
+    if brain.census.yards>0 && brain.census.refineries>0
+        && brain.census.harvesters>0 && !hard_emergency
+        && !brain.director.under_attack_now() && !brain.director.field_operation()
+        && brain.census.available_ground_fighters(rules,obs)>=4
+        && budget.income.is_none_or(|rate|rate<1200)
+    {
+        let truck=build::harvester(rules,obs).filter(|(ty,_)|
+            obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty))
+            .map_or(0,|(ty,_)|obs.cost_of(rules,ty).max(0));
+        let armour=super::economy::line_vehicle_floor(rules,obs).unwrap_or(0);
+        let hold=truck.saturating_add(armour.saturating_mul(2)).min(budget.free.max(0));
+        budget=budget.reserving(hold);
+    }
     // A concrete neutral-asset opportunity gets its exact engineer before
     // ordinary composition or a speculative counter. The budget has already
     // protected essential building/last-miner commitments.
@@ -349,7 +396,7 @@ pub(super) fn fill_lines(
             .map(|(ty,id,site)|{capture_target=Some(site);(ty,id)})
     }else{None};
     let capture_purchase=capture_purchase.or_else(||{
-        if capture_line_open && (obs.is_campaign() || (!hard_emergency && !brain.director.under_attack_now())) {
+        if capture_line_open && !hard_emergency && !brain.director.under_attack_now() {
             campaign_engineer(brain,rules,obs,capture_free)
                 .map(|(ty,id,site)|{capture_target=site;(ty,id)})
         }else{None}
@@ -671,7 +718,7 @@ pub(super) fn fill_lines(
             && obs.tick()>=brain.next_garrison_purchase_scan && !brain.mobilization.active()
             && !brain.director.recovering_under_fire() && !brain.director.under_attack_now()
             && !brain.director.recovering_income()
-            && (obs.is_campaign() || brain.census.available_fighters()>=3)
+            && brain.census.available_fighters()>=3
             && (budget.free>=2800 || budget.free>=1500
                 && budget.income.is_some_and(|rate|rate>=900))
             && brain.census.units.iter().filter(|u|u.traits.occupier
@@ -777,6 +824,7 @@ pub(super) fn fill_lines(
             }
         }
     }
+    budget
 }
 
 /// Restart income when it is the affordable dependency of a future MCV.
@@ -1136,7 +1184,7 @@ fn asset_engineer_choice<'r>(
                 || rules.build_tech_types.iter().any(|name|*name==ty.id)
                 || super::orders::strategic_public_asset(ty) || ordinary_neutral
                 || (obs.is_hostile(target) && obs.easy_capture_candidate(rules,target)
-                    && (obs.is_campaign() || obs.cost_of(rules,ty)>=obs.cost_of(rules,engineer))))
+                    && obs.cost_of(rules,ty)>=obs.cost_of(rules,engineer)))
                 || !brain.tracked.capture_purchase_due(now,target)
                 || !brain.asset_ops.purchase_ready(target)
                 || brain.tracked.tasks.pending_at(super::tasks::JobKind::Engineer,target)>0
@@ -1631,7 +1679,7 @@ fn feedback_purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observati
     let now=obs.tick();
     if now<brain.combat_feedback.next_buy[slot] || brain.director.under_attack_now()
         || brain.director.recovering_income() || brain.mobilization.active()
-        || (!obs.is_campaign() && brain.census.available_fighters()<5) {return None;}
+        || brain.census.available_fighters()<5 {return None;}
     let (hulls,aa)=boarding_air_stock(brain,rules,obs);
     if category==ProductionCategory::Vehicle && aa<air_stock_target(hulls){return None;}
     let pool=brain.census.units.iter().filter(|u|u.traits.combat && u.controllable()

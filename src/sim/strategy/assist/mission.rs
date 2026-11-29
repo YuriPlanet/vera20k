@@ -88,6 +88,42 @@ fn settle(
     Recovery::Resume
 }
 
+fn step_in_flight(now:u64,paused:PausedMission,cell:(u16,u16),
+    destination:Option<(u16,u16)>,target:Option<u64>)->bool {
+    now.saturating_sub(paused.at)<STALE_OVERRIDE_FRAMES
+        && (destination.is_some_and(|dest|dest!=cell && Some(dest)==paused.cell)
+            || paused.kind==TrackedKind::Breach && target.is_some())
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn u1_native_motion_not_short_intent_term_ends_the_step() {
+    let paused=PausedMission{kind:TrackedKind::Dodge,cell:Some((12,10)),at:100,retries:0};
+    assert!(step_in_flight(130,paused,(10,10),Some((12,10)),None));
+    assert!(!step_in_flight(130,paused,(12,10),Some((12,10)),None));
+    assert!(!step_in_flight(341,paused,(10,10),Some((12,10)),None));
+    assert!(!step_in_flight(130,paused,(10,10),Some((40,40)),None));
+}
+
+/// The ordinary combat and ore owners share the same completion test for
+/// temporary execution. A lease's short intent term is not proof of arrival.
+/// The owner, rather than this helper, chooses the next strategic goal.
+pub(super) fn owner_ready(brain:&mut AssistBrain,obs:&Observation<'_>,
+    actor:u64,cell:(u16,u16))->bool {
+    let now=obs.tick();
+    if brain.tracked.held(now,actor) || brain.tracked.tasks.get(actor).is_some()
+        || brain.tracked.live_intent(now,actor).is_some_and(|(kind,_)|
+            kind.temporary() || matches!(kind,
+                TrackedKind::Capture|TrackedKind::Enter|TrackedKind::Deploy))
+    {return false;}
+    let Some(paused)=brain.tracked.paused_override(actor) else{return true;};
+    if step_in_flight(now,paused,cell,obs.destination(actor),obs.attack_target(actor)) {
+        return false;
+    }
+    brain.tracked.complete_resume(actor);
+    true
+}
+
 /// Only a still-authorized, sensible strategic goal may be restored. A
 /// vanished enemy, an occupied capture target or a depleted known ore cell is
 /// reconsidered by the usual planning passes, not retried from stale memory.
@@ -150,6 +186,9 @@ pub(super) fn resume(
         }
         let actor = unit.entity_id;
         if super::advance::ordinary::member(brain,actor) {continue;}
+        // The miner owner resumes its own expedition, not a stale Move
+        // or Harvest from this legacy strategic restore pass.
+        if super::orders::ore_truck(rules,obs,&unit) {continue;}
         let Some((goal, paused)) = brain.tracked.pending_resume(now, actor) else {
             continue;
         };

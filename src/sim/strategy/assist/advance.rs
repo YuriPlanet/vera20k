@@ -1899,8 +1899,7 @@ pub(super) fn campaign_cleanup(brain:&mut AssistBrain,rules:&RuleSet,
     let raided=brain.director.under_attack_now();
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let buildings:Vec<_>=visible.iter().copied().filter(|e|
-        obs.object_type(rules,e.type_id).is_some_and(|ty|
-            !obs.is_campaign() || ty.category==ObjectCategory::Building)
+        obs.object_type(rules,e.type_id).is_some()
         && !obs.visible_enemy_invulnerable(e.entity_id)
         && !super::orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
         && !brain.tracked.claimed_by_other(tick,super::tracked::TrackedKind::Capture,e.entity_id,0))
@@ -1949,7 +1948,7 @@ pub(super) fn campaign_cleanup(brain:&mut AssistBrain,rules:&RuleSet,
             {
                 Some((super::tracked::TrackedKind::Attack,Some(target),e.cell,Goal::Attack{target}))
             } else if raided || defender || obs.own_elite(id)
-                || (!obs.is_campaign() && visible.len()>12 && near>16)
+                || (visible.len()>12 && near>16)
                 || !targets::unit_target_reachable(&e,u,rules,obs) {
                 None
             } else if super::tactics::actual_threat_reach(rules,obs,target,id)==0

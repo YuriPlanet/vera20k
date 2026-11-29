@@ -266,7 +266,7 @@ fn capture_approach(rules:&RuleSet,obs:&Observation<'_>,actor:u64,target:u64,
             && capture_leg_safe(rules,obs,actor,from,to,visible));
     };
     if engineer {
-        let reachable=orders::campaign_building_approachable(
+        let reachable=orders::building_perimeter_reachable(
             rules,obs,ty.movement_zone,from,target);
         if !reachable || !super::site_risk::capture_direct_safe(rules,obs,target,to,visible) {
             return false;
@@ -379,7 +379,7 @@ fn repair_depot(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,unit:&Uni
     brain.census.repair_sites.iter().filter(|(cell,bay)|
         obs.can_visit_own_repair_bay(rules,id,*bay)
         && claims.get(bay).is_none_or(|actor|*actor==id)
-        && orders::campaign_building_approachable(rules,obs,ty.movement_zone,unit.cell,*bay)
+        && orders::building_perimeter_reachable(rules,obs,ty.movement_zone,unit.cell,*bay)
         && safe_leg(guns,unit.cell,*cell,true) && !covered(guns,*cell))
         .min_by_key(|(cell,bay)|(brain.safety.repair_visits.get(&id)
             .is_none_or(|(old,_,_)|old!=bay),distance(*cell,unit.cell),*bay)).map(|(_,bay)|*bay)
@@ -1185,9 +1185,8 @@ fn unreachable_attack(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,goal:Goal)->bo
             if !obs.is_hostile(target) || obs.engage(rules,u.entity_id,target)==Engage::Ready {return false;}
             if obs.entity_type(rules,target).is_some_and(|ty|ty.category==ObjectCategory::Building) {
                 !obs.object_type(rules,u.type_id).is_some_and(|ty|
-                    if obs.is_campaign() {
-                        super::orders::campaign_building_approachable(rules,obs,ty.movement_zone,u.cell,target)
-                    } else {super::orders::building_approachable(obs,ty.movement_zone,u.cell,cell)})
+                    super::orders::building_perimeter_reachable(
+                        rules,obs,ty.movement_zone,u.cell,target))
             } else {!super::orders::reachable(rules,obs,u.entity_id,cell)}
         }
         _=>false,

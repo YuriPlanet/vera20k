@@ -472,6 +472,12 @@ impl Tracker {
         self.primary_goal(unit).map(|goal| (goal, paused))
     }
 
+    /// Shared execution may be finishing a temporary step even when the
+    /// owning module has no saved Tracker primary to replay.
+    pub(super) fn paused_override(&self,unit:u64)->Option<PausedMission> {
+        self.paused.get(&unit).copied()
+    }
+
     /// A native order already doing the primary job does not need replay.
     pub(super) fn complete_resume(&mut self, unit: u64) {
         self.paused.remove(&unit);
@@ -590,12 +596,12 @@ impl Tracker {
         // later refusal starts a fresh one.
         self.refused.remove(&(unit, kind));
         if kind.temporary() {
-            if self.primary.contains_key(&unit) {
-                let retries = self.paused.get(&unit).map_or(0, |held| held.retries);
-                self.paused.insert(unit, PausedMission {
-                    kind, cell, at: now, retries,
-                });
-            }
+            // A native Harvest or an owner's private Job may have no stored
+            // primary click. It still needs the same temporary travel lease.
+            let retries = self.paused.get(&unit).map_or(0, |held| held.retries);
+            self.paused.insert(unit, PausedMission {
+                kind, cell, at: now, retries,
+            });
         } else {
             // Legacy callers still record before issuing and have no Goal to
             // save. Their new strategic decision supersedes stale recovery.
@@ -1074,4 +1080,18 @@ mod v22_long_map_progress_tests {
         assert!(stuck.admits(500, 8, TrackedKind::Move,
             None, Some((180, 180))), "standing still cannot renew a march");
     }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn u1_tactical_step_without_primary_is_observable() {
+    let mut tracker=Tracker::new();
+    tracker.record_goal(100,9,TrackedKind::Dodge,None,Some((12,10)),
+        Goal::Move{cell:(12,10)});
+    assert_eq!(tracker.primary_goal(9),None);
+    assert!(tracker.pending_resume(130,9).is_none());
+    let step=tracker.paused_override(9).expect("native owner's temporary step");
+    assert_eq!(step.cell,Some((12,10)));
+    tracker.complete_resume(9);
+    assert!(tracker.paused_override(9).is_none());
 }

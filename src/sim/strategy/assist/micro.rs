@@ -285,7 +285,23 @@ pub(super) fn run(
         // M1 owns local engagements and normal marching for conventional
         // troops. The emergency extraction / controller response above
         // remains available, but no old normal target chooser follows it.
-        if super::advance::ordinary::member(brain,item.entity_id) {continue;}
+        if super::advance::ordinary::member(brain,item.entity_id) {
+            if item.pilot==super::pilots::Pilot::Crush && !item.deployed {
+                let victim=brain.census.enemies.iter()
+                    .filter(|e|visible_enemies.contains(&e.entity_id)
+                        && crush_adjacent(item.cell,e.cell)
+                        && obs.crushes(rules,item.entity_id,e.entity_id)
+                        && !obs.visible_enemy_invulnerable(e.entity_id)
+                        && obs.visible_liberation_target(e.entity_id).is_none())
+                    .min_by_key(|e|(super::squared_distance(item.cell,e.cell),e.entity_id))
+                    .map(|e|(e.entity_id,e.cell));
+                if let Some((target,cell))=victim {
+                    if try_crush(brain,rules,obs,out,item.entity_id,item.cell,
+                        item.pilot,item.deployed,target,cell) {issued+=1;}
+                }
+            }
+            continue;
+        }
         // Emergency extraction and psychic avoidance above retain first
         // refusal. Ordinary target ranking must not discard a real safe
         // stationary siege shot merely because another building is nearer.
@@ -370,53 +386,10 @@ pub(super) fn run(
                 super::tactics::shots_to_finish(rules,obs,item.entity_id,target)),
             |target|obs.engage(rules,item.entity_id,target)==Engage::Ready,
         ) {
-            // A tank beside a soldier flattens him instead of trading shots:
-            // `Crusher=` on the tank, `Crushable=` on the infantry, and the
-            // walk onto his cell is the crush. One cell only — the step the
-            // next frame would take anyway — so a miss costs a cell of ground
-            // rather than a march, and the native approach arm is a computer
-            // house's, which is why nothing else was doing this.
-            if item.pilot == super::pilots::Pilot::Crush
-                && !item.deployed
-                && crush_adjacent(item.cell, enemy.1)
-                && obs
-                    .entity_type(rules, enemy.0)
-                    .is_some_and(|ty| ty.category == ObjectCategory::Infantry)
-                && obs.crushes(rules, item.entity_id, enemy.0)
-                && brain.tracked.admits(
-                    tick,
-                    item.entity_id,
-                    TrackedKind::Engage,
-                    Some(enemy.0),
-                    Some(enemy.1),
-                )
-            {
-                // The crush is this unit's fight for the micro term: recorded
-                // as the engage it is, so the next frame does not read the
-                // empty target the walk leaves behind as "no fight here" and
-                // send the tank back — the attack/move loop a crush that
-                // landed used to start.
-                brain.tracked.record(
-                    tick,
-                    item.entity_id,
-                    TrackedKind::Engage,
-                    Some(enemy.0),
-                    Some(enemy.1),
-                );
-                if issue(
-                    brain,
-                    out,
-                    rules,
-                    obs,
-                    item.entity_id,
-                    Goal::Move { cell: enemy.1 },
-                    item.reach,
-                    item.deployed,
-                ) {
-                    issued += 1;
-                    continue;
-                }
-                brain.tracked.void(item.entity_id, TrackedKind::Engage);
+            if try_crush(brain,rules,obs,out,item.entity_id,item.cell,
+                item.pilot,item.deployed,enemy.0,enemy.1) {
+                issued+=1;
+                continue;
             }
             // An attack on the target it already holds is not an order.
             //
@@ -731,6 +704,30 @@ pub(super) fn run(
 /// crush is: the tank is beside him, not a march away.
 fn crush_adjacent(here: (u16, u16), victim: (u16, u16)) -> bool {
     here.0.abs_diff(victim.0).max(here.1.abs_diff(victim.1)) <= 1
+}
+
+/// Shared one-cell crush execution. A tactical step is not a new strategic
+/// Attack/Move, and does not erase the owner's persistent objective.
+fn try_crush(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    out:&mut Outbox,actor:u64,from:(u16,u16),pilot:super::pilots::Pilot,
+    deployed:bool,target:u64,cell:(u16,u16))->bool {
+    if pilot!=super::pilots::Pilot::Crush || deployed || from==cell
+        || !crush_adjacent(from,cell)
+        || !obs.is_hostile(target) || !obs.is_cell_visible(cell.0,cell.1)
+        || obs.visible_enemy_invulnerable(target)
+        || obs.visible_liberation_target(target).is_some()
+        || !obs.entity_type(rules,target).is_some_and(|ty|ty.category==ObjectCategory::Infantry)
+        || !obs.crushes(rules,actor,target)
+        || !obs.is_ground_walkable(cell.0,cell.1)
+        || !super::orders::reachable(rules,obs,actor,cell)
+        || super::tactics::unsafe_post(rules,obs,actor,cell)
+        || super::advanced::protect_controlled_friend(brain,rules,obs,actor,target)
+    {return false;}
+    if obs.destination(actor)==Some(cell) && obs.attack_target(actor).is_none() {
+        return true;
+    }
+    super::orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+        actor,TrackedKind::Engage,Some(target),Some(cell),Goal::Move{cell})
 }
 
 /// Whether this unit's gun is talking right now: it holds a target and the

@@ -191,6 +191,7 @@ pub(super) fn run(
         // Never interrupt anyone deliberately standing still or managed by
         // the player, the refinery or a specialist lifecycle.
         if super::advance::charge_member(brain, now, id)
+            || super::orders::ore_truck(rules,obs,unit)
             || !unit.controllable() || !(unit.traits.combat || unit.traits.yard_maker
                 || unit.traits.engineer || unit.traits.spy)
             || unit.in_service() || obs.is_deployed(id)

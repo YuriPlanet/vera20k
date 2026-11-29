@@ -312,7 +312,7 @@ pub(super) fn choose_focused(
                     .then_some((rank,cell_distance(anchor,e.cell),e.entity_id,*e))
             }).min_by_key(|(rank,d,id,_)|(*rank,*d,*id)).map(|(_,_,_,e)|e)
     } else {None};
-    let focused = if !obs.is_campaign() && local_raider.is_none() && !mopping_up && !rotated {
+    let focused = if local_raider.is_none() && !mopping_up && !rotated {
         let home = census.base_cell.unwrap_or(anchor);
         let mut owners: BTreeMap<InternedId, i32> = BTreeMap::new();
         for (_, enemy) in &structures {
@@ -755,11 +755,6 @@ fn reachable_target(
             .is_some_and(|ty| ty.resource_destination);
         (regional_objective_rank(territory,from,target.cell,income),target.entity_id)
     });
-    if obs.is_campaign() {
-        return nearest_first.iter().find(|target|
-            !obs.visible_enemy_invulnerable(target.entity_id)
-            && target_reachable(target,fighters,rules,obs)).copied();
-    }
     let head = nearest_first.len().min(REACHABLE_CANDIDATES);
     let tail = &nearest_first[head..];
     nearest_first[..head].iter().chain(tail.iter().cycle()
@@ -790,13 +785,8 @@ pub(super) fn unit_target_reachable(target:&EnemyEntity,unit:&Unit,rules:&RuleSe
         Engage::OutOfRange=>{
             if obs.object_type(rules,target.type_id).is_some_and(|ty|ty.category==ObjectCategory::Building) {
                 obs.object_type(rules,unit.type_id).is_some_and(|ty|
-                    ty.movement_zone==crate::rules::locomotor_type::MovementZone::Fly
-                    || if obs.is_campaign() {
-                        super::super::orders::campaign_building_approachable(
-                            rules,obs,ty.movement_zone,unit.cell,target.entity_id)
-                    } else {
-                        super::super::orders::building_approachable(obs,ty.movement_zone,unit.cell,target.cell)
-                    })
+                    super::super::orders::building_perimeter_reachable(
+                        rules,obs,ty.movement_zone,unit.cell,target.entity_id))
             } else {reachable(target.cell)}
         }
     }

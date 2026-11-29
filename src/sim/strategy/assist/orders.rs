@@ -65,6 +65,14 @@ use super::tracked::TrackedKind;
 use super::tasks::JobKind;
 
 mod common;
+mod mining;
+
+// Ordinary ore work has one owner in every game mode. Slave refinery
+// deployment is a different native capability, not a mode-specific policy.
+pub(in crate::sim::strategy::assist) use mining::{
+    Director as MiningDirector, ore_truck, harvesters, harvester_safety,
+    stand_miner_down,
+};
 
 /// The admission half, re-exported so every caller keeps the path it had.
 pub(in crate::sim::strategy::assist) use common::{
@@ -1236,7 +1244,7 @@ pub(super) fn spy_capture_route_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u
             && spy_leg_safe(guns,from,at,false));
     }
     if !obs.is_hostile(target) || !obs.can_take_building(rules,actor,target) {return false;}
-    campaign_building_perimeter(rules,obs,target).into_iter().any(|at|
+    building_perimeter(rules,obs,target).into_iter().any(|at|
         obs.can_reach(ty.movement_zone,from,at) && spy_leg_safe(guns,from,at,false))
 }
 
@@ -1249,7 +1257,7 @@ fn spy_capture_clear(rules:&RuleSet,obs:&Observation<'_>,actor:u64,from:(u16,u16
 
 fn spy_detour(rules:&RuleSet,obs:&Observation<'_>,from:(u16,u16),
     target:u64,zone:MovementZone,guns:&[super::safety::Envelope])->Option<(u16,u16)> {
-    let entrances=campaign_building_perimeter(rules,obs,target);
+    let entrances=building_perimeter(rules,obs,target);
     if entrances.is_empty() || !spy_leg_safe(&guns,from,from,false) {return None;}
     let mut best=None;
     for ring in [6i32,10,14,18] {
@@ -1469,7 +1477,7 @@ pub(super) fn pack_captured_yard(
             .is_some_and(|maker| {
                 let visible:Vec<_>=obs.visible_enemy_entities().collect();
                 let Some(rear)=brain.census.rally else {return false;};
-                campaign_building_perimeter(rules,obs,unit.entity_id).into_iter().any(|from|
+                building_perimeter(rules,obs,unit.entity_id).into_iter().any(|from|
                     obs.can_reach(maker.movement_zone,from,rear)
                     && super::site_risk::prospective_ground_leg(rules,obs,maker,&visible,from,rear))
             });
@@ -1728,16 +1736,16 @@ pub(super) fn building_approachable(
 }
 
 /// Native footprint perimeter, rather than an arbitrary radius across a
-/// river. If the zone map is missing, do not invent a remote campaign route.
-pub(super) fn campaign_building_approachable(rules:&RuleSet,obs:&Observation<'_>,
+/// river. If the zone map is missing, do not invent a remote route.
+pub(super) fn building_perimeter_reachable(rules:&RuleSet,obs:&Observation<'_>,
     zone:MovementZone,from:(u16,u16),target:u64)->bool {
     if zone==MovementZone::Fly {return true;}
     if !obs.has_zone_grid() {return false;}
-    campaign_building_perimeter(rules,obs,target).into_iter()
+    building_perimeter(rules,obs,target).into_iter()
         .any(|cell|obs.can_reach(zone,from,cell))
 }
 
-fn campaign_building_perimeter(rules:&RuleSet,obs:&Observation<'_>,
+fn building_perimeter(rules:&RuleSet,obs:&Observation<'_>,
     target:u64)->Vec<(u16,u16)> {
     let Some(cell)=obs.observed_object_cell(target) else {return Vec::new();};
     let Some(ty)=obs.entity_type(rules,target) else {return Vec::new();};
@@ -1760,7 +1768,7 @@ pub(super) fn engineer_building_approachable(rules:&RuleSet,obs:&Observation<'_>
     zone:MovementZone,from:(u16,u16),site:&EnemyEntity)->bool {
     // Use the actual building footprint in both modes. Do not mistake
     // a cell on the opposite side of a cliff for a legal entrance.
-    campaign_building_approachable(rules,obs,zone,from,site.entity_id)
+    building_perimeter_reachable(rules,obs,zone,from,site.entity_id)
 }
 
 /// An engineer purchase requires a real reachable producer-side approach.
@@ -1768,8 +1776,8 @@ pub(super) fn engineer_recruitment_route(rules:&RuleSet,obs:&Observation<'_>,
     engineer:&ObjectType,site:&EnemyEntity,visible:&[EnemyEntity])->bool {
     if !obs.is_cell_visible(site.cell.0,site.cell.1) {return false;}
     let Some(producer)=obs.current_producer(rules,engineer) else {return false;};
-    campaign_building_perimeter(rules,obs,producer).into_iter().any(|from|
-        campaign_building_approachable(rules,obs,engineer.movement_zone,from,site.entity_id)
+    building_perimeter(rules,obs,producer).into_iter().any(|from|
+        building_perimeter_reachable(rules,obs,engineer.movement_zone,from,site.entity_id)
         && super::site_risk::prospective_ground_leg(rules,obs,engineer,visible,from,site.cell))
 }
 
@@ -1791,9 +1799,9 @@ fn valuable_cover(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
 fn cover_partner(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     site:&EnemyEntity,visible:&[EnemyEntity])->Option<(u64,(u16,u16))> {
     if !valuable_cover(brain,rules,obs,site.cell,visible)
-        || brain.census.available_fighters()<if obs.is_campaign(){2}else{4}
+        || brain.census.available_ground_fighters(rules,obs)<4
     {return None;}
-    let posts=campaign_building_perimeter(rules,obs,site.entity_id);
+    let posts=building_perimeter(rules,obs,site.entity_id);
     brain.census.units.iter().filter(|u|u.traits.occupier && !u.traits.engineer
         && brain.census.available(u) && u.health_permille>=700
         && !obs.own_elite(u.entity_id) && !obs.controlled_by_own_controller(u.entity_id)
@@ -2103,8 +2111,7 @@ pub(super) fn garrison(
     let spare_occupiers = occupier_cells.len();
     let solvent=obs.credits()>=4500 || (obs.credits()>=2000
         && brain.income.per_minute().is_some_and(|rate|rate>=900));
-    let mobile_floor=if obs.is_campaign() && solvent {1}
-        else if solvent {2}else{3};
+    let mobile_floor=if solvent {2}else{3};
     let old_limit=garrison_budget(front_available,front_room)
         +spare_occupiers.saturating_sub(8).min(24)
         +if solvent {billets.len().min(8)}else{0};
@@ -2244,7 +2251,7 @@ pub(super) fn garrison(
                 // A distant outpost is optional; unlike a defended mineral
                 // choke or an active front, it needs a larger mobile reserve.
                 if restored_cover.contains(&billet.building_id) {
-                    available_mobiles>if obs.is_campaign(){1}else{3}
+                    available_mobiles>mobile_floor
                 }
                 else if front_ids.contains(&billet.building_id) { available_mobiles > mobile_floor }
                 else if ore_sites.contains_key(&billet.building_id) { available_mobiles > mobile_floor }
@@ -2701,11 +2708,7 @@ pub(super) fn reclamation_reserved(
     // production tree, not disposable rubble. Protect strategic capturable
     // buildings BEFORE an engineer happens to acquire a Capture intent.
     // This also protects harmless enemy-owned former neutral tech structures.
-    let value = built_capture_value(rules, ty);
-    let worth_capturing = strategic_public_asset(ty) || value >= 3
-        || obs.easy_capture_candidate(rules,target.entity_id)
-        || obs.is_campaign() && ty.capturable;
-    if !worth_capturing || !tracked.capture_purchase_live(obs.tick(),target.entity_id) {
+    if !tracked.capture_purchase_live(obs.tick(),target.entity_id) {
         return false;
     }
     // A hypothetical future capture is not an indefinite ceasefire. The old
@@ -3147,119 +3150,6 @@ fn mining_leg_safe(brain:&AssistBrain,obs:&Observation<'_>,zone:MovementZone,
             } else {!super::tactics::path_enters_control_box(from,to,*at,*radius)})
 }
 
-/// Park without giving the native Harvest scanner permission to seek an
-/// alternate seam. Distinct posts stay off ore and refinery entrances.
-fn miner_standby_post(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
-    id:u64,from:(u16,u16),zone:MovementZone,guns:&[super::safety::Envelope])
-    ->Option<(u16,u16)> {
-    let valid=|p:(u16,u16)|obs.is_cell_in_playfield(p.0,p.1)
-        && obs.is_ground_walkable(p.0,p.1)
-        && !(obs.is_cell_visible(p.0,p.1) && super::ore::at(rules,obs,p))
-        && !brain.ore_known.contains_key(&p)
-        && mining_leg_safe(brain,obs,zone,from,p,guns);
-    if let Some(p)=brain.miner_standby.get(&id).copied().filter(|p|valid(*p)) {return Some(p);}
-    let mut best=None;
-    for at in brain.census.refinery_cells.iter().copied().chain(brain.census.base_cell) {
-        for r in [6i32,9,12] {
-            for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),(r,r),(-r,r),(r,-r),(-r,-r)] {
-                let (Ok(x),Ok(y))=(u16::try_from(i32::from(at.0)+dx),
-                    u16::try_from(i32::from(at.1)+dy)) else {continue;};
-                let p=(x,y);
-                if !valid(p) {continue;}
-                let occupied=brain.census.units.iter().filter(|u|u.entity_id!=id
-                    && cell_distance(u.cell,p)<=2).count();
-                let claimed=brain.miner_standby.iter().filter(|(other,cell)|
-                    **other!=id && cell_distance(**cell,p)<=3).count();
-                let score=(occupied+claimed*3,cell_distance(from,p),p);
-                if best.is_none_or(|old|score<old) {best=Some(score);}
-            }
-        }
-    }
-    best.map(|(_,_,p)|p)
-}
-
-fn stand_miner_down(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
-    out:&mut Outbox,id:u64,cell:(u16,u16),zone:MovementZone,
-    guns:&[super::safety::Envelope]) {
-    let now=obs.tick();
-    brain.miner_journeys.remove(&id);
-    brain.miner_fields.remove(&id);
-    brain.miner_idle_since.remove(&id);
-    brain.tracked.cancel_for_safety(id);
-    let post=miner_standby_post(brain,rules,obs,id,cell,zone,guns);
-    let goal=if let Some(post)=post {
-        let first=brain.miner_standby.insert(id,post).is_none();
-        if first {log::info!("auto play: v63_miner_standby tick={now} actor={id} post={post:?}");}
-        if cell_distance(cell,post)>2 && obs.destination(id)==Some(post) {return;}
-        if cell_distance(cell,post)>2 {Goal::Move{cell:post}} else {Goal::Stop}
-    } else {
-        if brain.miner_standby.insert(id,cell).is_none() {
-            log::info!("auto play: v63_miner_standby tick={now} actor={id} no_safe_post=true");
-        }
-        Goal::Stop
-    };
-    if matches!(goal,Goal::Stop) && obs.destination(id).is_none()
-        && obs.attack_target(id).is_none()
-        && brain.census.units.iter().any(|u|u.entity_id==id
-            && matches!(u.mission.known(),Some(MissionType::Guard|MissionType::Sleep)))
-    {return;}
-    if admits(rules,obs,id,&goal) {
-        let _=out.want(id,0,goal);
-    }
-}
-
-/// Interrupt only threatened miners, at most two per frame. The temporary
-/// Avoid command uses the normal order gate; deliberately forget the old
-/// Harvest primary so Mission Resume does not send it straight back to the
-/// dangerous ore. Harvest is selected anew after the safety cooldown.
-pub(super) fn harvester_safety(
-    brain: &mut AssistBrain, rules: &RuleSet,
-    obs: &Observation<'_>, out: &mut Outbox,
-) {
-    let now = obs.tick();
-    brain.miner_avoid_until.retain(|_,until| *until > now);
-    if brain.census.refinery_cells.is_empty() {
-        return;
-    }
-    let visible: Vec<_> = brain.census.enemies.iter()
-        .filter(|enemy| obs.is_cell_visible(enemy.cell.0, enemy.cell.1))
-        .map(|enemy| (enemy.entity_id,enemy.cell))
-        .collect();
-    if visible.is_empty() { return; }
-    let mut issued = 0;
-    for unit in &brain.census.units {
-        if issued >= MINER_ESCAPE_PER_FRAME { break; }
-        let id = unit.entity_id;
-        if !unit.traits.harvester || !unit.controllable() || unit.in_service()
-            || obs.is_deployed(id) || brain.miner_avoid_until.contains_key(&id)
-            || out.ordered_this_frame(id)
-        {
-            continue;
-        }
-        if !visible.iter().any(|(enemy_id,enemy_cell)| {
-            miner_in_danger(rules, obs, *enemy_id, *enemy_cell, id, unit.cell)
-        }) { continue; }
-        let Some(ty) = obs.object_type(rules,unit.type_id) else { continue; };
-        let enemy_cells: Vec<_> = visible.iter().map(|(_,cell)| *cell).collect();
-        let seen:Vec<_>=obs.visible_enemy_entities().collect();
-        let guns=super::safety::envelopes(rules,obs,id,&seen,true);
-        let Some(post)=miner_standby_post(brain,rules,obs,id,unit.cell,ty.movement_zone,&guns)
-            .or_else(||safe_miner_post(obs,ty.movement_zone,unit.cell,
-                &brain.census.refinery_cells,&enemy_cells).filter(|post|
-                    mining_leg_safe(brain,obs,ty.movement_zone,unit.cell,*post,&guns)))
-        else {continue;};
-        if issue_tracked(
-            &mut brain.tracked, brain.trace, out, rules, obs,
-            id, TrackedKind::Avoid, None, Some(post), Goal::Move { cell: post },
-        ) {
-            brain.tracked.forget_primary(id);
-            brain.miner_avoid_until.insert(id, now.saturating_add(MINER_ESCAPE_FRAMES));
-            issued += 1;
-            log::debug!("auto play: harvester {id} flees visible threat toward {post:?}");
-        }
-    }
-}
-
 /// An Enslaves= mobile producer is a refinery that must be placed *beside*
 /// ore, not a normal harvester. This is the rule-driven version of the Yuri
 /// Slave Miner: the deployed type has ResourceDestination= and spawns the
@@ -3455,434 +3345,6 @@ pub(super) fn slave_miners(
 
 /// Put an idle harvester back on the ore.
 ///
-/// The miner's state machine (`SearchOre → Harvest → ReturnToRefinery → Dock`)
-/// is driven by the simulation once the object is on `Harvest`, but a
-/// harvester that rolled out of a war factory can sit on its birth posture
-/// and the machine never starts. Every harvester this brain owns that is not
-/// already harvesting is given the click the player would give it; the field
-/// search is the mission's job, so the cell is the unit's own.
-fn mineral_bucket(cell:(u16,u16))->(u16,u16) {(cell.0/8,cell.1/8)}
-
-/// Adjacent eight-cell buckets are parts of one working district, not
-/// competing mineral fields. Deterministic flood fill of the existing
-/// ore survey (no map or enemy reads). The lowest bucket is its key.
-fn mining_districts(patches:&[super::ore::Patch])
-    ->(BTreeMap<(u16,u16),(u16,u16)>,BTreeMap<(u16,u16),u32>) {
-    let stocks:BTreeMap<_,_>=patches.iter()
-        .map(|p|(mineral_bucket(p.cell),p.stock)).collect();
-    let mut pending:BTreeSet<_>=stocks.keys().copied().collect();
-    let mut membership=BTreeMap::new();
-    let mut totals=BTreeMap::new();
-    while let Some(seed)=pending.iter().next().copied() {
-        pending.remove(&seed);
-        let mut stack=vec![seed];
-        let mut total=0u32;
-        while let Some(at)=stack.pop() {
-            membership.insert(at,seed);
-            total=total.saturating_add(stocks[&at]);
-            for (dx,dy) in [(-1i32,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)] {
-                let (Ok(x),Ok(y))=(u16::try_from(i32::from(at.0)+dx),
-                    u16::try_from(i32::from(at.1)+dy)) else{continue;};
-                if pending.remove(&(x,y)){stack.push((x,y));}
-            }
-        }
-        totals.insert(seed,total);
-    }
-    (membership,totals)
-}
-
-/// Prefer a meaningful uncovered district to a second/third truck at
-/// the same seam, while retaining the last worker of a productive field.
-fn coverage_transfer(old_workers:usize,new_workers:usize,new_stock:u32)->bool {
-    old_workers>=2 && new_workers==0 && new_stock>=55
-}
-
-#[cfg(all(test, tests_sim_p_s))]
-#[test]
-fn v90_mine_districts_merge_neighboring_buckets_but_not_separate_fields() {
-    let patches=[
-        super::ore::Patch{cell:(11,11),stock:30},
-        super::ore::Patch{cell:(17,14),stock:30},
-        super::ore::Patch{cell:(60,60),stock:85},
-        super::ore::Patch{cell:(100,52),stock:65},
-    ];
-    let (membership,stock)=mining_districts(&patches);
-    assert_eq!(stock.len(),3);
-    assert_eq!(membership[&(1,1)],membership[&(2,1)]);
-    assert_eq!(stock[&(1,1)],60);
-    assert!(coverage_transfer(2,0,60));
-    assert!(!coverage_transfer(1,0,60));
-    assert!(!coverage_transfer(3,1,60));
-    assert!(!coverage_transfer(3,0,54));
-}
-
-fn patch_capacity(stock:u32)->usize {
-    stock.div_ceil(55).clamp(1,3) as usize
-}
-
-#[cfg(all(test, tests_sim_p_s))]
-#[test]
-fn v89_miner_patch_capacity_is_bounded() {
-    assert_eq!(mineral_bucket((31,32)),(3,4));
-    assert_eq!(patch_capacity(1),1);
-    assert_eq!(patch_capacity(55),1);
-    assert_eq!(patch_capacity(56),2);
-    assert_eq!(patch_capacity(110),2);
-    assert_eq!(patch_capacity(500),3);
-}
-
-pub(super) fn harvesters(
-    brain: &mut AssistBrain,
-    rules: &RuleSet,
-    obs: &Observation<'_>,
-    out: &mut Outbox,
-) {
-    let tick = obs.tick();
-    if tick%15!=0 {return;}
-    brain.miner_rejected.retain(|_, (_, until)| *until > tick);
-    // Bound long-lived state even if many crate miners die or change owner.
-    if tick % 300 == 0 {
-        let miners: BTreeSet<u64> = brain.census.units.iter()
-            .filter(|unit| unit.traits.harvester && unit.controllable())
-            .map(|unit| unit.entity_id).collect();
-        brain.miner_journeys.retain(|id, _| miners.contains(id));
-        brain.miner_fields.retain(|id, _| miners.contains(id));
-        brain.miner_idle_since.retain(|id, _| miners.contains(id));
-        brain.miner_standby.retain(|id,_|miners.contains(id));
-    }
-    let harvest = MissionId::from_known(MissionType::Harvest);
-    let unload = MissionId::from_known(MissionType::Unload);
-    let idle: Vec<(u64, (u16, u16), crate::sim::intern::InternedId, MissionId)> = brain
-        .census
-        .units
-        .iter()
-        .filter(|unit| {
-            unit.traits.harvester
-                && !unit.hand
-                && unit.orderable
-                && !unit.in_service()
-                // An Enslaves= chassis is a mobile *refinery*, not a
-                // conventional ore truck. It must deploy beside ore and let
-                // its spawned workers harvest. Harvest on it merely executes
-                // the native slave-manager prologue, never drives to the seam.
-                && obs.object_type(rules, unit.type_id)
-                    .is_some_and(|ty| ty.enslaves.is_none()
-                        && ty.category == ObjectCategory::Vehicle)
-                && unit.mission != unload
-        })
-        .map(|unit| (unit.entity_id, unit.cell, unit.type_id, unit.mission))
-        .collect();
-    // The spending decision already surveyed the same ore and counted its
-    // density. One snapshot for purchase and dispatch, not two stale answers.
-    let anchor = brain.census.base_cell;
-    let patches: Vec<_> = brain.ore_scan.as_ref()
-        .map(|survey| survey.patches.clone()).unwrap_or_default();
-    let visible:Vec<_>=obs.visible_enemy_entities().collect();
-    // What the trucks must not be sent into. Ore inside an enemy base is the
-    // wishlist's "the harvester walks into the enemy base to mine": the field is
-    // real and the trip is a donation.
-    let space = super::terrain::Space::read(obs, rules, &brain.census.home_cells, anchor);
-    // The current native destination and our real issued journeys are
-    // evidence of work allocation. A returning loaded truck is not a
-    // new request for an idle miner. Keep the estimate local to this pass.
-    let (districts,district_stock)=mining_districts(&patches);
-    let district=|at|districts.get(&mineral_bucket(at)).copied();
-    let mut assigned=BTreeMap::new();
-    let mut loads:BTreeMap<(u16,u16),usize>=BTreeMap::new();
-    let mut observed_assignments=Vec::new();
-    for u in brain.census.units.iter().filter(|u|u.traits.harvester && u.controllable()
-        && obs.object_type(rules,u.type_id).is_some_and(|ty|ty.enslaves.is_none()
-            && ty.category==ObjectCategory::Vehicle)) {
-        let id=u.entity_id;
-        let at=brain.miner_journeys.get(&id).map(|(at,_,_)|*at)
-            .or_else(||brain.miner_fields.get(&id).copied())
-            .filter(|at|district(*at).is_some())
-            .or_else(||obs.destination(id).filter(|at|brain.ore_known.contains_key(at)))
-            .or_else(||(u.mission==harvest && brain.ore_known.contains_key(&u.cell)).then_some(u.cell));
-        if let Some((at,key))=at.and_then(|at|district(at).map(|key|(at,key))) {
-            assigned.insert(id,key);
-            *loads.entry(key).or_default()+=1;
-            observed_assignments.push((id,at));
-        }
-    }
-    // Returning trucks have no ore destination during Enter/Unload, but
-    // they still service their old district. Never count those seats as free.
-    brain.miner_fields.retain(|_,at|district(*at).is_some());
-    brain.miner_fields.extend(observed_assignments);
-    let mobile=brain.census.available_ground_fighters(rules,obs);
-    let mut transferred=false;
-    for (id, cell, type_id, mission) in idle {
-        if ordered_this_frame(out, id)
-            || brain.miner_avoid_until.get(&id).is_some_and(|until| *until > tick)
-        {
-            continue;
-        }
-        let Some(zone) = obs.object_type(rules, type_id).map(|ty| ty.movement_zone)
-            else { continue; };
-        let guns=super::safety::envelopes(rules,obs,id,&visible,true);
-        let safe=|field:(u16,u16)|space.ground_at(field).buildable()
-            && mining_leg_safe(brain,obs,zone,cell,field,&guns)
-            && !brain.miner_rejected.get(&id).is_some_and(|(blocked,end)|
-                *blocked==field && tick<*end)
-            && (!obs.is_cell_visible(field.0,field.1) || super::ore::at(rules,obs,field));
-        let bay_distance=|field:(u16,u16)|brain.census.refinery_cells.iter()
-            .map(|bay|cell_distance(*bay,field)).min().unwrap_or(i32::MAX/4);
-        let own_district=assigned.get(&id).copied();
-        let total_load=|field|district(field).and_then(|key|loads.get(&key).copied()).unwrap_or(0);
-        let load=|field|total_load(field).saturating_sub(
-            if district(field).is_some() && district(field)==own_district {1}else{0});
-        let stock=|field|district(field).and_then(|key|district_stock.get(&key).copied()).unwrap_or(0);
-        let full=|p:&super::ore::Patch|load(p.cell)>=patch_capacity(stock(p.cell));
-        let rank=|p:&super::ore::Patch|(
-            full(p),bay_distance(p.cell)+cell_distance(cell,p.cell)
-                +12*(load(p.cell).min(8) as i32),
-            std::cmp::Reverse(stock(p.cell)),p.cell);
-        let allowed=|p:&super::ore::Patch|bay_distance(p.cell)<=64
-            && (bay_distance(p.cell)<=24 || stock(p.cell)>=55)
-            && cell_distance(cell,p.cell)<=super::ore::REMOTE_WORK_CELLS
-            && (bay_distance(p.cell)<=36 || (mobile>=4
-                && obs.is_cell_revealed(p.cell.0,p.cell.1))) && safe(p.cell);
-        let local=patches.iter().filter(|p|bay_distance(p.cell)<=24 && allowed(p))
-            .min_by_key(|p|rank(p));
-        let retained=patches.iter().filter(|p|own_district.is_some()
-            && district(p.cell)==own_district && allowed(p)).min_by_key(|p|rank(p));
-        let uncovered=patches.iter().filter(|p|allowed(p)
-            && district(p.cell)!=own_district && stock(p.cell)>=55 && total_load(p.cell)==0)
-            .min_by_key(|p|rank(p));
-        let old_workers=own_district.and_then(|key|loads.get(&key).copied()).unwrap_or(0);
-        let redistribute=!transferred && retained.is_some()
-            && uncovered.is_some_and(|p|coverage_transfer(old_workers,total_load(p.cell),stock(p.cell)))
-            && !brain.miner_journeys.contains_key(&id)
-            && obs.miner_cargo_bales(id)==Some(0)
-            && !(obs.is_cell_visible(cell.0,cell.1) && super::ore::at(rules,obs,cell));
-        let remote=patches.iter().filter(|p|allowed(p)).min_by_key(|p|rank(p));
-        // The first truck still uses the nearest useful field. Additional
-        // idle trucks open uncovered safe districts; an existing assignment
-        // survives the return to a bay, rather than being forgotten there.
-        let choice=if redistribute {uncovered}
-            else if retained.is_some(){retained}
-            else if !assigned.is_empty(){uncovered.or(remote).or(local)}
-            else {local.or(remote)};
-        let target=if !redistribute && obs.is_cell_visible(cell.0,cell.1)
-            && super::ore::at(rules,obs,cell) && safe(cell)
-            && (own_district.is_none() || district(cell)==own_district)
-        {Some(cell)}else{choice.map(|p|p.cell)};
-        let switch_district=target.is_some_and(|at|district(at)!=own_district)
-            && (redistribute || retained.is_none());
-        let planned_district=target.and_then(district);
-        let native_mismatch=obs.destination(id).is_some_and(|at|
-            brain.ore_known.contains_key(&at) && district(at).is_some()
-                && district(at)!=planned_district);
-        let redirect_empty=target.is_some() && mission==harvest
-            && obs.miner_cargo_bales(id)==Some(0) && native_mismatch
-            && !brain.miner_journeys.contains_key(&id);
-        // A loaded truck returning to its own bay is not searching for ore.
-        // Preserve native unloading; never replace it with another expedition.
-        let returning=obs.miner_cargo_bales(id).is_some_and(|bales|bales>0)
-            && obs.own_destination_object(id).is_some_and(|bay|
-                obs.owns_object(bay) && obs.entity_type(rules,bay)
-                    .is_some_and(|ty|ty.resource_destination)
-                    && obs.observed_object_cell(bay).is_some_and(|at|
-                        !hostile_mining_ground(brain,at)
-                        && super::safety::safe_leg(&guns,cell,at,true)));
-        if returning {brain.miner_standby.remove(&id);continue;}
-        let destination=obs.destination(id);
-        if switch_district && mission==harvest && obs.miner_cargo_bales(id)==Some(0)
-            && !brain.miner_journeys.contains_key(&id) {
-            if let Some(at)=destination.filter(|at|brain.ore_known.contains_key(at)
-                && district(*at)==planned_district
-                && mining_leg_safe(brain,obs,zone,cell,*at,&guns)) {
-                if let Some(key)=district(at) {
-                    brain.miner_fields.insert(id,at);
-                    if let Some(old)=assigned.insert(id,key) {
-                        if let Some(n)=loads.get_mut(&old){*n=n.saturating_sub(1);}
-                    }
-                    *loads.entry(key).or_default()+=1;
-                    transferred=true;
-                }
-            }
-        }
-        let unsafe_native=destination.is_some_and(|dest|{
-            let deliberate=brain.miner_journeys.get(&id).is_some_and(|(at,_,_)|*at==dest);
-            let known_seam=brain.ore_known.contains_key(&dest)
-                && (!obs.is_cell_visible(dest.0,dest.1) || super::ore::at(rules,obs,dest))
-                && bay_distance(dest)<=64;
-            !mining_leg_safe(brain,obs,zone,cell,dest,&guns)
-                || (local.is_some() && bay_distance(dest)>32 && !deliberate && !known_seam
-                    && !obs.miner_cargo_bales(id).is_some_and(|bales|bales>0))
-        });
-        let unsafe_trip=brain.miner_journeys.get(&id).is_some_and(|(dest,_,_)|
-            !mining_leg_safe(brain,obs,zone,cell,*dest,&guns)
-            || (obs.is_cell_visible(dest.0,dest.1) && !super::ore::at(rules,obs,*dest)));
-        if target.is_none() || unsafe_native || unsafe_trip {
-            // The native Harvest mission can silently pick an alternate
-            // deposit. Cancel an unsafe approach even when already moving.
-            stand_miner_down(brain,rules,obs,out,id,cell,zone,&guns);
-            continue;
-        }
-        if let Some(post)=brain.miner_standby.remove(&id) {
-            if destination==Some(post) {
-                brain.tracked.cancel_for_safety(id);
-                let _=out.want(id,0,Goal::Stop);
-                continue;
-            }
-        }
-        if redirect_empty {
-            if let Some(at)=target {
-                // A native outbound ore destination in the wrong district
-                // is a genuine opportunity to redirect an EMPTY truck.
-                // The ordinary order gate still owns acceptance.
-                if issue(brain,out,rules,obs,id,Goal::Move{cell:at}) {
-                    brain.miner_journeys.insert(id,(at,cell,tick));
-                    brain.miner_fields.insert(id,at);
-                    brain.tracked.record(tick,id,TrackedKind::Move,None,Some(at));
-                    if let Some(key)=district(at) {
-                        if let Some(old)=assigned.insert(id,key) {
-                            if let Some(n)=loads.get_mut(&old){*n=n.saturating_sub(1);}
-                        }
-                        *loads.entry(key).or_default()+=1;
-                    }
-                    transferred|=switch_district;
-                    log::info!("auto play: v90_mine_district tick={tick} actor={id} field={at:?} district={planned_district:?} rebalance={switch_district}");
-                    continue;
-                }
-            }
-        }
-        if mission == harvest && !brain.miner_journeys.contains_key(&id) {
-            // Native Harvest is already doing useful work if it is walking,
-            // carrying ore or has known ore nearby. Do not disrupt it simply
-            // because a distant high-density seam was discovered. When native
-            // keeps its Harvest mission but the empty miner stands on a spent
-            // field for 300 frames, it needs a deliberate new expedition.
-            let native_scan = (rules.general.tiberium_long_scan / 256).max(1);
-            let nearby_ore = patches.iter().any(|patch|
-                district(patch.cell)==planned_district
-                    && super::advance::cell_distance(cell, patch.cell) <= native_scan / 2
-                    && mining_leg_safe(brain,obs,zone,cell,patch.cell,&guns));
-            if obs.destination(id).is_some()
-                || obs.miner_cargo_bales(id).is_some_and(|bales| bales > 0)
-                || nearby_ore
-            {
-                brain.miner_idle_since.remove(&id);
-                continue;
-            }
-            let entry = brain.miner_idle_since.entry(id).or_insert((cell, tick));
-            if entry.0 != cell { *entry = (cell, tick); }
-            if tick.saturating_sub(entry.1) < 300 { continue; }
-            brain.miner_idle_since.remove(&id);
-            log::info!("auto play: harvester {id} idle on empty known field; surveying remote ore");
-        } else {
-            brain.miner_idle_since.remove(&id);
-        }
-        // Native Harvest scans only its own LongScan radius (YR: 48 cells),
-        // regardless of the cell named by MegaMission. If the rich seam is
-        // beyond the scan, a miner must physically drive near it FIRST.
-        // Maintain that trip across frames and only then start native Harvest.
-        if let Some((target, last_cell, last_progress)) = brain.miner_journeys.get(&id).copied() {
-            if cell_distance(cell, target) <= 3 {
-                // Keep the trip until the native Harvest request is admitted;
-                // a temporarily unready object must not lose the assignment.
-                let already=mission==harvest && obs.destination(id).is_none_or(|at|
-                    district(at)==district(target));
-                if already || issue(brain, out, rules, obs, id, Goal::Harvest { cell: target }) {
-                    brain.miner_journeys.remove(&id);
-                    brain.miner_fields.insert(id,target);
-                    brain.tracked.record(tick, id, TrackedKind::Harvest, None, None);
-                }
-                continue;
-            }
-            let progress = if cell != last_cell { tick } else { last_progress };
-            if tick.saturating_sub(progress) >= 300
-                || !obs.can_reach(zone, cell, target)
-                || !brain.ore_known.contains_key(&target)
-            {
-                brain.miner_journeys.remove(&id);
-                brain.miner_fields.remove(&id);
-                brain.miner_rejected.insert(id, (target, tick.saturating_add(900)));
-                log::debug!("auto play: miner {id} abandons stalled ore journey to {target:?}");
-            } else {
-                brain.miner_journeys.insert(id, (target, cell, progress));
-                if obs.destination(id) == Some(target) { continue; }
-                if obs.destination(id).is_some() { continue; }
-                // Navigation reached a temporary halt; retry at most after
-                // actual progress, without continually restarting its mission.
-                if issue(brain, out, rules, obs, id, Goal::Move { cell: target }) {
-                    brain.tracked.record(tick, id, TrackedKind::Move, None, Some(target));
-                }
-                continue;
-            }
-        }
-        // Do not commandeer a miner currently executing another legitimate
-        // movement (e.g. a tactical retreat) and treat it as a fresh ore hunt.
-        if obs.destination(id).is_some() { continue; }
-        let Some(target) = target else { continue; };
-        brain.miner_standby.remove(&id);
-        // Commit the remote trip as an ordinary, real Move. A 100-cell ore
-        // field cannot be harvested by repeatedly clicking Harvest from home.
-        let native_scan = (rules.general.tiberium_long_scan / 256).max(1);
-        let haul_distance=bay_distance(target);
-        if cell_distance(cell, target) > (native_scan / 2).min(12) {
-            if issue(brain, out, rules, obs, id, Goal::Move { cell: target }) {
-                brain.miner_journeys.insert(id, (target, cell, tick));
-                brain.tracked.record(tick, id, TrackedKind::Move, None, Some(target));
-                brain.miner_fields.insert(id,target);
-                if let Some(key)=district(target) {
-                    if let Some(old)=assigned.insert(id,key) {
-                        if let Some(n)=loads.get_mut(&old){*n=n.saturating_sub(1);}
-                    }
-                    *loads.entry(key).or_default()+=1;
-                }
-                transferred|=switch_district;
-                log::info!("auto play: v89_miner_trip tick={tick} actor={id} field={target:?} bay_distance={haul_distance}");
-                log::info!("auto play: v90_mine_district tick={tick} actor={id} field={target:?} district={planned_district:?} rebalance={switch_district}");
-            }
-            continue;
-        }
-        if !brain.tracked.admits(tick, id, TrackedKind::Harvest, None, None) {
-            continue;
-        }
-        if issue(brain, out, rules, obs, id, Goal::Harvest { cell: target }) {
-            brain.tracked.record(tick, id, TrackedKind::Harvest, None, None);
-            brain.miner_fields.insert(id,target);
-            if let Some(key)=district(target) {
-                if let Some(old)=assigned.insert(id,key) {
-                    if let Some(n)=loads.get_mut(&old){*n=n.saturating_sub(1);}
-                }
-                *loads.entry(key).or_default()+=1;
-            }
-            transferred|=switch_district;
-        }
-    }
-}
-
-/// How far from the house's own base a captured building may stand before it
-/// is sold rather than held, in cells.
-///
-/// Past this the building is behind the enemy's line: the house cannot walk a
-/// wrench or a defender to it, and every frame it stands is a frame it can be
-/// taken back. Inside it the same building is worth keeping and garrisoning.
-const HOLDLESS_CELLS: i32 = 36;
-
-/// A passive refund is not a defense. Never sell a remote or weak building
-/// solely because it is far from the first base: a captured refinery or lab
-/// can be the entire reason this house is still alive. Only a building that
-/// is nearly destroyed *during a currently visible attack* may be considered.
-const HOLDLESS_HEALTH: u16 = 120;
-const SALE_THREAT_CELLS: i32 = 10;
-
-/// Sell the buildings this house cannot hold.
-///
-/// A captured building is a building the house holds but did not make, and the
-/// two facts that matter are that the yard cannot replace it and that it is
-/// standing where the house cannot defend it. Held, it is worth keeping: it is
-/// power, income or a factory the enemy paid for. Behind the enemy's line it is
-/// a hostage, and the refund is worth more than the building.
-///
-/// The test for "did not make it" is the house's own build list: a type this
-/// house's yards could produce is one the house built, and a type they could not
-/// is one the house took. The yards themselves are never sold — they are the
-/// house — and a yard maker building is left alone, because it is worth packing
-/// and driving home rather than refunding.
 pub(super) fn sell_hard_to_hold(
     brain: &mut AssistBrain,
     rules: &RuleSet,
@@ -3998,6 +3460,15 @@ pub(super) fn sell_hard_to_hold(
 fn may_sell_captured(far: bool, dying: bool, threatened: bool, strategic: bool) -> bool {
     far && dying && threatened && !strategic
 }
+
+/// How far from the house's own base a captured building may stand before it
+/// is sold rather than held, in cells.
+const HOLDLESS_CELLS: i32 = 36;
+
+/// Only a building nearly destroyed during a currently visible attack may be
+/// considered for sale solely because it is far away or weak.
+const HOLDLESS_HEALTH: u16 = 120;
+const SALE_THREAT_CELLS: i32 = 10;
 
 /// How many frames between two sales.
 const SALE_GAP_FRAMES: u64 = 60;
@@ -4741,7 +4212,7 @@ pub(super) fn repair_garrisons(
     brain: &mut AssistBrain, rules: &RuleSet,
     obs: &Observation<'_>, out: &mut Outbox,
 ) {
-    if brain.director.under_attack_now() && !obs.is_campaign() && brain.cover_detail.is_empty() {return;}
+    if brain.director.under_attack_now() && brain.cover_detail.is_empty() {return;}
     // A finite specialist is spent only on useful, reachable cover. Normal
     // capture has already run; actual ownership/health determines outcomes.
     repair_campaign_cover(brain,rules,obs,out);

@@ -548,7 +548,7 @@ pub struct AssistBrain {
     /// Short-lived evasions for economically valuable harvesters.
     pub(super) miner_avoid_until: BTreeMap<u64, u64>,
     pub(super) mining_hostile_sites: BTreeMap<u64,((u16,u16),i32,u64)>,
-    pub(super) miner_standby: BTreeMap<u64,(u16,u16)>,
+    pub(super) mining: orders::MiningDirector,
     /// Observed attacker -> (last mining incident cell, expiry).
     pub(super) mine_incidents: BTreeMap<u64,((u16,u16),u64)>,
     /// Short local clearance assignment, not a permanent second army.
@@ -557,16 +557,6 @@ pub struct AssistBrain {
     /// Previously owned victim -> (visible controller, rescue deadline).
     pub(super) liberation_window: BTreeMap<u64,(u64,u64)>,
     pub(super) liberation_retry: BTreeMap<u64,u64>,
-    /// Conventional miners on an explicit journey to a *known* remote ore
-    /// seam: (destination, last observed position, last progress tick).
-    pub(super) miner_journeys: BTreeMap<u64, ((u16,u16), (u16,u16), u64)>,
-    /// Last assigned ore cell (district membership is recomputed from
-    /// remembered ore). Survives native unloading; never a hidden live query.
-    pub(super) miner_fields: BTreeMap<u64,(u16,u16)>,
-    /// Harvest mission can remain assigned with no reachable local ore.
-    /// Record a cargo-empty, stationary observation before re-dispatching.
-    pub(super) miner_idle_since: BTreeMap<u64, ((u16,u16), u64)>,
-    pub(super) miner_rejected: BTreeMap<u64, ((u16,u16), u64)>,
     /// Mobile Enslaves= refineries: sticky deployment target and progress.
     pub(super) slave_sites: BTreeMap<u64, ((u16,u16), (u16,u16), u64)>,
     /// A failed deployment cell is not retried on the next brain tick.
@@ -760,16 +750,12 @@ impl AssistBrain {
             unstuck: unstuck::Recovery::default(),
             miner_avoid_until: BTreeMap::new(),
             mining_hostile_sites: BTreeMap::new(),
-            miner_standby: BTreeMap::new(),
+            mining: orders::MiningDirector::default(),
             mine_incidents: BTreeMap::new(),
             mine_clearance: BTreeMap::new(),
             mine_clearance_retry: BTreeMap::new(),
             liberation_window: BTreeMap::new(),
             liberation_retry: BTreeMap::new(),
-            miner_journeys: BTreeMap::new(),
-            miner_fields: BTreeMap::new(),
-            miner_idle_since: BTreeMap::new(),
-            miner_rejected: BTreeMap::new(),
             slave_sites: BTreeMap::new(),
             slave_rejected: BTreeMap::new(),
             slave_pack_after: 0,
@@ -938,7 +924,11 @@ impl AssistBrain {
             // is free to be aimed again.
             if mission != attack {
                 tracked.void(unit.entity_id, tracked::TrackedKind::Attack);
-                tracked.void(unit.entity_id, tracked::TrackedKind::Engage);
+                if mission != move_mission || tracked.paused_override(unit.entity_id)
+                    .is_none_or(|step|step.kind!=tracked::TrackedKind::Engage || step.cell.is_none())
+                {
+                    tracked.void(unit.entity_id, tracked::TrackedKind::Engage);
+                }
             }
             // The march is over. An attack-move is a march with its gun up, so
             // both are held by the same two missions.
@@ -1088,17 +1078,18 @@ impl Brain for AssistBrain {
             self.assault_wait = None;
         }
         advance::prepare_siege_charge(self, rules, obs);
-        advance::ordinary::observe(self, rules, obs);
+        if !obs.forces_enabled() {advance::ordinary::observe(self,rules,obs);}
         // What the wallet can still spend, and what the house earns: the two
         // numbers every step below is gated on, so they are read once.
         let mut budget = plan::budget(rules, obs, &self.census, self.income.per_minute());
         if self.director.emergency_spending(obs) {
             budget = budget.without_reserve(obs.credits());
-        } else if let Some(floor) = self.mobilization.floor() {
-            // The normal reserve is intended to protect a tank purchase, not
-            // to make the first tank perpetually unaffordable. Release only
-            // enough of it for one native line vehicle, not the entire bank.
-            budget.free = budget.free.max(budget.without_reserve(obs.credits()).free.min(floor));
+        } else if let Some(price)=composition::basic_miner_floor(self,rules,obs)
+            .or_else(||composition::core_armour_floor(self,rules,obs))
+            .or_else(||self.mobilization.floor()) {
+            // Release a basic purchase floor only at the original wallet
+            // boundary, before any producer spends or reserves money.
+            budget.free=budget.free.max(budget.without_reserve(obs.credits()).free.min(price));
         }
         // One line every forty seconds (600 frames at 15 a second), the same
         // cadence the board and the yard deploy log on: "the AI builds nothing"
@@ -1309,6 +1300,7 @@ impl Brain for AssistBrain {
         // side effects later discarded by L2. Keep the original pass order:
         // that order has been tuned against winning fixed-seed replays.
         // The fifth key only changes actor eligibility, never these switches.
+        let mut remaining=budget;
         if obs.production_enabled() {
             if self.naval_demand_at.is_none_or(|at|obs.tick().saturating_sub(at)>=120) {
                 self.naval_demand=composition::naval_need(self,rules,obs);
@@ -1319,7 +1311,7 @@ impl Brain for AssistBrain {
             // The yard's new QueueProduction is already a commitment this
             // frame. Give the independent factory lines the remaining budget.
             let yard_cost = plan::proposed_cost(rules,obs,out);
-            composition::fill_lines(self, rules, obs, &budget.after_commitment(yard_cost), out);
+            remaining=composition::fill_lines(self,rules,obs,&budget.after_commitment(yard_cost),out);
             if obs.tick() % 600 == 0 {
                 if let Some(survey)=self.ore_scan.as_ref() {
                     log::info!("auto play: v57_income_state tick={} miners={} bays={} target_miners={} target_bays={} ore={} income={} cash={} income_bank={}",
@@ -1338,10 +1330,9 @@ impl Brain for AssistBrain {
             orders::managed(self, rules, obs, obs.tick(), out);
         }
         if obs.production_enabled() && !obs.has_pending_production_commands() {
-            let repair_budget = budget.after_commitment(plan::proposed_cost(rules,obs,out))
-                .reserving(if self.director.under_attack_now() { 0 }
-                    else { self.yard_reserve.saturating_add(self.quality_reserve) });
-            orders::repairs(self, rules, obs, &repair_budget, out);
+            // The returned producer budget already accounts for its debt
+            // and holds. Do not re-open the original wallet for repairs.
+            orders::repairs(self, rules, obs, &remaining, out);
         }
         if obs.abilities_enabled() {
             orders::supers(self, rules, obs, out);
@@ -1386,6 +1377,10 @@ impl Brain for AssistBrain {
             // Safe local cover is a legitimate defence during a raid.
             // Active shooters and a minimal mobile screen are protected.
             orders::garrison(self, rules, obs, out);
+            // Strategic loans (capture, garrison, transport) are settled
+            // before ordinary orders and shared tactical passes.
+            readiness::refresh(self,rules,obs);
+            advance::ordinary::observe(self,rules,obs);
             advanced::protect_base(self, rules, obs, out);
             advanced::station_home_reserve(self, rules, obs, out);
             advanced::secure_outpost(self, rules, obs, out);
@@ -1435,6 +1430,10 @@ impl Brain for AssistBrain {
             // currently observed strategic prize. Ordinary advance excludes
             // its members until release, even when no new order is needed.
             joint_ops::Director::run(self, rules, obs, out);
+            // Joint loans can change eligibility. Both ordinary issuers
+            // read the same partition; the explicit joint reservation is
+            // consulted by ordinary::observe.
+            advance::ordinary::observe(self,rules,obs);
             let legacy_advancing=advance::advance(self,rules,obs,out);
             let ordinary_advancing=advance::ordinary::run(self,rules,obs,out);
             let advancing=legacy_advancing || ordinary_advancing;

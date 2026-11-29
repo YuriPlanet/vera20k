@@ -119,7 +119,7 @@ pub(in crate::sim::strategy::assist) fn observe(
         if brain.tracked.live_intent(obs.tick(),id).is_none_or(|(kind,_)|
             matches!(kind,TrackedKind::Attack|TrackedKind::AttackMove|
                 TrackedKind::Move|TrackedKind::Guard))
-            && brain.tracked.pending_resume(obs.tick(),id).is_none()
+            && brain.tracked.paused_override(id).is_none()
         {
             brain.tracked.forget_primary(id);
             for kind in [TrackedKind::Attack,TrackedKind::AttackMove,
@@ -215,7 +215,11 @@ fn select_focus(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         e.entity_id));
     // Bounded strategic search; near candidates first, keep the existing
     // objective if its actual participating cohort can still reach it.
-    for e in options.into_iter().take(16) {
+    let head=options.len().min(16);
+    let tail=&options[head..];
+    let offset=(now/PLAN) as usize%tail.len().max(1);
+    for e in options[..head].iter().chain(tail.iter().cycle().skip(offset)
+        .take(tail.len().min(8))).copied() {
         let lead=attackers.iter().filter(|u|!blocked(brain,now,u.entity_id,e.entity_id)
             && targets::unit_target_reachable(&e,u,rules,obs))
             .min_by_key(|u|(cell_distance(u.cell,e.cell),u.entity_id));
@@ -243,20 +247,6 @@ fn assign(brain:&mut AssistBrain,obs:&Observation<'_>,u:&Unit,e:EnemyEntity) {
 
 fn leave_job(brain:&mut AssistBrain,id:u64) {
     if let Some(job)=brain.ordinary.jobs.remove(&id) {release_primary(brain,id,job.target);}
-}
-
-fn settle_override(brain:&mut AssistBrain,obs:&Observation<'_>,id:u64)->bool {
-    if brain.tracked.live_intent(obs.tick(),id).is_some_and(|(kind,_)|
-        kind.temporary() || matches!(kind,TrackedKind::Capture|TrackedKind::Enter|TrackedKind::Deploy))
-    {return false;}
-    if let Some((_,paused))=brain.tracked.pending_resume(obs.tick(),id) {
-        if obs.destination(id).is_some() && obs.destination(id)==paused.cell
-            && obs.tick().saturating_sub(paused.at)<240 {return false;}
-        // This commander resumes its own Job, not a stale Guard/Move
-        // remembered by the old mission-resume pass.
-        brain.tracked.complete_resume(id);
-    }
-    true
 }
 
 fn return_or_hold(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
@@ -292,11 +282,11 @@ fn return_or_hold(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
 pub(in crate::sim::strategy::assist) fn run(
     brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,out:&mut Outbox,
 )->bool {
-    observe(brain,rules,obs);
     if brain.ordinary.roster.is_empty() {return false;}
     let now=obs.tick();
     let mut units:Vec<_>=brain.census.units.iter().copied()
-        .filter(|u|member(brain,u.entity_id)).collect();
+        .filter(|u|member(brain,u.entity_id) && eligible(brain,rules,obs,u)).collect();
+    if units.is_empty(){return false;}
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let by_id:BTreeMap<_,_>=visible.iter().map(|e|(e.entity_id,*e)).collect();
     let old_focus=brain.ordinary.focus;
@@ -340,7 +330,7 @@ pub(in crate::sim::strategy::assist) fn run(
     for u in units.iter().filter(|u|now%REVIEW==u.entity_id%REVIEW) {
         if issued>=super::ADVANCE_ORDERS_PER_FRAME {break;}
         let id=u.entity_id;
-        if out.ordered_this_frame(id) || !settle_override(brain,obs,id) {continue;}
+        if out.ordered_this_frame(id) || !super::super::mission::owner_ready(brain,obs,id,u.cell) {continue;}
         let native=obs.attack_target(id).and_then(|t|by_id.get(&t).copied())
             .filter(|e|allowed(brain,rules,obs,*e));
         let native_ready=native.is_some_and(|e|ready(rules,obs,u,e)

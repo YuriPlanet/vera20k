@@ -366,7 +366,12 @@ pub(super) fn run(
             || by_target.contains_key(&unit.entity_id) || homing.contains_key(&unit.entity_id)
             || !sidestep.is_some_and(|target|obs.attack_target(unit.entity_id)==Some(target)
                 && obs.engage(rules,unit.entity_id,target)==crate::sim::control::observation::Engage::Ready)) {continue;}
-        if !unit.traits.combat || !unit.controllable() {
+        if !(unit.traits.combat || super::orders::ore_truck(rules,obs,unit))
+            || !unit.controllable() {
+            continue;
+        }
+        if super::orders::ore_truck(rules,obs,unit)
+            && unit.mission.known()==Some(crate::sim::mission::MissionType::Unload) {
             continue;
         }
         // A unit walking into a building or a depot keeps its destination: a
