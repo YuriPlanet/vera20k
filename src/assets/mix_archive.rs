@@ -66,6 +66,8 @@ use crate::util::read_helpers::{read_u16_le, read_u32_le};
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 mod external;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) use external::read_stats;
 
 /// MIX flags bit: file index is Blowfish-encrypted (with RSA key block).
 const FLAG_ENCRYPTED: u16 = 0x0002;
@@ -231,6 +233,27 @@ impl SharedBytes {
                     std::hint::black_box(touched);
                 });
         }
+    }
+}
+
+// The browser build's (and its host tests').
+#[cfg(any(
+    all(test, feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+impl SharedBytes {
+    /// The bytes as one `Arc`, without a copy when they are a whole
+    /// allocation of their own, as an entry an external archive read for this
+    /// share is; else copied out of the storage they share.
+    pub fn into_arc(self) -> Arc<[u8]> {
+        if let MixBytes::Owned(bytes) = &self.0.bytes
+            && self.0.start == 0
+            && self.0.len == bytes.len()
+        {
+            return bytes.clone();
+        }
+        Arc::from(&*self)
     }
 }
 

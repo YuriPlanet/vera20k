@@ -1208,6 +1208,14 @@ impl AssetManager {
         }
         let (named, entry_id) = self.lookup_asset_entry(name)?;
         log::trace!("Found '{}' in {}", name, named.name);
+        // The browser build copies from a share: an entry of an archive read
+        // on demand is then not kept beside the caller's own copy (a theater
+        // load reads every TMP of the theater this way). A failed read is
+        // remembered, so the lookup below reads nothing again.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if let Some(data) = named.archive.get_shared_by_id(entry_id) {
+            return Some(data.to_vec());
+        }
         named.archive.get_by_id(entry_id).map(|data| data.to_vec())
     }
 
@@ -1397,7 +1405,13 @@ impl AssetManager {
         } else {
             let (named, entry_id) = self.lookup_asset_entry(name)?;
             MixFileLoad {
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 bytes: Arc::from(named.archive.get_by_id(entry_id)?),
+                // The browser build caches the share itself: an entry of an
+                // archive read on demand is then held once, here, not also
+                // kept by the archive for borrowed lookups.
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                bytes: named.archive.get_shared_by_id(entry_id)?.into_arc(),
                 source_archive: Arc::from(named.name.as_str()),
                 #[cfg(test)]
                 entry_id,

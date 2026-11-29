@@ -5,7 +5,12 @@
 //! each entry the first time it is asked for, then kept for the archive's
 //! life so borrowed `&[u8]` lookups stay valid. A nested archive is a range
 //! of the same file and opens the same way.
+//!
+//! Kept entries are what this design costs in wasm memory, which never
+//! shrinks, so [`read_stats`] counts them (and the entries read for one
+//! caller alone) for the memory stage log (`util::memory_stage`).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use super::{
@@ -22,6 +27,50 @@ pub(super) struct ExternalMix {
     /// Each index entry's bytes, in the index's sorted order. `None` once a
     /// read failed: logged once, it then reads as a missing entry.
     entries: Box<[OnceLock<Option<Arc<[u8]>>>]>,
+}
+
+/// Entries kept now by every open external archive, and their bytes.
+static KEPT_ENTRIES: AtomicUsize = AtomicUsize::new(0);
+static KEPT_BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Entries read for one caller alone (shares not kept) so far, and their
+/// bytes: these leave memory with their caller.
+static SHARED_READS: AtomicUsize = AtomicUsize::new(0);
+static SHARED_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// What the external archives have read, for the memory stage log.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReadStats {
+    /// Entries kept for borrowed lookups by the archives open now.
+    pub kept_entries: usize,
+    pub kept_bytes: usize,
+    /// Entries read for a share alone since the page opened.
+    pub shared_reads: usize,
+    pub shared_bytes: usize,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn read_stats() -> ReadStats {
+    ReadStats {
+        kept_entries: KEPT_ENTRIES.load(Ordering::Relaxed),
+        kept_bytes: KEPT_BYTES.load(Ordering::Relaxed),
+        shared_reads: SHARED_READS.load(Ordering::Relaxed),
+        shared_bytes: SHARED_BYTES.load(Ordering::Relaxed),
+    }
+}
+
+impl Drop for ExternalMix {
+    /// The kept entries leave memory with the archive (a theater's archives
+    /// when the next match plays another theater).
+    fn drop(&mut self) {
+        let (count, bytes) = self
+            .entries
+            .iter()
+            .filter_map(|slot| slot.get()?.as_ref())
+            .fold((0, 0), |(count, bytes), kept| (count + 1, bytes + kept.len()));
+        KEPT_ENTRIES.fetch_sub(count, Ordering::Relaxed);
+        KEPT_BYTES.fetch_sub(bytes, Ordering::Relaxed);
+    }
 }
 
 impl MixArchive {
@@ -53,8 +102,15 @@ impl MixArchive {
         entry: &MixEntry,
     ) -> Option<&'a [u8]> {
         let slot = external.entries.get(self.entries.element_offset(entry)?)?;
-        slot.get_or_init(|| self.read_external_entry(external, entry))
-            .as_deref()
+        slot.get_or_init(|| {
+            let bytes = self.read_external_entry(external, entry);
+            if let Some(kept) = &bytes {
+                KEPT_ENTRIES.fetch_add(1, Ordering::Relaxed);
+                KEPT_BYTES.fetch_add(kept.len(), Ordering::Relaxed);
+            }
+            bytes
+        })
+        .as_deref()
     }
 
     /// [`Self::get_shared_by_id`]'s bytes: the kept ones when read already,
@@ -70,9 +126,15 @@ impl MixArchive {
             return kept.clone();
         }
         let bytes = self.read_external_entry(external, entry);
-        if bytes.is_none() {
+        match &bytes {
+            Some(read) => {
+                SHARED_READS.fetch_add(1, Ordering::Relaxed);
+                SHARED_BYTES.fetch_add(read.len(), Ordering::Relaxed);
+            }
             // A failure is logged once, as for a borrowed lookup.
-            let _ = slot.set(None);
+            None => {
+                let _ = slot.set(None);
+            }
         }
         bytes
     }
@@ -272,6 +334,43 @@ mod tests {
         assert!(MixArchive::from_bytes(short.clone()).is_err());
         let file = fake::file(short);
         assert!(MixArchive::from_external(file, 0, 10).is_err());
+    }
+
+    #[test]
+    fn kept_entries_are_counted_until_their_archive_goes() {
+        // Other tests run beside this one and count their own few bytes, so
+        // a 1 MiB entry is told apart by a margin.
+        const BIG: usize = 1 << 20;
+        const MARGIN: usize = 64 << 10;
+        let near = |value: usize, expected: usize| value.abs_diff(expected) < MARGIN;
+        let before = read_stats();
+        let (_, external) = open(archive(&[(1, &vec![7u8; BIG]), (2, &vec![8u8; BIG])]));
+        assert_eq!(external.get_by_id(1).map(<[u8]>::len), Some(BIG));
+        let kept = read_stats();
+        assert!(near(kept.kept_bytes, before.kept_bytes + BIG));
+        // A share of an unread entry is counted as read, not kept.
+        assert_eq!(external.get_shared_by_id(2).map(|bytes| bytes.len()), Some(BIG));
+        let shared = read_stats();
+        assert!(near(shared.kept_bytes, before.kept_bytes + BIG));
+        assert!(shared.shared_bytes >= before.shared_bytes + BIG);
+        drop(external);
+        assert!(near(read_stats().kept_bytes, before.kept_bytes));
+    }
+
+    #[test]
+    fn a_share_read_alone_becomes_one_arc_without_a_copy() {
+        let (_, external) = open(archive(&[(1, b"alone"), (2, b"kept")]));
+        let shared = external.get_shared_by_id(1).unwrap();
+        let pointer = shared.as_ptr();
+        let arc = shared.into_arc();
+        assert_eq!(&arc[..], b"alone");
+        assert_eq!(arc.as_ptr(), pointer);
+        // A kept entry's share is the kept allocation itself.
+        let kept = external.get_by_id(2).unwrap().as_ptr();
+        assert_eq!(external.get_shared_by_id(2).unwrap().into_arc().as_ptr(), kept);
+        // A view into an archive in memory is copied out.
+        let in_memory = MixArchive::from_bytes(archive(&[(3, b"view")])).unwrap();
+        assert_eq!(&in_memory.get_shared_by_id(3).unwrap().into_arc()[..], b"view");
     }
 
     #[test]

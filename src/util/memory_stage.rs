@@ -8,4 +8,15 @@
 pub fn log(stage: &str) {
     let bytes = core::arch::wasm32::memory_size::<0>() as u64 * 65_536;
     log::info!("Memory after {stage}: wasm {} MiB", bytes >> 20);
+    // How much of it the archives read on demand hold: entries kept for
+    // borrowed lookups, and entries read for one caller alone (gone with
+    // it, but they raised memory while they lived).
+    let read = crate::assets::mix_archive::read_stats();
+    log::info!(
+        "Archive entries after {stage}: {} kept ({} MiB), {} read for a share ({} MiB in all)",
+        read.kept_entries,
+        read.kept_bytes >> 20,
+        read.shared_reads,
+        read.shared_bytes >> 20
+    );
 }
