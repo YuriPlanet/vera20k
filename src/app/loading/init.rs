@@ -4236,6 +4236,13 @@ fn load_map_first_step(
                                                                     // `PostDestructionWallCleanup @ 0x00480630` in that grid. Taken before
                                                                     // the post-map tail places scenario-start crates, which are appended
                                                                     // from the live grid below.
+                                                                    // The browser's render scale follows the art this
+                                                                    // match loaded: a launch straight into a match
+                                                                    // starts with rules that read no art yet.
+                                                                    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                                                                    crate::browser_render_scale::choose(
+                                                                        rules.art().declares_any_picture(),
+                                                                    );
                                                                     // The browser build's: rubble for the match's
                                                                     // building types alone.
                                                                     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
