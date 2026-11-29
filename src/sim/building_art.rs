@@ -67,6 +67,10 @@ pub struct BuildingArt {
     stuff_enabled: bool,
     /// Building+6E4: OnConstructionComplete's one-time allocation guard.
     actually_placed: bool,
+    /// The roof/front art choice retained for the current factory Unload.
+    /// The product can release radio contact 0 before the door finishes closing.
+    #[serde(default)]
+    factory_unload_roof: Option<bool>,
     /// Ares BuildingExt `FreeUnits_Done` (`+0xC`): a Place has reached the
     /// free-unit block (BuildingClass_Place_SkipFreeUnits, `10036860`).
     #[serde(default)]
@@ -112,6 +116,18 @@ impl BuildingTintSample {
 impl BuildingArt {
     pub fn wall_tower_variant(&self) -> i32 {
         self.wall_tower_variant
+    }
+
+    pub(crate) fn set_factory_unload_roof(&mut self, roof: bool) {
+        self.factory_unload_roof = Some(roof);
+    }
+
+    pub(crate) fn clear_factory_unload_roof(&mut self) {
+        self.factory_unload_roof = None;
+    }
+
+    pub fn factory_unload_roof(&self) -> Option<bool> {
+        self.factory_unload_roof
     }
 
     /// PowerDown451690's turret branch writes Building+5FC = -1 (4516EE).
@@ -286,6 +302,7 @@ impl Default for BuildingArt {
             storage: BuildingStorage::default(),
             stuff_enabled: true,
             actually_placed: false,
+            factory_unload_roof: None,
             free_units_done: false,
             tint_sample: None,
         }

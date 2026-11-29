@@ -2095,13 +2095,23 @@ fn factory_unload_art<'a>(
     if !held.unwrap_or(unloading) {
         return None;
     }
-    // `contact0` is radio slot 0's object.
-    let roof = entity
+    // `contact0` is radio slot 0's object. Unload start retains its roof/front
+    // choice because the product can release the contact before the door closes.
+    let live_roof = entity
         .place
         .contact0
         .as_ref()
         .and_then(|product| sim.interner().object_type(product.type_ref, rules))
         .is_some_and(|object| object.jumpjet || object.balloon_hover);
+    let roof = if unloading {
+        entity
+            .place
+            .structure
+            .and_then(|art| art.factory_unload_roof)
+            .unwrap_or(live_roof)
+    } else {
+        live_roof
+    };
     let door = &art.factory_door;
     let (body, under_door) = if roof {
         (
