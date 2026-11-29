@@ -165,6 +165,14 @@ impl PictureBatch {
                 result.empty.extend(file.frames);
                 continue;
             };
+            // The browser build draws a frame again from its file once the
+            // picture budget emptied its page (`sprite_atlas_budget.rs`).
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            result.redraw.push((
+                (file.file.clone(), size),
+                file.bytes.clone(),
+                file.source.decl.size.map(|s| s.map(i32::unsigned_abs)),
+            ));
             if let Some(hd) = decoded.hd_source() {
                 result.hd_sources.push(((file.file, size), hd));
             }

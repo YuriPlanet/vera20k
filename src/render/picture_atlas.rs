@@ -33,6 +33,8 @@ use crate::assets::picture_file::{FrameStream, PictureError, check_picture_stora
 
 #[path = "picture_batches.rs"]
 mod batches;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) use batches::BROWSER_PAGE_SIDE;
 pub(crate) use batches::{BufferedPictureFrames, PictureBatch};
 
 /// A house colour ramp's entries, palette indices 16–31
@@ -545,6 +547,68 @@ pub(crate) fn hd_page_sprite(
     crop_page_sprite(rgba, class, canvas[0] * scale, scale, origin, size, house)
 }
 
+/// The browser build's: the page sprites of frames `wanted` (frame and
+/// whether it is drawn [`HouseColor::Deferred`], in frame order) of the
+/// picture `bytes` holds, shrunk to `canvas` as [`GamePictureFrames::stream`]
+/// shrinks it, as [`GamePictureFrames::page_sprite`] crops them, empty house
+/// layers dropped ([`drop_empty_house_layer`]); None for a frame that draws
+/// nothing or is past the end. The file is read a frame at a time up to the
+/// last frame wanted, and only the wanted frames are shrunk: the picture
+/// budget draws frames again this way once their page was emptied
+/// (`sprite_atlas_budget.rs`).
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn redraw_page_sprites(
+    bytes: &PictureBytes,
+    canvas: Option<[u32; 2]>,
+    wanted: &[(usize, bool)],
+) -> Result<Vec<Option<PageSprite>>, PictureArtError> {
+    let mut stream = PictureFrameStream::new(bytes)?;
+    let size = stream.size();
+    let canvas = canvas.unwrap_or(size);
+    let scale = size[0] / canvas[0].max(1);
+    if scale == 0 || scale > PICTURE_SCALE_MAX || size != [canvas[0] * scale, canvas[1] * scale] {
+        return Err(PictureArtError::Scale {
+            picture: size,
+            canvas,
+        });
+    }
+    let mut sprites: Vec<Option<PageSprite>> = Vec::with_capacity(wanted.len());
+    let mut index = 0;
+    while sprites.len() < wanted.len() {
+        let Some(frame) = stream.next_frame() else {
+            break;
+        };
+        let (rgba, mask) = frame?;
+        let mut shrunk: Option<GamePictureFrames> = None;
+        while let Some(&(want, deferred)) = wanted.get(sprites.len())
+            && want <= index
+        {
+            let frames = shrunk.get_or_insert_with(|| GamePictureFrames {
+                canvas,
+                frames: vec![shrink_frame(rgba, mask, size[0], canvas, scale)],
+                scale,
+                bytes: bytes.clone(),
+            });
+            let house = if deferred {
+                HouseColor::Deferred
+            } else {
+                HouseColor::Own
+            };
+            // A frame asked for out of order draws nothing.
+            let mut sprite = (want == index)
+                .then(|| frames.page_sprite(0, house))
+                .flatten();
+            if let Some(sprite) = &mut sprite {
+                drop_empty_house_layer(sprite);
+            }
+            sprites.push(sprite);
+        }
+        index += 1;
+    }
+    sprites.resize(wanted.len(), None);
+    Ok(sprites)
+}
+
 /// The page sprite of the rectangle `origin`, `size` (game pixels) of a frame
 /// `width` pixels wide at `scale` pixels per game pixel, each pixel's mask
 /// class from `class_at` (by pixel index): a pixel is drawn when at least
@@ -797,6 +861,12 @@ pub(crate) struct PreparedPictures {
     /// The files of `frames` above 1x art, by [`PictureFrameId`]'s file and
     /// size.
     pub hd_sources: Vec<(PictureFile, HdSource)>,
+    /// The browser build's: every file of `frames`, with the canvas it is
+    /// shrunk to (`PictureSize=`), which [`redraw_page_sprites`] draws
+    /// frames from again once the picture budget emptied their page
+    /// (`sprite_atlas_budget.rs`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub redraw: Vec<(PictureFile, PictureBytes, Option<[u32; 2]>)>,
 }
 
 /// Where an atlas key's frames are drawn from: the art section that declares
