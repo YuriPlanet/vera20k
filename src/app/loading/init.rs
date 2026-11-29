@@ -2849,10 +2849,17 @@ pub(crate) fn load_map_initial_with_assets(
 
         // Tile-block layouts (sub-cell height/terrain grids) from the theater's
         // real TMP data — the shore tiler and zone classifier read these.
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let blocks =
             crate::map::rmg::theater_blocks::TheaterTileBlocks::build(&theater.lookup, |name| {
                 asset_manager.get_ref(name)
             });
+        // The browser build's: each TMP read for its block alone, not kept.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let blocks = crate::map::rmg::theater_blocks::TheaterTileBlocks::build_shared(
+            &theater.lookup,
+            |name| asset_manager.get_shared(name),
+        );
         if let Some(missing) =
             blocks.missing_cliff_tile(&theater.lookup, resolved.ids.cliffs.cliff_set)
         {

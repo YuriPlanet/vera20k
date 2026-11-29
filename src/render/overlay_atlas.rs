@@ -1385,6 +1385,7 @@ pub fn compute_overlay_radar_colors(
     // VERA-only (docs/picture-model-art.md): a declared picture, the type's
     // own or its CellAnim's where that is the source, gives each frame the
     // mean colour of its drawn pixels in place of the SHP header's.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let picture_colors = |section: &str, decl: &art_data::PictureDecl| {
         art_registry
             .find_picture(section, decl, theater_name, |file| {
@@ -1394,6 +1395,30 @@ pub fn compute_overlay_radar_colors(
                 // Frame by frame as the file is read, so no picture is too
                 // large to colour the radar.
                 let mut stream = crate::assets::picture_file::FrameStream::new(bytes).ok()?;
+                let mut colors = Vec::new();
+                for frame in 0..=u8::MAX {
+                    let Some(Ok(rgba)) = stream.next_frame() else {
+                        break;
+                    };
+                    if let Some(rgb) = crate::assets::picture_file::mean_color(rgba) {
+                        colors.push((frame, rgb));
+                    }
+                }
+                Some(colors)
+            })
+    };
+    // The browser build's: each picture read for its colours alone, not kept
+    // by its archive in wasm memory, which never shrinks.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let picture_colors = |section: &str, decl: &art_data::PictureDecl| {
+        art_registry
+            .find_picture(section, decl, theater_name, |file| {
+                asset_manager.get_shared(file)
+            })
+            .and_then(|(_, bytes)| {
+                // Frame by frame as the file is read, so no picture is too
+                // large to colour the radar.
+                let mut stream = crate::assets::picture_file::FrameStream::new(&bytes).ok()?;
                 let mut colors = Vec::new();
                 for frame in 0..=u8::MAX {
                     let Some(Ok(rgba)) = stream.next_frame() else {

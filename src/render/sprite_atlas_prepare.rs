@@ -396,7 +396,14 @@ pub(crate) fn prepare_sprite_atlas(
             ShpImageKind::Object,
             format!("{type_id}_MAKE").to_ascii_uppercase(),
         ));
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let make = make_file.and_then(|file| asset_manager.get_ref(file));
+        // The browser build's: the make SHP read for its bounds alone, not
+        // kept by its archive in wasm memory, which never shrinks.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let make_share = make_file.and_then(|file| asset_manager.get_shared(file));
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let make = make_share.as_deref();
         if make_file.is_some() && make.is_none() {
             continue;
         }
