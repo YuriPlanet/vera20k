@@ -73,9 +73,12 @@ impl LooseAsset {
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
-            let bytes = crate::util::file_system::read_shared(&self.path)?;
-            check_asset_read_limit(bytes.len() as u64, maximum)?;
-            Ok(bytes)
+            // Before reading: a file the page keeps is read whole.
+            check_asset_read_limit(
+                crate::util::file_system::metadata(&self.path)?.len(),
+                maximum,
+            )?;
+            Ok(crate::util::file_system::read_shared(&self.path)?)
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
