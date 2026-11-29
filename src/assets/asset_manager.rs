@@ -1099,6 +1099,7 @@ impl AssetManager {
     /// mounts at 0x0052C59C. `CCFile::Open @ 0x00473D10` chooses loose before registered
     /// MIXes; missing pair members must not become available from later mounts.
     fn select_audio_pair(&mut self) {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let select = |name: &str| {
             let file = self.resolve_file(name)?;
             let entry = file.entry();
@@ -1107,6 +1108,31 @@ impl AssetManager {
                 entry_id: entry.entry_id,
                 loose_name: matches!(file, ResolvedAssetFile::Loose { .. })
                     .then(|| name.to_owned()),
+            })
+        };
+        // The browser build picks the same winner through a read its archive
+        // does not keep: a borrowed one kept the whole bag for the page's
+        // life, only to learn where it lies.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let select = |name: &str| {
+            let file = self
+                .resolve_file_unkept_with_limit(name, None)
+                .expect("unbounded asset resolution cannot exceed a read limit")?;
+            Some(match file {
+                UnkeptAssetFile::Loose(file) => SelectedAudioFile {
+                    source_archive: file.entry().source_archive.to_owned(),
+                    entry_id: file.entry().entry_id,
+                    loose_name: Some(name.to_owned()),
+                },
+                UnkeptAssetFile::Mix {
+                    source_archive,
+                    entry_id,
+                    ..
+                } => SelectedAudioFile {
+                    source_archive: source_archive.to_owned(),
+                    entry_id,
+                    loose_name: None,
+                },
             })
         };
         // Installed hook4011C0 -> Audio_Load1005ADD0: audio, ares, audio01..99.
