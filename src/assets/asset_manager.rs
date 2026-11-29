@@ -1243,6 +1243,25 @@ impl AssetManager {
         named.archive.get_shared_by_id(entry_id)
     }
 
+    /// The browser build's (and its host tests'): [`Self::get_shared`]'s
+    /// file as a [`crate::assets::mix_archive::Reread`], for a reader that
+    /// reads it again later without keeping it in wasm memory, which never
+    /// shrinks, meanwhile (a declared model decoded when first drawn).
+    #[cfg(any(
+        all(test, feature = "wasm"),
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub fn get_reread(&self, name: &str) -> Option<crate::assets::mix_archive::Reread> {
+        if let Some(bytes) = self
+            .loose_asset(name)
+            .and_then(|loose| loose.snapshot().clone())
+        {
+            return Some(bytes.into());
+        }
+        let (named, entry_id) = self.lookup_asset_entry(name)?;
+        named.archive.get_reread_by_id(entry_id)
+    }
+
     /// The browser build's: the source [`Self::get_with_source_ref`] names
     /// for `name`, the file read to tell that it reads (as there) but not
     /// kept by its archive in wasm memory, which never shrinks, for a caller

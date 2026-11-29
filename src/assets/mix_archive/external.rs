@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use super::{
     FLAG_ENCRYPTED, INDEX_ENTRY_SIZE, INDEX_HEADER_SIZE, MixArchive, MixBytes, MixData, MixEntry,
-    NEW_FORMAT_HEADER_SIZE,
+    NEW_FORMAT_HEADER_SIZE, SharedBytes,
 };
 use crate::assets::error::AssetError;
 use crate::assets::mix_crypto::{self, BLOWFISH_BLOCK_SIZE, RSA_KEY_BLOCK_SIZE};
@@ -274,6 +274,68 @@ impl MixArchive {
     }
 }
 
+/// A file to read again each time a reader asks, keeping nothing between:
+/// where an entry an external archive has not kept lies in its file, else a
+/// share of the storage that already holds the bytes (a kept entry, an
+/// archive in memory, a loose file's snapshot). A declared model decoded
+/// only when first drawn reads its file through one
+/// (`rules::voxel_asset_catalog::lazy_model`).
+#[derive(Clone)]
+pub struct Reread(MixData);
+
+impl From<Arc<[u8]>> for Reread {
+    fn from(bytes: Arc<[u8]>) -> Self {
+        Self(SharedBytes::from(bytes).0)
+    }
+}
+
+impl Reread {
+    /// The file's bytes: the share, or read from the page's file for this
+    /// caller alone, as a share of an unread entry is. None when that read
+    /// fails (logged).
+    pub fn read(&self) -> Option<SharedBytes> {
+        let MixBytes::External(external) = &self.0.bytes else {
+            return Some(SharedBytes(self.0.clone()));
+        };
+        match external.file.read_shared(self.0.start as u64, self.0.len) {
+            Ok(bytes) => {
+                SHARED_READS.fetch_add(1, Ordering::Relaxed);
+                SHARED_BYTES.fetch_add(bytes.len(), Ordering::Relaxed);
+                Some(SharedBytes::from(bytes))
+            }
+            Err(error) => {
+                log::warn!(
+                    "Cannot read {} bytes at {} of an archive again: {error}",
+                    self.0.len,
+                    self.0.start
+                );
+                None
+            }
+        }
+    }
+}
+
+impl MixArchive {
+    /// [`Self::get_shared_by_id`]'s file as a [`Reread`], reading nothing
+    /// now: the kept bytes of an entry read already, else where it lies.
+    /// None for no entry, or one whose read failed before.
+    pub fn get_reread_by_id(&self, id: i32) -> Option<Reread> {
+        let entry = self.entry_by_id(id)?;
+        if let MixBytes::External(external) = &self.data.bytes {
+            match external
+                .entries
+                .get(self.entries.element_offset(entry)?)?
+                .get()
+            {
+                Some(Some(kept)) => return Some(Reread::from(kept.clone())),
+                Some(None) => return None,
+                None => {}
+            }
+        }
+        self.entry_view(entry).map(Reread)
+    }
+}
+
 fn read(file: ExternalFile, start: usize, len: usize) -> Result<Vec<u8>, AssetError> {
     let mut bytes = vec![0; len];
     file.read_at(start as u64, &mut bytes)?;
@@ -504,6 +566,24 @@ mod tests {
         // A view into an archive in memory is copied out.
         let in_memory = MixArchive::from_bytes(archive(&[(3, b"view")])).unwrap();
         assert_eq!(&in_memory.get_shared_by_id(3).unwrap().into_arc()[..], b"view");
+    }
+
+    #[test]
+    fn a_reread_of_an_unread_entry_keeps_nothing_and_reads_it_each_time() {
+        let (file, external) = open(archive(&[(1, b"model"), (2, b"kept")]));
+        let header = fake::bytes_read(file);
+        let reread = external.get_reread_by_id(1).unwrap();
+        assert_eq!(fake::bytes_read(file), header, "nothing read when made");
+        for _ in 0..2 {
+            assert_eq!(reread.read().as_deref(), Some(b"model".as_slice()));
+        }
+        assert_eq!(fake::bytes_read(file), header + 2 * 5);
+        // A kept entry's reread shares the kept bytes and reads nothing.
+        let kept = external.get_by_id(2).unwrap().as_ptr();
+        let read = fake::bytes_read(file);
+        assert_eq!(external.get_reread_by_id(2).unwrap().read().unwrap().as_ptr(), kept);
+        assert_eq!(fake::bytes_read(file), read);
+        assert!(external.get_reread_by_id(3).is_none());
     }
 
     #[test]
