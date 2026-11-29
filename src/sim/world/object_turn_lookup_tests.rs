@@ -39,9 +39,13 @@ fn a_turn_finds_its_own_object_without_the_id_index() {
         sim.advance_live_object_turn(tank, &rules, &mut techno_ai::ObjectAiCtx::default())
             .unwrap();
     });
-    assert_eq!(
-        lookups, 128,
-        "the ground-unit tail repeats aircraft-only entity probes"
+    // An idle tank's turn took 126 lookups when this ceiling was set: the
+    // ground-unit tail asks its category once and skips the aircraft-only
+    // helpers, each of which looked the object up to learn it was no
+    // aircraft. A turn may take fewer.
+    assert!(
+        lookups <= 126,
+        "an idle tank's turn took {lookups} lookups, more than its ceiling of 126"
     );
     assert!(
         hashed <= 8,
