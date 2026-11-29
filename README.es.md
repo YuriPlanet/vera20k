@@ -161,6 +161,12 @@ Pagos a los colaboradores:
   Crea mapas para Yuri’s Revenge en tu navegador con tus propios archivos del juego.<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> de handama<br>
+  Crea mapas para Yuri’s Revenge en Windows, con muchas herramientas y correcciones adicionales.<br clear="all">
+</p>
+
 ## Créditos y aviso legal
 
 Gracias a OpenRA, XCC Mixer, la wiki ModEnc, Project Perfect Mod, la publicación por parte de EA del

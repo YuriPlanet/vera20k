@@ -160,6 +160,12 @@ Auszahlungen an Mitwirkende:
   Erstelle Karten für Yuris Rache im Browser mit deinen eigenen Spieldateien.<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> von handama<br>
+  Erstelle Karten für Yuris Rache unter Windows, mit vielen zusätzlichen Werkzeugen und Fehlerbehebungen.<br clear="all">
+</p>
+
 ## Danksagung und Rechtliches
 
 Danke an OpenRA, XCC Mixer, das ModEnc-Wiki, Project Perfect Mod, EA für die Veröffentlichung

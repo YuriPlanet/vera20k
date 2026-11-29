@@ -158,6 +158,12 @@ Các hình thức chi trả cho người đóng góp:
   Tạo bản đồ cho Yuri’s Revenge ngay trong trình duyệt bằng tệp game của bạn.<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> của handama<br>
+  Tạo bản đồ cho Yuri’s Revenge trên Windows, với nhiều công cụ và bản sửa lỗi bổ sung.<br clear="all">
+</p>
+
 ## Ghi công và pháp lý
 
 Cảm ơn OpenRA, XCC Mixer, wiki ModEnc, Project Perfect Mod, bản phát hành mã nguồn GPL của

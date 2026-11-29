@@ -138,6 +138,12 @@ VERA20K は標準で Yuri's Revenge オリジナル版のルールを使いま�
   ご自身のゲームファイルを使って、ブラウザーで「Yuri’s Revenge」のマップを作成できます。<br clear="all">
 </p>
 
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a>（handama 制作）<br>
+  Windows で「Yuri’s Revenge」のマップを作成できます。追加のツールや修正が多数含まれています。<br clear="all">
+</p>
+
 ## 謝辞と法的事項
 
 OpenRA、XCC Mixer、ModEnc wiki、Project Perfect Mod、EA が GPL で公開した Command & Conquer と Red Alert のソースコード、World-Altering Editor、Final Alert、YRpp、Ares、Phobos、そのほか多くの皆さんに感謝します。
