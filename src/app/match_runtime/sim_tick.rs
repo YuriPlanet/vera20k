@@ -3568,6 +3568,8 @@ fn finish_simulation_frame(
             // VERA ferry: the routes' orders, as ordinary input for a later
             // frame.
             crate::app::input::ferry::frame_pass(&mut state.match_state);
+            // VERA guard zone: ground area defense and air patrol/rearm orders.
+            crate::app::input::guard_zone::frame_pass(&mut state.match_state);
             // VERA Auto Repair: Repair orders for damaged buildings, the same
             // way.
             crate::app::input::auto_repair::frame_pass(

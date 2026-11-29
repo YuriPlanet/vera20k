@@ -270,6 +270,8 @@ pub(crate) struct MatchInputState {
     pub(crate) planning: crate::app::input::planning_mode::PlanningInputState,
     /// VERA ferry order: the armed drop click and the local routes.
     pub(crate) ferry: super::ferry::FerryState,
+    /// VERA guard zone order: the armed area click and active ground/air guards.
+    pub(crate) guard_zone: super::guard_zone::GuardZoneState,
     /// VERA Auto Repair: the Repair orders sent and not yet seen to land.
     pub(crate) auto_repair: super::auto_repair::AutoRepairState,
     /// VERA primary rotation: the factory groups that take turns.
@@ -713,6 +715,7 @@ impl MatchInputState {
             formation_locks: super::formation_lock::FormationLocks::default(),
             planning: Default::default(),
             ferry: Default::default(),
+            guard_zone: Default::default(),
             auto_repair: Default::default(),
             primary_rotation: Default::default(),
             category_navigation: Default::default(),
@@ -947,6 +950,7 @@ impl MatchInputState {
         // These VERA orders belong to this match, even when the next world
         // reuses the same object ids or has the same buildable types.
         self.ferry = Default::default();
+        self.guard_zone = Default::default();
         self.build_repeat = Default::default();
         self.skirmish_spawn = None;
         // The double-click chain belongs to the outgoing tactical view.
@@ -1077,6 +1081,7 @@ impl MatchInputState {
     pub(crate) fn clear_command_latches(&mut self) {
         self.formation_line.clear_key();
         self.ferry.disarm();
+        self.guard_zone.disarm();
         // A command-latch clear does not end the local planning mode. Keep
         // its physical release owner so an input lock cannot strand paths.
         self.queued_order_mode = crate::app::types::OrderMode::Move;

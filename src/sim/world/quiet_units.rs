@@ -4,15 +4,16 @@
 //! Most of an idle tank's turn reads its record only to learn that something
 //! is off: no curtain tint, no drain, no rocking, no bomb or manager, no door
 //! moving. Those fields sit all over the record, so each read loads another
-//! cache line. At the end of a turn the pass asks every one of those
-//! questions at once ([`rests`]); when all answer off, the store marks the
-//! unit quiet. Every mutable hand-out clears the mark
+//! cache line. After the object pass every unit is asked all of those
+//! questions at once, side by side ([`rests`],
+//! [`Simulation::mark_resting_after_pass`]); when all answer off, the store
+//! marks the unit quiet. Every mutable hand-out clears the mark
 //! (`EntityStore::wake_slot`), so while it is set the unit's state is what it
 //! was when it was set, and only the frame moves on. Each answer in [`rests`]
 //! therefore still holds: it reads the unit's own state and type, and the
 //! frame only where a later frame cannot turn it on again (a spent curtain
-//! stays spent). A turn that finds the mark still set at its end leaves it
-//! without asking again.
+//! stays spent). A unit whose mark is still set is not asked
+//! again.
 //!
 //! The skipping steps ask the live mark, so a step that writes the unit
 //! earlier in the same turn makes the later ones run as before. Each names
@@ -39,40 +40,30 @@ impl Simulation {
         self.substrate.entities.is_quiet(id)
     }
 
-    /// `id`'s turn is over: mark it quiet if [`rests`] holds.
-    pub(super) fn quiet_after_turn(&mut self, id: u64, rules: &RuleSet) {
+    /// Whether `id` goes quiet: the quiet gates and [`rests`] hold for the
+    /// state the pass left it in. `Some(true)` when its ground Process rests
+    /// too (`motion_query::ground_process_rests`), `None` when it stays
+    /// loud. Read-only, so [`Simulation::mark_resting_after_pass`] may ask
+    /// every object side by side before it publishes the marks.
+    pub(super) fn quiet_candidate(
+        &self,
+        id: u64,
+        rules: &RuleSet,
+        speed: SpeedRules<'_>,
+    ) -> Option<bool> {
         if self.extension_steps_unsorted(rules)
             || !self.idle_sleep.is_on()
             || self.substrate.entities.category_of(id) != Some(EntityCategory::Unit)
             || self.quiet(id)
         {
-            return;
+            return None;
         }
         let frame = self.session.binary_frame();
-        let speed = SpeedRules::new(rules, &self.interner, &self.houses);
-        let (quiet, locomotor_resting) =
-            self.substrate
-                .entities
-                .get(id)
-                .map_or((false, false), |entity| {
-                    let quiet = self
-                        .interner
-                        .object_type(entity.type_ref(), rules)
-                        .is_some_and(|object| rests(entity, object, speed, frame, rules.ares()));
-                    (
-                        quiet,
-                        quiet
-                            && crate::sim::movement::motion_query::ground_process_rests(
-                                entity, frame,
-                            ),
-                    )
-                });
-        if quiet {
-            self.substrate.entities.set_quiet(id);
-            if locomotor_resting {
-                self.substrate.entities.set_locomotor_resting(id);
-            }
-        }
+        let entity = self.substrate.entities.get(id)?;
+        self.interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| rests(entity, object, speed, frame, rules.ares()))
+            .then(|| crate::sim::movement::motion_query::ground_process_rests(entity, frame))
     }
 
     /// Debug builds: a quiet unit still rests as [`rests`] asks.
