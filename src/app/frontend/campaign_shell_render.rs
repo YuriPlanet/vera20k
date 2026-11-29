@@ -187,8 +187,23 @@ pub(crate) fn render_campaign_page(
         frontend,
         process_assets,
         &persistence.options_profile,
-    ) || !crate::app::App::ensure_campaign_art(renderer, frontend, process_assets)
-    {
+    ) {
+        return Ok(false);
+    }
+    if let Some(rows) = process_assets.client_campaigns() {
+        return Ok(render_catalog(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            persistence,
+            encoder,
+            destination,
+            rows,
+        ));
+    }
+    if !crate::app::App::ensure_campaign_art(renderer, frontend, process_assets) {
         return Ok(false);
     }
     let layout = shell_layout::campaign_layout(&renderer.gpu);
@@ -237,6 +252,156 @@ pub(crate) fn render_campaign_page(
         frame,
     );
     Ok(true)
+}
+
+/// Launcher mission catalogs use the same list, trackbar, buttons and panel
+/// art as the other family pages. The chapter and group follow the selected row.
+fn render_catalog(
+    platform: &mut PlatformState,
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    match_state: &mut MatchState,
+    process_assets: &ProcessAssets,
+    persistence: &PersistenceState,
+    encoder: &mut wgpu::CommandEncoder,
+    destination: &wgpu::Texture,
+    rows: &[crate::assets::client_install::ClientCampaign],
+) -> bool {
+    use crate::app::frontend::movies_credits_render::family_list_view;
+    use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, paint_gui_ids_into};
+    use crate::ui::campaign_shell::{CAMPAIGN_DIALOG, DIFFICULTY_SLIDER, catalog};
+    let Some(campaign) = frontend.campaign.as_ref() else {
+        return false;
+    };
+    let difficulty = campaign.difficulty();
+    let difficulty_key = campaign.difficulty_label_key();
+    let layout = shell_layout::campaign_catalog_layout(&renderer.gpu);
+    catalog::sync(&mut frontend.shell_controller, &layout, rows, difficulty);
+    let panel = page_panel_state(
+        frontend,
+        process_assets,
+        ShellSlideKind::Campaign,
+        true,
+        |front| FamilyPage::Campaign.status_key(&front.shell_controller),
+        layout.page.status_help,
+    );
+    let leaving = panel.leaving;
+    let mut frame = FamilyFrame::new(
+        "Campaign Missions",
+        &layout.page,
+        panel,
+        CAMPAIGN_PAGE.title_key,
+    );
+    frame.backdrop = true;
+    let controller = &frontend.shell_controller;
+    frame.buttons = controller
+        .root_in(CAMPAIGN_DIALOG)
+        .map(|root| (controller.gui(), root));
+    if !leaving
+        && let Some((gui, root)) = frame.buttons
+        && let Some((geometry, view)) = family_list_view(controller, CAMPAIGN_DIALOG)
+    {
+        frame.list_boxes.push((layout.list, geometry.scrollbar));
+        let selected = view.selected.and_then(|index| rows.get(index));
+        let text_of = |id| match id {
+            id if id == i32::from(catalog::GROUP) => {
+                let group = selected
+                    .map(|row| {
+                        [&row.chapter, &row.group]
+                            .into_iter()
+                            .map(String::as_str)
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" / ")
+                    })
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| process_assets.csf_text("GUI:SelectMission"));
+                Some(
+                    renderer
+                        .bit_font
+                        .truncate_to_width(
+                            &group,
+                            layout.page.scale.base_rect(layout.list).w.max(0) as u32,
+                        )
+                        .into_owned(),
+                )
+            }
+            id if id == i32::from(catalog::DIFFICULTY_LABEL) => Some(format!(
+                "{}  {}",
+                process_assets.csf_text("GUI:Difficulty"),
+                process_assets.csf_text(difficulty_key)
+            )),
+            _ => None,
+        };
+        let shown = view.top..view.top.saturating_add(geometry.visible_rows);
+        let width = (layout.page.scale.base_rect(geometry.row(0)).w - 4).max(0) as u32;
+        let rows_of = |id| {
+            (id == i32::from(catalog::LIST)).then(|| {
+                rows.iter()
+                    .take(shown.end)
+                    .enumerate()
+                    .map(|(i, row)| {
+                        if !shown.contains(&i) {
+                            return (String::new(), u32::MAX);
+                        }
+                        let name = if row.description.is_empty() {
+                            &row.id
+                        } else {
+                            &row.description
+                        };
+                        let title = process_assets
+                            .csf
+                            .as_ref()
+                            .and_then(|csf| csf.get(name))
+                            .unwrap_or(name);
+                        let color = if row.enabled { u32::MAX } else { 0x808080 };
+                        (
+                            renderer
+                                .bit_font
+                                .truncate_to_width(title, width)
+                                .into_owned(),
+                            color,
+                        )
+                    })
+                    .collect()
+            })
+        };
+        let style = GuiStyle {
+            rows_of: Some(&rows_of),
+            text_of: Some(&text_of),
+            ..Default::default()
+        };
+        paint_gui_ids_into(
+            &mut frame.over,
+            &platform.ime,
+            &renderer.bit_font,
+            frontend,
+            match_state,
+            process_assets,
+            gui,
+            root,
+            [
+                catalog::GROUP,
+                catalog::LIST,
+                catalog::DIFFICULTY_LABEL,
+                DIFFICULTY_SLIDER,
+            ],
+            layout.page.scale,
+            style,
+        );
+    }
+    encode_family_page(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        persistence,
+        encoder,
+        destination,
+        frame,
+    );
+    true
 }
 
 #[cfg(all(test, tests_app_frontend))]

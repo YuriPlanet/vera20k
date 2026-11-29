@@ -2704,7 +2704,7 @@ impl ArtRegistry {
             .rsplit_once('.')
             .map_or((decl.file.as_str(), None), |(stem, ext)| (stem, Some(ext)));
         if entry.is_some_and(|entry| entry.theater && !entry.new_theater) {
-            let theater = crate::map::theater::theater_extension(theater_name);
+            let theater = crate::rules::theater::theater_extension(theater_name);
             return theater
                 .map(|theater| match extension {
                     Some(extension) => format!("{stem}.{theater}.{extension}"),

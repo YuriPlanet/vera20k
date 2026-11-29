@@ -50,6 +50,9 @@ fn make_mcv_rules() -> RuleSet {
 fn make_mcv_rules_with_yard(yard_keys: &str) -> RuleSet {
     let text = format!(
         "\
+[General]
+BaseUnit=AMCV
+
 [InfantryTypes]
 
 [VehicleTypes]

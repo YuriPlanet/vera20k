@@ -18,6 +18,7 @@ pub struct CampaignDefinition {
     cd: i32,
     scenario: String,
     final_movie: i32,
+    enabled: bool,
 }
 
 impl CampaignDefinition {
@@ -28,6 +29,7 @@ impl CampaignDefinition {
             cd: -1,
             scenario: String::new(),
             final_movie: -1,
+            enabled: true,
         }
     }
 
@@ -43,6 +45,10 @@ impl CampaignDefinition {
         &self.scenario
     }
 
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub fn final_movie(&self) -> i32 {
         self.final_movie
     }
@@ -51,9 +57,35 @@ impl CampaignDefinition {
 #[derive(Debug, Default)]
 pub struct CampaignRegistry {
     entries: Vec<CampaignDefinition>,
+    client_catalog: bool,
 }
 
 impl CampaignRegistry {
+    /// Client selectors assign an index to each authored mission in list order.
+    /// IDs may repeat across chapters; the menu launches the selected index.
+    pub fn from_client(
+        missions: &[crate::assets::client_install::ClientCampaign],
+        movies: &MovieRegistry,
+    ) -> Self {
+        Self {
+            entries: missions
+                .iter()
+                .map(|mission| CampaignDefinition {
+                    id: mission.id.clone(),
+                    cd: mission.cd,
+                    scenario: mission.scenario.clone(),
+                    final_movie: movies.find_index(&mission.final_movie),
+                    enabled: mission.enabled,
+                })
+                .collect(),
+            client_catalog: true,
+        }
+    }
+
+    pub fn is_client_catalog(&self) -> bool {
+        self.client_catalog
+    }
+
     /// Read the source-order list using each entry's original 32-byte buffer.
     /// Lookup compares the full incoming spelling against the stored ID;
     /// a repeated overlong spelling can therefore append equal stored IDs.

@@ -12,6 +12,12 @@ pub(crate) struct PresentationAtlasJob {
 }
 
 impl PreparedManifest {
+    pub(crate) fn has_picture_batches(&self) -> bool {
+        self.sprite_work
+            .as_ref()
+            .is_some_and(sprite_atlas::PreparedSpriteAtlas::has_picture_batches)
+    }
+
     /// Saved-game preparation retains its synchronous transaction. The same
     /// derived inputs and atlas owners also serve the yielding fresh-load path.
     /// A sprite atlas the map's data cannot build fails the load.
@@ -55,10 +61,11 @@ impl PresentationAtlasJob {
     pub(crate) fn poll(
         &mut self,
         gpu: &GpuContext,
+        batch: &BatchRenderer,
         presentation: &mut crate::app::loading::init::PresentationLoadAssets,
     ) -> anyhow::Result<bool> {
         if let Some(sprite) = &mut self.sprite
-            && let Poll::Ready(atlas) = sprite.poll(&gpu.device, &gpu.queue)?
+            && let Poll::Ready(atlas) = sprite.poll(&gpu.device, &gpu.queue, batch)?
         {
             presentation.sprite_atlas = atlas;
             self.sprite = None;

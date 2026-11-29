@@ -3,6 +3,8 @@
 //! owners.
 
 use super::*;
+use crate::render::picture_atlas::PreparedPictures;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::task::Poll;
@@ -28,6 +30,7 @@ struct LoadingUpload {
     unrenderable: Vec<ShpSpriteKey>,
     atlas: Option<SpriteAtlas>,
     indices: Vec<wgpu::Texture>,
+    pictures: Option<BrowserPictureUpload>,
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     messages: mpsc::Receiver<RasterMessage>,
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -35,8 +38,98 @@ struct LoadingUpload {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     messages: Box<dyn Iterator<Item = RasterMessage>>,
     in_flight: Option<InFlightBand>,
-    added: usize,
     texture_limit: u32,
+}
+
+// One group in flight at a time, including its GPU staging copies. The keys
+// are installed after all their frames have placements.
+struct BrowserPictureUpload {
+    batches: VecDeque<PictureBatch>,
+    buffered: BufferedPictureFrames,
+    keys: PreparedPictures,
+    worker: Option<(mpsc::Receiver<PreparedPictures>, Instant)>,
+    submitted: Option<InFlightBand>,
+}
+
+impl BrowserPictureUpload {
+    fn poll(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        atlas: &mut SpriteAtlas,
+    ) -> anyhow::Result<bool> {
+        if let Some(submitted) = &self.submitted {
+            if !submitted.complete.load(Ordering::Acquire) {
+                anyhow::ensure!(
+                    submitted.started.elapsed() < PACK_BAND_TIMEOUT,
+                    "picture upload timed out"
+                );
+                return Ok(false);
+            }
+            self.submitted = None;
+        }
+        let mut drawn = if let Some((worker, started)) = &self.worker {
+            match worker.try_recv() {
+                Ok(result) => {
+                    self.worker = None;
+                    result
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    anyhow::bail!("picture decoder disconnected")
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    #[cfg(all(
+                        feature = "wasm-threads",
+                        target_arch = "wasm32",
+                        target_os = "unknown"
+                    ))]
+                    if let Some(error) = crate::web::sim_worker::worker_panic() {
+                        anyhow::bail!("picture decoder failed: {error}");
+                    }
+                    // A wasm trap can terminate a worker without dropping its sender.
+                    anyhow::ensure!(
+                        started.elapsed() < std::time::Duration::from_secs(120),
+                        "picture decoder timed out"
+                    );
+                    return Ok(false);
+                }
+            }
+        } else if let Some(group) = self.batches.pop_front() {
+            #[cfg(all(
+                feature = "wasm-threads",
+                target_arch = "wasm32",
+                target_os = "unknown"
+            ))]
+            if crate::web::sim_worker::pool_started() {
+                let (send, receive) = mpsc::channel();
+                rayon::spawn(move || {
+                    let _ = send.send(group.draw());
+                });
+                self.worker = Some((receive, Instant::now()));
+                return Ok(false);
+            }
+            group.draw()
+        } else {
+            atlas.append_pictures(device, queue, batch, std::mem::take(&mut self.keys));
+            return Ok(true);
+        };
+        self.buffered.coalesce(&mut drawn, self.batches.is_empty());
+        let submits_textures = !drawn.frames.is_empty();
+        atlas.append_pictures(device, queue, batch, drawn);
+        if !submits_textures {
+            return Ok(false);
+        }
+        queue.submit(std::iter::empty());
+        let complete = Arc::new(AtomicBool::new(false));
+        let callback = complete.clone();
+        queue.on_submitted_work_done(move || callback.store(true, Ordering::Release));
+        self.submitted = Some(InFlightBand {
+            complete,
+            started: Instant::now(),
+        });
+        Ok(false)
+    }
 }
 
 pub(crate) struct SpriteAtlasLoadingJob {
@@ -63,7 +156,6 @@ impl PreparedSpriteAtlas {
         let (rendered, unrenderable, palettes) = completion
             .drawn(work.render())
             .map_err(sprite_atlas_load_error)?;
-        let added = rendered.len() + pictures.keys.len();
         // A world whose every SHP is drawn from pictures (an art pack that
         // replaces them all) still makes the atlas, of picture pages only.
         if rendered.is_empty() && pictures.keys.is_empty() {
@@ -74,7 +166,18 @@ impl PreparedSpriteAtlas {
         let mut plan = plan_shp_pages(rendered, texture_limit);
         let (mut atlas, indices) =
             create_packed_shp_atlas(device, queue, batch, &mut plan, palettes);
-        atlas.append_pictures(device, queue, batch, pictures);
+        let pictures = if completion.picture_batches.is_empty() {
+            atlas.append_pictures(device, queue, batch, pictures);
+            None
+        } else {
+            Some(BrowserPictureUpload {
+                batches: std::mem::take(&mut completion.picture_batches),
+                buffered: BufferedPictureFrames::default(),
+                keys: pictures,
+                worker: None,
+                submitted: None,
+            })
+        };
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let (send, messages) = mpsc::sync_channel(1);
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -146,11 +249,11 @@ impl PreparedSpriteAtlas {
                 unrenderable,
                 atlas: Some(atlas),
                 indices,
+                pictures,
                 messages,
                 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 retired,
                 in_flight: None,
-                added,
                 texture_limit,
             }),
         })
@@ -172,6 +275,7 @@ impl SpriteAtlasLoadingJob {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        batch: &BatchRenderer,
     ) -> anyhow::Result<Poll<Option<SpriteAtlas>>> {
         if let Some(atlas) = self.ready.take() {
             return Ok(Poll::Ready(atlas));
@@ -181,6 +285,20 @@ impl SpriteAtlasLoadingJob {
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("SHP loading job already consumed"))?;
         device.poll(wgpu::PollType::Poll)?;
+        if let Some(pictures) = &mut upload.pictures {
+            if !pictures.poll(
+                device,
+                queue,
+                batch,
+                upload
+                    .atlas
+                    .as_mut()
+                    .expect("unpublished loading candidate"),
+            )? {
+                return Ok(Poll::Pending);
+            }
+            upload.pictures = None;
+        }
         if let Some(band) = &upload.in_flight {
             if !band.complete.load(Ordering::Acquire) {
                 anyhow::ensure!(
@@ -225,11 +343,7 @@ impl SpriteAtlasLoadingJob {
                     .completion
                     .take()
                     .expect("one completion owner")
-                    .publish(
-                        &mut atlas,
-                        upload.added,
-                        std::mem::take(&mut upload.unrenderable),
-                    );
+                    .publish(&mut atlas, 0, std::mem::take(&mut upload.unrenderable));
                 self.upload = None;
                 Ok(Poll::Ready(Some(atlas)))
             }

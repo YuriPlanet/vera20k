@@ -55,10 +55,13 @@ pub(crate) fn commit_prepared_load(
     );
     // The outgoing replay closes before the process dummy and runtime change.
     crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
+    let npatch = crate::app::state::active_rules(&state.frontend, &state.match_state)
+        .is_some_and(|rules| rules.npatch_fixes());
     crate::app::reset_scenario_exit_runtime(
         &mut state.frontend,
         &mut state.match_state,
         &mut state.audio,
+        npatch,
     );
     let committed = prepared.commit_into(
         &mut state.process_assets,
@@ -97,6 +100,7 @@ pub(crate) fn commit_prepared_load(
                 .as_ref()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir,
+            state.process_assets.manager(),
         )
     });
     // The client modules look for the saved map's file there too.

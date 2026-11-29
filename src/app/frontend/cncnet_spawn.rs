@@ -10,8 +10,8 @@
 //! This boundary admits one local human in any row of the MPModesMD.ini the
 //! game loaded, network launches in the stock YR modes, and stock YR
 //! campaigns. A game read the Ares way also carries allocated custom Country
-//! identities into Battle startup. External campaigns pass an explicit Scenario independently
-//! of record0. Multiplayer files (`PlayerCount>1` or `[Relay]`, docs/spawn.md)
+//! identities into Battle startup. External campaigns supply a Scenario; a
+//! launcher catalog selects its matching mission, and retail retains record 0. Multiplayer files (`PlayerCount>1` or `[Relay]`, docs/spawn.md)
 //! normalize into a canonical source-ordered session plus a relay or direct
 //! transport.
 //! It does not load native saves or load extension DLLs.
@@ -272,26 +272,51 @@ impl CampaignSpawn {
         game_speed: i32,
         clock: &mut impl crate::app::match_bootstrap::MatchSeedClock,
     ) -> Result<crate::app::match_bootstrap::PreparedCampaignStartup> {
-        // CnCNet/yrpp-spawner de64f070, Spawner.cpp327 passes
-        // StartScenario(ScenarioName,1,0). Original683AB0 keeps this index
-        // independently of the explicit filename; see campaign_start_prefix.json.
-        // Do not infer a record from Scenario, Side or client CampaignID.
-        // An empty Scenario takes the record's own (Start_Scenario683AC8).
         anyhow::ensure!(
             self.scenario.is_empty() || crate::map::source::is_logical_name(&self.scenario),
             "campaign Scenario {:?} is not a map name",
             self.scenario
         );
-        let campaign_index = 0;
+        // A launcher selector identifies an authored mission by its Scenario.
+        // Preserve its row and physical spelling through the same start as the menu.
+        let listed = if catalog.is_client_catalog() {
+            let requested = self.scenario.replace('\\', "/");
+            let found = catalog
+                .iter()
+                .enumerate()
+                .find(|(_, entry)| entry.scenario().eq_ignore_ascii_case(&requested));
+            anyhow::ensure!(
+                found.is_some() || !requested.contains('/') || self.scenario_directory.is_some(),
+                "Campaign Scenario {:?} has no launch directory",
+                self.scenario
+            );
+            found
+        } else {
+            None
+        };
+        let (campaign_index, scenario, directory) = if let Some((index, entry)) = listed {
+            anyhow::ensure!(
+                entry.enabled(),
+                "Launcher mission {} is disabled",
+                entry.id()
+            );
+            (index, None, None)
+        } else {
+            // CnCNet/yrpp-spawner de64f070, Spawner.cpp327 passes
+            // StartScenario(ScenarioName,1,0). Original683AB0 keeps index 0
+            // independently of the explicit filename, Side and CampaignID.
+            // This includes a launcher's generated spawnmap.ini beside spawn.ini.
+            (0, Some(self.scenario.as_str()), self.scenario_directory)
+        };
         crate::app::match_bootstrap::prepare_campaign_startup_at_index(
             catalog,
             campaign_index,
             self.difficulty,
-            Some(&self.scenario),
+            scenario,
             Some(crate::app::match_bootstrap::CampaignLaunchOptions {
                 game_speed,
                 build_off_ally: self.build_off_ally,
-                scenario_directory: self.scenario_directory,
+                scenario_directory: directory,
             }),
             clock,
         )
