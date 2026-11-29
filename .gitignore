@@ -159,6 +159,8 @@ Thumbs.db
 !/docs/images/
 !/docs/images/**
 !/docs/picture-model-art.md
+!/docs/picture-model-tutorial.md
+!/docs/picture-model-tutorial.zh-CN.md
 !/docs/opus-audio.md
 !/docs/zoom-one-pass.md
 
