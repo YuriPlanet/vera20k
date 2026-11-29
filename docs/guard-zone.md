@@ -79,8 +79,10 @@ ground.
     inside the blast safety radius (4 cells).
   - **Recon powers** (`SpyPlane`, `PsychicReveal`, `SonarPulse`) launch at the
     guard center when ready.
-- Setting a manual rally point (`SetRally`), stopping, selling, or losing the
-  building cancels its binding.
+- Setting a manual rally point (`SetRally`) clears only a production building's
+  factory binding (leaving an independent support deployment zone intact on
+  dual-role buildings); stopping, selling, or losing the building cancels its
+  bindings.
 
 ## What ends a guard assignment
 
@@ -95,7 +97,7 @@ ground.
 ## Compatibility
 
 - Guard Zone is local player input policy: it emits only ordinary synchronized
-  orders (`Move`, `Attack`, `AttackMove`, `Guard`, `Enter`).
+  orders (`Move`, `Attack`, `AttackMove`, `Guard`, `Enter`, `LaunchSuperWeapon`).
 - Nothing new goes over the network; other players' games need no knowledge of
   it, and replays record the issued orders automatically.
 - Assignments are local to the match, not saved in save games, and not used by
@@ -104,8 +106,10 @@ ground.
 ## Keys
 
 The key is **Guard Zone** (`GuardZone`) in the VERA category of Keyboard
-Options (default **Ctrl+G**) and can be rebound or unbound there.
+Options (default **Ctrl+G**) and can be rebound or unbound there. Support
+buildings reuse the standard **Guard** key (**G** by default).
 
 ## Code
 
-`src/app/input/guard_zone.rs` and `src/app/presentation/render/guard_zone_lines.rs`.
+`src/app/input/guard_zone.rs` (with `guard_zone/targeting.rs` and
+`guard_zone/buildings.rs`) and `src/app/presentation/render/guard_zone_lines.rs`.

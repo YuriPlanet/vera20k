@@ -7,7 +7,7 @@
 use super::{
     AIR_WAYPOINT_ADVANCE_CELLS, AirFacts, AirGuard, AirPhase, CHECK_INTERVAL,
     GROUND_HOLD_RADIUS_CELLS, GUARD_RADIUS_CELLS, GroundFacts, GroundGuard, GroundPhase,
-    GuardAction, GuardZoneState, ORDER_GRACE_TICKS, assignment_for, collect_command_actor_ids,
+    GuardAction, GuardZoneState, ORDER_GRACE_TICKS, assignment_for, cancel_for_commands,
     factory_guard_for, support_guards_for, within,
 };
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
@@ -786,18 +786,25 @@ fn sim_factory_guard_auto_enrolls_newly_built_units_and_clears_on_set_rally() {
         "newly built tank should immediately attack-move toward guard zone: {orders:?}"
     );
 
-    // Manual SetRally on the war factory clears its FactoryGuard binding.
-    let mut actors = Vec::new();
-    collect_command_actor_ids(
-        &Command::SetRally {
-            rx: 30,
-            ry: 30,
-            producer_ids: vec![war_factory],
-        },
-        &mut actors,
+    // Manual SetRally on the war factory clears only its FactoryGuard binding
+    // and disarms any pending guard-zone click.
+    let mut input = crate::app::input::state::MatchInputState::new(Default::default());
+    input.guard_zone = state;
+    input.guard_zone.armed = Some(super::ArmedMode::Guard);
+    cancel_for_commands(
+        &mut input,
+        &[crate::sim::command::CommandEnvelope {
+            execute_tick: 8,
+            owner,
+            payload: Command::SetRally {
+                rx: 30,
+                ry: 30,
+                producer_ids: vec![war_factory],
+            },
+        }],
     );
-    state.end_for(&actors);
-    assert_eq!(state.factory_count(), 1);
+    assert!(!input.guard_zone.armed());
+    assert_eq!(input.guard_zone.factory_count(), 1);
 }
 
 #[test]

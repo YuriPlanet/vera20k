@@ -690,16 +690,9 @@ pub(super) fn finish_order(
             if accepted {
                 // VERA guard zone: any manual context order (including SetRally
                 // on a guarded factory) replaces its automated guard assignment.
-                let mut ordered_actors = Vec::new();
-                for env in &feedback {
-                    crate::app::input::guard_zone::collect_command_actor_ids(
-                        &env.payload,
-                        &mut ordered_actors,
-                    );
-                }
-                crate::app::input::guard_zone::stop_selected(
+                crate::app::input::guard_zone::cancel_for_commands(
                     &mut match_state.input,
-                    &ordered_actors,
+                    &feedback,
                 );
                 if let Some(speaker_id) = speaker_id {
                     emit_resolved_order_voice(match_state, speaker_id, &feedback);
