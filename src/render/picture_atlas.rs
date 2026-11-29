@@ -2285,8 +2285,9 @@ mod tests {
             house,
             plain_frame(5, [30, 30], 60),
         ];
+        // Shelves 40 texels wide: three pages for these frames.
         let pages = pack_picture_pages(frames.clone(), 40);
-        assert_eq!(pages.len(), 2);
+        assert_eq!(pages.len(), 3);
         for packed in &pages {
             let placed = packed
                 .frames
