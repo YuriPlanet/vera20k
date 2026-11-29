@@ -1114,6 +1114,7 @@ impl AssetManager {
             .collect();
     }
 
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn selected_audio_ref<'a>(
         &'a self,
         selected: &'a SelectedAudioFile,
@@ -1133,6 +1134,73 @@ impl AssetManager {
             source_archive: &selected.source_archive,
             entry_id: selected.entry_id,
         })
+    }
+
+    /// The browser build's [`Self::selected_audio_ref`]: the same file where
+    /// it lies, read nothing now and kept by no archive, so an audio bag
+    /// (100 MiB and more in the retail archives) never stays in wasm memory,
+    /// which never shrinks, whole.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn selected_audio_reread(
+        &self,
+        selected: &SelectedAudioFile,
+    ) -> Option<crate::assets::mix_archive::Reread> {
+        if let Some(name) = selected.loose_name.as_deref() {
+            return self.loose_asset(name)?.snapshot().clone().map(Into::into);
+        }
+        self.archives
+            .iter()
+            .chain(self.archive_catalog.iter())
+            .find(|archive| archive.name == selected.source_archive)?
+            .archive
+            .get_reread_by_id(selected.entry_id)
+    }
+
+    /// The browser build's pair of [`Self::load_audio_index`], with the same
+    /// sources and the same outcomes: the index read once and parsed, the
+    /// bag read a piece at a time for its length and SHA-256 (the identity
+    /// the desktop hashes from the whole bag), then a sample at a time as
+    /// sounds decode. An error names a file that cannot be read, as
+    /// `missing` does there; `Ok(None)` is an index that does not parse.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn load_reread_audio_pair(
+        &self,
+        idx: &SelectedAudioFile,
+        bag: &SelectedAudioFile,
+        layout_ares: bool,
+        missing: impl Fn(&SelectedAudioFile) -> AssetError,
+    ) -> Result<Option<(AudioIndex, AudioIndexSources)>, AssetError> {
+        let idx_bytes = self
+            .selected_audio_reread(idx)
+            .and_then(|file| file.read())
+            .ok_or_else(|| missing(idx))?;
+        let bag_file = self
+            .selected_audio_reread(bag)
+            .ok_or_else(|| missing(bag))?;
+        let mut digest = crate::util::sha256::Sha256::new();
+        if !bag_file.read_chunks(|piece| digest.update(piece)) {
+            return Err(missing(bag));
+        }
+        let sources = AudioIndexSources {
+            idx: AudioSourceIdentity {
+                source_archive: idx.source_archive.clone(),
+                entry_id: idx.entry_id,
+                payload_len: idx_bytes.len(),
+                source_sha256: crate::util::sha256::sha256_hex(&idx_bytes),
+            },
+            bag: AudioSourceIdentity {
+                source_archive: bag.source_archive.clone(),
+                entry_id: bag.entry_id,
+                payload_len: bag_file.len(),
+                source_sha256: crate::util::sha256::digest_hex(digest.finalize()),
+            },
+        };
+        let index = if layout_ares {
+            AudioIndex::from_ares_idx_reread(&idx_bytes, bag_file)
+        } else {
+            AudioIndex::from_idx_reread(&idx_bytes, bag_file)
+        };
+        Ok(index.map(|index| (index, sources)))
     }
 
     /// Load the startup-selected catalog. Call only when launch policy
@@ -1155,9 +1223,32 @@ impl AssetManager {
             let (Some(idx), Some(bag)) = (&pair.idx, &pair.bag) else {
                 return Ok(None);
             };
-            let idx_bytes = self.selected_audio_ref(idx).ok_or_else(|| missing(idx))?;
-            let bag_bytes = self.selected_audio_ref(bag).ok_or_else(|| missing(bag))?;
-            return load_audio_index_pair(idx_bytes, bag_bytes).map(Some);
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            {
+                let idx_bytes = self.selected_audio_ref(idx).ok_or_else(|| missing(idx))?;
+                let bag_bytes = self.selected_audio_ref(bag).ok_or_else(|| missing(bag))?;
+                return load_audio_index_pair(idx_bytes, bag_bytes).map(Some);
+            }
+            // The browser build's: as `load_audio_index_pair`, the bag not held.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            {
+                let Some((index, sources)) =
+                    self.load_reread_audio_pair(idx, bag, false, &missing)?
+                else {
+                    return Err(AssetError::ParseError {
+                        format: "audio.idx".to_owned(),
+                        detail: format!(
+                            "unsupported or truncated index from {}",
+                            idx.source_archive
+                        ),
+                    });
+                };
+                return Ok(Some(LoadedAudioIndex {
+                    index,
+                    sources,
+                    additional_sources: Vec::new(),
+                }));
+            }
         }
         {
             let mut indexes = Vec::new();
@@ -1166,27 +1257,46 @@ impl AssetManager {
                 let (Some(idx), Some(bag)) = (&pair.idx, &pair.bag) else {
                     continue;
                 };
-                let Some(idx_bytes) = self.selected_audio_ref(idx) else {
-                    log::warn!("Ares audio pair skipped: {}", missing(idx));
-                    continue;
-                };
-                let Some(bag_bytes) = self.selected_audio_ref(bag) else {
-                    log::warn!("Ares audio pair skipped: {}", missing(bag));
-                    continue;
-                };
-                // Open1005AA00 rejects only this pair on short reads. The outer
-                // append loop continues, including when audio itself is absent.
-                let Some(index) =
-                    AudioIndex::from_ares_idx_bag(idx_bytes.bytes, bag_bytes.bytes.to_vec())
-                else {
-                    log::warn!(
-                        "Ares audio pair skipped: malformed index from {}",
-                        idx_bytes.source_archive
-                    );
-                    continue;
-                };
-                sources.push(audio_index_sources(idx_bytes, bag_bytes));
-                indexes.push(index);
+                // The browser build's: the same pair and outcomes, the bag
+                // not held (`load_reread_audio_pair`).
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                {
+                    match self.load_reread_audio_pair(idx, bag, true, &missing) {
+                        Ok(Some((index, pair_sources))) => {
+                            sources.push(pair_sources);
+                            indexes.push(index);
+                        }
+                        Ok(None) => log::warn!(
+                            "Ares audio pair skipped: malformed index from {}",
+                            idx.source_archive
+                        ),
+                        Err(error) => log::warn!("Ares audio pair skipped: {error}"),
+                    }
+                }
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                {
+                    let Some(idx_bytes) = self.selected_audio_ref(idx) else {
+                        log::warn!("Ares audio pair skipped: {}", missing(idx));
+                        continue;
+                    };
+                    let Some(bag_bytes) = self.selected_audio_ref(bag) else {
+                        log::warn!("Ares audio pair skipped: {}", missing(bag));
+                        continue;
+                    };
+                    // Open1005AA00 rejects only this pair on short reads. The outer
+                    // append loop continues, including when audio itself is absent.
+                    let Some(index) =
+                        AudioIndex::from_ares_idx_bag(idx_bytes.bytes, bag_bytes.bytes.to_vec())
+                    else {
+                        log::warn!(
+                            "Ares audio pair skipped: malformed index from {}",
+                            idx_bytes.source_archive
+                        );
+                        continue;
+                    };
+                    sources.push(audio_index_sources(idx_bytes, bag_bytes));
+                    indexes.push(index);
+                }
             }
             let mut sources = sources.into_iter();
             let Some(first) = sources.next() else {

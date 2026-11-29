@@ -315,6 +315,68 @@ impl Reread {
     }
 }
 
+impl Reread {
+    /// The file's length in bytes.
+    pub fn len(&self) -> usize {
+        self.0.len
+    }
+
+    /// Whether the file is empty.
+    pub fn is_empty(&self) -> bool {
+        self.0.len == 0
+    }
+
+    /// `len` bytes of the file from `start`, read for this caller alone as
+    /// [`Self::read`] reads the whole file (one sample of an audio bag),
+    /// else a share of the storage that holds them. None past the file's
+    /// end, or when the read fails (logged).
+    pub fn read_range(&self, start: usize, len: usize) -> Option<SharedBytes> {
+        let end = start.checked_add(len).filter(|&end| end <= self.0.len)?;
+        let MixBytes::External(external) = &self.0.bytes else {
+            return self.0.subrange(start, end).map(SharedBytes);
+        };
+        let at = self.0.start.checked_add(start)?;
+        match external.file.read_shared(at as u64, len) {
+            Ok(bytes) => {
+                SHARED_READS.fetch_add(1, Ordering::Relaxed);
+                SHARED_BYTES.fetch_add(bytes.len(), Ordering::Relaxed);
+                Some(SharedBytes::from(bytes))
+            }
+            Err(error) => {
+                log::warn!("Cannot read {len} bytes at {at} of an archive: {error}");
+                None
+            }
+        }
+    }
+
+    /// Hand the whole file to `each` a piece at a time, without holding it
+    /// whole when it is not in memory (a digest of an audio bag). False when
+    /// a read fails (logged); `each` has then seen only a part.
+    pub fn read_chunks(&self, mut each: impl FnMut(&[u8])) -> bool {
+        const PIECE: usize = 1 << 20;
+        let MixBytes::External(external) = &self.0.bytes else {
+            each(self.0.as_slice());
+            return true;
+        };
+        let mut piece = vec![0; PIECE.min(self.0.len)];
+        let mut offset = 0;
+        while offset < self.0.len {
+            let piece = &mut piece[..PIECE.min(self.0.len - offset)];
+            let at = self.0.start + offset;
+            if let Err(error) = external.file.read_at(at as u64, piece) {
+                log::warn!(
+                    "Cannot read {} bytes at {at} of an archive: {error}",
+                    piece.len()
+                );
+                return false;
+            }
+            each(piece);
+            offset += piece.len();
+        }
+        true
+    }
+}
+
 impl MixArchive {
     /// [`Self::get_shared_by_id`]'s file as a [`Reread`], reading nothing
     /// now: the kept bytes of an entry read already, else where it lies.
@@ -584,6 +646,60 @@ mod tests {
         assert_eq!(external.get_reread_by_id(2).unwrap().read().unwrap().as_ptr(), kept);
         assert_eq!(fake::bytes_read(file), read);
         assert!(external.get_reread_by_id(3).is_none());
+    }
+
+    #[test]
+    fn a_reread_reads_a_range_or_its_pieces_without_keeping_them() {
+        let big: Vec<u8> = (0..(3 << 20) / 2).map(|i| (i % 251) as u8).collect();
+        let (file, external) = open(archive(&[(1, b"before"), (2, &big), (3, b"kept")]));
+        let reread = external.get_reread_by_id(2).unwrap();
+        assert_eq!(reread.len(), big.len());
+        let header = fake::bytes_read(file);
+        // A range reads those bytes alone, each time it is asked for.
+        for _ in 0..2 {
+            assert_eq!(reread.read_range(7, 5).as_deref(), Some(&big[7..12]));
+        }
+        assert_eq!(fake::bytes_read(file), header + 2 * 5);
+        assert_eq!(
+            reread.read_range(big.len() - 1, 1).as_deref(),
+            Some(&big[big.len() - 1..])
+        );
+        assert!(reread.read_range(big.len() - 1, 2).is_none());
+        assert!(reread.read_range(usize::MAX, 2).is_none());
+        // The pieces make up the whole file, read once, with nothing kept.
+        let before = fake::bytes_read(file);
+        let mut pieces = Vec::new();
+        let mut whole = Vec::new();
+        assert!(reread.read_chunks(|piece| {
+            pieces.push(piece.len());
+            whole.extend_from_slice(piece);
+        }));
+        assert_eq!(whole, big);
+        assert_eq!(pieces, [1 << 20, big.len() - (1 << 20)]);
+        assert_eq!(fake::bytes_read(file), before + big.len());
+        // A kept entry's reread ranges over the kept bytes, reading nothing.
+        let kept = external.get_by_id(3).unwrap().as_ptr();
+        let read = fake::bytes_read(file);
+        let reread = external.get_reread_by_id(3).unwrap();
+        assert_eq!(
+            reread.read_range(1, 2).unwrap().as_ptr(),
+            kept.wrapping_add(1)
+        );
+        let mut whole = Vec::new();
+        assert!(reread.read_chunks(|piece| whole.extend_from_slice(piece)));
+        assert_eq!(whole, b"kept");
+        assert_eq!(fake::bytes_read(file), read);
+        // Bytes in memory share their storage.
+        let in_memory = Reread::from(Arc::<[u8]>::from(&b"in memory"[..]));
+        assert_eq!(
+            in_memory.read_range(3, 6).as_deref(),
+            Some(b"memory".as_slice())
+        );
+        // A failed read is no range and an unfinished walk.
+        let reread = external.get_reread_by_id(1).unwrap();
+        fake::break_file(file);
+        assert!(reread.read_range(0, 2).is_none());
+        assert!(!reread.read_chunks(|_| {}));
     }
 
     #[test]
