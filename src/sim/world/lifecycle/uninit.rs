@@ -395,6 +395,21 @@ impl Simulation {
         kind: Option<ObjectKind>,
     ) -> (bool, bool) {
         self.destroy_spotlight_for_parent(stable_id, context.reborrow());
+        let (foot, infantry) = if kind == Some(ObjectKind::Entity) {
+            self.run_entity_destructor_pre_tracking(stable_id, context, game_state)
+        } else {
+            (false, false)
+        };
+        self.run_non_entity_destructor_expiry(stable_id, context, game_state, kind);
+        (foot, infantry)
+    }
+
+    fn run_entity_destructor_pre_tracking(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        game_state: i32,
+    ) -> (bool, bool) {
         let foot = self
             .substrate
             .entities
@@ -479,6 +494,16 @@ impl Simulation {
         if infantry && (game_state as u8) != 0 {
             Self::remove_slave(&self.session, &mut self.substrate, stable_id);
         }
+        (foot, infantry)
+    }
+
+    fn run_non_entity_destructor_expiry(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        game_state: i32,
+        kind: Option<ObjectKind>,
+    ) {
         if kind == Some(ObjectKind::ParticleSystem) {
             // SystemDtor62E075/62E092 broadcasts control1 before its
             // delegated Limbo62E099 and before leaving object storage.
@@ -525,7 +550,6 @@ impl Simulation {
             // fields or leaving its registry, including never-Fired bullets.
             self.notify_pointer_expired(stable_id, context.reborrow());
         }
-        (foot, infantry)
     }
 
     fn run_building_destructor_hooks(
