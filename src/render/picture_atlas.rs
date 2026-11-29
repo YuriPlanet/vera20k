@@ -1108,6 +1108,7 @@ fn report_decoded(
 /// once, side by side on the worker pool (each is a whole building body),
 /// then logged and reported in `arts`' order. All None, and no pool work,
 /// when none declares a picture.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn rubble_pictures(
     arts: &[crate::rules::building_rubble::RubbleArt],
     asset_manager: &crate::assets::asset_manager::AssetManager,
@@ -1150,6 +1151,37 @@ pub(crate) fn rubble_pictures(
             report_decoded(&source, &art.shp, decoded)
         })
         .collect()
+}
+
+/// [`rubble_pictures`] in the browser build: the same pictures, each file
+/// decoded only when its art is reached and kept only until an art of
+/// another file is. Decoding a map's every rubble picture up front held a
+/// whole building body's frames for each (hundreds of MiB with an HD art
+/// pack) until the atlas was packed, and wasm memory never shrinks; one
+/// file's frames are held at a time instead, while the caller draws from
+/// them. A file named again by a later art is decoded again.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn rubble_pictures<'a>(
+    arts: &'a [crate::rules::building_rubble::RubbleArt],
+    asset_manager: &'a crate::assets::asset_manager::AssetManager,
+) -> impl Iterator<Item = Option<std::sync::Arc<GamePictureFrames>>> + 'a {
+    let mut last: Option<(PictureFile, DecodedFile)> = None;
+    arts.iter().map(move |art| {
+        let decl = art.picture.as_ref()?;
+        let key = (art.shp.clone(), decl.size);
+        if last.as_ref().is_none_or(|(file, _)| *file != key) {
+            // The previous file's frames go before the next file's come.
+            last = None;
+            let bytes = asset_manager.get_shared(&art.shp)?;
+            last = Some((key, decode_file(&art.shp, bytes, decl, asset_manager)));
+        }
+        let (_, decoded) = last.as_ref()?;
+        let source = PictureSource {
+            section: art.shp.clone(),
+            decl: decl.clone(),
+        };
+        report_decoded(&source, &art.shp, decoded)
+    })
 }
 
 /// `plane`, `size` texels of `channels` bytes at `from` texels per game

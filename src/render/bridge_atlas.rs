@@ -206,11 +206,17 @@ pub fn build_bridge_atlas(
             }
         }
     }
+    // The browser build lets the bridge pictures go before the rubble
+    // pictures are decoded: wasm memory never shrinks, and this cache
+    // otherwise lives on through the pack.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    drop(pictures);
     // Cell47F64B uses its recorded BuildingType's image, independently of
     // the overlay image whose rectangle admits the outer Tactical sweep.
     let mut loaded_rubble = HashSet::new();
     // VERA-only (docs/picture-model-art.md): the declared body pictures,
-    // decoded side by side.
+    // decoded side by side (in the browser build, a file at a time as the
+    // loop reaches it).
     let mut rubble_pictures =
         crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
     for art in rubble_arts {

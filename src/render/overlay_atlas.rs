@@ -887,13 +887,20 @@ pub(crate) fn build_overlay_atlas_on_device(
         );
     }
 
+    // The browser build lets the overlay, terrain and smudge pictures go
+    // before the rubble pictures are decoded: wasm memory never shrinks, and
+    // this cache otherwise lives on through the pack.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    drop(pictures);
+
     // --- Building rubble ---
     // `CellClass::DrawOverlay_Body @ 0x0047F6A0`'s IsRubble arm blits the
     // destroyed type's own image frame through the cell's ordinary Convert, so
     // it shares the ordinary overlay palette and has no type Y bias.
     let mut rubble_loaded: HashSet<OverlaySpriteKey> = HashSet::new();
     // VERA-only (docs/picture-model-art.md): the declared body pictures,
-    // decoded side by side.
+    // decoded side by side (in the browser build, a file at a time as the
+    // loop reaches it).
     let mut rubble_pictures =
         crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
     for art in rubble_arts {
