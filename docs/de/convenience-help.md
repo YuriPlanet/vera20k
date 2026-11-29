@@ -22,7 +22,7 @@ Die Komforthilfe ist eine **Informationserweiterung**, keine Gameplay-Funktion. 
 
 Die beiden Countdown-Zeilen werden nach den eigenen und verbündeten Objekten des Spielers gefiltert; Die gegnerischen Zeiten werden nie angezeigt.
 
-- **EVA 增强** – 为听障与重听玩家提供更完整的 EVA 文字,由独立的 `Detailed EVA Text` 选项控制.
+- **EVA 增强** – 为听障与重听玩家提供更完整的 EVA 文字, 由独立的 `Detailed EVA Text` 选项控制.
 - **维修与装填倒计时** – 己方正在维修的单位、正在装填的建筑,显示就绪倒计时。
 
 两条倒计时只对玩家自己和友军的对象显示, 绝不泄露敌方时间信息.
@@ -34,7 +34,7 @@ Die beiden Countdown-Zeilen werden nach den eigenen und verbündeten Objekten de
 - Gespeichert als `[VERA] ConvenienceHelp=` in `VERA.INI`; Der In-Match-Spiegel wird zu Beginn des Matches aus dem Profil gesät.
 
 - Beispiel: Optionen → Schnittstelle → **Komforthilfe**.
-- Drücken Sie **Strg+Alt+H**（键名 `ConvenienceHelp`，可重绑）.
+- Drücken Sie die Tastenkombination **Strg+Alt+H** (siehe `ConvenienceHelp`, drücken Sie die Tastenkombination).
 - 写入 `VERA.INI` 的 `[VERA] ConvenienceHelp=`, 开局从玩家配置载入对局镜像.
 
 ## Zukünftiger Geltungsbereich / 后续 <a id="future-scope-后续"></a>

@@ -21,11 +21,11 @@ AIAllToHunt=true          ; boolean
 GatherWhenMCVDeploy=true  ; boolean
 ```
 
-Ein Computerhaus ohne Live-Gebäude, dessen Typ `Factory=` ist, verkauft jedes Gebäude und schickt jeden Techno auf die Jagd. `AIFireSale` und `AIAllToHunt` leiten diese beiden Anrufe unabhängig voneinander weiter. Bei einem positiven `AIFireSaleDelay` aktiviert der erste Auslöser einen Timer pro Haus und der Verkauf wartet, bis er abgeschlossen ist; `All_To_Hunt` passiert immer noch bei jedem Tick. Zustand vier des Notrufblocks und `Manage_Build_Queue`s eigene Suchrufe werden nicht durchgesteuert.
+Ein Computerhaus ohne Live-Gebäude, dessen Typ `Factory=` hat, verkauft jedes Gebäude und schickt jeden Techno auf die Jagd. `AIFireSale` und `AIAllToHunt` leiten diese beiden Anrufe unabhängig voneinander weiter. Bei einem positiven `AIFireSaleDelay` aktiviert der erste Auslöser einen Haus-Timer und der Verkauf wartet, bis er abgeschlossen ist; `All_To_Hunt` passiert immer noch bei jedem Tick. Zustand vier der Notrufsperre und `Manage_Build_Queue`s eigene Sammelrufe werden nicht durchgesteuert.
 
 Wenn das MCV eines Computerhauses in seinem Bauhof stationiert wird, überspringt `GatherWhenMCVDeploy=no` `HouseClass::MoveGroundForcesToBase` und lässt die Starttruppe bei ihren bestehenden Aufträgen zurück. Der native Block wird nur für ein Scharmützel-Computerhaus eingegeben: `0x50B730` überspringt ihn für von Menschen oder Spielern gesteuerte Häuser.
 
-Quelle: `src/Ext/House/Hooks.cpp`-Hook bei `0x4FD8F7` (der `sell all and all in`-Block), `AIFireSaleDelayTimer` in `src/Ext/House/Body.h` und `src/Ext/Techno/Hooks.Misc.cpp`-Hook bei `0x739920` (`UnitClass::TryToDeploy`, wobei der `0x50C920`-Aufruf übersprungen wird). Der Verzögerungstimer verwendet denselben aktuellen Frame-Anker und `start + delay` Ablauf wie YRpps `TimerStruct<FrameTimer>`; Sein `-1` Startwächter ist VERAs `None`.
+Quelle: `src/Ext/House/Hooks.cpp` Hook bei `0x4FD8F7` (der `sell all and all in` Block), `AIFireSaleDelayTimer` in `src/Ext/House/Body.h` und `src/Ext/Techno/Hooks.Misc.cpp` Hook bei `0x739920` (`UnitClass::TryToDeploy`, wobei der `0x50C920` Aufruf übersprungen wird). Der Verzögerungstimer verwendet den gleichen aktuellen Frame-Anker und `start + delay` Ablauf wie YRpps `TimerStruct<FrameTimer>`; Sein `-1` Startwächter ist VERAs `None`.
 
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
@@ -37,4 +37,4 @@ Quelle: `src/Ext/House/Hooks.cpp`-Hook bei `0x4FD8F7` (der `sell all and all in`
 
 ## Reste <a id="residuals"></a>
 
-- Die Ares/Phobos-Tasten gelten nur für den No-Factory-Block; Der Notstandsverkauf im Bundesstaat Vier und die Jagden von `Manage_Build_Queue` bleiben bedingungslos, wie in Phobos.
+- Die Ares/Phobos-Tasten gelten nur für den No-Factory-Block; Der Notstandsverkauf für den vierten Bundesstaat und die Jagden von `Manage_Build_Queue` bleiben bedingungslos, wie in Phobos.

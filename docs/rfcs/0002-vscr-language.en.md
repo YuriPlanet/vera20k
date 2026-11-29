@@ -25,8 +25,8 @@ Reason: These either break determinism/archiving or eat up the frame budget at 2
 
 ## 2. File and loading <a id="2-文件与加载"></a>
 
-- The extension is `.vscr`, UTF-8, LF or CRLF; `//` is a line comment, `/* */` is a block comment.
-- First line statement: `script "First Shot Nuke" version 1`. `version` is the language version, not the mod version; unfamiliar language versions will be directly refused to be loaded and explained.
+- The extension is `.vscr`, UTF-8, LF or CRLF; `//` is a line comment and `/* */` is a block comment.
+- First line statement: `script "First Shot Nuke" version 1`. `version` is the language version, not the mod version; unfamiliar language versions will be directly refused to load and explained.
 - The upper limit for a single file is 256 KB; a maximum of 16 script files per game.
 - Scope layering: The mod script is loaded first, and the map script is loaded later. Handlers with the same name are allowed across files and are all executed in the loading order; duplicate names in the same file are a loading error.
 - Path resolution is limited to the mod root/map directory, rejecting `..` and absolute paths.
@@ -48,14 +48,14 @@ The map can also write a segment with the same name, `File=` is relative to the 
 |---|---|---|
 | `int` | i64 | Two's complement, wrap around on overflow (OK, no panic) |
 | `Fixed` | `SimFixed` (I16F16, see `util::fixed_math`) | Simulation fixed point; multiplication and division use the existing packaging and rounding of this module, overflow saturation |
-| `bool` | 1 digit | `true` / `false` |
+| `bool` | 1 bit | `true` / `false` |
 | `Unit` `House` `Cell` `Type` `Weapon` | i64 handle with generation | Can be `null`; comparison only uses `==`/`!=` |
 | `string` | Symbol table index | Only name and prompt text, not involved in calculation or splicing |
 
 - Literal value: `int` decimal or `0x` hexadecimal; `Fixed` must be suffixed with `f` and be exact decimal (`1.5f` is parsed by `SimFixed::lit`), **scientific notation is not accepted** to avoid parsing differences.
 - The conversions are only explicit: `Fixed(i)`, `Int(f)` (truncate towards zero), `Bool(i)` (non-zero is true).
 - There are no arrays, structures, or string concatenation; if you need "multiple slots", use the named global/per-object flag (§9), and there is an upper limit on the number of slots.
-- Rules for handle reads: `Alive(u)` / `Exists(u)` are always safe; other reads of `null` or vanished objects are runtime failures (§12) and silent return of 0 is not allowed.
+- Rules for handle reads: `Alive(u)` / `Exists(u)` are always safe; other reads of `null` or vanished objects are runtime faults (§12), silently returning 0 is not allowed.
 
 ## 4. Lexicon <a id="4-词法"></a>
 
@@ -93,8 +93,8 @@ block := "{" stmt* "}"
 ```
 
 - Variables must be initialized at the point of declaration, block scope.
-- The upper and lower bounds of `for` are evaluated once each, and `step` is always 1; the loop body is charged according to the number of steps.
-- `while` No static upper limit, rely on budget; infinite loop → The script is deactivated (§12), and the game continues.
+- The upper and lower bounds of `for` are evaluated once each, and `step` is always 1; the loop body is charged based on the number of steps.
+- `while` There is no static upper limit, and the budget is used to cover the bottom; infinite loop → the script is deactivated (§12), and the game continues.
 - `return` does not have a value in the `void` handler; it must have a value in the `decide` handler, and all paths must have return values ​​(static check).
 
 ## 7. Handler and event table (v1 ten points) <a id="7-handler-与事件表v1-十个点"></a>
@@ -110,17 +110,17 @@ The name and signature of each handler are fixed; writing unimplemented names �
 | `decide int OnTakeDamage` | `Unit victim, int amount, Unit attacker, Type warhead` | Synchronize before submitting damage | Return to final blood deduction, sandwiched in `0..2*amount` |
 | `OnObjectDied` | `Unit victim, Unit killer` | After death submission | `killer` can be `null` |
 | `OnBuilt` | `Unit building, House owner` | After the construction is completed and submitted | |
-| `OnUnitComplete` | `Unit unit, House owner` | After the unit is shipped from the factory | |
-| `decide bool OnProductionAllowed` | `House house, Type type` | Production license determination, synchronization | `false` means rejection, the engine will reject and record the account as usual |
+| `OnUnitComplete` | `Unit unit, House owner` | After the unit is delivered from the factory | |
+| `decide bool OnProductionAllowed` | `House house, Type type` | Production license determination, synchronization | `false` means rejection, the engine will reject it as usual and record the account |
 | `OnSuperWeaponReady` | `House house, Type sw` | After Chaowu is ready and submitted | |
 
 Timing rules (consistent with the wasm module to avoid future conflicts between the two sets of semantics):
 
 - `decide` Class handler is only called synchronously at the engine submission point, without queuing or re-entry, and the order is object creation serial.
 - Ordinary events are written into the script queue at the submission point, and are delivered in the order of entry into the queue at the beginning of the module phase of the next frame; there are no callbacks in the same frame to avoid re-entry order dependence.
-- Module phase position: end of Triggers step at `advance_master_frame` (after map trigger polling, before shroud/teams/object turns/factories/houses), same slot as RFC 0001 §5.
+- Module phase position: end of Triggers step of `advance_master_frame` (after map trigger polling, before shroud/teams/object turns/factories/houses), same slot as RFC 0001 §5.
 
-Subsequent versions will add `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked`, etc.; each time a point is added, the call point and available actions must be clearly written in the table.
+Subsequent versions will add `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked`, etc.; each time a point is added, the clearing call point and possible actions must be written in the table.
 
 ## 8. Host function (v1 manifest) <a id="8-host-函数v1-清单"></a>
 
@@ -134,7 +134,7 @@ The namespace uses the form `Owner.Verb`, all are built-in functions, and user-d
 
 **Cell**: `Cell(x, y)`, `X(c)`, `Y(c)`, `Distance(a, b)` (return `Fixed`), `CellOf(u)`
 
-**World**: `NearestUnit(c, Type, range)` (the same distance is determined by creation serial, which is the only result), `NearestEnemy(h, c, range)`, `Frame()` (current frame number, `int`)
+**World**: `NearestUnit(c, Type, range)` (the same distance is based on creation serial, whichever is smaller, the only result), `NearestEnemy(h, c, range)`, `Frame()` (current frame number, `int`)
 
 **Random**: `Random(lo, hi)` (`int`, closed interval)
 
@@ -142,7 +142,7 @@ The namespace uses the form `Owner.Verb`, all are built-in functions, and user-d
 
 **State**: `Global("name")`, `SetGlobal("name", n)`, `Flag(u, "name")`, `SetFlag(u, "name", n)`, `ClearFlag(u, "name")`
 
-**Rules** (read-only, v1 only has these items): `RuleInt("General", "SomeKey")` will not be open until it is implemented; v1 does not provide a rule reading interface to avoid half-set semantics.
+**Rules** (read-only, v1 only has these items): `RuleInt("General", "SomeKey")` It will not be open until it is implemented; v1 does not provide a rule reading interface to avoid half-set semantics.
 
 constraint:
 
@@ -154,7 +154,7 @@ constraint:
 
 - Script global: `Global`/`SetGlobal`, the key is the symbol name, and the value is `int`. Limit per script 64 keys, 64 bit values.
 - Per-object flag: `Flag`/`SetFlag`, key symbol name + `int` value; only allowed to be hung on `Unit`/`House`, each script has an upper limit of 16 keys per object.
-- Timer/Queue: Only the queue to be delivered on the engine side has a count of `Stride`, and the script cannot build its own clock.
+- Timer/Queue: Only the queue to be delivered on the engine side counts with `Stride`, and the script cannot build its own clock.
 - All states enter archiving, state hashing and online verification (§10).
 
 ## 10. Archive and online <a id="10-存档与联机"></a>
@@ -169,27 +169,27 @@ ScriptState {
 
 - The archive only saves `bytes_hash`, not the script text; re-read the files in the mod/map and compare the hashes when loading. Inconsistency → Refuse to load and specify ("script scripts/x.vscr changed: expected A, actual B"), do not do "partial loading".
 - A new wire field is added, and the old layout is always filled with blanks and the script state is transferred (the switch is "no script"), which is consistent with the `npatch_inputs` approach of NPatch.
-- Multiplayer lobby: `(name, version, bytes_hash)` of the script slot enters `multiplayer_rules_digest`, and gives a player-readable entry name in `app::rules_parts` ("Script inconsistency: nuke.vscr version 2 ≠ 3"); `src/lib/rulesDiff.ts` adds corresponding copy. If there is any inconsistency, refuse to start the game and don’t get stuck.
+- Multiplayer lobby: `(name, version, bytes_hash)` of the script slot enters `multiplayer_rules_digest`, and gives a player-readable entry name in `app::rules_parts` ("Script inconsistency: nuke.vscr version 2 ≠ 3"); `src/lib/rulesDiff.ts` adds corresponding copywriting. If there is any inconsistency, refuse to start the game and don’t get stuck.
 
 ## 11. Budget and Execution <a id="11-预算与执行"></a>
 
 - The single callback step budget defaults to `100000` steps (configurable), and the total budget per frame is `1000000` steps; both numbers are frozen after measurement and written into the document instead of scattered in the code.
 - Billing: 1 step for statements, 1 step for expression nodes, host calls appended based on workload (attribute read 1, single object scan 1 per object, aggregation based on return size).
-- Over budget processing: This callback is **postponed once** to the next frame; if the next frame is still over budget → discard the callback and record the log, and the script will not be deactivated. `decide` Class Over Budget → Return the "unchanged" default value (`OnTakeDamage` returns the original value, `OnProductionAllowed` returns `true`) to ensure that the engine continues.
-- A maximum of `4096` records will be delivered per frame; if the queue is full, the oldest will be discarded and `Notify` will notify the host (single machine/host only).
+- Over budget processing: This callback is **postponed once** to the next frame; if the next frame is still over budget → discard the callback and record the log, and the script will not be deactivated. `decide` Class over budget → Return the "unchanged" default value (`OnTakeDamage` returns the original value, `OnProductionAllowed` returns `true`) to ensure that the engine continues.
+- A maximum of `4096` records are delivered per frame; when the queue is full, the oldest is discarded and `Notify` is notified to the host (single machine/host only).
 
 ## 12. Error handling <a id="12-错误处理"></a>
 
 - Loading period: file name, row, column, error code, readable information; all errors are reported at one time (does not stop with the first error), up to 32 errors. Scripts that fail to load will not participate in this game, and the game will prompt "Script X failed to load and has been skipped."
-- Runtime: Type errors are unlikely to occur (statically checked); `null` Dereference, division by zero, out-of-bounds handle, over-budget → The script is deactivated, the generated effects are not rolled back, and the game prompts once and writes a log. Never panic, never interrupt the game.
-- All external data (INI values, map segments, files) are clamped at the export: `Budget` is clamped in `[1000, 1000000]`, `Stride` is clamped in `[1, 450]`, oversized/negative numbers will be returned to the default and logged.
+- Runtime: Type errors cannot occur (statically checked); `null` Dereference, division by zero, out-of-bounds handle, over-budget → The script is deactivated, the effects that have been generated are not rolled back, the game prompts once and writes a log. Never panic, never interrupt the game.
+- All external data (INI values, map segments, files) are clamped at the exit: `Budget` is clamped in `[1000, 1000000]`, `Stride` is clamped in `[1, 450]`, oversized/negative numbers will be returned to the default and logged.
 
 ## 13. Certainty <a id="13-确定性"></a>
 
 - The rounding rules for integer wrapping, `Fixed` saturation, and `util::fixed_math` are frozen in this document; cross-platform relies only on these rules and does not use any `f32/f64`.
 - Sequence: script loading order → same as file declaration order → queue FIFO; cross-object events are created by creation serial; queries are broken by `(距离, creation serial)`.
-- Random: `Random` takes the value from an independent substream derived from `(scenario seed, script slot, frame, handler, 调用序号)`, and the domain label is separated from the native and wasm stream; scripts that do not call `Random` have zero impact on the native random sequence.
-- Does not read wall clocks, does not read environment variables, and does not rely on `HashMap` iteration order; the host scans through indexes instead of hash traversal.
+- Random: `Random` takes the value from an independent substream derived from `(scenario seed, script slot, frame, handler, 调用序号)`, and the domain label is separated from the native and wasm streams; scripts that do not call `Random` have zero impact on the native random sequence.
+- Does not read wall clocks, does not read environment variables, does not rely on `HashMap` iteration order; the host scans through indexes instead of hash traversal.
 
 ## 14. Relationship with wasm <a id="14-与-wasm-的关系"></a>
 
@@ -199,8 +199,8 @@ ScriptState {
 
 ## 15. Tools <a id="15-工具"></a>
 
-- `vscrc` (checker under `src/bin/`): `--check <file>` Parse + static check and print diagnosis; `--hooks` List handler and host functions available in this version; `--hash` Print script hash. CI requires no new workflow, the checker runs within existing Rust tests.
-- TextMate syntax files (`.vscr` highlighted), distributed with docs.
+- `vscrc` (checker under `src/bin/`): `--check <file>` Parse + static check and print diagnosis; `--hooks` List the handler and host functions available in this version; `--hash` Print script hash. CI requires no new workflow, the checker runs within existing Rust tests.
+- TextMate syntax file (`.vscr` highlighted), distributed with docs.
 - There are 3 sample scripts: first nuclear bomb, damage halved shield, and regular check of remaining soldiers to determine defeat.
 
 ## 16. Version <a id="16-版本"></a>
@@ -241,9 +241,9 @@ void OnFrame() {
 
 ## 18. Realize the landing point <a id="18-实现落点"></a>
 
-- The core of the language is placed in the core crate: `src/script/{lexer,parser,ast,check,ir,eval,state}.rs`. It has no external dependencies and can be compiled under wasm32.
-- Sampling/wiring placement `src/sim/script_host.rs`: The owner of the sim provides reading, writing and actions. The script side only holds the handle and does not copy the state.
-- Call points: `trigger_runtime`’s event submission point, `production`/`factory`’s permission point, damage submission point, death submission point; the module phase is unified by one step at `advance_master_frame`.
+- The language core is placed in the core crate: `src/script/{lexer,parser,ast,check,ir,eval,state}.rs`. It has no external dependencies and can be compiled under wasm32.
+- Sampling/wiring amplifier `src/sim/script_host.rs`: The owner of the sim provides reading, writing and actions. The script side only holds the handle and does not copy the state.
+- Call points: `trigger_runtime`’s event submission point, `production`/`factory`’s permission point, damage submission point, death submission point; module phase unification is added in `advance_master_frame`.
 - Archive: `sim/snapshot` Added `ScriptState`, and the migration chain will be processed according to the precedent of `npatch_inputs`.
 - Tests: parser (no panic for malformed input), static checking, budget (delay/discard when exceeded), determinism (same script is run twice with the same hash), archive round trip, online digest inconsistency rejection, loading failure isolation.
 
@@ -259,8 +259,8 @@ void OnFrame() {
 
 ## 20. Pending issues <a id="20-待定问题"></a>
 
-1. `Fixed` Finally press `fixed` for multiplication and division. The default path of the crate is still the existing path of `util::fixed_math` - it must be set before M1, otherwise the cross-platform hashing will be unstable.
-2. `OnFrame` Whether it is open by default (default is once every second), and the actual cost of `CountUnits` under 20k units, M2 needs to post-test before freezing the budget number.
+1. `Fixed` Multiplication and division are finally done by `fixed` The default path of the crate is still the existing path of `util::fixed_math` - it must be determined before M1, otherwise the cross-platform hashing will be unstable.
+2. `OnFrame` Whether to open by default (default is once every second), and the actual cost of `CountUnits` under 20k units, M2 needs to post-test before freezing the budget number.
 3. The INI writing method of the map embedded script (whether the multi-line string can be retained intact in gamemd's INI parsing) needs to be verified before making a decision, otherwise only `File=` is supported.
 4. Key limit per object flag (is 16 enough) and whether "by type" flag is required.
 5. The method of merging with the RFC 0001 host table: whether the two sets of tables or vscr directly reads the interface definition of wasm; the latter is preferred, but it must be decided before the RFC is implemented.

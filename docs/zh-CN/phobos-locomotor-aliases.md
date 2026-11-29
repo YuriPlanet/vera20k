@@ -29,7 +29,7 @@ Locomotor=Drive                ; instead of {4A58CF27-E899-11EC-B909-0800200C9A6
 | `Rocket` |衍生导弹（V3、无畏舰）|
 | `Fly` |真正的飞机（鹞式）|
 | `Teleport` |计时机芯（即时搬迁）|
-| `Jumpjet` |跳跃式喷气机悬停飞行（Rocketeer、Kirov），而不是`Fly` |
+| `Jumpjet` |跳跃式喷气机悬停飞行（Rocketeer，基洛夫），而不是`Fly` |
 | `Ship` |海军舰艇 |
 | `Tunnel` |地下运动 (`TunnelLocomotionClass`, [ares-subterranean.md](ares-subterranean.md)) |
 

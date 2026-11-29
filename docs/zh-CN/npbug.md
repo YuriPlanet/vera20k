@@ -13,7 +13,7 @@ lang: zh-CN
 
 NPBUG 是 VERA20K 自己选择加入的兼容性扩展。它收集从 NPExt（NPatch 扩展）错误修复变更日志中采用的游戏玩法修正：每个链修复了原始游戏所带有的缺陷，因此启用 NPBUG 是故意的、记录在案的与本机行为的偏差，而不是奇偶修复。
 
-该扩展存在是因为报告是兼容性候选者，而不是 VERA 与零售缺陷 - 库存及其策略位于 [#3024](https://github.com/YuriPlanet/vera20k/issues/3024) 中。没有该功能的构建会保留每条本地路径及其固定的金色，每个构建中都有两个故意的例外：在释放单位时捕获的战争工厂仍然将其释放（[#3593](https://github.com/YuriPlanet/vera20k/issues/3593)），以及`Crashable=`运输工具（例如在地面上被摧毁的夜鹰）将其乘客释放而不是杀死他们（[#2958](https://github.com/YuriPlanet/vera20k/issues/2958)）。
+该扩展存在是因为报告是兼容性候选者，而不是 VERA 与零售缺陷 - 库存及其策略位于 [#3024](https://github.com/YuriPlanet/vera20k/issues/3024) 中。没有该功能的构建会保留每条本地路径及其固定的金色，每个构建中都有两个故意的例外：在释放单位时捕获的战争工厂仍然会释放它（[#3593](https://github.com/YuriPlanet/vera20k/issues/3593)），以及`Crashable=`运输工具，例如在地面上被摧毁的夜鹰，将其乘客释放出来而不是杀死他们（[#2958](https://github.com/YuriPlanet/vera20k/issues/2958)）。
 
 显式启用它：
 

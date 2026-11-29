@@ -13,7 +13,7 @@ lang: de
 
 Bauen Sie mit `--features phobos`, um die Grafik eines Gebäudes auf dem Platzierungsraster zu zeichnen. Die Funktion folgt den Phobos `BuildingTypeExt`-Platzierungsfeldern und ihren beiden Hooks: `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A` (`src/Ext/BuildingType/Hooks.cpp`) und `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`.
 
-Die Vorschau benötigt drei Schalter gleichzeitig: die Regeln global `[AudioVisual] PlacementPreview=yes`, den Client [Phobos] ShowPlacementPreview=yes und den eigenen Gebäudetyp PlacementPreview=yes (Standard ja).
+Die Vorschau benötigt drei Schalter gleichzeitig: den globalen Regel `[AudioVisual] PlacementPreview=yes`, den Client `[Phobos] ShowPlacementPreview=yes` und den eigenen Gebäudetyp `PlacementPreview=yes` (Standard: ja).
 
 ```ini
 [Phobos]                          ; RA2MD.INI, imported into VERA.INI
@@ -39,11 +39,11 @@ Die oben genannten b36-Namen ersetzen die älteren `BuildingPlacementGrid.Transl
 
 ## Bild und Palette <a id="image-and-palette"></a>
 
-`PlacementPreview.Shape` benennt ein SHP; `~~~` im Namen wird durch die aktive Theatererweiterung ersetzt und `.shp` wird angehängt, wenn es fehlt, passend zu `TheaterSpecificSHP::Read`. Ohne eine nutzbare Form wird der `Buildup=` SHP des Gebäudes bei `Frames / 2 - 1` (dem letzten Aufbaurahmen vor seiner Schattenhälfte) verwendet; Ohne Aufbau wird der Rahmen 0 der Karosserie SHP verwendet. `PlacementPreview.ShapeFrame=` überschreibt diesen Frame.
+`PlacementPreview.Shape` benennt ein SHP; `~~~` im Namen wird durch die aktive Theatererweiterung ersetzt und `.shp` wird angehängt, wenn es fehlt, passend zu `TheaterSpecificSHP::Read`. Ohne eine nutzbare Form wird das `Buildup=` SHP des Gebäudes bei `Frames / 2 - 1` (dem letzten Aufbaurahmen vor seiner Schattenhälfte) verwendet; Ohne Aufbau wird der Rahmen 0 der Karosserie SHP verwendet. `PlacementPreview.ShapeFrame=` überschreibt diesen Frame.
 
 `Remap=yes` (Standard) zeichnet mit der Theatereinheitspalette plus dem Farbverlauf des platzierenden Hauses, wie die Gebäudeschublade. `Remap=no` verwendet beim Laden `PlacementPreview.Palette=`, ansonsten die Einheitenpalette. Eine fehlende Form oder Palette fällt genau wie oben zurück.
 
-Die Vorschau wird auf `Cell2Coord(cell, floor + Offset.Z)` zentriert auf den Bildschirm projiziert und dann um `Offset.X/Y` Pixel verschoben. Die Zelle ist der Fundamentursprung: Die `0x88095C` Mitte des Hakens plus `0x880960` Versatz entspricht dem durch `tools/spatial_oracle/placement_render.py` aufgezeichneten Markierungsursprung, der derselbe ist, den `BuildingPlacementPreview.rx/ry` VERA bereits berechnet hat. Seine Transluzenz ist der Wert pro Typ, sonst `[AudioVisual] PlacementPreview.Translucency`.
+Die Vorschau wird auf `Cell2Coord(cell, floor + Offset.Z)` zentriert, auf den Bildschirm projiziert und dann um `Offset.X/Y` Pixel verschoben. Die Zelle ist der Fundamentursprung: Die `0x88095C` Mitte des Hakens plus `0x880960` Versatz entspricht dem von `tools/spatial_oracle/placement_render.py` aufgezeichneten Markierungsursprung, der derselbe ist, den `BuildingPlacementPreview.rx/ry` VERA bereits berechnet hat. Seine Transluzenz ist der Wert pro Typ, sonst `[AudioVisual] PlacementPreview.Translucency`.
 
 ## Raster und Zeichnung <a id="grid-and-drawing"></a>
 
@@ -53,12 +53,12 @@ Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhande
 
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
-- `rules/phobos_placement_preview.rs` – der `Translucency`-Wert (über die gemeinsame Animationstransluzenztabelle) und `[AudioVisual]` globale Werte.
+- `rules/phobos_placement_preview.rs` – der `Translucency` Wert (über die gemeinsame Animationstransluzenztabelle) und `[AudioVisual]` globale Werte.
 - `rules/object_type.rs` – die Felder pro Gebäudetyp `PlacementPreview*`.
 - `rules/ruleset.rs` – unveränderlicher Projektions- und Konfigurations-Hash.
 - `app/persistence/phobos_settings.rs` – der `[Phobos]` Client wechselt.
 - `app/presentation/placement_preview.rs` – SHP-/Palettenauflösung, Cache und Bildschirmpunkt. Die Einheitenpalette stammt vom Theaterbesitzer (`map::theater::load_theater_unit_and_iso_palettes`) und die Aufbaudateien von `render::sprite_atlas::buildup_shp_candidates`.
-- `app/presentation/render/build_instances.rs` / `draw_passes.rs` – Raster-Alpha und der Vorschaudurchgang.
+- `app/presentation/render/build_instances.rs` / `draw_passes.rs` – Raster-Alpha und der Vorschaudurchlauf.
 
 ## Reste <a id="residuals"></a>
 
@@ -66,6 +66,6 @@ Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhande
 - Die Bodenhöhe ergibt sich aus der vorzeichenbehafteten Ebene der Platzierungszelle. Brückendecks und ungewöhnliche höhenkorrigierte Zellen werden nicht separat abgefragt.
 - `ShapeFrame` wird an den letzten Frame des geladenen SHP geklemmt; Die native Klemme ermöglicht ein Überschreiten des letzten Frames.
 - Der Geist zeichnet nur das Körper-/Aufbaubild; Startnummern, Aufbauanimationen, Schatten und eingebettete Schatten sind nicht Teil der Platzierungsvorschau.
-- Der Client-Switch folgt standardmäßig der Quelle (`yes`); Im UI-Dokument steht `no`. Die globalen Regeln sind immer noch standardmäßig auf `no` eingestellt, daher müssen beide aktiviert sein.
+- Der Client-Switch folgt standardmäßig der Quelle (`yes`); Im UI-Dokument steht `no`. Die globalen Regeln sind weiterhin standardmäßig auf `no` eingestellt, daher müssen beide aktiviert sein.
 - gamemd zeichnet die automatischen Wandfüllmarkierungen (`0x6D5730`/`0x6D59D0`/`0x6D5C50`) nach dem `0x6D528A`-Hook; VERA zeichnet die Vorschau nach jeder PLACE-Zelle, die sich nur beim Platzieren von Wänden unterscheidet.
 - Noch gibt es keinen Test, der die Vorschaubild-, Rahmen- oder Palettenauswahl mit Einzelhandelsressourcen oder nativer Ausgabe vergleicht.

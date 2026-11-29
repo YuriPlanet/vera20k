@@ -51,7 +51,7 @@ Eine Karte, die auf einem Level-Deck über unebenem Boden basiert, spielt im Ori
 
 ## Online-Spiel <a id="online-play"></a>
 
-Die Multiplayer-Regelübersicht enthält eine Version, die durch diese Änderung auf `v2` (`ProcessAssets::multiplayer_rules_digest`) angehoben wurde. Ein Spiel vor der Änderung und ein Spiel vor der Änderung sind sich in den Regeln nicht einig, sodass die Regelkompatibilitätsprüfung sie davon abhält, gemeinsam ein Spiel zu beginnen.
+Der Multiplayer-Regelüberblick enthält eine Version, die durch diese Änderung auf `v2` (`ProcessAssets::multiplayer_rules_digest`) angehoben wurde. Ein Spiel vor der Änderung und ein Spiel vor der Änderung sind sich in den Regeln nicht einig, sodass die Regelkompatibilitätsprüfung sie davon abhält, gemeinsam ein Spiel zu beginnen.
 
 ## Mit den Originalkarten verglichen <a id="checked-against-the-original-maps"></a>
 

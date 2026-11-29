@@ -58,7 +58,7 @@ Jeder Abschnitt ist optional. Ein Mod ohne Ladedeklarationen kann seine herkömm
 
 Dies sind einfache Basisnamen: keine Verzeichnispfade oder Platzhalter. `MapCatalog` erfordert einen `.pkt` Namen; die anderen Dateieinträge erfordern `.ini`. `TheaterSuffix` akzeptiert nur Buchstaben und Ziffern. Es ersetzt das `MD` in den INI-Namen der Theatersteuerung, nicht die MIX-Namen des Theaters. Wenn die ausgewählte Theater-INI nicht vorhanden ist, versucht der vorhandene Loader den Standardnamen.
 
-Die Katalogformate bleiben gleich. `Modes` liest die nativen MPModes-Abschnitte und -Zeilen; `MapCatalog` liest die `[MultiMaps]` und kartenbezogenen Abschnitte einer PKT. Durch die Benennung der unabhängigen Einstellungsdatei eines Launchers wird deren Format nicht konvertiert. Loose Skirmish überprüft nach dem ersten Katalog lose PKT-Kataloge, YRO-Archive und Multiplayer-Karten.
+Die Katalogformate bleiben gleich. `Modes` liest die nativen MPModes-Abschnitte und -Zeilen; `MapCatalog` liest die `[MultiMaps]` PKT-Abschnitte und die Abschnitte pro Karte. Durch die Benennung der unabhängigen Einstellungsdatei eines Launchers wird deren Format nicht konvertiert. Loose Skirmish überprüft nach dem ersten Katalog lose PKT-Kataloge, YRO-Archive und Multiplayer-Karten.
 
 Optionale Kataloge behalten ihr bestehendes Verhalten bei fehlenden Dateien bei. Sound und EVA können leere Kataloge erzeugen; Fehlende Kampagnen- oder Missionsdateien werden nicht zu Standardkampagnendaten. Durch die Auswahl eines anderen Stammverzeichnisses wird keine Unterstützung für einen nicht implementierten Gameplay-Schlüssel hinzugefügt.
 
@@ -128,4 +128,4 @@ asset ini-get TEST Voxel --domain art --reader bool --default false --ra2-dir <g
 
 baixiong443 hat die Root-Auswahl aus den ra2-Mono-Dateien `Ra2.Shared/GameConfig.cs`, `Ra2.IO/GameIniLoader.cs` und `Ra2.IO/IniMerger.cs` angepasst. VERA behält eine Wurzel pro Familie. Der Autor hat die Adaption unter VERAs GPLv3 beigesteuert. [Original contribution](https://github.com/YuriPlanet/vera20k/commit/abe98da40b836f73de99902bc109f1aa43ce14af)
 
-[Include and inheritance](ini-directives.md) wird an der ausgewählten Quellgrenze ausgeführt, wenn das Spiel [Ares way](ares.md) liest, oder in einem `phobos`-Build. Für die Ressourcenauswahl selbst ist keine Erweiterungserstellungsfunktion erforderlich. Das native Archiv und die Layer-Befehl bleiben Eigentum der vorhandenen Loader.
+[Include and inheritance](ini-directives.md) wird an der ausgewählten Quellgrenze ausgeführt, wenn das Spiel [Ares way](ares.md) liest, oder in einem `phobos` Build. Für die Ressourcenauswahl selbst ist keine Erweiterungserstellungsfunktion erforderlich. Das native Archiv und die Layer-Befehl bleiben Eigentum der vorhandenen Loader.

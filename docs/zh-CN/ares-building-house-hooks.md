@@ -27,19 +27,19 @@ AllowParallelAIQueues=no         ; a computer house builds in one factory per ca
 
 ## AI基地计划、团队和制作 <a id="ai-base-plans-teams-and-production"></a>
 
-基本计划复制整个优先级列表（0x505B58、0x505C34），并且在计划防御时，在任何绘制之前用防御节点填充少于四个的列表（10023B30、0x505CF1）。除非设置了难度`AllowBypassBuildLimit`，否则特遣队条目仅在其类型`BuildLimit`为整个条目留出空间时才允许进入工厂；否则它将采用招募路径（100240D0，0x50965E）。单位、步兵和飞机选择者根据`FillEarliestTeamProbability`绘制`RandomRanged(0, 99)`而不是库存`RandomRanged(0, 0x7FFFFFFE)`阈值，并且收割机分支比较签名的TechLevels（HouseExt::GetTypeToProduce 100216A0，钩子0x4FEA60、0x4FEEE0、0x4FF210）。对`MultiplayPassive`房子的愤怒在战役之外被忽略（10023FB0，0x504796）。施工场的队列更新也会刷新防御带（10025100，0x509140）。
+基本计划复制整个优先级列表（0x505B58、0x505C34），并且在计划防御时，在任何绘制之前用防御节点填充少于四个的列表（10023B30、0x505CF1）。除非设置了难度`AllowBypassBuildLimit`，否则特遣队条目仅在其类型`BuildLimit`为整个条目留出空间时才允许进入工厂；否则它将采用招募路径（100240D0，0x50965E）。单位、步兵和飞机选择者根据`FillEarliestTeamProbability`绘制`RandomRanged(0, 99)`，而不是库存`RandomRanged(0, 0x7FFFFFFE)`阈值，收割机分支比较签名的TechLevels（HouseExt::GetTypeToProduce 100216A0，钩子0x4FEA60、0x4FEEE0、0x4FF210）。对`MultiplayPassive`房子的愤怒在战役之外被忽略（10023FB0，0x504796）。施工场的队列更新也会刷新防御带（10025100，0x509140）。
 
-玩家完成的建筑等待着动力工厂。仅当 `FindFactory(1, 1)` 找到一个时，它的浮雕才显示“就绪”，否则绘制为仍在构建（100251D0，0x6A9822）。结构和防御选项卡热键询问 `FindFactory(0, 1)` (10025150, 10025130; 0x535DB6, 0x535E76)，因此它们不会放置任何没有的东西。客串点击询问`HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` (10025170, 0x6AB312)。当只有没有电源或停用的工厂适合时，点击结束时没有放弃，也没有 EVA。当根本不适合时，它就会放弃股票并“无法遵守”。
+玩家完成的建筑等待着动力工厂。仅当 `FindFactory(1, 1)` 找到一个时，它的浮雕才显示“就绪”，否则绘制为仍在构建（100251D0，0x6A9822）。结构和防御选项卡热键询问 `FindFactory(0, 1)` (10025150, 10025130; 0x535DB6, 0x535E76)，因此它们不会放置任何东西。客串点击询问 `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` (10025170, 0x6AB312)。当只有没有电源或停用的工厂适合时，点击结束时没有放弃，也没有 EVA。当根本不适合时，它就会放弃股票并“无法遵守”。
 
-使用`AllowParallelAIQueues=no`，计算机室一次开始在每个类别（建筑物、步兵、车辆、船舶、飞机）的一座工厂建筑中进行生产：第一个尝试的人会占用该房屋的插槽，即使太穷而无法启动，而其他任何人都会等待（10024E00，0x4502F4）。当一个单位、步兵或飞机退出时（0x444119、0x444131、0x443CCA）、当工厂放弃其产品（0x4CA07A）或当建筑物被拆除（Ares'`AnnounceInvalidPointer`、0x7258D0）时，该槽位就会释放。放置的结构保留了建筑物槽位：建筑物出口的钩子（0x44531F）永远不会到达，因为出口在开始时将房屋的建筑物选择设置为-1（0x444F3F），然后在钩子（0x44531B）之前进行比较失败。该键默认为 yes，这将保持库存并行生产。这是Phobos禁止阅读的同一个门（[phobos-parallel-ai-queues.md](phobos-parallel-ai-queues.md)），因此两人从不在一场游戏中行动并共享房子的插槽（`sim::ai_base_building`）。
+使用`AllowParallelAIQueues=no`，计算机室一次开始在每个类别（建筑物、步兵、车辆、船舶、飞机）的一座工厂建筑中进行生产：第一个尝试的人会占用该房屋的插槽，即使太穷而无法启动，而其他任何人都会等待（10024E00，0x4502F4）。当一个单位、步兵或飞机退出时（0x444119、0x444131、0x443CCA）、当工厂放弃其产品（0x4CA07A）或当建筑物被拆除（Ares'`AnnounceInvalidPointer`、0x7258D0）时，该插槽会释放。放置的结构保留了建筑物槽位：建筑物出口的钩子（0x44531F）永远不会到达，因为出口在开始时将房屋的建筑物选择设置为-1（0x444F3F），然后在钩子（0x44531B）之前进行比较失败。该键默认为 yes，这将保持库存并行生产。这是Phobos禁止阅读的同一个门（[phobos-parallel-ai-queues.md](phobos-parallel-ai-queues.md)），因此两人从不在一场游戏中行动并共享房子的插槽（`sim::ai_base_building`）。
 
 ## 建筑物 <a id="buildings"></a>
 
-不带 `Harvester=` 的 FreeUnit 在 Area_Guard (10014390, 0x446E9F) 上启动。军械库的受训人员占领了医院的出口哨所（10014100，0x444D26），Mission_Unload 上的医院或军械库将其第一位乘客踢出（100145B0，0x44D8A1）。 EMP 发电厂不提供电力（10014440、0x44E855）。 GoOnline 和 GoOffline 会记住切换，临时版本会恢复该切换，而不是打开构建（0x452287、0x452393、0x452210）。未经工程设计的 `NeedsEngineer=` 建筑因其动画而被视为已供电（0x4467D6、0x451A54、0x454BF7）。 `MassSelectable` 决定频段选择（10013CF0，0x459C03）。 `Deliver.BaseNormal=no` 交付不提供自有基础邻接，但仍为 BuildOffAlly 提供服务（10014890，0x4A8FF5）。
+不带 `Harvester=` 的 FreeUnit 在 Area_Guard (10014390, 0x446E9F) 上启动。军械库的受训人员占领了医院的出口哨所（10014100，0x444D26），Mission_Unload 上的医院或军械库将其第一位乘客踢出（100145B0，0x44D8A1）。 EMP 发电厂不提供电力（10014440、0x44E855）。 GoOnline 和 GoOffline 会记住切换，临时版本会恢复该切换，而不是打开构建（0x452287、0x452393、0x452210）。未经工程设计的 `NeedsEngineer=` 建筑因其动画而被视为已供电（0x4467D6、0x451A54、0x454BF7）。 `MassSelectable` 决定频段选择（10013CF0，0x459C03）。 `Deliver.BaseNormal=no` 交付不提供自己的基础邻接，但仍为 BuildOffAlly 提供服务（10014890，0x4A8FF5）。
 
 ## 步兵 <a id="infantry"></a>
 
-InfDeath 表的动画（InfantryExplode、FlamingInfantry、the electrocution anim、InfantryHeadPop、InfantryNuked、InfantryBrute）采用 SetMakeInfOwner，无需调用程序； InfantryVirus 和 InfantryMutate 将其与杀手的房子一起带走，`invoker` 病毒动画失去了其重新映射（10025D20、10025F50、10025EB0）。 paradrop 和 NotHuman 病毒动画以相同的方式拥有并在其类型没有 `SpawnsParticle` (10025EF0) 时保留。 TAction PlayAnimAt 在触发器的房子（10025C20，0x6E232E）拥有一个`MakeInfantry=` 动画。持有 C4 能力的等级会像 `C4=` 类型一样植物并进入目标建筑物的单元格（0x51A4D2、0x51C325）。惊慌失措的步兵不会在海滩或水上俯卧（100256F0，0x5201CC）。
+InfDeath 表的动画（InfantryExplode、FlamingInfantry、the electrocution anim、InfantryHeadPop、InfantryNuked、InfantryBrute）采用 SetMakeInfOwner，无需调用程序； InfantryVirus 和 InfantryMutate 将其与杀手的房子一起带走，`invoker` 病毒动画失去了其重新映射（10025D20、10025F50、10025EB0）。 paradrop 和 NotHuman 病毒动画以相同的方式拥有并在其类型没有 `SpawnsParticle` (10025EF0) 时保留。 TAction PlayAnimAt 在触发器的房子（10025C20，0x6E232E）拥有一个 `MakeInfantry=` 动画。持有 C4 能力的等级会像 `C4=` 类型（0x51A4D2、0x51C325）一样植物并进入目标建筑物的单元格。惊慌失措的步兵不会在海滩或水上俯卧（100256F0，0x5201CC）。
 
 ## 超级武器 <a id="superweapons"></a>
 
@@ -69,7 +69,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `44019D` | BuildingClass_Update_Battery | 建筑等级更新电池`10014690` |较早移植 |
 | `4409F4` | BuildingClass_Put_ProduceCash | `10014490` |移植：升级的现金计时器从其 `ProduceCashDelay` (`credit_income::ares_produce_cash_on_put`) 的 Put 开始，然后按其自己的类型和国家/地区而不是主机的 (`try_install_building_upgrade`) | 放置升级的工厂计划 |
 | `440C08` | BuildingClass_Put_AIBaseNormal | BuildingClass_Put_AIBaseNormal | `10014460` |较早移植 |
-| `44266B` | BuildingClass_ReceiveDamage_Destroyed | BuildingClass_ReceiveDamage_Destroyed | BuildingClass_ReceiveDamage_Destroyed `10014520` |移植：受损建筑物在 DestructionEffects ([ares-warhead-residuals.md](ares-warhead-residuals.md)) 后运行 `building_death_announcement` |
+| `44266B` | BuildingClass_ReceiveDamage_Destroyed | BuildingClass_ReceiveDamage_Destroyed | BuildingClass_ReceiveDamage_Destroyed `10014520` |移植：受损建筑在 DestructionEffects ([ares-warhead-residuals.md](ares-warhead-residuals.md)) 之后运行 `building_death_announcement` |
 | `444D26` | BuildingClass_KickOutUnit_ArmoryExitBug | `10014100` |移植：军械库的出口占领了医院哨所 (`production_queue::ExitProducer`) |
 | `445A72` | BuildingClass_Remove_AIBaseNormal | BuildingClass_Remove_AIBaseNormal | `10014580` |较早移植 |
 | `4467D6` | BuildingClass_Place_Needs工程师 | `100143C0` |移植：未设计的 NeedsEngineer 在开头算作 Powered (`anim_power_policy`) |
@@ -110,10 +110,10 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `45ECA0` | BuildingTypeClass_GetFoundationHeight | BuildingTypeClass_GetFoundationHeight | `100152D0` |较早移植 |
 | `4A8C77` | DisplayClass_ProcessFoundation1_UnlimitBuffer | DisplayClass_ProcessFoundation1_UnlimitBuffer | `10015340` |等效：无固定基础缓冲区 (`selection_overlay`) |
 | `4A8DD7` | DisplayClass_ProcessFoundation2_UnlimitBuffer | DisplayClass_ProcessFoundation2_UnlimitBuffer | `100153B0` |等效：无固定基础缓冲区|
-| `568411` | MapClass_AddContentAt_Foundation_P1 | MapClass_AddContentAt_Foundation_P1 | `10015490` |等效：完整基础列表 (`occupancy::hidden_diagonal_cells`) |
+| `568411` | MapClass_AddContentAt_Foundation_P1 | MapClass_AddContentAt_Foundation_P1 | `10015490` |等效：完整的基础列表（`occupancy::hidden_diagonal_cells`）|
 | `568565` | MapClass_AddContentAt_Foundation_OccupyHeight | MapClass_AddContentAt_Foundation_OccupyHeight | `10015420` |等效项：精确覆盖单元重复数据删除 (`hidden_diagonal_cells`) |
 | `568841` | MapClass_RemoveContentAt_Foundation_P1 | MapClass_RemoveContentAt_Foundation_P1 | `10015520` |等效：关于移除的完整基础列表|
-| `568997` | MapClass_RemoveContentAt_Foundation_OccupyHeight | MapClass_RemoveContentAt_Foundation_OccupyHeight | `100154B0` |等效项：精确重复数据删除、删除时签名守卫 (`decrement_guarded`) |
+| `568997` | MapClass_RemoveContentAt_Foundation_OccupyHeight | MapClass_RemoveContentAt_Foundation_OccupyHeight | `100154B0` |等效：精确的重复数据删除、删除时签署的防护 (`decrement_guarded`) |
 | `6563B0` | RadarClass_UpdateFoundationShapes_Custom | RadarClass_UpdateFoundationShapes_Custom | RadarClass_UpdateFoundationShapes_Custom `10015580` |等效：相同 (`radar_foundation_brush`) |
 | `656584` | RadarClass_GetFoundationShape | RadarClass_GetFoundationShape | RadarClass_GetFoundationShape `10015540` |等效：从宽度/高度自定义雷达形状 (`radar_foundation_brush`) |
 | `6D50FB` | sub_6D5030_CustomFoundation | sub_6D5030_CustomFoundation `100155C0` |较早移植 |
@@ -123,17 +123,17 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 
 |钩|名称 | Ares.dll |处置 |
 |---|---|---|---|
-| `4F65BF` | HouseClass_CanAffordBase | `10023840` |等效：不处理基本单位 (`ai_build_need`) |
+| `4F65BF` | HouseClass_CanAffordBase | `10023840` |等效：不处理基本单元 (`ai_build_need`) |
 | `5051E0` | HouseClass_FirstBuildableFromArray | HouseClass_FirstBuildableFromArray | `100238E0` |等价：FindBuildable = `candidate_allowed` (`ai_buildable`) |
 | `5054B0` | HouseClass_GenerateAIBuildList_EnsureSanity | HouseClass_GenerateAIBuildList_EnsureSanity | HouseClass_GenerateAIBuildList_EnsureSanity `10023AF0` |不适用：仅基本计划健全性日志 |
 | `5055D8` | HouseClass_GenerateAIBuildList_SWAllowed | HouseClass_GenerateAIBuildList_SWAllowed | HouseClass_GenerateAIBuildList_SWAllowed `10023B90` |等效：战役游戏选项保持超级武器开启 (`base_plan_generation`) |
-| `505B58` | HouseClass_GenerateAIBuildList_SkipManualCopy | HouseClass_GenerateAIBuildList_SkipManualCopy | `10023BD0` |移植：整个列表副本 (`recalc_base_plan`) |
+| `505B58` | HouseClass_GenerateAIBuildList_SkipManualCopy | HouseClass_GenerateAIBuildList_SkipManualCopy | `10023BD0` |移植：整个列表副本（`recalc_base_plan`）|
 | `505C34` | HouseClass_GenerateAIBuildList_FullAutoCopy | HouseClass_GenerateAIBuildList_FullAutoCopy | `10023B10` |移植：从索引 0 开始的整个列表副本 |
 | `505C95` | HouseClass_GenerateAIBuildList_CountExtra | HouseClass_GenerateAIBuildList_CountExtra | `10023940` |较早移植 |
 | `505CF1` | HouseClass_GenerateAIBuildList_PadWithN1 | HouseClass_GenerateAIBuildList_PadWithN1 | `10023B30` |移植：用防御节点填充的简短计划，无平局 |
 | `50610E` | HouseClass_FindPositionForBuilding_FixShipyard | HouseClass_FindPositionForBuilding_FixShipyard | HouseClass_FindPositionForBuilding_FixShipyard | `100238A0` |等效：没有造船厂回答空单元格 (`naval_base_placement`) |
 | `506306` | HouseClass_FindPlaceToBuild_Evaluate | HouseClass_FindPlaceToBuild_Evaluate | `10023860` |移植：`AIInnerBase` 选择内部基键 (`ai_base_site::SiteKey::InnerBase`) |
-| `5D705E` | MPGameMode_SpawnBaseUnit_BaseUnit | MPGameMode_SpawnBaseUnit_BaseUnit | `10023C80` |等效：没有基本单元跳过构造 (`scenario_bootstrap`) |
+| `5D705E` | MPGameMode_SpawnBaseUnit_BaseUnit | MPGameMode_SpawnBaseUnit_BaseUnit | `10023C80` |等效：没有基本单元跳过构建 (`scenario_bootstrap`) |
 | `688B37` | MPGameModeClass_CreateStartingUnits_B | MPGameModeClass_CreateStartingUnits_B | `10023BF0` |不适用：Generate_Random_Units 仅在没有游戏模式对象的情况下运行 (0x686937)； VERA通过模式开始小规模战斗房屋|
 
 ### House/Hooks.cpp <a id="househookscpp"></a>
@@ -142,7 +142,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 |---|---|---|---|
 | `441B30` | BuildingClass_Destroy_Refinery | 建筑类_销毁_炼油厂`10023DA0` |移植：`sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `4F62FF` | HouseClass_CTOR_FixName溢出| `10023FF0` |等效：没有固定的 UIName 缓冲区 (`HouseUiName`) |
-| `4F645F` | HouseClass_CTOR_FixSideIndices | HouseClass_CTOR_FixSideIndices `10024030` |等价：任何指数的房屋都站在其国家一边（`resolve_house_side_index`）；地图屋在 ReadINI (0x500B40) 中再次采取行动 |
+| `4F645F` | HouseClass_CTOR_FixSideIndices | HouseClass_CTOR_FixSideIndices `10024030` |同等：对于任何指数，房屋都站在其国家一边（`resolve_house_side_index`）；地图屋在 ReadINI (0x500B40) 中再次采取行动 |
 | `4F7870` |房屋类_CanBuild | `10024090` |较早移植 |
 | `4F8440` | HouseClass_Update_TogglePower | HouseClass_Update_TogglePower | `10024B40` |较早移植 |
 | `4F8B08` | HouseClass_Update_DamageDelay | `100247A0` |较早移植 |
@@ -161,7 +161,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `508E66` | HouseClass_UpdateRadar_Battery | HouseClass_UpdateRadar_Battery | HouseClass_UpdateRadar_Battery `10024780` |较早移植 |
 | `508EBC` | HouseClass_Radar_Update_CheckEligible | `10024550` |较早移植 |
 | `508F91` | HouseClass_SpySat_Update_CheckEligible | `10024620` |较早移植 |
-| `50965E` | HouseClass_CanInstantiateTeam | HouseClass_CanInstantiateTeam `100240D0` |移植：工厂仅在 BuildLimit 内允许 TaskForce 条目，除非允许BypassBuildLimit (`ai_team_creation`) |
+| `50965E` | HouseClass_CanInstantiateTeam | HouseClass_CanInstantiateTeam `100240D0` |移植：除非AllowBypassBuildLimit (`ai_team_creation`) | 工厂仅在BuildLimit 内允许TaskForce 条目
 | `522D75` | InfantryClass_Slave_UnloadAt_Storage | 步兵类_Slave_UnloadAt_Storage | `10024B60` |移植：`sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `73E4A2` | UnitClass_Mi_Unload_Storage | UnitClass_Mi_Unload_Storage | `10024BC0` |移植：`sim::ares_tiberium_storage` (ares-tiberium.md) |
 
@@ -177,7 +177,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 
 |钩|名称 | Ares.dll |处置 |
 |---|---|---|---|
-| `443CCA` | BuildingClass_KickOutUnit_AircraftType | 建筑类_KickOutUnit_AircraftType | `10024D60` |移植：释放飞机槽位（`production_queue::exit_produced_object`）|
+| `443CCA` | BuildingClass_KickOutUnit_AircraftType | 建筑类_KickOutUnit_AircraftType | `10024D60` |移植：释放飞机插槽（`production_queue::exit_produced_object`）|
 | `444119` | BuildingClass_KickOutUnit_UnitType | `10024DC0` |移植：通过单位自己的`Naval=`（相同）释放车辆或船只槽位
 | `444131` | BuildingClass_KickOutUnit_InfantryType | BuildingClass_KickOutUnit_InfantryType | `10024DA0` |移植：释放步兵槽位（相同）|
 | `44531F` | BuildingClass_KickOutUnit_BuildingType | BuildingClass_KickOutUnit_BuildingType | `10024D80` |不适用：无法访问，退出将 0x44531B 比较读取设置为 -1（位于 0x444F3F）|
@@ -187,8 +187,8 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `50B370` | HouseClass_ShouldDisableCameo | HouseClass_ShouldDisableCameo `10024F80` |移植：替换每个调用者的 CheckBuildLimit（BuildLimitRemaining 减去队列，持有的对象计数一次，AirportBound 限制继续到 BuildLimit，一个可用的工厂）|
 | `535DB6` | SetStructureTabCommandClass_Execute_Power | 设置结构选项卡命令类_执行电源 | `10025150` |移植：结构选项卡热键询问动力工厂（`dispatch::ready_tab_factory`）|
 | `535E76` | SetDefenseTabCommandClass_Execute_Power | 设置DefenseTabCommandClass_Execute_Power | `10025130` |移植：防御选项卡热键询问动力工厂（`dispatch::ready_tab_factory`）|
-| `6A9822` | StripClass_Draw_Power | `100251D0` |移植：仅当 `FindFactory(1, 1)` 找到供电工厂 (`SidebarProjectionState::factory_statuses`) 时，完成的建筑才会显示“就绪”|
-| `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` |移植：客串点击询问`HouseExt::FindFactory(owner, type, 0, 1, 0, 1)`，然后默默结束，只有未通电的工厂（`dispatch::ready_cameo_factory`，`production::ares_object_factory`）|
+| `6A9822` | StripClass_Draw_Power | `100251D0` |移植：仅当 `FindFactory(1, 1)` 找到供电工厂时，完成的建筑才会显示“就绪”(`SidebarProjectionState::factory_statuses`) |
+| `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` |移植：客串点击询问`HouseExt::FindFactory(owner, type, 0, 1, 0, 1)`并仅以未通电的工厂默默结束（`dispatch::ready_cameo_factory`，`production::ares_object_factory`）|
 
 ### House/Hooks.Academy.cpp <a id="househooksacademycpp"></a>
 
@@ -196,7 +196,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 |---|---|---|---|
 | `413FD2` | AircraftClass_Init_Academy | 飞机类初始化学院`10023600` |较早移植 |
 | `442D1B` | BuildingClass_Init_Academy | 建筑类初始化学院`100236D0` |较早移植 |
-| `445905` | BuildingClass_Remove_Academy | 建筑类_删除_学院 | `10023690` |较早移植 |
+| `445905`| BuildingClass_Remove_Academy | 建筑类_删除_学院 | `10023690` |较早移植 |
 | `446366` |建筑类_地点_学院 | `10023750` |较早移植 |
 | `448AB2` | BuildingClass_ChangeOwnership_Remove_Academy | 建筑类别_更改所有权_删除_学院`10023690` |较早移植 |
 | `4491D5` | BuildingClass_ChangeOwnership_Add_Academy | 建筑类别_更改所有权_添加_学院`10023650` |较早移植 |
@@ -218,7 +218,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `4F6532` | HouseClass_CTOR | `100230E0` |不适用：HouseExt 分配；Ares之家状态住在`HouseState` |
 | `4F7371` | HouseClass_DTOR | `10023100` |不适用：HouseExt 版本 |
 | `50114D` | HouseClass_InitFromINI | HouseClass_InitFromINI | `10023140` |移植：地图房屋部分的`Degrades=` (`HouseState::read_ares_degrades`)，在降级更新中覆盖了国家/地区的`Degrades=` (`HouseState::read_ares_degrades`) |
-| `503040` | HouseClass_SaveLoad_Prefix | HouseClass_SaveLoad_Prefix | `10023230` |不适用：ExtMap流前缀； VERA 连载`HouseState` |
+| `503040` | HouseClass_SaveLoad_Prefix | HouseClass_SaveLoad_Prefix | `10023230` |不适用：ExtMap流前缀； VERA 序列化`HouseState` |
 | `504069` | HouseClass_Load_Suffix | HouseClass_Load_Suffix | `10023160` |不适用：ExtMap加载后缀|
 | `504080` | HouseClass_SaveLoad_Prefix | HouseClass_SaveLoad_Prefix | `10023230` |不适用：ExtMap 流前缀 |
 | `5046DE` | HouseClass_Save_Suffix | 房屋类别_保存_后缀`10023270` |不适用：ExtMap保存后缀|
@@ -283,8 +283,8 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `51E5BB` | InfantryClass_GetActionOnObject_MultiEngineerA | InfantryClass_GetActionOnObject_MultiEngineerA | `10025540` |较早移植 |
 | `51E5E1` | InfantryClass_GetActionOnObject_MultiEngineerB | InfantryClass_GetActionOnObject_MultiEngineerB | `10025550` |较早移植 |
 | `51E635` | InfantryClass_GetActionOnObject_EngineerOverFriendlyBuilding | 步兵类_GetActionOnObject_EngineerOverFriendlyBuilding `10025420` |较早移植 |
-| `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` |移植：疯狂伊万对友军磨床者回答磨床（任务被吃掉），除非按下强制开火键（`context_order::ares_ivan_grinds`）|
-| `5201CC` | InfantryClass_UpdatePanic_ProneWater | 步兵等级_UpdatePanic_ProneWater | `100256F0` |移植：海滩/水上不会出现恐慌 (`infantry_fear_turn`) |
+| `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` |移植：疯狂伊万对盟军研磨机回答研磨（吃掉任务），除非按下强制开火键（`context_order::ares_ivan_grinds`）|
+| `5201CC` | InfantryClass_UpdatePanic_ProneWater | 步兵等级_UpdatePanic_ProneWater | `100256F0` |移植：在海滩/水上不会出现恐慌 (`infantry_fear_turn`) |
 
 ### 步兵/Hooks.Doggie.cpp <a id="infantryhooksdoggiecpp"></a>
 
@@ -292,7 +292,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 |---|---|---|---|
 | `518CB3` | InfantryClass_ReceiveDamage_Doggie | 步兵等级`10025AD0` |残留：狗狗受伤时恐慌（休眠）|
 | `51ABD7` | InfantryClass_SetDestination_Doggie | 步兵类别_SetDestination_Doggie | `10025B00` |残差：狗狗站起来动（休眠）|
-| `51F628` |步兵类_守卫_狗狗 | `10025960` |残留：小狗坐在泰矿上（休眠：没有零售`Doggie=yes`）|
+| `51F628` |步兵类_守卫_狗狗 | `10025960` |残留：小狗坐在泰矿上（休眠：无零售`Doggie=yes`）|
 | `5200C1` |步兵类_UpdatePanic_Doggie | `10025B50` |残留物：小狗对泰矿的恐慌（休眠）|
 
 ### 步兵/Hooks.Saboteur.cpp <a id="infantryhookssaboteurcpp"></a>
@@ -317,7 +317,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `451132` | BuildingClass_ProcessAnims_SuperWeaponsB | BuildingClass_ProcessAnims_SuperWeaponsB | `10034B60` |等效：跳过库存第二遍 |
 | `457630` | BuildingClass_SWA可用 | `10034BB0` |较早移植 |
 | `457690` | BuildingClass_SW2可用 | `10034B70` |较早移植 |
-| `4AC20C` | DisplayClass_LeftMouseButtonUp | DisplayClass_LeftMouseButtonUp | `10034BF0` |移植：在打开Ares超级武器时，Ares动作会命名武装类型，库存动作仅在武装类型的`Action=`时命名，其他任何动作都不会命名（`commands::special_place_type`）|
+| `4AC20C` | DisplayClass_LeftMouseButtonUp | DisplayClass_LeftMouseButtonUp | `10034BF0` |移植：打开Ares超级武器后，Ares动作会命名武装类型，库存动作仅在武装类型的`Action=`时命名，其他任何动作都不会命名（`commands::special_place_type`）|
 | `4F9004` | HouseClass_Update_TrySWFire | `10034CD0` |较早移植 |
 | `4FAE72` | HouseClass_SWFire_PreDependent | HouseClass_SWFire_PreDependent | `10034C90` |较早移植 |
 | `4FAF2A` | HouseClass_SWDefendAgainst_Aborted | HouseClass_SWDefendAgainst_Aborted `10034C70` |移植：仍然充电的超级警报没有房子（`superweapon::fire`）|

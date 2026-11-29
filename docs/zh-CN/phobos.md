@@ -22,7 +22,7 @@ VERA20K 可以为某些 Phobos 扩展构建部分 Rust 原生支持。它不加�
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
 
-其余的需要使用 `phobos` 功能进行构建，该功能在每场游戏中都扮演 Phobos：
+其余的需要使用 `phobos` 功能进行构建，该功能在每场游戏中都会播放 Phobos：
 
 ```sh
 cargo run --release --bin vera20k --features phobos
@@ -50,12 +50,12 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Placement preview](phobos-placement-preview.md)（放置时构建艺术品和网格半透明）
 - [Sidebar positions](phobos-sidebar-gdi.md)（每侧 GDI/NOD 侧边栏坐标）
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)（`InfantryAutoDeploy` 用于类似 AI GI 的步兵）
-- [Fly wobble switch](phobos-fly-no-wobbles.md)（`FlyNoWobbles` 代表 `Locomotor=Fly`，每种类型和全局）
+- [Fly wobble switch](phobos-fly-no-wobbles.md)（`FlyNoWobbles` 对于 `Locomotor=Fly`，每种类型和全局）
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md)（排队建筑物并在放置后开始下一个）
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)（最后一站销售/狩猎切换和 MCV 部署重组）
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)（按类别和按类型的 AI 克隆禁止）
-- [AI spare power](phobos-power-surplus.md)（`[AI] EnablePowerSurplus`在AI基地规划中保留`PowerSurplus`备用电力）
+- [AI spare power](phobos-power-surplus.md)（`[AI] EnablePowerSurplus`在AI基地规划中保留`PowerSurplus`备用电源）
 - [Target zone scan](phobos-target-zone.md)（`TargetZoneScanType`让狩猎单位在其移动区域外挑选目标）
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md)（生成器颜色索引可寻址任何`[Colors]`条目）
 - [Superweapon sidebar](phobos-superweapon-sidebar.md)（左边缘超级武器客串、切换和位置热键）
@@ -64,14 +64,14 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Timer blink colour](phobos-timer-blink-color.md)（`[AudioVisual] TimerBlinkColorScheme=` 命名 `[Colors]` 条目）
 - [Missing cameo](phobos-missing-cameo.md)（`[AudioVisual] MissingCameo=` 适用于没有客串艺术的类型）
 - [Power plant enhancers](phobos-power-plant-enhancer.md)（`PowerPlantEnhancer.*`输出增强、`PowerPlant.DamageFactor`和放置范围环）
-- [Warhead self-damage](phobos-allow-damage-on-self.md)（每个弹头`AllowDamageOnSelf`和全球，以及机载`DamageSelf`修复）
-- [Projectile gravity](phobos-projectile-gravity.md)（每个射弹类型`[Projectile] Gravity=`）
+- [Warhead self-damage](phobos-allow-damage-on-self.md)（`AllowDamageOnSelf`每个弹头和全球，以及机载`DamageSelf`修复）
+- [Projectile gravity](phobos-projectile-gravity.md)（`[Projectile] Gravity=` 每种射弹类型）
 - [Warhead decloaking](phobos-decloak-damaged-targets.md)（`DecloakDamagedTargets` 每个弹头和全局）
-- [Airstrike flare](phobos-airstrike-flare.md)（`LaserTargetColor` 和 `AirstrikeLineColor` 每个 TechnoType，以及线条深度修复）
+- [Airstrike flare](phobos-airstrike-flare.md)（每个 TechnoType `LaserTargetColor` 和 `AirstrikeLineColor`，以及线深度修复）
 - [AttachEffect](phobos-attach-effect.md)（`[AttachEffectTypes]`目录、弹头和TechnoType附加列表、统计乘数、色调、丢弃条件、过期/复仇/反射武器和武器侧门）
 - [Critical hits](phobos-critical-hit.md)（每个弹头`Crit.*`机会，额外伤害，第二弹头和动画，`ImmuneToCrit`，等级能力）
 - [Selection flash](phobos-selection-flash.md)（`[AudioVisual] SelectionFlashDuration`在`[Phobos] ShowFlashOnSelecting`后面）
-- [Semantic locomotor aliases](phobos-locomotor-aliases.md)（`Locomotor=Drive` 以及大括号 CLSID 旁边的朋友）
+- [Semantic locomotor aliases](phobos-locomotor-aliases.md)（`Locomotor=Drive` 和带括号的 CLSID 旁边的朋友）
 - [Airstrike target eligibility](phobos-airstrike-targets.md)（每个技术类型`AllowAirstrike`，每个弹头`AirstrikeTargets`，以及非建筑物的物体目标）
 
 ## 原始项目和作者 <a id="original-project-and-authors"></a>
@@ -93,12 +93,12 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 定制矿石生成器 - **Kerbiter**。
 - 自定义收集动画 - **secsome**、**Uranusian**。
 - 矿石阶段动画隐藏（`HideIfNoOre`阈值）- **Otamaa**。
-- 超级武器技术门（`SW.AuxTechnos`、`SW.NegTechnos`、`SW.TechLevel`） - **NetsuNegi**；他们的建筑升级计数 - **NetsuNegi**、**Ollerus**。
+- 超级武器技术门（`SW.AuxTechnos`、`SW.NegTechnos`、`SW.TechLevel`）- **NetsuNegi**；他们的建筑升级计数 - **NetsuNegi**、**Ollerus**。
 - 数字显示 - **ststl**、**FlyStar**、**NaotoYuuki**、**Saigyouji**、**JunJacobYoung**、**CrimRecya**。
 - 展示位置预览 - **Otamaa**、**Belonit**。
 - 侧边栏 GDI/NOD 位置 - **Belonit**。
 - 步兵自动部署 - **TaranDahl**。
-- 飞行摆动开关 (`FlyNoWobbles`) - **Noble_Fish**。
+- 飞摆开关 (`FlyNoWobbles`) - **Noble_Fish**。
 - 居中暂停菜单背景 - **Starkku**。
 - 未硬编码的计时器闪烁配色方案 - **Starkku**。
 - 语义运动别名（`Locomotor=Drive` 等）- **Belonit**。
@@ -117,7 +117,7 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 选择时闪烁 Technos - **Fryone**。
 - 弹头自毁开关 (`AllowDamageOnSelf`) - **Starkku**；它和`DamageSelf` 的空中修复 - **NetsuNegi**。
 - 射弹的自定义重力 - **secsome**。
-- 弹头隐形切换 (`DecloakDamagedTargets`) - **Starkku**。
+- 弹头隐形切换开关 (`DecloakDamagedTargets`) - **Starkku**。
 - 空袭照明弹视觉定制和修复 - **Starkku**。
 - AttachEffect - **Starkku**，具有目标过滤 **Flactine** 和附加事件 606 **FS-21**。
 - 暴击 - **Starkku**（逻辑）、**AutoGavy**（弹头暴击）和 **Trsdy**（护盾`ImmuneToCrit`）。
@@ -126,7 +126,7 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 
 Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链的合并拉取请求：
 
-- **1372704087** — 此处命名的Phobos链：护盾、自定义辐射类型、三个矿石链、超级武器技术门、数字显示、放置预览、侧边栏 GDI/NOD 位置、步兵自动部署、`FlyNoWobbles`、居中暂停菜单背景、建筑生产队列、小规模冲突 AI 解硬编码、并行 AI 队列禁止、无限小规模冲突颜色、超级武器侧边栏、俯卧速度、类型选择对于建筑物，计时器闪烁颜色，缺少客串，发电厂增强器，语义运动别名，选择闪光，`AllowDamageOnSelf`，`DecloakDamagedTargets`，弹丸重力，空袭照明弹颜色，带有暴击链的 AttachEffect 以及 `$Include`/`$Inherits` 原生钩子。
+- **1372704087** — 此处命名的Phobos链：护盾、自定义辐射类型、三个矿石链、超级武器技术门、数字显示、放置预览、侧边栏 GDI/NOD 位置、步兵自动部署、`FlyNoWobbles`、居中暂停菜单背景、建筑生产队列、小规模冲突 AI 解硬编码、并行 AI 队列禁止、无限小规模冲突颜色、超级武器侧边栏、俯卧速度、建筑物的类型选择、计时器闪烁颜色、缺少客串、发电厂增强器、语义运动别名、选择闪光、`AllowDamageOnSelf`、`DecloakDamagedTargets`、射弹重力、空袭照明弹颜色、带有暴击链的 AttachEffect 以及 `$Include`/`$Inherits` 原生钩子。
 - **Krisztiaan** — 护盾伤害/恢复钩子排序修复。
 - **CCDawn** — Phobos构建描述绘制在战术视图的右上角。
 

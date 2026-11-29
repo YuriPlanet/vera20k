@@ -26,9 +26,9 @@ Ein Wert, den dieser Build nicht kennt, lautet `2`, sodass eine handbearbeitete 
 
 ## Wie die Zellen die Breite teilen <a id="how-the-cells-share-the-width"></a>
 
-Die beiden ursprünglichen Spalten behalten die Spanne bei, die sie einnehmen – `2 * ColumnWidth`, 126 Pixel in der zugehörigen Tabelle – und jede weitere Spalte nimmt einen gleichen Anteil davon ein. Jeder Cameo-Auftritt und seine Reihe werden um den gleichen Faktor verkleinert, sodass das Raster die Proportionen des Originals beibehält und innerhalb der Breite der Seitenleiste bleibt. Die Seitenleiste, das Schlachtfeld, das Radar und der Befehlsleiste bewegen sich nicht.
+Die beiden ursprünglichen Spalten behalten die Spanne, die sie einnehmen – `2 * ColumnWidth`, 126 Pixel in der zugehörigen Tabelle – und jede weitere Spalte nimmt den gleichen Anteil davon ein. Jeder Cameo-Auftritt und seine Reihe werden um den gleichen Faktor verkleinert, sodass das Raster die Proportionen des Originals beibehält und innerhalb der Breite der Seitenleiste bleibt. Die Seitenleiste, das Schlachtfeld, das Radar und der Befehlsleiste bewegen sich nicht.
 
-Bei einer Höhe von 1080 Pixeln enthält der Streifen dann etwa 25, 35 und 45 Zeilen für drei, vier und fünf Spalten, sodass auf einem Bildschirm ungefähr 75, 140 und 225 Einträge anstelle der ursprünglichen 32 angezeigt werden. Die Bildlauftasten, die Kapazität und das Rad folgen dem neuen Raster, da sie bereits `rows * columns` zählen.
+Bei einer Höhe von 1080 Pixeln enthält der Streifen dann etwa 25, 35 und 45 Zeilen für drei, vier und fünf Spalten, sodass ein Bildschirm ungefähr 75, 140 und 225 Einträge anstelle der ursprünglichen 32 anzeigt. Die Bildlauftasten, die Kapazität und das Rad folgen dem neuen Raster, da sie bereits `rows * columns` zählen.
 
 ## Die Schaltflächenrahmen der Zeile <a id="the-rows-button-frames"></a>
 
@@ -40,9 +40,9 @@ Ein Cameo ist eine 60x48-Bitmap und wird daher in diesen Größen neu abgetastet
 
 Bei der Größe „Große Seitenleiste“ zeichnet die Seitenleiste mit ihren eigenen 1,5-fachen Pixeln und kopiert sie 1:1, sodass eine Zelle in der Größe gezeichnet wird, die im Rahmen angezeigt wird: Ein dreispaltiges Cameo ist eine 58,5-Pixel-Zelle, keine 39-Pixel-Zelle, die nachträglich vergrößert wird. Die Bilder bleiben so scharf, wie es die Größe der Seitenleiste zulässt, anstatt ein zweites Resampling zu durchlaufen.
 
-## Mit ``veraui.ini` <a id="with-verauiini"></a>
+## Mit `veraui.ini` <a id="with-c14"></a>
 
-Das `[Layout.Cameos] Columns=` eines Mods legt immer noch das Raster fest; Die Wahl des Spielers wird nach dem Layout angewendet und bestimmt die Zählung anhand der Spanne, die das Layout lässt. `2` lässt die eigenen Nummern eines Layouts in Ruhe. Das `ColumnWidth=` des Mods wird als Quelle des Spans berücksichtigt, sodass ein Layout, das seine Spalten bereits einschränkt, kleinere Zellen anstelle von Überlappungen ergibt.
+Das `[Layout.Cameos] Columns=` eines Mods legt immer noch das Raster fest; Die Wahl des Spielers wird nach dem Layout angewendet und bestimmt die Zählung anhand der Spanne, die das Layout lässt. `2` lässt die eigenen Nummern eines Layouts in Ruhe. Der `ColumnWidth=` des Mods wird als Quelle des Spans berücksichtigt, sodass ein Layout, das seine Spalten bereits einschränkt, kleinere Zellen anstelle von Überlappungen ergibt.
 
 ## Reste <a id="residuals"></a>
 

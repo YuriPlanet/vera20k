@@ -13,7 +13,7 @@ lang: de
 
 Ein Spiel, das `ares.mix` ausliefert, liest in jedem Build ([Ares](ares.md)) zusätzliche EVA-Voice-Tags. Andere Spiele behalten die ursprünglichen drei Stimmspalten und das ursprüngliche Verhalten der Seitenbindung bei.
 
-Registrieren Sie zusätzliche Tags im festen `EVAMD.INI` neben den gewöhnlichen Ereignissen:
+Registrieren Sie zusätzliche Tags im festen `EVAMD.INI` neben seinen gewöhnlichen Ereignissen:
 
 ```ini
 [EVATypes]
@@ -38,7 +38,7 @@ Wählen Sie unter „Regeln“ ein Tag für eine vorhandene Seite aus:
 EVA.Tag=ExampleVoice
 ```
 
-Jeder erreichte Regeldurchlauf löst diesen Schlüssel anhand desselben festen EVAMD-Katalogs auf. Fehlende, leere und unbekannte Werte behalten die bisherige Auswahl bei. Unregistriert `none` oder `<none>` löscht es; Stattdessen gewinnt ein registrierter Tag mit dieser Schreibweise. EVAMD ist keine Karten-/Modusregelebene. Der Status „Gespeicherte Seite“ behält den aufgelösten Index bei.
+Jeder erreichte Regeldurchlauf löst diesen Schlüssel anhand desselben festen EVAMD-Katalogs auf. Fehlende, leere und unbekannte Werte behalten die bisherige Auswahl bei. Nicht registriertes `none` oder `<none>` löscht es; Stattdessen gewinnt ein registrierter Tag mit dieser Schreibweise. EVAMD ist keine Karten-/Modusregelebene. Der Status „Gespeicherte Seite“ behält den aufgelösten Index bei.
 
 Neue/erfolgreiche Saved-Load-Akzeptanzbindungen von `Scenario.Side`. Die Warteschlange enthält Ereignisidentitäten und wählt das Beispiel beim Entfernen aus der Warteschlange aus, sodass sich eine spätere explizite Bindung auch auf ein bereits in der Warteschlange befindliches Ereignis auswirkt. Durch das Zurücksetzen der Warteschlange bleibt diese Bindung erhalten.
 

@@ -11,7 +11,7 @@ lang: de
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
 
-Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ares](ares.md)). Ares übergibt beide Paradrop-Typen (`ParaDrop`, `AmerParaDrop`) an seinen SW_ParaDrop-Handler, der eigene Flugzeuge pro Superwaffe liest und auf einen Paradrop-Block für jedes Land vor den SideExt-Werten zurückgreift, sodass ein Haus, das diese Schlüssel festlegt, seine eigene Liste, sein eigenes Flugzeug und seine eigene Überdachung abwirft.
+Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ares](ares.md)). Ares übergibt beide Paradrop-Typen (`ParaDrop`, `AmerParaDrop`) an seinen SW_ParaDrop-Handler, der seine eigenen Flugzeuge pro Superwaffe liest und auf einen Paradrop-Block für jedes Land vor den SideExt-Werten zurückgreift, sodass ein Haus, das diese Schlüssel festlegt, seine eigene Liste, sein eigenes Flugzeug und seine eigene Kappe abwirft.
 
 ## Länderschlüssel <a id="country-keys"></a>
 
@@ -19,10 +19,10 @@ Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ar
 | --- | --- |
 | `ParaDrop.Types=` | `GetParadropContent @ 0x1001BC20`: Während die Liste des Landes nicht leer ist, ersetzt sie die Liste der Seite. `remove_non_paradroppables` (`0x100768C0`) behält die Identitäten von InfantryType und UnitType bei und löscht nicht registrierte Namen. |
 | `ParaDrop.Num=` | Zusammen mit der Typenliste. Der Absender `0x100741A0` sendet nichts, es sei denn, die beiden Listen sind gleich lang, sodass eine Ländertypliste mit keiner oder zu wenigen Zählungen nichts sendet und niemals auf die Seite zurückfällt. |
-| `ParaDrop.Aircraft=` | `GetParadropPlane @ 0x1001BCB0` (Feld `+0x154`): der Länderindex, es sei denn, er ist `-1` (nie gesetzt, oder `none`), dann ist die Seite `+0x74`, dann `PDPLANE`. |
+| `ParaDrop.Aircraft=` | `GetParadropPlane @ 0x1001BCB0` (Feld `+0x154`): der Länderindex, es sei denn, es ist `-1` (nie gesetzt, oder `none`), dann ist es `+0x74` der Seite, dann `PDPLANE`. |
 | `Parachute.Anim=` | `GetParachuteAnim @ 0x1001BBC0` (Feld `+0x158`): die Länderanimation, sonst der Getter der Seite bei `0x1002E0F0`, sonst das wörtliche `PARACH`. Der Fallschirmhaken erreicht ihn nur, wenn der Typ keinen eigenen Fallschirm nennt. |
 
-Jeder Schlüssel ist`Valueable`, nicht`Nullable`. Ein fehlender oder leerer Wert behält das Feld (ReadString gibt 0 zurück), ebenso wie ein unbekannter Typname;`none`/`<none>`Löscht das Flugzeug und die Kabinenhaube und ein Listenwert ersetzt die gesamte Liste. Es gibt keine`<default>`Formular: Wenn Sie die Typliste leer lassen, wird auf die Seite verschoben. Der Block wird vom allgemeinen Länderleser gelesen`0x1001C5D0`, welche`0x1001C530`Läuft für jede INI (Regeln, Modus und Karte), direkt nach dem One-Shot`ParentCountry=`kopieren (`HouseTypeExt::InheritSettings @ 0x1001BDC0`), sodass die eigenen Schlüssel eines Kindes überschreiben, was es erbt. Welche Einheiten ein Paradrop sendet, ist der Simulationsstatus, daher geben die Felder sowohl die beibehaltene Ländererweiterung als auch den Status-Hash darunter ein`ares-country-paradrop-v1`.
+Jeder Schlüssel ist `Valueable`, nicht `Nullable`. Ein fehlender oder leerer Wert behält das Feld (ReadString gibt 0 zurück), ebenso wie ein unbekannter Typname; `none`/`<none>` löscht das Flugzeug und die Kabinenhaube, und ein Listenwert ersetzt die gesamte Liste. Es gibt kein `<default>`-Formular: Wenn Sie die Typliste leer lassen, wird auf die Seite verschoben. Der Block wird vom gemeinsamen Länderleser `0x1001C5D0` gelesen, der für jede INI (Regeln, Modus und Karte) direkt nach der One-Shot-Kopie `ParentCountry=` (`HouseTypeExt::InheritSettings @ 0x1001BDC0`) ausgeführt wird, sodass die eigenen Schlüssel eines Kindes überschreiben, was es erbt. Welche Einheiten ein Paradrop sendet, ist der Simulationsstatus, daher geben die Felder sowohl die beibehaltene Ländererweiterung als auch den Status-Hash unter `ares-country-paradrop-v1` ein.
 
 ## Superwaffenschlüssel <a id="superweapon-keys"></a>
 
@@ -48,5 +48,5 @@ Bei jedem Durchgang werden die gespeicherten Ebenen analysiert, sodass nicht ges
 ## Reste <a id="residuals"></a>
 
 - Ein Fallschirmabwurfflugzeug, das Put ablehnt, bleibt mit seinen Passagieren in der Schwebe, als Ares es verlässt. VERA bringt es auch nie zur Sprache.
-- Ein nicht registrierter Name in den `[General]`-Listen enthält nichts (der Rest des unbekannten Namens in `sim::superweapon::paradrop`); Das Flugzeug trägt seine anderen Typen.
+- Ein nicht registrierter Name im `[General]` listet die Boards nicht auf (der Rest des unbekannten Namens in `sim::superweapon::paradrop`); Das Flugzeug trägt seine anderen Typen.
 - Die Plane- und Canopy-Country-Adapter fahren mit den bereits getesteten Seitenketten; Die Regressionstests umfassen die Listenpriorität, die Antwort „Typen ohne Anzahl“ und die Lese-/Vererbungsregeln für alle vier Länderschlüssel.

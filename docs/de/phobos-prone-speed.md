@@ -11,7 +11,7 @@ lang: de
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
 
-Erstellen Sie mit `--features phobos`, um die beiden fest codierten Liegendgeschwindigkeitsmultiplikatoren in `InfantryClass::GetMovementSpeed` durch konfigurierbare zu ersetzen.
+Erstellen Sie mit `--features phobos`, um die beiden hartcodierten Liegendgeschwindigkeitsmultiplikatoren in `InfantryClass::GetMovementSpeed` durch konfigurierbare zu ersetzen.
 
 ```ini
 [General]                     ; rulesmd.ini
@@ -40,17 +40,17 @@ pTypeExt->ProneSpeed.Get(pType->Crawls ? RulesExt::Global()->ProneSpeed_Crawls
                                        : RulesExt::Global()->ProneSpeed_NoCrawls)
 ```
 
-und gibt `static_cast<int>(static_cast<double>(currentSpeed) * multiplier)` über den gemeinsamen Epilog bei `0x00521DC5` zurück. Das Produkt ist ein einfaches IEEE-Doppel, das gegen Null gekürzt ist. Der Standardwert von 1,5 entspricht bei jeder Geschwindigkeit dem Einzelhandelswert `speed + speed / 2`, aber 0,67 ist **nicht** `speed - speed / 3`: Bei zehn Leptonen bewegt sich ein kriechender Mann 6 hier und 7 da, und bei einem Lepton 0 statt 1.
+und gibt `static_cast<int>(static_cast<double>(currentSpeed) * multiplier)` über den gemeinsamen Epilog bei `0x00521DC5` zurück. Das Produkt ist ein einfaches IEEE-Doppel, das gegen Null gekürzt ist. Der Standardwert 1,5 entspricht bei jeder Geschwindigkeit dem Einzelhandels-`speed + speed / 2`, aber 0,67 ist **nicht** `speed - speed / 3`: Bei zehn Leptonen bewegt sich ein kriechender Mann 6 hier und 7 dort und bei einem Lepton 0 statt 1.
 
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
-- `rules/ruleset.rs` – `GeneralRules::prone_speed_crawls` / `prone_speed_no_crawls` und `RuleSet::prone_speed_for`, wodurch zuerst der Typwert und dann der durch das Flag ausgewählte globale Wert aufgelöst wird.
-- `rules/object_type.rs` — `ObjectType::prone_speed`, nur für `[InfantryTypes]`-Abschnitte lesbar, ebenso wie `InfantryTypeExt`.
-- `sim/infantry.rs` – `apply_prone_speed` nimmt den aufgelösten Multiplikator; `None` behält die Einzelhandels-Ganzzahl Byte für Byte bei.
+- `rules/ruleset.rs` – `GeneralRules::prone_speed_crawls` / `prone_speed_no_crawls` und `RuleSet::prone_speed_for`, das zuerst den Typwert und dann den durch das Flag ausgewählten globalen Wert auflöst.
+- `rules/object_type.rs` — `ObjectType::prone_speed`, nur für `[InfantryTypes]` Abschnitte lesbar, ebenso wie `InfantryTypeExt`.
+- `sim/infantry.rs` — `apply_prone_speed` nimmt den aufgelösten Multiplikator; `None` behält die Einzelhandels-Ganzzahl Byte für Byte bei.
 - `sim/movement/walk_step.rs` – wendet es dort an, wo der Fußschritt bezahlt wird, und `sim/movement/movement_tick.rs` löst es einmal pro liegendem Infanteristen aus demselben `is_prone_for_damage` Tor auf, das das Kriech-Byte verwendet.
 
 ## Reste <a id="residuals"></a>
 
 - Der Multiplikator wird angewendet, wenn VERA20K einen Fußschritt auszahlt, nicht innerhalb eines einzelnen nativen `GetMovementSpeed` Ports; Jeder Verbraucher, der nach der Schrittgeschwindigkeit eines liegenden Infanteristen fragt, sieht den konfigurierten Wert, aber ein Anrufer, der die Geschwindigkeit des Typs liest, ohne zu gehen, sieht dies nicht.
 - Nicht positive Geschwindigkeiten kehren unverändert zurück, wobei der bestehende Einzelhandelsarmschutz beibehalten wird; der Haken selbst würde sie vervielfachen.
-- Geschwindigkeiten sind ganze Leptonen, wie es die native `int` aktuelle Geschwindigkeit ist.
+- Geschwindigkeiten sind ganze Leptonen, wie es die native aktuelle Geschwindigkeit von `int` ist.

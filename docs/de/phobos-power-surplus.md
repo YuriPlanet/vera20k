@@ -20,17 +20,17 @@ PowerSurplus=50                   ; integer, the original's own key
 PowerSurplus.ScaleToDrainAmount=0 ; integer
 ```
 
-Bevor ein Computerhaus etwas baut, das Strom verbraucht, prüft es, ob seine Leistung den Stromverbrauch und den des neuen Gebäudes deckt. Ist dies nicht der Fall, baut es zunächst ein Kraftwerk. Das Original zieht in diesem Scheck einen überschüssigen Betrag von der Ausgabe ab, belässt ihn jedoch auf Null und verwendet niemals sein eigenes `[AI] PowerSurplus=` (Einzelhandel setzt 50). Bei `EnablePowerSurplus=yes` beträgt die Reservemenge `PowerSurplus`, sodass das Haus schneller Anlagen baut und seltener der Strom ausgeht.
+Bevor ein Computerhaus etwas baut, das Strom verbraucht, prüft es, ob seine Leistung den Stromverbrauch und den des neuen Gebäudes deckt. Ist dies nicht der Fall, baut es zunächst ein Kraftwerk. Das Original zieht in diesem Scheck einen überschüssigen Betrag von der Ausgabe ab, belässt ihn jedoch auf Null und verwendet niemals sein eigenes `[AI] PowerSurplus=` (Einzelhandel setzt 50). Bei `EnablePowerSurplus=yes` beträgt die Reservemenge `PowerSurplus`, sodass das Haus früher Pflanzen baut und seltener der Strom ausgeht.
 
 Wenn `PowerSurplus.ScaleToDrainAmount` über Null liegt, beträgt die Reservemenge stattdessen das `PowerSurplus`-fache des über diesem Betrag liegenden Abflusses des Hauses, berechnet mit doppelter Genauigkeit und auf eine ganze Zahl reduziert: Ein Haus, das die doppelte Menge abfließt, behält zweimal `PowerSurplus` Reserve. Der Abfluss ist derjenige, den das Haus zuletzt von seinen Gebäuden aus gezählt hat, und bei einem neuen Haus ist er Null.
 
-Quelle: Das `RulesExt` liest `src/Ext/Rules/Body.cpp` (`LoadBeforeTypeData`, Hook 0x679A15) und `HouseExt::CalculatePowerSurplus` in `src/Ext/House/Body.cpp` ein, was der House-Konstruktor-Hook (0x4F6532, gleiche Datei) und `HouseClass_UpdatePower_AfterBuildings` (0x508D8D, `src/Ext/House/Hooks.cpp`) ausführen. Es schreibt in das Hausfeld (+0x160B4), dass das `AI_Choose_Building` des Originals die Ausgabe bei 0x4FE6FC..0x4FE71D abnimmt.
+Quelle: `RulesExt` liest `src/Ext/Rules/Body.cpp` (`LoadBeforeTypeData`, Hook 0x679A15) und `HouseExt::CalculatePowerSurplus` in `src/Ext/House/Body.cpp` ein, was der House-Konstruktor-Hook (0x4F6532, gleiche Datei) und `HouseClass_UpdatePower_AfterBuildings` (0x508D8D, `src/Ext/House/Hooks.cpp`) ausführen. Es schreibt in das Hausfeld (+0x160B4), dass das `AI_Choose_Building` des Originals die Ausgabe bei 0x4FE6FC..0x4FE71D abnimmt.
 
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
 - `rules/ruleset.rs` – die drei `[AI]` Lesevorgänge und ihr Konfigurations-Hash.
 - `rules/phobos_switch.rs` – ob Phobos spielt (`RuleSet::phobos`).
-- `sim/power_system.rs` – `PowerState::power_surplus` (Haus+0x160B4) und der Abfluss, von dem aus es skaliert, werden bei jeder Zählung der Gebäude des Hauses aufbewahrt.
+- `sim/power_system.rs` — `PowerState::power_surplus` (Haus+0x160B4) und der Abfluss, von dem es ausgeht, werden bei jeder Zählung der Gebäude des Hauses aufbewahrt.
 - `sim/ai_base_building.rs` – der Kraftwerkscheck.
 
 ## Reste <a id="residuals"></a>

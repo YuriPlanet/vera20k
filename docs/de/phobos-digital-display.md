@@ -11,9 +11,9 @@ lang: de
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
 
-Erstellen Sie mit `--features phobos`, um `[DigitalDisplayTypes]` zu registrieren und numerische Einheiteninformationen in der Nähe der Gesundheitsleiste anzuzeigen. Das Feature folgt Phobos `DigitalDisplayTypeClass` (`src/New/Type/DigitalDisplayTypeClass.{h,cpp}`) und `TechnoExt::ProcessDigitalDisplays`/`GetValuesForDisplay` (`src/Ext/Techno/Body.Visuals.cpp`), die innerhalb von `TechnoClass::DrawHealthBar` an den Hooks `0x6F65D1` (Gebäude) und `0x6F683C` (Mobile) laufen. Die Wertezuordnung lebt in `sim::digital_display`; Positionierung, Sichtbarkeit und Zeichnen live in `app::presentation::digital_display`.
+Erstellen Sie mit `--features phobos`, um `[DigitalDisplayTypes]` zu registrieren und numerische Einheiteninformationen in der Nähe der Gesundheitsleiste anzuzeigen. Das Feature folgt Phobos `DigitalDisplayTypeClass` (`src/New/Type/DigitalDisplayTypeClass.{h,cpp}`) und `TechnoExt::ProcessDigitalDisplays`/`GetValuesForDisplay` (`src/Ext/Techno/Body.Visuals.cpp`), die innerhalb von `TechnoClass::DrawHealthBar` an den Hooks `0x6F65D1` (Gebäude) und `0x6F683C` (Mobile) laufen. Die Wertezuordnung befindet sich in `sim::digital_display`; Positionierung, Sichtbarkeit und Zeichnen live in `app::presentation::digital_display`.
 
-Standard-Builds behalten die Standardzustandsleiste bei und registrieren den Abschnitt nicht. Für einen `phobos`-Build muss der Client noch eingeschaltet sein:
+Standard-Builds behalten die Standardzustandsleiste bei und registrieren den Abschnitt nicht. Für einen `phobos` Build muss der Client noch eingeschaltet sein:
 
 ```ini
 ; RA2MD.INI [Phobos], imported once into VERA.INI by the profile loader
@@ -73,18 +73,18 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 
 ## Wertquelle <a id="value-source"></a>
 
-`sim::digital_display::values_for_display` ist der einzelne Eigentümer der Zuordnung von einem Infotyp zu `(value, maximum)`; es liest nur den beibehaltenen Zustand. Die Präsentation überspringt eine Anzeige, wenn der Wert negativ oder das Maximum nicht positiv ist, passend zu Phobos.
+`sim::digital_display::values_for_display` ist der einzige Eigentümer der Zuordnung von einem Infotyp zu `(value, maximum)`; es liest nur den beibehaltenen Zustand. Die Präsentation überspringt eine Anzeige, wenn der Wert negativ oder das Maximum nicht positiv ist, passend zu Phobos.
 
 - Health liest den Zustand der Entität und das `Strength` des Typs. `DigitalDisplay.Health.FakeAtDisguise` ersetzt das Maximum durch `Strength` des verschleierten Typs und skaliert den aktuellen Wert, wenn der Betrachter nicht mit dem Eigentümer verbündet ist.
 - Shield liest die Phobos-Schildpunkte und gibt `Strength` ein; Ein kaputter, nicht wiederauflebender Schild zieht nichts.
 - Munition, Passagiere, Tiberium, Insassen und Erfahrung lesen die vorhandenen Munitions-, Fracht-, Lager-, Garnisons- und Veteranenbesitzer (`VeteranRatio * Cost`, mit dem Doppelten als Maximum).
 - MindControl liest die Zählung des Capture-Managers und `MaxControlNodes`.
-- Spawns liest lebendige/angedockte/startende Zählungen. Der Start ist aktiv, jedoch nicht angedockt, die Phobos-Kategorie `CountLaunchingSpawns`. SpawnTimer scannt die `Regenerating` Slots und behält die kleinste verbleibende Zeit ungleich Null bei.
+- Spawns liest lebendige/angedockte/startende Zählungen. Der Start ist aktiv, jedoch nicht angedockt, die Kategorie Phobos `CountLaunchingSpawns`. SpawnTimer scannt die `Regenerating` Slots und behält die kleinste verbleibende Zeit ungleich Null bei.
 - GattlingStage/GattlingTimer liest den gemeinsamen Gattling-Status und die `WeaponStages` Schwellenwerte des Typs (Elite-Stufentabelle, wenn Elite).
 - ROF und Reload lesen die Wiederbewaffnungs- und Munitions-Nachlade-Timer. Das Neuladen fällt auf `Reload=`/`EmptyReload=` zurück, wenn der Timer keine Dauer hat.
 - ProduceCash, SuperWeapon, IronCurtain und FactoryProcess können nur gebaut werden. SuperWeapon wählt `SuperWeapon`, `SuperWeapon2` oder die Ares-`SuperWeapons=`-Liste von `InfoIndex` aus und liest dann den Lade-Timer des Besitzers.
 - TemporalLife liest `WarpRemaining` aus dem zeitlichen Glied des Kettenkopfes und verwendet `Strength * 10` als Maximum.
-- `PassengerKill` und `AutoDeath` haben in VERA keinen Phobos-Besitzer und ziehen nie.
+- `PassengerKill` und `AutoDeath` haben keinen Phobos-Besitzer in VERA und ziehen nie.
 
 ## Position und Zeichnung <a id="position-and-drawing"></a>
 
@@ -95,26 +95,26 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
-- `rules/digital_display.rs` – der `[DigitalDisplayTypes]`-Katalog, Enum-Schreibweisen, Standardwerte und `[AudioVisual]`-Globale.
+- `rules/digital_display.rs` – der `[DigitalDisplayTypes]` Katalog, Enum-Schreibweisen, Standardwerte und `[AudioVisual]` Globals.
 - `rules/object_type.rs` – `DigitalDisplayTypes=`, `DigitalDisplay.Disable=` und `DigitalDisplay.Health.FakeAtDisguise=`.
 - `rules/native_processing.rs` / `rules/ruleset.rs` – geordnetes Lesen pro Durchgang, unveränderliche Projektion, Konfigurations-Hash und Listenauflösung.
 - `sim/digital_display.rs` – die schreibgeschützte Wertprojektion.
 - `app/presentation/digital_display.rs` – CanShow, Anker, Formatierung und Text-/SHP-Ausgabe.
 - `app/presentation/render/*` – Status-Run-Transport und die Schriftart-/benutzerdefinierten SHP-Materialien; `render/selection_overlay.rs` lädt die benutzerdefinierten SHPs einmal pro Spiel.
 - `app/persistence/phobos_settings.rs` – der `[Phobos]` Client wechselt.
-- `app/presentation/ui_overlays.rs` – die Gebäude-Gesundheitsleistengeometrie und die Fußauswahlklammer, gemeinsam mit den Gesundheits- und Schildleisten.
+- `app/presentation/ui_overlays.rs` – die Gebäude-Gesundheitsleistengeometrie und die Fußauswahlhalterung, gemeinsam mit den Gesundheits- und Schildleisten.
 
 Es wird kein Simulationsstatus hinzugefügt: Die Funktion besteht aus Regeln plus Zeichnung, sodass beim Speichern das vorhandene Layout vom neuen Katalog in der Prozessregelregistrierung getrennt bleibt. Der Katalog und jede Bindung pro Typ werden unter `phobos-digital-display-v1` gehasht.
 
 ## Reste <a id="residuals"></a>
 
-- `HealthBar.Permanent=` ist nicht portiert. Sein `0x6F5E37`-Hook führt die Verkleidungsprüfungen durch, fügt einen Shroud-Test hinzu und `HealthBar.Permanent.PipScale`; Bis das landet, werden nur schwebende oder ausgewählte Technos-Shows angezeigt und `ShowType=idle` zeichnet nie.
+- `HealthBar.Permanent=` ist nicht portiert. Sein `0x6F5E37` Hook führt die Verkleidungsprüfungen durch, fügt einen Shroud-Test hinzu und `HealthBar.Permanent.PipScale`; Bis das landet, werden nur schwebende oder ausgewählte Technos-Shows angezeigt und `ShowType=idle` zeichnet nie.
 - `Shape=` erhält `.shp`, wenn der Name fehlt, wie es beim SHP-Reader von Phobos der Fall ist, aber ein späterer Durchgang, bei dem eine Datei benannt wird, die nicht geladen werden kann, ersetzt das frühere Bild, anstatt es beizubehalten.
-- `PassengerKill` und `AutoDeath` haben in VERA keine Eigentümer; Diese Einträge werden nie gezeichnet, selbst wenn sie verfasst wurden.
+- `PassengerKill` und `AutoDeath` haben keine Eigentümer in VERA; Diese Einträge werden nie gezeichnet, selbst wenn sie verfasst wurden.
 - Nur Ares-`SuperWeapons=`-Namen sind nur in einem Spiel verfügbar, das nach der Ares-Art ([Ares](ares.md)) gelesen wird. `InfoIndex` 3+ zieht in keinem anderen Spiel ein Unentschieden.
 - `FactoryProcess` zeigt die gebäudeeigene Fabrik. Der Phobos-Index 0 für ein nicht-primäres menschliches Gebäude liest die primäre Fabrik des Hauses und Index 2 wählt die separate primäre Verteidigung aus; VERA hat eine Primärseite pro Fabrikkategorie, daher zeichnen diese beiden Arme nichts anstelle des Fortschritts eines anderen Gebäudes.
 - Bei den Tiberiumbeträgen handelt es sich um ganze Lagerballen von VERAs `Storage` Besitzer, nicht um native Float-Credit-Slots.
 - Jede Textanzeige zeichnet ihren eigenen Hintergrund und dann ihre Glyphen in Listenreihenfolge. Alle SHP-Anzeigen eines übergeordneten Elements werden nach den Textanzeigen dieses übergeordneten Elements übermittelt, unabhängig von ihrer Befehl in `DigitalDisplayTypes=`. Nur überlappende Text/SHP-Paare konnten bemerkt werden.
-- Der `VisibleToHouses`-Standardwert des Konstruktors ist `All`. Die mitgelieferte Phobos-Dokumentation zeigt in ihrem Beispiel `owner`, aber der Quellkonstruktor ist hier maßgeblich.
+- Der `VisibleToHouses`-Standard des Konstruktors ist `All`. Die mitgelieferte Phobos-Dokumentation zeigt in ihrem Beispiel `owner`, aber der Quellkonstruktor ist hier maßgeblich.
 - Benutzerdefinierte `Shape=`-Rahmenursprünge werden wie gespeichert (nicht zentriert) angewendet und entsprechen `BlitterFlags::None`; Eine für zentrierte Zeichnungen erstellte Form kann anders aussehen.
-- `ValueAsTimer`-Formtrenner verwenden den `%`-Zeichenrahmen: Phobos `ShapeTextPrinter::SignSequence` hat kein `:` und die Basis des zusätzlichen Rahmens wird nach Gesundheitsfarbe und nicht nach Symbol ausgewählt. Eine Form, die ein separates `:`-Band aus dem UI-Dokument reserviert, wird nicht gezeichnet. Für diese Eigenart ist die Quelle des Dokuments maßgeblich.
+- `ValueAsTimer` Formtrenner verwenden den Zeichenrahmen `%`: Phobos `ShapeTextPrinter::SignSequence` hat kein `:` und die Basis des zusätzlichen Rahmens wird nach Gesundheitsfarbe und nicht nach Symbol ausgewählt. Eine Form, die ein separates `:`-Band aus dem UI-Dokument reserviert, wird es nicht zeichnen. Für diese Eigenart ist die Quelle des Dokuments maßgeblich.

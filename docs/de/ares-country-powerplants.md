@@ -15,11 +15,11 @@ Ares ersetzt die Art und Weise, wie ein Computerhaus das Kraftwerk auswählt, da
 
 | Schlüssel | Auflösung |
 | --- | --- |
-| `AI.PowerPlants=` | `HouseTypeExt::GetPowerplants @ 0x1001BD20` beantwortet die Liste des Landes, solange sie nicht leer ist, ansonsten sind die `[General]` Pflanzen der Seite: Seite 0 `GDIPowerPlant=`, Seite 1 `NodRegularPower=` dann `NodAdvancedPower=`, Seite 2 `ThirdPowerPlant=`, keine für eine spätere Seite. Der normale Länderleser `0x1001C5D0` liest es bei jedem Durchgang (`0x1001C60C`), direkt nach der einmaligen `ParentCountry=` Kopie (`0x1001BDC0`), sodass die eigene Liste eines Kindes die geerbte ersetzt und eine Karte sie festlegen kann. |
+| `AI.PowerPlants=` | `HouseTypeExt::GetPowerplants @ 0x1001BD20` antwortet auf die Liste des Landes, solange sie nicht leer ist, andernfalls sind die `[General]` Pflanzen der Seite: Seite 0 `GDIPowerPlant=`, Seite 1 `NodRegularPower=` dann `NodAdvancedPower=`, Seite 2 `ThirdPowerPlant=`, keine für eine spätere Seite. Der normale Länderleser `0x1001C5D0` liest es bei jedem Durchgang (`0x1001C60C`), direkt nach der einmaligen `ParentCountry=` Kopie (`0x1001BDC0`), sodass die eigene Liste des Kindes die geerbte Liste ersetzt und eine Karte sie festlegen kann. |
 
 Der Verbraucher ist der Power-Splice von `AI_Choose_Building`: Die installierte DLL patcht sechs Bytes bei `0x4FE782` (Körper `0x1001DDC0`) für jedes Haus, einschließlich des Stock-Side-Index-Zweigs. Der Ersatz behält die Kandidaten, die Ares CanBuild (`0x10021B00`) mit 1 beantwortet und deren Voraussetzungen das Haus besitzt (`0x10021CA0`), zieht `Randomizer(0, count-1)` einmal auf Szenario+`0x218` und verbindet diesen Eintrag; Bei einem Überlebenden nimmt die Auslosung nichts aus dem Stream. Wenn keiner überlebt, wird der erste Kandidat gespleißt und „Fall back to the first one“ protokolliert. Die Auswahl verschiebt den RNG-Stream des Simulators, sodass die Liste den Status-Hash unter `ares-country-powerplants-v1` eingibt.
 
-Bei den Einzelhandelsdaten legt kein Land den Schlüssel fest, also verbindet ein sowjetisches Computerhaus, das ein Battle Lab (NANRCTs `Prerequisite=NATECH,NACNST`) besitzt, nach dem Zufallsprinzip einen Kernreaktor oder einen Tesla-Reaktor, während Stock Gamemd immer NAPOWR verbindet.
+Bei den Einzelhandelsdaten legt kein Land den Schlüssel fest, also verbindet ein sowjetisches Computerhaus, das ein Battle Lab besitzt (NANRCTs `Prerequisite=NATECH,NACNST`), nach dem Zufallsprinzip einen Kernreaktor oder einen Tesla-Reaktor, während Stock Gamemd immer NAPOWR verbindet.
 
 ## Verbraucher <a id="consumers"></a>
 

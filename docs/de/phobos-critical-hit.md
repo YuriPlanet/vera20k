@@ -40,16 +40,16 @@ VeteranCritChance=0.05              ; the rank ability's per-rank bonus
 
 `CRITCHANCE` ist der Rangfähigkeitsmarker, der die kritische Chance des Trägers um `[General] VeteranCritChance` pro Rang erhöht; `CRITIMMUNE`, `RELOAD`, `EMPTY_RELOAD` und `RANGE` werden parallel analysiert, aber nur `CRITCHANCE` und `CRITIMMUNE` haben Verbraucher in dieser Kette.
 
-`Crit.Multiplier`, `Crit.ExtraChance`, `Crit.AllowWarheads` und `Crit.DisallowWarheads` eines AttachEffectTypes skalieren oder sperren die Chance, während der Effekt angehalten wird; siehe [AttachEffect](phobos-attach-effect.md).
+`Crit.Multiplier`, `Crit.ExtraChance`, `Crit.AllowWarheads` und `Crit.DisallowWarheads` eines AttachEffectTypes skalieren oder steuern die Chance, während der Effekt gehalten wird; siehe [AttachEffect](phobos-attach-effect.md).
 
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
-- `rules/phobos_crit.rs`: der Sprengkopf-`Crit_*`-Block (`WarheadTypeExt::LoadFromINI` Befehl), die `[CombatDamage]`/`[General]` Standardeinstellungen und die Rangfähigkeitsanalyse (`ReadAdditionalAbilities`).
-- `sim/combat/crit.rs`: `GetCritChance`/`ApplyCrit` (`Detonate.cpp:525..608, 735..778`) innerhalb des Sprengkopfdurchgangs pro Ziel, aufgerufen von `BulletClass_Detonate 0x46920B` und `MapClass_DamageArea 0x489286`. Der Durchgang verläuft vor dem Schaden im ursprünglichen Gebiet, sodass ein von ihm getötetes Ziel verschwunden ist, wenn der Hauptsprengkopf abfeuert.
+- `rules/phobos_crit.rs`: der Sprengkopf-`Crit_*`-Block (`WarheadTypeExt::LoadFromINI`-Befehl), die `[CombatDamage]`/`[General]`-Standardeinstellungen und die Rangfähigkeitsanalyse (`ReadAdditionalAbilities`).
+- `sim/combat/crit.rs`: `GetCritChance`/`ApplyCrit` (`Detonate.cpp:525..608, 735..778`) innerhalb des Gefechtskopfdurchgangs pro Ziel, aufgerufen von `BulletClass_Detonate 0x46920B` und `MapClass_DamageArea 0x489286`. Der Durchgang verläuft vor dem Schaden im ursprünglichen Gebiet, sodass ein von ihm getötetes Ziel verschwunden ist, wenn der Hauptsprengkopf abfeuert.
 - `rules/object_type.rs`: `ImmuneToCrit`.
 
 ## Reste <a id="residuals"></a>
 
-- Der Pro-Ziel-Pass läuft nur im normalen Schadensarm der Kugeldetonation und in `DamageArea`; Phobos lässt es vor dem gesamten Kugelarm laufen, sodass ein Sprengkopf an einem speziellen Arm (Ivan-Bombe, Gedankenkontrolle, Temporal, Bewegungsapparat, ...) seinen kritischen Wurf und das Präfix-Ziehen überspringt.
+- Der Pro-Ziel-Pass läuft nur im normalen Schadenszweig der Kugeldetonation und in `DamageArea`; Phobos lässt es vor dem gesamten Kugelarm laufen, sodass ein Sprengkopf an einem speziellen Arm (Ivan-Bombe, Gedankenkontrolle, Temporal, Bewegungsapparat, ...) seinen kritischen Wurf und das Präfix-Ziehen überspringt.
 - Von den Mitgliedern von `PossibleCellSpreadDetonate` liest VERA nur die AttachEffect-Listen; Ein Sprengkopf, der nur ein ungelesenes Mitglied einstellt, überspringt die beiden Pufferentnahmen, die das System pro Detonation durchführt, und verschiebt so den RNG-Strom des Szenarios.
-- Die Liste pro Ziel verwendet die Bereichsempfängersammlung anstelle von Phobos‘ `getCellSpreadItemsExt`-Walk wieder, sodass Mitgliedschaft und Befehl unterschiedlich sein können (keine Luftphase, unterschiedliche Zellfilter).
+- Die Liste pro Ziel verwendet die Bereichsempfängersammlung anstelle von Phobos‘ `getCellSpreadItemsExt`-Walk, sodass Mitgliedschaft und Befehl unterschiedlich sein können (keine Luftphase, unterschiedliche Zellfilter).

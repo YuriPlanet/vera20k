@@ -37,11 +37,11 @@ Drei weitere VERA-Schieberegler folgen den Gebäudeschiebereglern im erweiterten
 
 | Schieberegler | Was es tut |
 |---|---|
-| Zivilisten | Fügt zivile Infanterie und zivile Fahrzeuge (`Civilian=yes` oder ein `TechLevel=-1` Fahrzeug hinzu, das im Mehrspielermodus nicht starten kann – die Busse, Taxis und Lastwagen, die eine Stadt bereits nutzt). 0 behält nur den ursprünglichen Fußgängerverkehr der Stadt bei. |
+| Zivilisten | Fügt zivile Infanterie und zivile Fahrzeuge (`Civilian=yes` oder ein `TechLevel=-1` Fahrzeug hinzu, das nicht im Mehrspielermodus starten kann – die Busse, Taxis und Lastwagen, die eine Stadt bereits nutzt). 0 behält nur den ursprünglichen Fußgängerverkehr der Stadt bei. |
 | Tiere | Verstreut die `Name=Animal …` Einheiten der Regel: Kühe, Bären, Affen, Kamele und die Dinosaurier. Arten, die nur im Wasser leben, wie der Bront (`MovementZone=Water`), gehen ins Meer. |
 | Neutrale Verteidiger | Lässt vom Spieler baubare Einheiten neutral und feindselig zurück – die Infanterie, Panzer und die Marine, die ein Mensch bauen könnte (E1, GI, die Panzer, Zerstörer, U-Boote, …). Gut für bewachte Ruinen, umherziehende Patrouillen und ein umkämpftes Meer. |
 
-Für die neutralen Verteidiger wird ein Typ von `TechLevel>=0` ausgewählt, ein Besitzer, eine Bauvoraussetzung und eine Waffe; Die Unterstützungs- und Transporttypen, die ein Spieler bauen kann, werden weggelassen (die Bergleute, der Ingenieur, der Spion, das MCV), ebenso wie die Hubschrauber, die einen Flugplatz benötigen. `AllowedToStartInMultiplayer` ist bewusst nicht der Test: Die Einzelhandelsregeln markieren dort 138 Typen `no` – jedes Marineschiff, den Guardian GI und die schwereren Cousins ​​der Panzer darunter –, wodurch der Schieberegler früher auf sechs Basis-Infanterie- und Panzertypen beschränkt wurde. Marinerümpfe und andere Nur-Wasser-Rümpfe fahren auf dem Wasser, sodass ein erhöhter Schieber sowohl das Meer als auch das Land bemannt.
+Für die neutralen Verteidiger wird ein Typ von `TechLevel>=0` ausgewählt, ein Besitzer, eine Bauvoraussetzung und eine Waffe; Die Unterstützungs- und Transporttypen, die ein Spieler bauen kann, werden weggelassen (die Bergleute, der Ingenieur, der Spion, das MCV), ebenso wie die Hubschrauber, die einen Flugplatz benötigen. `AllowedToStartInMultiplayer` ist bewusst nicht der Test: Die Einzelhandelsregeln markieren dort 138 Typen `no` – jedes Marineschiff, den Guardian GI und die schwereren Verwandten der Panzer darunter – was den Schieberegler früher auf sechs Basis-Infanterie- und Panzertypen beschränkte. Marinerümpfe und andere Nur-Wasser-Rümpfe fahren auf dem Wasser, sodass ein erhöhter Schieber sowohl das Meer als auch das Land bemannt.
 
 Die Typen werden aus den Regeln gelesen und nie fest codiert, sodass ein Mod seine eigenen Zivilisten, Tiere und baubaren Einheiten kostenlos erhält: Es können nur Typen erscheinen, die der Mod definiert. Infanterie behält ihre Infanteriekategorie und Fahrzeuge ihre Fahrzeugkategorie, genau so, wie sie im Typenregister des Spiels angegeben sind. Diese Schieberegler werden als `VeraCivilians`, `VeraAnimals` und `VeraWild` (0..100, nur geschrieben, wenn über 0) gespeichert und im Freigabecode gespeichert. Ein Code aus der Zeit vor ihrer Existenz liest zurück, wobei alle drei auf 0 stehen.
 
@@ -73,7 +73,7 @@ Base Room und Sea Access suchen die Samen auf die Art und Weise, wie Fair Starts
 
 ## Für Modder <a id="for-modders"></a>
 
-Ein Mod kann ändern, wo die Extras platziert sind und wie die Stimmungen eine Karte beleuchten, und zwar in einem `[Extras]` Abschnitt seines eigenen `RMGMD.INI`: einer Kopie der Spieldatei, die diese dann ersetzt (siehe [modding](modding.md)). Die eigene Kopie des Spiels hat kein `[Extras]`, daher gelten die folgenden Standardwerte:
+Ein Mod kann ändern, wo die Extras platziert sind und wie die Stimmungen eine Karte beleuchten, und zwar in einem `[Extras]` Abschnitt seines eigenen `RMGMD.INI`: einer Kopie der Spieldatei, die diese dann ersetzt (siehe [modding](modding.md)). Die eigene Kopie des Spiels hat kein `[Extras]`, daher gelten die folgenden Standardeinstellungen:
 
 ```ini
 [Extras]
@@ -104,7 +104,7 @@ ToxicHaze=70,80,120,60
 
 ## Gespeicherte Karten und Codes <a id="saved-maps-and-codes"></a>
 
-Eine gespeicherte Zufallszuordnung (`.SED`) behält jede Auswahl, die nicht ausgeschaltet ist, als eigene Taste in `[RandomMap]`: `VeraOreVariant=`, `VeraTownVariant=`, `VeraMood=`, `VeraRuins=`, `VeraCountryside=`, `VeraLandmark=`, `VeraFences=`, `VeraCentreGems=`, `VeraFairTech=`, `VeraRoads=`, `VeraBaseRoom=` und `VeraSeaAccess=`, jeweils eine Zahl von 1. Die sechs erweiterten Schieberegler Speichern als `VeraTechBuildings=`, `VeraDerelicts=`, `VeraDamage=`, `VeraCivilians=`, `VeraAnimals=` und `VeraWild=`, jeweils 0..100 und nur geschrieben, wenn über 0.
+Eine gespeicherte Zufallszuordnung (`.SED`) behält jede Auswahl, die nicht ausgeschaltet ist, als eigenen Schlüssel in `[RandomMap]`: `VeraOreVariant=`, `VeraTownVariant=`, `VeraMood=`, `VeraRuins=`, `VeraCountryside=`, `VeraLandmark=`, `VeraFences=`, `VeraCentreGems=`, `VeraFairTech=`, `VeraRoads=`, `VeraBaseRoom=` und `VeraSeaAccess=`, jeweils eine Zahl ab 1. Die sechs erweiterten Schieberegler speichern als `VeraTechBuildings=`, `VeraDerelicts=`, `VeraDamage=`, `VeraCivilians=`, `VeraAnimals=` und `VeraWild=`, jeweils 0..100 und werden nur geschrieben, wenn sie über 0 liegen.
 
 Ein Freigabecode ist `VR1-` und dann Gruppen von fünf Zeichen. Es enthält die VERA20k-Version, die es erstellt hat, jede Option, den Startwert und die Extras und endet mit einer Prüfung, sodass ein falsch eingegebener Code abgelehnt wird. Die Beschreibung der Karte wird weggelassen. Buchstaben können in beiden Fällen lauten und `I`, `L` und `O` als `1`, `1` und `0` gelesen werden. Ein Code aus einer anderen VERA20k-Version liest sich immer noch, aber der Dialog warnt davor, dass die Karte abweichen kann, da der Generator einer anderen Version eine andere Karte aus denselben Optionen erstellen kann. Neue Codes mit sechs Schiebereglern markieren explizit die Bevölkerungsfelder. Codes von vor dem Laden der Schieberegler, wobei alle sechs auf Null stehen. In einem frühen Entwicklungs-Build wurde die Flagge mit drei Schiebereglern für sechs Werte verwendet. Wenn die gleichen Bytes in beide Formate passen, liest VERA das ursprüngliche Drei-Slider-Layout.
 
@@ -114,7 +114,7 @@ Ein Freigabecode ist `VR1-` und dann Gruppen von fünf Zeichen. Es enthält die 
 - `src/map/rmg/embellish.rs`: Was die Auswahlmöglichkeiten, der Derelicts-Schieberegler und die drei Neutralfuß-Schieberegler einer Karte hinzufügen.
 - `src/map/rmg/tech_catalog.rs`: Löst die Zivilisten, Tiere und baubaren Einheiten des Mods aus den Regeln in den Katalog auf, aus dem die Spawn-Schieberegler stammen.
 - `src/map/rmg/build.rs` (`war_damage`, `apply_derelicts_and_damage`) und `src/map/rmg/settings.rs` (Stimmungen).
-- `src/map/rmg/phases/tech_buildings.rs`: ursprüngliche technische Platzierungen. Der Schieberegler „Tech Buildings“ fügt ihnen `embellish.rs` hinzu.
+- `src/map/rmg/phases/tech_buildings.rs`: Original-Tech-Plätze. Der Schieberegler „Tech Buildings“ fügt sie in `embellish.rs` hinzu.
 - `src/map/rmg/options.rs`: `.SED` Schlüssel und Freigabecodes.
 - `src/ui/skirmish_shell/layout.rs` und `state/random_map_setup.rs`: die erweiterten Zeilen und ihre Bildlaufleiste.
 - `src/ui/skirmish_shell/state/random_map_extras.rs`: die Extras-Ansicht.

@@ -21,26 +21,26 @@ AllowAirstrike=               ; boolean, unset keeps the vanilla rule
 AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 ```
 
-`AirstrikeTargets` 是一个逗号列表，读取时不区分大小写并进行修剪。未指定目标的标记会将整个密钥保留为默认值 `buildings`。 `aircraft`读取`units`位：Phobos的资格测试不单独考虑飞机。
+`AirstrikeTargets` 是一个逗号列表，不区分大小写读取并进行修剪。未指定目标的令牌会将整个密钥保留为默认值`buildings`。 `aircraft`读取`units`位：Phobos的资格测试不单独考虑飞机。
 
-`AllowAirstrike` unset 在每个站点都保持原版规则：建筑物遵循`CanC4`，所有其他类型都是有效目标。光标对建筑物保持 `InvisibleInGame` 拒绝。
+`AllowAirstrike` unset 在每个站点都保持原版规则：建筑物遵循`CanC4`，所有其他类型都是有效目标。光标对建筑物保持`InvisibleInGame` 拒绝。
 
-武器选择臂应用了另一种普通默认设置：既是资源目的地又是资源收集者的建筑物将被拒绝，除非 `AllowAirstrike` 另有说明。游标不应用该子句，如 Phobos 中那样。
+武器选择部门应用了另一种普通默认设置：既是资源目的地又是资源收集者的建筑物将被拒绝，除非`AllowAirstrike`另有说明。游标不应用该子句，如 Phobos 中那样。
 
 ## 本地站点 <a id="native-sites"></a>
 
-- `TechnoClass::What_Weapon_Should_I_Use` `0x006F3477` 处的arm I 仅针对既不是资源目的地又不是资源收集者的支持C4 的建筑物返回次要建筑物。 Phobos `TechnoClass_WhatWeaponShouldIUse_Airstrike` (`0x006F348F`) 返回主要类型，除非目标类型在 `AirstrikeTargets` 中并且目标类型允许攻击。
-- `TechnoClass::What_Action` `0x0051EAE0` 测试悬停建筑物的`CanC4`。Phobos `TechnoClass_WhatAction_AllowAirstrike` 的每一种读作 `AllowAirstrike`。
-- `TechnoClass::CanFire` 拒绝向弹头排除的类型或拒绝攻击的类型 (`src/Ext/Techno/Hooks.Firing.cpp`) 进行射击，无论武器槽位如何。
-- `AirstrikeClass::Fire @ 0x0041D97B` 继续进入将目标转换为仅适用于建筑物 (`src/Ext/Techno/Hooks.Airstrike.cpp`) 的单元格的代码。所有其他目标都停留在该物体上，因此出击的飞机会追逐移动的单位。
-- `TechnoClass::DrawAirstrikeFlare`仅当管理者的目标是建筑物时才划线。Phobos`DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)`（“允许空袭照明弹拉至英尺”）会跳过该门，因此该线也到达英尺目标。
+- `0x006F3477` 处的`TechnoClass::What_Weapon_Should_I_Use` Arm I 仅针对既不是资源目的地又不是资源收集者的支持C4 的建筑物返回辅助数据。 Phobos `TechnoClass_WhatWeaponShouldIUse_Airstrike` (`0x006F348F`) 返回主要类型，除非目标类型在 `AirstrikeTargets` 中并且目标类型允许攻击。
+- `TechnoClass::What_Action` `0x0051EAE0` 测试悬停建筑物的`CanC4`。Phobos`TechnoClass_WhatAction_AllowAirstrike` 读取`AllowAirstrike` 的每一种。
+- `TechnoClass::CanFire` 拒绝射击弹头排除的类型或拒绝攻击的类型（`src/Ext/Techno/Hooks.Firing.cpp`），无论武器槽位如何。
+- `AirstrikeClass::Fire @ 0x0041D97B` 继续进入将目标转换为其仅适用于建筑物的单元格的代码 (`src/Ext/Techno/Hooks.Airstrike.cpp`)。所有其他目标都停留在该物体上，因此出击的飞机会追逐移动的单位。
+- `TechnoClass::DrawAirstrikeFlare`仅当管理者的目标是建筑物时才划清界限。Phobos`DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)`（“允许空袭照明弹拉至英尺”）会跳过该门，因此该线也到达英尺目标。
 
 ## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
 
 - `rules/airstrike_targets.rs` — 位设置、其名称列表和飞机读取单位规则。
 - `rules/warhead_type.rs` — `AirstrikeTargets=` 读取。
 - `rules/object_type.rs` — `AllowAirstrike=` 读取及其两个解析助手（光标和武器选择）。
-- `sim/combat/combat_weapon.rs` — 武器选择的分支 I。
+- `sim/combat/combat_weapon.rs` — 武器选择的手臂 I。
 - `sim/combat/fire_error.rs` — `CanFire` 门。
 - `sim/world/airstrike_aircraft.rs` — 对象与单元的目标。
 - `sim/airstrike.rs` — 指定线的大楼大门。

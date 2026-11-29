@@ -26,7 +26,7 @@ Die Ports folgen den neben dem Rust genannten installierten Ares 3.0-Körpern: T
 
 ## Veranstaltungen <a id="events"></a>
 
-Ares beantwortet seine eigenen Fragen vor dem Aktienwechsel. Keiner schreibt das Persistenz-Flag oder die Latches: Der Bestand StateA (`0x71F950`) ist über 59 falsch, daher erreicht Ares‘ Persistable-Antwort (Hook `0x71F9C0`) nie einen Latch.
+Ares beantwortet seine eigenen Fragen vor dem Aktienwechsel. Keiner schreibt das Persistenz-Flag oder die Latches: Der Bestand StateA (`0x71F950`) ist über 59 falsch, daher erreicht die Persistable-Antwort von Ares (Hook `0x71F9C0`) nie einen Latch.
 
 | Freundlich | Erfüllt, als | Aufgezogen von |
 | --- | --- | --- |
@@ -48,18 +48,18 @@ Ares beantwortet seine eigenen Fragen vor dem Aktienwechsel. Keiner schreibt das
 
 Der Hauswert ist der Haus-Array-Index; 87/88 lösen es wie folgt. Typnamen stimmen ohne Groß- und Kleinschreibung überein (TechnoTypeClass::Find `0x10007EA0`); Ein signifikanter Typ wird anhand der verfolgten Anzahl jedes Hauses gezählt, ein unbedeutender oder DontScore-Typ anhand seiner eigenen Objekte. KeepAlive Buildings ist HouseExt `+0x1C`, wird vom House-Tracking-Eigentümer mit der KeepAlive-Zählung geführt, gespeichert und gehasht.
 
-Der Schaden erhöht sich auch ohne Angreifer um 6 und 44, dann um 84 und 83, solange das Objekt lebt (Hook `0x5F57B5`). RecordKill erhöht 85 mit dem Haus des Zerstörers: für eine Einheit vor 7 (Hook `0x744745`), für andere Klassen nach dem Klassentest (Hook `0x702DD6`) und aus dem vom Haus stammenden Kill nach 4 für jede Klasse (Hook `0x7032B0`). Der Start eines neuen Superwaffentyps erhöht 77 und dann 75, sobald der gemeinsame Start abgeschlossen ist (SWTypeExt::Activate `0x10032020`); Deaktivieren (`0x100325D0`) erhöht 76 nach dem eigenen Deaktivieren des Typs.
+Der Schaden erhöht sich auch ohne Angreifer um 6 und 44, dann um 84 und 83, solange das Objekt lebt (Hook `0x5F57B5`). RecordKill erhöht 85 mit dem Haus des Zerstörers: für eine Einheit vor 7 (Hook `0x744745`), für andere Klassen nach dem Klassentest (Hook `0x702DD6`) und aus dem House-Sourced Kill nach 4 für jede Klasse (Hook `0x7032B0`). Der Start eines neuen Superwaffentyps erhöht 77 und dann 75, sobald der gemeinsame Start abgeschlossen ist (SWTypeExt::Activate `0x10032020`); Deaktivieren (`0x100325D0`) erhöht 76 nach dem eigenen Deaktivieren des Typs.
 
 GetFlags erstellt 62..74, 79, 80, 83 und 84 Ereignisse für angehängte Objekte, 75..78, 81, 82, 85, 87 und 88 Haus-Tag-Ereignisse und 86 ein Logik-Tag-Ereignis.
 
 ## Hausparameter <a id="house-parameters"></a>
 
-HasOccureds Suchvorgänge nach dem Ereigniswert (Hooks `0x71ED01`, `0x71ED33`, `0x71F06C`, `0x71F1C9`, `0x71F1ED`) nehmen einen `<Player @ X>`-Selektor als Haus dieses Startslots und 8997 als kein Haus; andere Werte bleiben Länder. Die gemeinsame Suche, mit der die meisten Ereignisse enden, gibt für einen Player@X-Slot ohne Haus „false“ zurück (Standardwert: „true“). Von Haus angegriffen (44) verwandelt einen Player@X-Wert zuerst in den Index dieses Hauses (Hook `0x71EE79`).
+HasOccureds Lookups des Ereigniswerts (Hooks `0x71ED01`, `0x71ED33`, `0x71F06C`, `0x71F1C9`, `0x71F1ED`) nehmen einen `<Player @ X>`-Selektor als Haus dieses Startslots und 8997 als kein Haus; andere Werte bleiben Länder. Die gemeinsame Suche, mit der die meisten Ereignisse enden, gibt für einen Player@X-Slot ohne Haus „false“ zurück (Standardwert: „true“). Von Haus angegriffen (44) wandelt einen Player@X-Wert zuerst in den Index dieses Hauses um (Hook `0x71EE79`).
 
 ## Aktionen <a id="actions"></a>
 
 - 146: Die Hauswertnamen (der Standardhausselektor) erhalten die Hilfsenergie Wert2 (Token 8, Parametertyp 11).
-- 147: Jeder Foot, dessen Tag diesen Trigger hält, lebendig, außerhalb des Limbo platziert, mit einem Live-Driver, den CanKillDriver(1.0) zulässt, verliert seinen Driver an die Hauswertnamen, sonst an `Special`; wahr, wenn sich ein Fuß qualifiziert hat.
+- 147: Jeder Foot, dessen Tag diesen Trigger hält, lebendig, außerhalb von Limbo platziert, mit einem Live-Driver, den CanKillDriver(1.0) zulässt, verliert seinen Driver an die Hauswertnamen, sonst an `Special`; wahr, wenn sich ein Fuß qualifiziert hat.
 - 148: Die Stimme des Ansagers erhält einen Wert (mindestens -1), wenn sie unter der Stimmenanzahl liegt (drei Stock-Tags plus `[EVATypes]`); Der Kunde wendet es an.
 - 149: Das auslösende Objekt tritt, während es lebt, der Gruppe Value bei.
 - 92/93 (Feuersturm aktivieren/deaktivieren) Erhöhen oder senken Sie den auslösenden Feuersturm des Hauses ([ares-firestorm.md](ares-firestorm.md)).
@@ -70,7 +70,7 @@ HasOccureds Suchvorgänge nach dem Ereigniswert (Hooks `0x71ED01`, `0x71ED33`, `
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
 - `sim/trigger_runtime_ares.rs`: HasOccured, TechTypeExists, die Ares erhöhen Einträge und die Aktionen; `sim/trigger_runtime.rs` ruft sie zuerst auf und besitzt GetFlags und die House-Parametersuche.
-- Erhöhen Sie die Seiten: `sim/combat/object_health.rs`, `sim/combat/record_kill.rs`, `sim/world/spotlight.rs`, `sim/abduction.rs`, `sim/reverse_engineering.rs`, `sim/superweapon/fire.rs` und `sim/superweapon/mod.rs`.
+- Raise-Sites: `sim/combat/object_health.rs`, `sim/combat/record_kill.rs`, `sim/world/spotlight.rs`, `sim/abduction.rs`, `sim/reverse_engineering.rs`, `sim/superweapon/fire.rs` und `sim/superweapon/mod.rs`.
 - `sim/house_tracking.rs` (KeepAlive Buildings), `sim/power_system.rs` (AuxPower), `sim/vehicle_theft/driver_kill.rs` (KillDriver), `sim/world/object_sound.rs` (Aktion 98), `audio/vox.rs` (die Stimme).
 
 ## Nicht im Lieferumfang enthalten <a id="not-included"></a>

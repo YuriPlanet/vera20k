@@ -18,7 +18,7 @@ Jede Seite und jedes Menü, die ein Spieler während oder außerhalb eines Spiel
 
 **Anmerkungen**
 
-- Einzelhandelsetiketten (Schlüssel beginnend mit `GUI:`, `STT:`, `TXT_`) stammen vom `ra2md.csf` des Spielers. VERAs eigene Labels stammen von `src/i18n/vera20k.en.ini`.
+- Einzelhandelsetiketten (Tasten, die mit `GUI:`, `STT:`, `TXT_` beginnen) stammen vom `ra2md.csf` des Spielers. VERAs eigene Etiketten stammen von `src/i18n/vera20k.en.ini`.
 - 【】 gibt an, wo ein Wert gespeichert wird. Ein `[Section] Key` ohne Dateinamen befindet sich in VERA.INI.
 - „Nur dieser Lauf“ bedeutet, dass der Wert im Speicher verbleibt und beim Neustart des Spiels zurückgesetzt wird.
 

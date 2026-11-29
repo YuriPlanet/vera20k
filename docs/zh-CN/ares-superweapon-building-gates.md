@@ -11,7 +11,7 @@ lang: zh-CN
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
 
-发布 `ares.mix` 的游戏会在每个版本中读取并播放这些键 ([Ares](ares.md))；其他游戏保留原来的超级武器。
+搭载 `ares.mix` 的游戏会在每个版本中读取并播放这些键 ([Ares](ares.md))；其他游戏保留原来的超级武器。
 
 最初由 **baixiong443** 实现，他将可用性逻辑和回归场景归因于他们早期的 ra2-mono 工作，并在 VERA 的 GPLv3 下贡献了这一更改。该捐助者储存库在审查期间不可用；它的来源和历史尚未得到独立证实。这些大门由现有的超级武器类型组成，包括通用弹头。
 
@@ -26,20 +26,20 @@ Type=SpyPlane
 SW.AuxBuildings=GAMERC
 ```
 
-普通武器需要 GASCEA 或 GASCPF，并且当其拥有者拥有 GAMERC 时不可用。替代方案需要GAMERC。两人仍然需要一座建筑物来提供他们的`SuperWeapon=` / `SuperWeapon2=` 补助金。 Native `AuxBuilding=` 仍然是一个单独的 AND 要求。省略的扩展列表保留其先前的规则层值； `none` 清除它。每个非空创作列表都会替换先前的列表，并仅绑定在该读取点注册的 BuildingType。未知名称将被跳过，并且永远不会创建类型。较晚的类型注册不会追溯解决较早的未命中问题。
+普通武器需要 GASCEA 或 GASCPF，并且当其拥有者拥有 GAMERC 时不可用。替代方案需要GAMERC。两者都仍然需要一座建筑物来提供`SuperWeapon=` / `SuperWeapon2=` 补助金。本机 `AuxBuilding=` 仍然是一个单独的 AND 要求。省略的扩展列表保留其先前的规则层值； `none` 清除它。每个非空创作列表都会替换先前的列表，并仅绑定在该读取点注册的 BuildingType。未知名称将被跳过，并且永远不会创建类型。较晚的类型注册不会追溯解决较早的未命中问题。
 
 ## 端口起源和适应 <a id="port-provenance-and-adaptation"></a>
 
 贡献者报告的源文件（不可用于独立检查）：
 
-- `src/Ra2.Logic/GameLogicManager.SuperweaponAvailability.cs`：`IsSuperweaponBlockedByMissingAuxBuildings` 和 `IsSuperweaponBlockedByNegativeBuildings`。
-- `src/Ra2.Tests/GameLogicManagerTriggerSuperweaponTests.cs`：`UnitDeliverySuperweapon_AuxBuildings_BlockUseBeforeCostAndCharge` 和 `BlackWidowStructureBoundSuperweapons_FilterMutualExclusiveUpgradeState`。
+- `src/Ra2.Logic/GameLogicManager.SuperweaponAvailability.cs`：`IsSuperweaponBlockedByMissingAuxBuildings` 和`IsSuperweaponBlockedByNegativeBuildings`。
+- `src/Ra2.Tests/GameLogicManagerTriggerSuperweaponTests.cs`：`UnitDeliverySuperweapon_AuxBuildings_BlockUseBeforeCostAndCharge` 和`BlackWidowStructureBoundSuperweapons_FilterMutualExclusiveUpgradeState`。
 
-测试的原始 UnitDelivery 有效负载和扩展构建 `SuperWeapons` 列表未移植到此处：合成的 PsychicReveal 类型和两个现有的提供者插槽执行相同的可用性/费用交易和互斥机制，而无需那些未实现的依赖项。
+测试的原始 UnitDelivery 负载和扩展构建 `SuperWeapons` 列表未移植到此处：合成的 PsychicReveal 类型和两个现有的提供者插槽执行相同的可用性/费用交易和互斥机制，而无需那些未实现的依赖项。
 
-贡献者将 C# 源描述为枚举现成/实时拥有的结构。此改编使用 VERA 现有的权威`HouseTracking::active_count`（与本地 `AuxBuilding` 相同的所有者），匹配 Ares 的owned-and-present 查询。没有引入新的建筑索引、定期世界扫描、持久可用性缓存或电源/在线要求。建造的 Limbo 物体不算在内；地图上的普通建筑物都可以，包括那些没有电源的建筑物。建筑升级不是独立的先决建筑。
+贡献者将 C# 源描述为枚举现成/实时拥有的结构。此改编使用 VERA 现有的权威 `HouseTracking::active_count`（与原生 `AuxBuilding` 相同的所有者），匹配 Ares 的owned-and-present 查询。没有引入新的建筑索引、定期世界扫描、持久可用性缓存或电源/在线要求。建造的 Limbo 物体不算在内；地图上的普通建筑物都可以，包括那些没有电源的建筑物。建筑升级不是独立的先决建筑。
 
-兼容性参考：[Ares availability documentation](https://ares-developers.github.io/Ares-docs/new/superweapons/availability.html) 和[`SWTypeExt::ExtData::IsAvailable`](https://github.com/Ares-Developers/Ares/blob/master/src/Ext/SWType/Body.cpp) 中的辅助/否定谓词。这些确定了标签的含义。 Ares 指针向量读取器使用`Find`，而不是`FindOrAllocate`（Ares 提交`4f1d929920aca31924c6cd4d3dfa849daa65252a` 处的`Utilities/TemplateDef.h` 和`Utilities/Parser.h`）。没有导入 C++ 实现。
+兼容性参考：[Ares availability documentation](https://ares-developers.github.io/Ares-docs/new/superweapons/availability.html) 和[`SWTypeExt::ExtData::IsAvailable`](https://github.com/Ares-Developers/Ares/blob/master/src/Ext/SWType/Body.cpp) 中的辅助/否定谓词。这些确定了标签的含义。 Ares 指针向量读取器使用`Find`，而不是`FindOrAllocate`（Ares commit `4f1d929920aca31924c6cd4d3dfa849daa65252a` 处的`Utilities/TemplateDef.h` 和`Utilities/Parser.h`）。没有导入 C++ 实现。
 
 ## 整合与边界 <a id="integration-and-boundaries"></a>
 

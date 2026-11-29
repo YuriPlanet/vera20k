@@ -13,7 +13,7 @@ lang: zh-CN
 
 VERA 功能；在原版游戏中，信标只能放置在战场上。
 
-在主菜单或比赛期间打开的菜单“选项”的控制页面上勾选“小地图信标”。然后按**B**（放置信标）并左键单击小地图：信标会出现在您单击的单元格上，就像您滚动到那里并单击战场一样。默认情况下它是关闭的，立即生效并与您的其他选项一起保存（选项文件中的`[VERA] MinimapBeacons=`）。
+在主菜单或比赛期间打开的菜单“选项”的控制页面上勾选“小地图信标”。然后按**B**（放置信标）并左键单击小地图：信标会出现在您单击的单元格上，就像您滚动到那里并单击战场一样。默认关闭，立即生效并与其他选项一起保存（选项文件中的`[VERA] MinimapBeacons=`）。
 
 ## 它的作用 <a id="what-it-does"></a>
 
@@ -29,4 +29,4 @@ VERA 功能；在原版游戏中，信标只能放置在战场上。
 
 ## 代码 <a id="code"></a>
 
-`src/app/input/radar.rs`中的`with_minimap_beacon`回答小地图点击； `src/app/input/dispatch.rs`中的`band_box_left_up`通过`src/app/input/beacon.rs`中的`place_at_cell`放置信标。
+`src/app/input/radar.rs`中的`with_minimap_beacon`应答小地图点击； `src/app/input/dispatch.rs`中的`band_box_left_up`通过`src/app/input/beacon.rs`中的`place_at_cell`放置信标。

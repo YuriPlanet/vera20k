@@ -65,7 +65,7 @@ Jede Hälfte kann einzeln geschrieben werden. Wenn man nur die Hälfte der Parti
 
 | Halb | Steckplatz | Größe |
 |---|---|---|
-| Urteilskarte | das taktische Sichtfenster, zentriert; die Seitenleiste und das Radar bleiben unbedeckt | erstellt für `GRFXTXT`s 354x512, ganz gezeichnet – nie beschnitten |
+| Urteilskarte | das taktische Sichtfenster, zentriert; die Seitenleiste und das Radar bleiben unbedeckt | erstellt für `GRFXTXT`'s 354x512, ganz gezeichnet – nie beschnitten |
 | Score-Hintergrund | der gesamte Partiturdialog im Format 800x600, hinter den Spalten | füllt den Dialog; auf 4:3 zugeschnitten |
 
 `tools/end_game_cards.py` wandelt die Endspielgrafik von RA3 in beide Hälften um:
@@ -89,7 +89,7 @@ Wenn der Schalter **aus** ist, gibt es keinen Clip und keine Wartezeit: Die Kart
 
 **Früh verlassen.** Während der Clip abgespielt wird, wird das In-Game-Menü weiterhin geöffnet (die Menüschaltfläche in der Seitenleiste oder Esc). „Mission abbrechen“ schneidet dort den Clip ab und geht direkt zur gleichen Partiturseite: Das Ergebnis wurde veröffentlicht und die Partitur gespeichert, bevor der Clip begann, sodass sich keine der Zahlen ändert.
 
-**Ein Spiel abbrechen.** Die Abbruchmission während eines Gefechts endet auf der Punkteseite, anstatt zur Shell zurückzukehren, mit den Zählern, die das Spiel verdient hatte, als der Spieler das Spiel verlassen hat. Diese Zeilen sind die Rohstatistiken: Ein abgebrochenes Spiel hat keinen Endvorteil, daher wird der Siegbonus des Überlebenden nicht dafür gezogen (und der Szenario-RNG bleibt unberührt). Die Seite übernimmt die lose Hälfte des Nebenthemas und von `[EndGameScreens]`. Eine Karte mit `SkipScore` Set, eine Kampagnenmission, ein LAN/WOL-Match und eine Koop-Runde behalten ihre eigenen Ausgänge.
+**Ein Spiel abbrechen.** Die Abbruchmission während eines Gefechts endet auf der Punkteseite, anstatt zur Shell zurückzukehren, mit den Zählern, die das Spiel verdient hatte, als der Spieler das Spiel verlassen hat. Diese Zeilen sind die Rohstatistiken: Ein abgebrochenes Spiel hat keinen Endvorteil, daher wird der Siegbonus des Überlebenden nicht dafür gezogen (und der Szenario-RNG bleibt unberührt). Die Seite übernimmt die lose Hälfte des Nebenthemas und von `[EndGameScreens]`. Eine Karte mit `SkipScore`-Set, eine Kampagnenmission, ein LAN/WOL-Match und eine Koop-Runde behalten ihre eigenen Ausgänge.
 
 Der Punktestand zählt nach dem Ergebnis nichts mehr: Kills, Verluste und die verstrichene Zeit hören auf dem Frame auf, in dem er veröffentlicht wird.
 

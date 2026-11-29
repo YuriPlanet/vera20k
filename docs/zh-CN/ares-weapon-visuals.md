@@ -52,12 +52,12 @@ IsDetachedRailgun=yes            ; railgun line and system on every shot
 
 ## Ares游戏中的波浪规则 <a id="wave-rules-in-ares-games"></a>
 
-每个声波和磁控管波都是通过 Ares 的`CreateWave` 构建的，因此这些也适用于零售武器（以及激光波，只有 Ares 创建）：
+每个声波和磁控管波都是通过 Ares 的 `CreateWave` 构建的，因此这些也适用于零售武器（以及只有 Ares 创建的激光波）：
 
 - 构造函数首先接收启动源，然后接收目标。
-- 当目标保持在射程内时，波会持续跟踪：磁控管向所有者的 InRange 询问发射它的插槽，其他波将武器的 `Range` 与所有者-目标 3D 距离超过 2 的平方根进行比较（库存规则是固定的 2172 个lepton）。光束从该槽的 FLH 引出。
-- 对于每种波类型，具有 `AmbientDamage` 的武器会在波更新之前损坏先前更新记录的单元；伤害使用发射的武器，而不是所有者当前的主要武器。没有它的武器毫无作用。
-- 每次射击都会产生激光波（`TechnoClass_Fire_OtherWaves 10056E60`，钩子`0x6FF5F5`），取代发射者的波链接。它的构造函数将两个端点推过对方 5%，并记录梁下的单元格一次；它永远不会再更新。每帧都会损坏这些单元格，然后其强度从 160 下降 6，最后降至 32 以下（22 帧）。它被绘制为 Sonic 多边形，根据强度或武器的 `Wave.Color`/`Wave.Intensity`（默认 64,0,96 和 0,0,0，库存混合）使红色和蓝色变亮，始终为细节级别 2。
+- 当目标停留在射程内时，波会持续跟踪：磁控管向所有者的 InRange 询问发射它的插槽，其他波将武器的 `Range` 与所有者-目标 3D 距离除以 2 的平方根进行比较（库存规则是固定的 2172 个轻子）。光束从该槽的 FLH 引出。
+- 对于每种波类型，带有`AmbientDamage`的武器会在波更新之前损坏先前更新记录的单元；伤害使用发射的武器，而不是所有者当前的主要武器。没有它的武器毫无作用。
+- 每次射击都会产生激光波（`TechnoClass_Fire_OtherWaves 10056E60`，钩子`0x6FF5F5`），取代发射者的波链接。它的构造函数将两个端点推过对方 5%，并记录梁下的细胞一次；它永远不会再更新。每帧都会损坏这些细胞，然后其强度从 160 下降 6，最后降至 32 以下（22 帧）。它被绘制为声波多边形，通过强度或武器的 `Wave.Color`/`Wave.Intensity`（默认 64,0,96 和 0,0,0，库存混合）使红色和蓝色变亮，始终为细节级别 2。
 
 ## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
 
@@ -67,7 +67,7 @@ IsDetachedRailgun=yes            ; railgun line and system on every shot
 - `sim/combat/world_fire.rs`：分离轨道炮（`1004D0C0`/`1004D0F0`）。
 - `sim/world/mod.rs`、`sim/world/techno_ai.rs`、`sim/wave.rs`：CreateWave (`10055160`)、WaveClass_Update (`100571A0`)、Update_Beam (`10057290`) 和 DamageCell (`10056FA0`)；拥有者的波槽是实体上的TechnoExt+8。
 - `sim/combat/world_fire.rs`：TechnoClass_Fire_OtherWaves (`10056E60`) 的激光臂； `sim/wave.rs` 保存激光类型的构造函数和 Draw_NonMagnetic 几何形状（`0x75E950`、`0x761640`）。
-- `app/presentation/fire_effects.rs`、`render/wave_geometry.rs`、`render/terrain_surface_lines.wgsl`：GetWaveColorData (`10055270`) 和ModifyWaveColor (`10055920`) 作为表面线模式11，以及89999 表夹(`100570B0`)。激光器：Draw_Laser (`0x7609E0`) 为 `WavePolygon::Laser`，带有 WaveClass_Draw_Colors/Draw2/Draw3 (`10057080`/`10057000`/`10057040`) 和 Draw_NodLaser_Details (`10057120`)。
+- `app/presentation/fire_effects.rs`、`render/wave_geometry.rs`、`render/terrain_surface_lines.wgsl`：GetWaveColorData (`10055270`) 和ModifyWaveColor (`10055920`) 作为表面线模式11，以及89999 工作台夹具(`100570B0`)。激光器：Draw_Laser (`0x7609E0`) 为 `WavePolygon::Laser`，带有 WaveClass_Draw_Colors/Draw2/Draw3 (`10057080`/`10057000`/`10057040`) 和 Draw_NodLaser_Details (`10057120`)。
 
 ## 未移植 <a id="not-ported"></a>
 

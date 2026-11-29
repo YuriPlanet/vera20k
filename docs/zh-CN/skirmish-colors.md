@@ -13,7 +13,7 @@ lang: zh-CN
 
 尤里的复仇列出了八种玩家颜色。 VERA20k 最多可容纳 30 个玩家，因此它的小冲突屏幕、LAN 和在线游戏室以及“我的信息”列出了 30 个：首先是相同的 8 个，然后是另外 22 个。没有一个是黑色、白色或灰色的。
 
-这是 VERA20k 的一项功能。 gamemd 没有这样的列表，因此只有它扩展的转换具有本机地址（`Game_GetLinkedColor`，`0x0069A310`）。
+这是 VERA20k 的一项功能。 gamemd 没有这样的列表，因此只有它扩展的转换才有本机地址（`Game_GetLinkedColor`、`0x0069A310`）。
 
 ## 什么保持原样 <a id="what-stays-as-in-the-original"></a>
 
@@ -38,10 +38,10 @@ MyTeal=123,255,145
 - 每行命名一个 `[Colors]` 条目。 `[Colors]` 值是色调、饱和度、值，每个值都是 0 到 255，与游戏中的所有其他颜色一样。
 - 该列表最多包含 22 个名字。后面的就被忽略了。
 - `[Colors]` 没有的名称将被跳过，除非它是 VERA20k 自己的名称之一（如下）。
-- `none` 被跳过，因此 `1=none` 独自离开大厅，留下了原来的八个。
-- 列出两次的颜色或八个自己的 `[Colors]` 条目之一仅列出一次。
+- `none` 被跳过，所以 `1=none` 独自离开大厅，留下了原来的八个。
+- 列出两次的颜色，或八个自己的 `[Colors]` 条目之一，仅列出一次。
 - 如果没有 `[SkirmishColors]` 部分，大厅将使用 VERA20k 的列表。
-- `[Colors]` 少于原始 8 个条目所需的 15 个条目的规则不会获得 VERA20k 自己的颜色；他们的`[Colors]` 定义的名称仍然有效。
+- `[Colors]` 少于原始 8 个条目所需的 15 个条目的规则不会获得 VERA20k 自己的颜色；他们的 `[Colors]` 定义的名称仍然有效。
 
 将该部分放入 mod 的 `rulesmd.ini` 中。在网络游戏中，每个玩家都需要相同的列表，并且房间的设置屏幕从每个玩家自己的规则中读取该列表。
 
@@ -63,7 +63,7 @@ MyTeal=123,255,145
 | `VeraNeonGreen` | 84,255,255 | 84,255,255 `VeraLavender` | 185,120,175 | 185,120,175
 | `VeraForest` | 86,251,120 | 86,251,120 `VeraOrchid` | 204,165,255 | 204,165,255
 
-要更改名称，请在 `[Colors]` 中定义相同的名称：
+要更改一个，请在 `[Colors]` 中定义相同的名称：
 
 ```ini
 [Colors]
@@ -86,25 +86,25 @@ VeraTeal=120,255,200
 
 - 没有发送任何新内容：房间已经将每种颜色作为 0 到 255 之间的数字进行传送，并且大厅服务器将其原样传递。
 - 在此列表之前的游戏不能与具有该列表的游戏进行比赛：局域网和在线游戏在开始之前就已经拒绝了不同的版本。
-- 返回旧版本是安全的。您自己的颜色保存为`[MultiPlayer] Color=`和`ColorEx=`。新颜色保存为`Color=0`，其编号为`ColorEx=`，旧游戏将其读取为选择的第一种颜色。它的下一次保存会忘记新颜色。电脑玩家的新颜色以随机形式返回。
+- 返回旧版本是安全的。您自己的颜色将保存为`[MultiPlayer] Color=` 和`ColorEx=`。新颜色保存为`Color=0`，其编号为`ColorEx=`，旧游戏将其读取为选择的第一种颜色。它的下一次保存会忘记新颜色。电脑玩家的新颜色以随机形式返回。
 
 ## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
 
-- `rules/skirmish_colors.rs`：列表、内置颜色以及从颜色编号到 `[Colors]` 条目 (`SkirmishColorMode`) 的转换。
-- `skirmish_launch.rs`：随机颜色绘制 (`draw_collision_free_color`)。
+- `rules/skirmish_colors.rs`：列表、内置颜色以及从颜色编号到其 `[Colors]` 条目 (`SkirmishColorMode`) 的转换。
+- `skirmish_launch.rs`：随机颜色绘制（`draw_collision_free_color`）。
 - `ui/skirmish_shell/state/combos.rs`：每个颜色框显示的列表（`available_color_choices`）。
 - `app/frontend/skirmish_shell_render/controls.rs`：样本 (`house_color_tint`) 和团队名称的颜色 (`team_caption_tint`)。
-- `ui/team_tools.rs`：团队颜色范围 (`colors_by_team`)，小冲突和游戏室使用。
+- `ui/team_tools.rs`：团队颜色的范围（`colors_by_team`），冲突和游戏室使用。
 - `app/frontend/cncnet_spawn.rs`：`spawn.ini` 可以命名的颜色 (`color`)，`app/spawn_probe.rs` 列表 `--probe` 报告 (`color_names`)。
 
 ## 残差 <a id="residuals"></a>
 
-- 新颜色在大厅下方的状态栏中没有名称；八个保持游戏MD（`STT:PlayerColor*`）。
+- 新颜色在大厅下方的状态栏中没有名称；八个保持gamemd（`STT:PlayerColor*`）。
 - 快速比赛在最初的八场比赛中进行。保存的新颜色在那里作为随机颜色。
-- 从 `spawn.ini` 开始的匹配采用 0 到 7 和 9 到 30 的颜色，就像房间一样； 8 是观察者的，被拒绝。 `--probe` 列出了规则所保留的额外颜色。 `phobos` 构建的`spawn.ini` 可以采用任意数字，并且 9 到 30 表示此列表，除非 `SkirmishUnlimitedColors` 已打开。启动器应仅向此版本或更高版本发送 9 到 30：较旧的游戏拒绝 `spawn.ini`。
-- 规则列表中不包含的从 9 到 30 的 `spawn.ini` 颜色（mod 自己的较短 `[SkirmishColors]`）不会被拒绝：它会经过 gamemd 的转换，并且看起来像其他玩家拥有的八种颜色之一。零售规则列出了全部 22 项。
+- 从 `spawn.ini` 开始的比赛采用颜色 0 到 7 和 9 到 30，就像房间一样； 8 是观察者的，被拒绝。 `--probe` 列出了规则所保留的额外颜色。 `phobos` 版本的 `spawn.ini` 可以采用任何数字，并且 9 到 30 表示此列表，除非 `SkirmishUnlimitedColors` 打开。启动器应仅向此版本或更高版本发送 9 到 30：较旧的游戏拒绝 `spawn.ini`。
+- 规则列表不包含从 9 到 30 的 `spawn.ini` 颜色（mod 自己的较短 `[SkirmishColors]`）不会被拒绝：它经过 gamemd 的转换，并且看起来像其他玩家拥有的八个颜色之一。零售规则列出了全部 22 项。
 - 加载屏幕根据地图之前加载的规则选择每个玩家的颜色。添加自己的 `[Colors]` 条目的地图或模式 INI 可以使新的颜色显示为另一种颜色；在比赛中这是正确的。
 - 主机尚未将其大厅未列出、由更改的游戏发送的颜色编号转为随机。它绘制为灰色或其他房屋颜色，如在此列表之前一样。
 - 当 Phobos [`SkirmishUnlimitedColors`](phobos-skirmish-unlimited-colors.md) 打开时，大厅只列出原来的八个：该钩子赋予每个颜色数字自己的含义。
-- 其自身规则更改`[SkirmishColors]` 的地图会更改该匹配中所选颜色的颜色；大厅显示地图之前加载的规则列表。
+- 其自身规则更改的地图 `[SkirmishColors]` 会更改该比赛中所选颜色的颜色；大厅显示地图之前加载的规则列表。
 - Ares 的 `uimd.ini` 颜色槽仍未读取 ([R2](ares-sidebar-ui-hooks.md))。

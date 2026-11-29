@@ -18,7 +18,7 @@ Erstellen Sie mit `--features phobos`, damit `Locomotor=` eine Bewegungsklasse i
 Locomotor=Drive                ; instead of {4A58CF27-E899-11EC-B909-0800200C9A66}
 ```
 
-Der Alias ​​ist ein Wert ohne führendes `{`, der ohne Berücksichtigung der Groß- und Kleinschreibung in ASCII im gemeinsamen Resolver abgeglichen wird, den jeder TechnoType- und WarheadType-Lesevorgang verwendet (Phobos `Utilities/TemplateDef.h`, `read<CLSID>`):
+Der Alias ​​ist ein Wert ohne führendes `{`, abgeglichen mit ASCII ohne Berücksichtigung der Groß- und Kleinschreibung, im gemeinsamen Resolver, den jeder TechnoType- und WarheadType-Lesevorgang verwendet (Phobos `Utilities/TemplateDef.h`, `read<CLSID>`):
 
 | Alias ​​| Bewegungsklasse |
 | --- | --- |

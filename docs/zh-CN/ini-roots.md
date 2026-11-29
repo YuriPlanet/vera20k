@@ -11,11 +11,11 @@ lang: zh-CN
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
 
-模组可以用`mod.ini`命名其规则、艺术、AI和目录。游戏通过现有的松散文件和 MIX 加载器读取这些名称。存档名称是独立的：更改 INI 名称不会更改装载的存档。没有内置的命名 mod 配置文件或基于文件夹名称的猜测。
+模组可以在`mod.ini`中命名其规则、艺术、AI和目录。游戏通过现有的松散文件和 MIX 加载器读取这些名称。存档名称是独立的：更改 INI 名称不会更改装载的存档。没有内置的命名 mod 配置文件或基于文件夹名称的猜测。
 
 ## mod的文件 <a id="a-mods-files"></a>
 
-将`mod.ini`直接放入mod的文件夹中，并将[select the mod](modding.md#pick-a-mod)放入。例如：
+将`mod.ini`直接放入mod的文件夹中，然后将[select the mod](modding.md#pick-a-mod)。例如：
 
 ```ini
 [Mod]
@@ -64,7 +64,7 @@ Ares=yes
 
 ## 经典红色警戒2文件夹模组 <a id="classic-red-alert-2-folder-mods"></a>
 
-对于未加载声明或 CnCNet 客户端目录的选定 mod，VERA 在 mod 本身中查找 `rules.ini`、`art.ini`、`ai.ini` 或 `mpmodes.ini`，包括标准编号 `expandNN.mix` 存档。仅当软件包没有相应的《尤里的复仇》根源或编号的 YR 扩展档案时，它才会选择 RA2 系列。显式自定义 INI 配置文件优先。
+对于未加载声明或 CnCNet 客户端目录的选定 mod，VERA 在 mod 本身中查找 `rules.ini`、`art.ini`、`ai.ini` 或 `mpmodes.ini`，包括标准编号的 `expandNN.mix` 存档。仅当软件包没有相应的《尤里的复仇》根源或编号的 YR 扩展档案时，它才会选择 RA2 系列。显式自定义 INI 配置文件优先。
 
 在该系列中，`rules.ini`、`art.ini` 和`ai.ini` 通过正常的 mod 和安装查找进行解析。 `mpmodes.ini` 命名实际模式 INI，Skirmish 使用 `missions.pkt` 和 `multi.mix` 作为经典地图目录。选择**无 mod** 将返回到配置的安装默认值。
 
@@ -74,7 +74,7 @@ Ares=yes
 
 |关键|默认 |已选择的文件|
 | --- | --- | --- |
-| `ExpansionPrefix` | `expandmd` |前缀加 `99.mix` 直至 `00.mix` |
+| `ExpansionPrefix` | `expandmd` |前缀加上 `99.mix` 直至 `00.mix` |
 | `MapPrefix` | `mapsmd` |编号地图媒体，或 CD 模式下前缀的 `*.mix` 文件 |
 | `Multiplayer` | `multimd.mix` |多人游戏存档 |
 | `Theme` | `thememd.mix` |扩展主题存档 |
@@ -109,7 +109,7 @@ modes = "example-modes.ini"
 map_catalog = "example-maps.pkt"
 ```
 
-`yr` 是默认配置文件并使用库存三元组。 `custom` 需要所有三个规则/艺术/AI 名称。 `auto` 验证库存三元组；它没有发现mod。可选条目使用与`[Files]`相同的默认值和验证。主机`[ini]` 设置不选择存档名称。
+`yr` 是默认配置文件并使用库存三元组。 `custom` 需要所有三个规则/艺术/AI 名称。 `auto` 验证库存三元组；它没有发现mod。可选条目使用与 `[Files]` 相同的默认值和验证。主机`[ini]` 设置不选择存档名称。
 
 ## 检查 <a id="inspection"></a>
 
@@ -120,12 +120,12 @@ asset ini-roots --ra2-dir <game directory> --mod-dir <mod directory>
 asset ini-get TEST Voxel --domain art --reader bool --default false --ra2-dir <game directory> --mod-dir <mod directory>
 ```
 
-`--mod-dir` 读取该文件夹的`mod.ini`，覆盖其文件并应用其扩展要求。它不使用桌面的选定模式。如果没有它，INI 命令将使用主机的 `[ini]` 设置，除非 `--ini-profile yr|auto|custom` 将它们作为一个单元替换。 CLI 自定义配置文件必须同时提供`--rules-ini`、`--art-ini` 和`--ai-ini`。
+`--mod-dir` 读取该文件夹的`mod.ini`，覆盖其文件并应用其扩展要求。它不使用桌面的选定模式。如果没有它，INI 命令将使用主机的`[ini]` 设置，除非`--ini-profile yr|auto|custom` 将它们作为一个单元替换。 CLI 自定义配置文件必须同时提供`--rules-ini`、`--art-ini` 和`--ai-ini`。
 
 `ini-roots --all-mixes` 仍然是一个明确的工具，仅更广泛的搜索，而不是游戏的安装策略。源名称和哈希描述了消耗的输入；它们不与整个模组建立兼容性。
 
 ## 来源和范围 <a id="source-and-scope"></a>
 
-baixiong443 改编了 ra2-mono 文件`Ra2.Shared/GameConfig.cs`、`Ra2.IO/GameIniLoader.cs` 和`Ra2.IO/IniMerger.cs` 中的根选择。 VERA 每个家庭保留一根根。作者在 VERA 的 GPLv3 下贡献了改编。 [Original contribution](https://github.com/YuriPlanet/vera20k/commit/abe98da40b836f73de99902bc109f1aa43ce14af)
+baixiong443 改编了 ra2-mono 文件 `Ra2.Shared/GameConfig.cs`、`Ra2.IO/GameIniLoader.cs` 和 `Ra2.IO/IniMerger.cs` 的根选择。 VERA 每个家庭保留一根根。作者在 VERA 的 GPLv3 下贡献了改编。 [Original contribution](https://github.com/YuriPlanet/vera20k/commit/abe98da40b836f73de99902bc109f1aa43ce14af)
 
 当游戏读取[Ares way](ares.md)时或在`phobos`构建中，[Include and inheritance](ini-directives.md)在选定的源边界运行。资源选择本身不需要扩展构建功能。本机存档和图层排序仍然由现有加载器拥有。

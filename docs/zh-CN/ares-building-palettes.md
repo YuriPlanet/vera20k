@@ -11,13 +11,13 @@ lang: zh-CN
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
 
-在[Ares](ares.md) (`RuleSet::ares`) 中玩的游戏中，每个构建都会让每个达到的TechnoType ART `Palette=` 请求加载其自己的SHP 主体调色板并构建`Buildup=` 框架。没有 Ares 的游戏保留原始兼容性策略：只有请求第一个成功加载的自定义组的类型才能使用该组。失败的请求不能隐藏有效的请求，也不能继承其在任一游戏中的颜色。
+在 [Ares](ares.md) 玩的游戏 (`RuleSet::ares`) 中，每个构建都让每个达到的 TechnoType ART `Palette=` 请求加载自己的 SHP 主体调色板并构建 `Buildup=` 框架。没有 Ares 的游戏保留原始兼容性策略：只有请求第一个成功加载的自定义组的类型才能使用该组。失败的请求不能隐藏有效的请求，也不能继承其在任一游戏中的颜色。
 
 固定的 ART 部分是类型的保留规则`Image=`，而不是 ART 图像重定向。本机读取器保留已到达的规则传递中的最后一个非空请求，包括新 ART 调色板为空的图像更改。省略的规则类型部分不会读取它。 `Palette=` 是没有扩展名或剧院后缀的名称； `Palette=custom`在温和的情况下解析`customtem.pal`。现有的容量为32 位的本机名称读取器和PAL 解码器被重新使用。丢失/无效的资源选择现有的普通调色板后备。 `TerrainPalette=yes` 保持建筑主体和 MAKE 的优先级。
 
 ## 所有权和生命周期 <a id="ownership-and-lifecycle"></a>
 
-原始[reached binding mechanism](../tools/rules_oracle/techno_palette_binding.md) 拥有保留：NativeRulesRegistryState 将绑定投影到现有的ObjectType 中。它的`custom_palette_name()`是唯一的请求源； ART 安装和图集刷新不会重新读取或从最终映像推断它。共享`RuleSet::load_extra_building_palette`解析请求的名称，或者当调用者提供 None 时选择第一个成功加载的保留名称。其可选的 requests-name 参数仅在启用了 Ares 的情况下才允许不同的组。跨核心和客户端有一种文件查找/解码器实现。
+原始[reached binding mechanism](../tools/rules_oracle/techno_palette_binding.md) 拥有保留：NativeRulesRegistryState 将绑定投影到现有的ObjectType 中。它的`custom_palette_name()`是唯一的请求源； ART 安装和图集刷新不会重新读取或从最终映像推断它。共享的 `RuleSet::load_extra_building_palette` 解析请求的名称，或者在调用者提供 None 时选择第一个成功加载的保留名称。其可选的 requests-name 参数仅在启用了 Ares 的情况下才允许不同的组。跨核心和客户端有一种文件查找/解码器实现。
 
 现有的效果资产目录保留该解析器承认的成功加载的名称。原始 DestroyAnim 重新映射需要源类型的加载组； Ares 为每个 DestroyAnim 分配 GetRemapColour，当该类型没有加载自定义组时，使用普通的房屋转换。两条路径都不会参考源建筑物的 TerrainPalette 标志。当制作者分配其重新映射时，动画会冻结房屋和选定的调色板标识，因此在建筑物被移除后它仍然保持正确。这些身份与动画一起序列化和散列，并且承认的组名称参与现有规则兼容性散列。
 
@@ -41,6 +41,6 @@ Ares hook715857 在 715876 处恢复，消除了原来的成功组限制，而�
 
 - `ares_palette_requests_use_retained_names_and_resolve_each_loaded_group`：生产规则图层和固定 ART、空的最终图像调色板保留、单独的成功文件、丢失文件和功能禁用的准入。
 - `building_palette_groups_survive_refresh_and_palette_texture_growth`：使用生产读取器、图集和批处理着色器忽略 GPU 回归。它加载后期的第二个主体/MAKE 对，缺少文件和 TerrainPalette，增长真实的图集行纹理，然后绘制源行超过 255 的真实精灵（第二个自定义调色板打开，TerrainPalette 关闭）。 GPU 读回将其与低行的相同生产精灵进行比较； OFF 还断言第二个主体重用已经驻留的 Unit 后备行。重新绑定后还会绘制保留的旧页面并与新图集进行比较。使用相同的 SHP 和房屋但不同组的幸存动画在快照往返后请求单独的密钥，在没有任何捐赠者建筑物的情况下刷新，并根据各自的调色板行进行绘制。此测试需要 wgpu 适配器和显式 `--ignored` 执行。
-- 现有的达到绑定和丢失文件回归仍然是控制。 `a_custom_palette_building_gives_its_destroy_anim_the_palette_scheme` 和 `palette_binding_failed_request_does_not_shadow_or_inherit_loaded_group` 保留库存行为 OFF 并断言无条件 Ares 赋值为 ON。 `destroy_anim_retains_each_loaded_palette_and_house_fallback_after_save` 使用真正的致命接收器和源退休、不同的组、丢失的文件、普通建筑、TerrainPalette、资源哈希和序列化。 `retail_statue_bakes_against_the_theater_lib_palette` 检查现有零售资源路径并需要本地零售资产。
+- 现有的达到绑定和丢失文件回归仍然是控制。 `a_custom_palette_building_gives_its_destroy_anim_the_palette_scheme` 和 `palette_binding_failed_request_does_not_shadow_or_inherit_loaded_group` 保留库存行为 OFF 并断言无条件 Ares 赋值 ON。 `destroy_anim_retains_each_loaded_palette_and_house_fallback_after_save` 使用真正的致命接收器和源退休、不同的组、丢失的文件、普通建筑、TerrainPalette、资源哈希和序列化。 `retail_statue_bakes_against_the_theater_lib_palette` 检查现有零售资源路径并需要本地零售资产。
 
 MAKE 覆盖范围使用通用合成资源。没有特定 mod 的资产、加载程序特殊情况、客户端配置或路径是此功能的一部分。

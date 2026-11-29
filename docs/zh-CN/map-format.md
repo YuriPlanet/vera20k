@@ -27,36 +27,36 @@ lang: zh-CN
 
 ## 用于雪图的捆绑冰块 <a id="bundled-ice-for-snow-maps"></a>
 
-`[Map] Theater=SNOW` 和 `VeraIce=yes` 为此地图选择 VERA 的冰块。使用`[Basic] NewINIFormat=4`。使用字节偏移量 4 处的 32 位小端瓦片编号、偏移量 8 处的子瓦片 0、偏移量 9 处的高度以及偏移量 10 处的每单元冰生长标志写入普通的 11 字节 `IsoMapPack5` 单元记录。瓦片 ID 4096、4160 和 4224 是固体冰。原始雪地砖 ID 保留其正常含义。参见[tile numbers and editor setup](ts-ice.md#use-the-bundled-ice-in-a-map)。
+`[Map] Theater=SNOW` 和 `VeraIce=yes` 为此地图选择 VERA 的冰块。使用`[Basic] NewINIFormat=4`。使用字节偏移 4 处的 32 位小端瓦片编号、偏移量 8 处的子瓦片 0、偏移量 9 处的高度以及偏移量 10 处的每单元冰生长标志写入普通的 11 字节 `IsoMapPack5` 单元记录。瓦片 ID 4096、4160 和 4224 是固体冰。原始雪地砖 ID 保留其正常含义。请参阅[tile numbers and editor setup](ts-ice.md#use-the-bundled-ice-in-a-map)。
 
 ## 地图尺寸 <a id="map-size"></a>
 
-`[Map] Size=X,Y,Width,Height`：宽度加高度最大可达 **1024**。宽度加高度超过 1024，或者宽度或高度为 0 的地图将被拒绝。
+`[Map] Size=X,Y,Width,Height`：宽度加高度最大可达**1024**。宽度加高度超过 1024，或者宽度或高度为 0 的地图将被拒绝。
 
 宽度加高度还决定了覆盖包的布局方式：
 
 |宽度+高度|布局| `[OverlayPack]` 和 `[OverlayDataPack]`，解码后 |
 | --- | --- | --- |
-|高达 512 |原创| 512 × 512 字节，单元位于 `ry * 512 + rx` |
+|高达 512 |原创| 512 × 512 字节，`ry * 512 + rx` | 单元格
 | 513 至 1024 |扩展| 1024 × 1024 字节，单元位于 `ry * 1024 + rx` |
 
 仅根据尺寸选择布局，而不是根据覆盖层的位置。即使所有矿石都位于单元格 512 下方，300 × 300 的地图也会使用扩展布局。
 
-两个包的每个单元都保留一个字节，与原始版本一样：`[OverlayPack]` 中的覆盖类型（无 255），`[OverlayDataPack]` 中的帧。编码不变（LCW 块、编号行上的 base64）。写`NewINIFormat=4`。 VERA20k 不读取双字节覆盖类型 (`NewINIFormat=5`)：这样的包是 VERA20k 预期大小的两倍并被丢弃，因此地图加载时没有覆盖。一张地图最多可以使用 255 种叠加类型。
+两个包每个单元都保留一个字节，与原始版本一样：`[OverlayPack]` 中的覆盖类型（无 255），`[OverlayDataPack]` 中的帧。编码不变（LCW 块、编号行上的 base64）。写`NewINIFormat=4`。 VERA20k 不读取双字节覆盖类型 (`NewINIFormat=5`)：这样的包是 VERA20k 预期大小的两倍并被丢弃，因此地图加载时没有覆盖。一张地图最多可以使用 255 种叠加类型。
 
 `[IsoMapPack5]` 不变：每个单元记录已经拥有自己的 16 位`rx` 和`ry`。对象列表（`[Structures]`、`[Units]`、`[Infantry]`、`[Aircraft]`）和`[Smudge]` 也未更改，因为它们将 X 和 Y 写为单独的数字。
 
-### rx` 为 1000 或更多的单元格 <a id="cells-with-`rx`-of-1000-or-more"></a>
+### `rx` 为 1000 或更多的细胞 <a id="cells-with-c25-of-1000-or-more"></a>
 
-`[Waypoints]`、`[Terrain]` 和 `[CellTags]` 用一个数字 `ry * 1000 + rx` 命名一个单元格，如原始版本所示（`[Terrain]` 和 `[CellTags]` 当 `NewINIFormat` 低于 4 时使用 `ry * 128 + rx`，这对于这些地图来说太小）。 `rx` 为 1000 或更大的单元格不能以这种方式写入：数字作为不同的单元格读回。 `ry`没有这样的限制。编辑者不应让航点、地形对象或单元标签出现在那里。这只对宽度加高度接近 1000 或更大的地图很重要，并且仅适用于沿其远边缘的单元格。
+`[Waypoints]`、`[Terrain]` 和`[CellTags]` 用一个数字`ry * 1000 + rx` 命名一个单元格，如原始版本所示（`[Terrain]` 和`[CellTags]` 当`NewINIFormat` 低于 4 时使用`ry * 128 + rx`，这对于这些地图来说太小）。 `rx` 为 1000 或更大的单元格不能以这种方式写入：数字作为不同的单元格读回。 `ry`没有这样的限制。编辑者不应让航点、地形对象或单元标签出现在那里。这只对宽度加高度接近 1000 或更大的地图很重要，并且仅适用于沿其远边缘的单元格。
 
 ## 超过八名玩家 <a id="more-than-eight-players"></a>
 
-`[Basic] MaxPlayers=` 是原始游戏已为其地图列表读取的键。 VERA20k 以同样的方式读取它，从 9 到 120 的值也可以为那么多玩家制作一张地图。 VERA20k仅当地图为每个玩家都有一个起始航点时才使用它，从0开始编号：对于`MaxPlayers=12`，航点0到11。在该范围内缺少航点会关闭设置，并且地图被视为具有最多八个起点的普通地图。低于 9 或高于 120 的值不会添加玩家。
+`[Basic] MaxPlayers=` 是原始游戏已为其地图列表读取的键。 VERA20k 以同样的方式读取它，从 9 到 120 的值也可以为那么多玩家制作一张地图。 VERA20k仅当地图为每个玩家都有一个起始航路点时才使用它，从0开始编号：对于`MaxPlayers=12`，航路点为0到11。该范围内缺少航路点会关闭设置，并且地图将被视为具有最多八个起点的普通地图。低于 9 或高于 120 的值不会添加玩家。
 
-如果没有 `MaxPlayers=`，VERA20k 会将航路点 0 到 7 计为起点，与原始版本一样。
+如果没有 `MaxPlayers=`，VERA20k 会像原始版本一样将航点 0 到 7 计为起点。
 
-VERA20k自己的随机地图用相同的数字写出两种拼写：`MinPlayer`/`MaxPlayer`和`MinPlayers`/`MaxPlayers`。
+VERA20k自己的随机地图用相同的数字写出两种拼写，`MinPlayer`/`MaxPlayer`和`MinPlayers`/`MaxPlayers`。
 
 ### 起始航点仍然是航点 <a id="start-waypoints-are-still-waypoints"></a>
 
@@ -66,11 +66,11 @@ VERA20k自己的随机地图用相同的数字写出两种拼写：`MinPlayer`/`
 
 ### 适合 9 至 120 名玩家的房屋 <a id="houses-for-players-9-to-120"></a>
 
-最初将其八个起始房屋命名为 `<Player @ A>` 至 `<Player @ H>`，编号为 4475 至 4482。VERA20k 继续命名为一百二十：`<Player @ I>` 至 `<Player @ Z>`，然后 `<Player @ AA>` 至 `<Player @ AZ>`，`<Player @ BA>` 至 `<Player @ BZ>`，`<Player @ CA>` 至 `<Player @ CZ>`，`<Player @ DA>` 至 `<Player @ DP>`，编号为 `<Player @ DA>` 至 `<Player @ DP>`。 4475 到 4594。团队类型的 `House=` 采用名称，而夺取房屋的触发事件或操作采用编号。
+最初将其八个起始房屋命名为 `<Player @ A>` 至 `<Player @ H>`，编号为 4475 至 4482。VERA20k 延续至一百二十个：`<Player @ I>` 至 `<Player @ Z>`，然后 `<Player @ AA>` 至 `<Player @ AZ>`，`<Player @ BA>` 至 `<Player @ BZ>`，`<Player @ CA>` 至 `<Player @ CZ>`，以及`<Player @ DA>` 到 `<Player @ DP>`，编号为 4475 到 4594。团队类型的 `House=` 采用名称，而夺取房屋的触发事件或动作则采用编号。
 
 ### 地图列表中的起始标记 <a id="the-start-markers-in-the-map-list"></a>
 
-地图列表从 `[Header]` 绘制编号的起始标记：`StartX`、`StartY`、`Width`、`Height`、`NumberStartingPoints`，并为每个起始点绘制一条 `WaypointN=x,y` 线（从 `Waypoint1` 开始）。 `NumberStartingPoints` 最多可达 120 个。如果标头缺少五个字段中的任何一个，`Width` 或 `Height` 为 0 或更少，或者计数为 0 或更少或超过 120，则会跳过该地图，并且列出地图时不带标记。
+地图列表从 `[Header]` 开始编号：`StartX`、`StartY`、`Width`、`Height`、`NumberStartingPoints`，并为每个起点绘制一条 `WaypointN=x,y` 线（从 `Waypoint1` 开始）。 `NumberStartingPoints` 最多可达 120 个。如果标头缺少五个字段中的任何一个、`Width` 或 `Height` 为 0 或更少，或者计数为 0 或更少或超过 120，则将被跳过，并且列出的地图不带标记。
 
 ## 在线玩 <a id="playing-online"></a>
 

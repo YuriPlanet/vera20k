@@ -29,4 +29,4 @@ Aktivieren Sie **Minimap-Beacons** auf der Seite „Steuerung“ der Optionen, i
 
 ## Code <a id="code"></a>
 
-`with_minimap_beacon` in `src/app/input/radar.rs` beantwortet den Minikarten-Klick; `band_box_left_up` in `src/app/input/dispatch.rs` platziert den Beacon bis `place_at_cell` in `src/app/input/beacon.rs`.
+`with_minimap_beacon` in `src/app/input/radar.rs` beantwortet den Minikarten-Klick; `band_box_left_up` in `src/app/input/dispatch.rs` platziert den Beacon durch `place_at_cell` in `src/app/input/beacon.rs`.

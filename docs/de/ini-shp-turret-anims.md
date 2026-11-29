@@ -24,7 +24,7 @@ TurretAnimZAdjust=-15
 TurretAnimYSort=0
 ```
 
-All dies ist dem Abschnitt über die Gebäudeordnung zu entnehmen. `TurretAnim` in der Grafikdatei wird nicht gelesen. Ein Name, der nicht in `[Animations]` aufgeführt ist oder dessen SHP kein Archiv besitzt, verlässt das Gebäude ohne Turmbild.
+All dies ist dem Abschnitt über die Gebäudeordnung zu entnehmen. `TurretAnim` in der Grafikdatei wird nicht gelesen. Ein Name, der nicht in `[Animations]` aufgeführt ist oder dessen SHP kein Archiv enthält, verlässt das Gebäude ohne Turmbild.
 
 ## Rahmenreihenfolge <a id="frame-order"></a>
 
@@ -39,10 +39,10 @@ Bild 0 zeigt also nach Nordwesten (gerade nach oben auf dem Bildschirm) und der 
 ## Native Websites <a id="native-sites"></a>
 
 - `BuildingTypeClass::ReadINI` `0x00464450..0x00464647` liest die Schlüssel aus der Regel-INI.
-- Grand_Opening `0x00446580..0x004466D5` erstellt die Slot-9-Animation, wenn ein Gebäude zum ersten Mal geöffnet wird, für ein Gebäude, das einen Turm hat und nicht `TurretAnimIsVoxel` ist.
+- Grand_Opening `0x00446580..0x004466D5` erstellt die Slot-9-Animation beim ersten Öffnen eines Gebäudes, für ein Gebäude, das einen Turm hat und nicht `TurretAnimIsVoxel` ist.
 - Der Frame stammt aus der Tabelle bei `0x007F4890`, geschrieben bei `0x004466BE` (Grand_Opening), `0x0045127F` (jeder Frame) und `0x0044FE10` (Kartenladen).
 
-In VERA20K ist die Zeile `rules::art_data::building_turret_anim_config`, die Öffnung ist `Simulation::open_turret_anim` und das Schreiben des Rahmens ist `Simulation::aim_building_turret_anim`.
+In VERA20K ist die Zeile `rules::art_data::building_turret_anim_config`, die Öffnung ist `Simulation::open_turret_anim` und das Rahmenschreiben ist `Simulation::aim_building_turret_anim`.
 
 ## Nicht erledigt <a id="not-done"></a>
 

@@ -137,15 +137,15 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
 - `rules/attach_effect.rs`: der `[AttachEffectTypes]`-Katalog (`AttachEffectTypeClass`, ein `Enumerable`, dessen Einträge bei jedem erreichten Regeldurchlauf ihren eigenen Abschnitt neu lesen und dabei den vorherigen Wert für einen fehlenden Schlüssel beibehalten).
 - `rules/phobos_crit.rs` und `sim/combat/crit.rs`: der `Crit.*`-Block und der Gefechtskopfdurchgang pro Ziel; siehe [critical hits](phobos-critical-hit.md).
 - `rules/warhead_type.rs` und `rules/object_type.rs`: die Sprengkopf- und TechnoType-seitigen `AttachEffect.*`-Listen oben.
-- `sim/attach_effect.rs`: Der Timing-Status einer Instanz und der KI-Weg pro Frame – anfängliche Verzögerung, Verzögerung bei der Neuerstellung, Daueraktualisierung, Dauertick und die Animation, die jeder Effekt zeigt (`AttachEffectClass::AI`).
+- `sim/attach_effect.rs`: Der Timing-Status einer Instanz und der AI-Walk pro Frame – anfängliche Verzögerung, Verzögerung bei der Neuerstellung, Daueraktualisierung, Dauertick und die Animation, die jeder Effekt zeigt (`AttachEffectClass::AI`).
 - `sim/game_entity/attach_effect.rs`: die trägerseitigen Befestigungsstellen (`CreateAndAttach` Gate, Stacking Counts, Source House).
-- `sim/combat/world_receiver.rs`: Waffen mit Schadenszeit – Waffen verfallen/rächen sich bei Tod (`0x702050`), reflektieren den Schaden und der Durchgang pro Ziel, der AttachEffect-Listen und kritische Treffer vor dem nativen Bereichsschaden ausführt (`BulletClass_Detonate 0x46920B`, `MapClass_DamageArea 0x489286`).
+- `sim/combat/world_receiver.rs`: Schadenszeit-Waffen – verfallen/Rachewaffen bei Tod (`0x702050`), reflektieren Schaden und den Durchgang pro Ziel, der AttachEffect-Listen und kritische Treffer vor dem nativen Bereichsschaden ausführt (`BulletClass_Detonate 0x46920B`, `MapClass_DamageArea 0x489286`).
 - `sim/combat/fire_error.rs` und das waffenseitige Tor: `Required`/ `Disallowed` Typen und Gruppen, Zählungen, `CheckOnFirer`, `IgnoreFromSameSource`, `SameSourceOnly`, `Required.Any`/ `Disallowed.Any`, `Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`).
-- Darstellung: Der Tönungsblock speist die vorhandene Schadens-Tönungsspur; Das `ForceDecloak` eines Trägers durchläuft die Stock-Cloak-Übergänge.
+- Darstellung: Der Tönungsblock speist die vorhandene Schadens-Tönungsspur; Der `ForceDecloak` eines Trägers durchläuft die Stock-Cloak-Übergänge.
 
 ## Reste <a id="residuals"></a>
 
 - `LaserTrail.Type` wird als Rohschlüsseltext beibehalten: VERA20K hat noch keinen LaserTrail-Katalog oder Trail-Besitzer, daher wird kein Trail gezeichnet.
 - `AllowTransfer` wird beibehalten (`Nullable<bool>`, `AllowTransfer.Convert` daneben), aber noch keine Übertragungsstelle verbraucht es.
-- `Duration.ApplyFirepowerMult` addiert einen Feuerkraftmultiplikator in die Dauer, so wie der Leser ihn speichert; `ArmorMultiplier` faltet sich auf die Rüstung des Ziels, der Besitzer der gemeinsamen Kampfstatistiken faltet bereits Ares-Anhänge durch.
+- `Duration.ApplyFirepowerMult` faltet einen Feuerkraftmultiplikator in die Dauer ein, so wie der Leser ihn speichert; `ArmorMultiplier` faltet sich auf die Rüstung des Ziels, der Besitzer der gemeinsamen Kampfstatistiken faltet bereits Ares-Anhänge durch.
 - Der Pro-Ziel-Pass läuft nur im normalen Schadensarm der Kugeldetonation und `DamageArea`; Ein Sprengkopf an einem Spezialarm (Ivan-Bombe, Gedankenkontrolle, Zeit-, Bewegungs-, ...) überspringt seine zielbezogenen Effekte und Präfixzüge.

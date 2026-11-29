@@ -11,7 +11,7 @@ lang: zh-CN
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
 
-当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个库存路径。本页涵盖`Ext/Techno/Hooks.cpp`、`Hooks.Deactivated.cpp`、`Hooks.Gap.cpp`、`Hooks.Mechanical.cpp`、`Hooks.Spotlights.cpp` 和`Ext/TechnoType/Hooks.Weapons.cpp` 的钩子；最后的表格给出了每个人的性格。 `ares-techno-types.md`、`ares-cloak-power.md`、`ares-veterancy.md` 和其他页面已将其描述为“较早移植”的挂钩。
+当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个库存路径。本页涵盖`Ext/Techno/Hooks.cpp`、`Hooks.Deactivated.cpp`、`Hooks.Gap.cpp`、`Hooks.Mechanical.cpp`、`Hooks.Spotlights.cpp` 和`Ext/TechnoType/Hooks.Weapons.cpp` 的钩子；最后的表格给出了每个人的性格。 `ares-techno-types.md`、`ares-cloak-power.md`、`ares-veterancy.md` 和其他页面已描述的挂钩显示为“较早移植”。
 
 ```ini
 [MyTank]                     ; TechnoType
@@ -28,15 +28,15 @@ HasSpotlight=yes             ; any Techno, made at Unlimbo
 
 ## 治疗师 <a id="healers"></a>
 
-每个治疗武器（`GetWeaponDamageValue`低于零）扫描步兵，车辆和飞机类别（`or ebx,403Ch`，1004E4A0，钩子0x6F8EE3 / 0x6F8F1F），治疗车辆接受Evaluate_Candidate（1004E490，0x6F7FC5）中的任何受损盟友，并且计算机室的治疗者保留盟友目标并让非盟友目标去（1004E4C0，0x6FA361）。火灾错误接受任何损坏的技术（单元 1004E540，0x741113；步兵 1004E270，0x51C913），非法射击状态保留它（1004E6E0，0x736E8E；1004E420，0x520731）。持有 TemporalClass 的移动炮塔单位除非其 SelectWeapon(NULL) 武器是 Temporal (1004BC80, 0x741206)，否则会开火，因此带有 Chrono 炮手的 IFV 仍会移动并开火其其他模式。
+每个治疗武器（`GetWeaponDamageValue` 低于零）扫描步兵、车辆和飞机类别（`or ebx,403Ch`、1004E4A0、钩子 0x6F8EE3/0x6F8F1F），治疗车辆接受 Evaluate_Candidate 中的任何受损盟友（1004E490、0x6F7FC5），计算机房的治疗者保留一个盟友目标并让非同盟一键（1004E4C0，0x6FA361）。火灾错误接受任何损坏的技术（单元 1004E540，0x741113；步兵 1004E270，0x51C913），非法射击状态保留它（1004E6E0，0x736E8E；1004E420，0x520731）。持有 TemporalClass 的移动炮塔单位除非其 SelectWeapon(NULL) 武器是 Temporal (1004BC80, 0x741206)，否则会开火，因此带有 Chrono 炮手的 IFV 仍会移动并开火其其他模式。
 
 ## 战斗、运输和声音 <a id="combat-transports-and-voices"></a>
 
-ReceiveDamage 的报复会开启骑乘攻击者的敞篷运输机（1004AD10，0x702A38）。等级能力 RADIMMUNE、POISONIMMUNE、PSIONICWEAPONIMMUNE 和 PSIONICSIMMUNE 加入接收器中的类型标志（1004A950、0x701BFE）； RADIMMUNE 还会跳过 Foot 辐射脉冲（10049490、0x4DA584）； `ImmuneToBerserk` 会覆盖接收器中的迷幻免疫和火灾错误（10049EF0，0x6FC417）。 `Passengers.BySize=no` 单元保持在其三个房间测试中将头与 `Passengers=` 进行比较，保留 SizeLimit 测试 (1004C150/1004C1D0/1004C210)。隐身航母自身的 Detach_All 不再杀死其停靠的生成体（1004A910、0x707B19）。临时更新释放了目标的 JammerClass（1004BB60、0x71A84E）。 MindControl 点刻度计算第一个 MindControl 武器的伤害（1004B910，0x7162B0）。攻击语音采用`VoiceRepair`，然后是区分大小写的`FV` VoiceIFVRepair，然后是精英到新秀回退的排名覆盖，然后是`RandomRanged` VoiceAttack（1004B1D0，0x7090A8）上的主要平局。
+ReceiveDamage 的报复会开启骑乘攻击者的敞篷运输机（1004AD10，0x702A38）。等级能力 RADIMMUNE、POISONIMMUNE、PSIONICWEAPONIMMUNE 和 PSIONICSIMMUNE 加入接收器中的类型标志（1004A950、0x701BFE）； RADIMMUNE 还会跳过 Foot 辐射脉冲（10049490、0x4DA584）； `ImmuneToBerserk` 覆盖接收器中的迷幻免疫和火灾错误（10049EF0，0x6FC417）。 `Passengers.BySize=no` 单元保持在其三个房间测试中将头与 `Passengers=` 进行比较，保留 SizeLimit 测试 (1004C150/1004C1D0/1004C210)。隐身航母自身的 Detach_All 不再杀死其停靠的生成体（1004A910、0x707B19）。临时更新释放了目标的 JammerClass（1004BB60、0x71A84E）。 MindControl 点刻度计算第一个 MindControl 武器的伤害（1004B910，0x7162B0）。攻击语音采用`VoiceRepair`，然后是区分大小写的`FV` VoiceIFVRepair，然后是精英到新秀后备的排名覆盖，然后是`RandomRanged` VoiceAttack（1004B1D0，0x7090A8）的主要抽签。
 
 ## 移动、部署和聚光灯 <a id="movement-deploy-and-spotlights"></a>
 
-`TurretROT` 在单位和飞机构造中设置次要面的速率（1004BC40，0x735584；10048AC0，0x413FFA）。带有 `DeployingAnim=` 的简单部署器在动画开始前的第八个回合中面对其 `DeployDir`（否则 `[AudioVisual]`）（1004C2D0，0x739B8A），着陆跳跃式喷气机仅使用 DeployingAnim 转弯（100499F0，0x54C767），而没有 DeployToLand 的机载部署器部署在其所在位置（1004C380， 0x739ADA）。每个`HasSpotlight=` Techno 都会在 TechnoClass::Unlimbo (1004EDE0, 0x6F6D0E/0x6F6F20) 处获得其 BuildingLight，替换建筑物自身的构造 (1004EA10, 0x441163)。间隙半径是整个 TechnoTypeExt 整数（1004D330、1004D250、1004D170、1004D1B0）。
+`TurretROT` 在单位和飞机构造中设置次要面的速率（1004BC40，0x735584；10048AC0，0x413FFA）。带有 `DeployingAnim=` 的简单部署器在动画开始前的第八个回合中面对其 `DeployDir`（否则 `[AudioVisual]`）（1004C2D0，0x739B8A），着陆跳跃式喷气机仅使用 DeployingAnim（100499F0，0x54C767）转弯，而没有 DeployToLand 的机载部署器部署在它所在的位置（1004C380，0x739ADA）。每个`HasSpotlight=` Techno 都会在 TechnoClass::Unlimbo (1004EDE0, 0x6F6D0E/0x6F6F20) 处获得其 BuildingLight，替换建筑物自身的构造 (1004EA10, 0x441163)。间隙半径是整个 TechnoTypeExt 整数（1004D330、1004D250、1004D170、1004D1B0）。
 
 ## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
 
@@ -49,8 +49,8 @@ ReceiveDamage 的报复会开启骑乘攻击者的敞篷运输机（1004AD10，0
 
 ## 残差 <a id="residuals"></a>
 
-- 停用的光标和单击操作 (`Hooks.Deactivated.cpp`)：单元格 What_Action 在其一个条目处回答 0 (`Simulation::cell_move_action`)，ClickedAction 拒绝从单击接收器中删除停用的对象 (`Simulation::click_order_receivers`)，并且 GetDeactivatedAction 10044AD0 决定拥有该对象的对象的悬停光标 (`capability_cursor_for_hover`)。单击路径不需要每个接收器梯级：发布询问每个选定对象自己的 What_Action 并将其交给其 ClickedAction（`0x4AE83A`、`0x4AE844`），其 Deactivated 拒绝仅通过 Detonate (0x37)，并且 GetDeactivatedAction 仅针对自点击生成器发送的单个选定对象回答 Detonate。因此，丢弃停用的接收器是等效的。当光标所有者被停用时，它的答案决定整个释放，因此没有对象接收命令（`ares_head_hook_selection_click`），在 Shift 下也是如此：类钩子在 Techno 的 ToggleSelect（0x700107）之前，并且它们的 Select 或 0 在选择之前清除选择（BandBox_LeftUp 0x4ABE4A）。 SelectBestObjectForAction 将 EMP 对象排名为 1。
-- 治疗臂：单位的（1004E5A0，钩子 0x73FDBD）替换`Simulation::unit_repair_action`中的库存臂，步兵的（1004E2E0，钩子0x51E710）在`Simulation::infantry_heal_action`中的盟友测试后替换库存行。与Ares一起，除非持有ForceMove，否则都可以治愈所选武器诗篇到达的任何受损盟友，并设置InfantryHeal/UnitRepair；普通步兵只能治愈 SetCursorFromAction 行 0x3C 下的受伤步兵 (0x51E73C)。单击会发送相同的攻击（`healer_object_action`，首先询问分支前面的步兵行）。在与它不结盟的房屋物体上，包括地形物体，治疗步兵回答AttackSupport（0x51E797）：箭头，而Foot的箱子0x3B（0x4D74E0）将其放在其自身的区域守卫上。它选择的任何其他盟友（0x51E78B），但传输继续到后面的行，Alt 的移动和 Ctrl+Alt 的 GuardArea 站立。除非它的类型设置`NoSelfGuardArea=yes`（10049710；`Simulation::infantry_healer_guards_itself`），或者除非它是多个选定对象中的工程师，它首先拒绝Ctrl的攻击（0x51E6B4），否则它会在0x51E748，GuardArea处进行自我武装。 Foot的情况0x3B从武器0的伤害中选择任务（0x4D7C93）：武器0无法治愈的治疗者会自行守卫（`attack_support_command`）。在地形对象上，分支的 AttackSupport 取代了 Alt 的 Move 和 Ctrl+Alt 的 GuardArea，但不是 Shift 的 ToggleSelect (`healer_supports_over_terrain`、`healer_terrain_key_order`)。在战役中，尾巴保持移动脚的遮盖横档覆盖遮盖盟友（0x51E77F，`heal_arm_keys`）。只有模组才能达到这些，因为没有零售步兵可以治愈。在每个构建中，分支都会跟随游戏的 Ares 开关 (`RuleSet::ares`)，它们的光标也会跟随 Ares 光标所有者 (`app::input::ares_cursor`)。
+- 停用的光标和单击操作 (`Hooks.Deactivated.cpp`)：单元格 What_Action 在其一个条目处回答 0 (`Simulation::cell_move_action`)，ClickedAction 拒绝从单击接收器中删除停用的对象 (`Simulation::click_order_receivers`)，并且 GetDeactivatedAction 10044AD0 决定拥有该对象的对象 (`capability_cursor_for_hover`) 的悬停光标。点击路径不需要每个接收器梯级：发布询问每个选定对象自己的 What_Action 并将其交给其 ClickedAction（`0x4AE83A`、`0x4AE844`），其 Deactivated 拒绝仅通过 Detonate (0x37)，并且 GetDeactivatedAction 仅针对自点击生成器发送的单个选定对象回答 Detonate。因此，丢弃停用的接收器是等效的。当光标所有者被停用时，它的答案决定整个释放，因此没有对象接收命令（`ares_head_hook_selection_click`），在 Shift 下也是如此：类钩子在 Techno 的 ToggleSelect（0x700107）之前，并且它们的 Select 或 0 在选择之前清除选择（BandBox_LeftUp 0x4ABE4A）。 SelectBestObjectForAction 将 EMP 对象排名为 1。
+- 治疗兵种：单位的（1004E5A0，钩子 0x73FDBD）取代了 `Simulation::unit_repair_action` 中的库存兵种，步兵（1004E2E0，钩子 0x51E710）在 `Simulation::infantry_heal_action` 中的盟友测试后取代了库存行。与Ares一起，除非持有ForceMove，否则都可以治愈所选武器诗篇到达的任何受损盟友，并设置InfantryHeal/UnitRepair；普通步兵只能治愈 SetCursorFromAction 行 0x3C 下的受伤步兵 (0x51E73C)。单击会发送相同的攻击（`healer_object_action`，它首先询问手臂前面的步兵行）。在与它不结盟的房屋物体上，包括地形物体，治疗步兵回答AttackSupport（0x51E797）：箭头，而Foot的箱子0x3B（0x4D74E0）将其放在其自身的区域守卫上。它选择的任何其他盟友（0x51E78B），但传输继续到后面的行，Alt 的移动和 Ctrl+Alt 的 GuardArea 站立。除非它的类型设置`NoSelfGuardArea=yes`（10049710；`Simulation::infantry_healer_guards_itself`），或者除非它是多个选定对象中的工程师，它首先拒绝Ctrl的攻击（0x51E6B4），否则它会在0x51E748，GuardArea处进行自我武装。 Foot的情况0x3B从武器0的伤害中选择任务（0x4D7C93）：武器0无法治愈的治疗者会自行守卫（`attack_support_command`）。在 Terrain 对象上，手臂的 AttackSupport 取代了 Alt 的 Move 和 Ctrl+Alt 的 GuardArea，但不是 Shift 的 ToggleSelect（`healer_supports_over_terrain`、`healer_terrain_key_order`）。在战役中，尾巴保持移动脚的遮盖横档覆盖遮盖盟友（0x51E77F，`heal_arm_keys`）。只有模组才能达到这些，因为没有零售步兵可以治愈。在每个构建中，手臂都会跟随游戏的 Ares 开关 (`RuleSet::ares`)，它们的光标也会跟随 Ares 光标所有者 (`app::input::ares_cursor`)。
 - Init_1 的任何武器槽的捕获管理器和寄生虫以及寄生虫槽挂钩（0x629804、0x62A020、0x62A7B1）；炮手时间交换（0x74642C，0x74653C）；悬停部署到陆地（0x513EAA、0x514A21、0x514DFE）； Occupier+VehicleThief 到期 (0x4D9A83)。
 - 零售业休眠：飞行运营商（0x414338、0x6B783B）。
 - 演示和音频：损坏火花和烟雾粒子系统列表（0x6FAD49、0x702894）、移动声音（0x4DAA68、0x7101CF）。空袭声音（0x41D5AE、0x41D940）移植到`sim/airstrike.rs`。
@@ -74,16 +74,16 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 ### VERA20K 拥有它们的地方 <a id="where-vera20k-owns-them"></a>
 
 - `rules/ruleset.rs`：InfDeath=5 动画（InfantryClass_ReceiveDamage_ ElectricDeath `1002C930`，挂钩`0x518744`），根据最终的 AnimType 注册表进行解析。
-- `sim/team_script_vm/actions.rs`：脚本操作 54 重新组合其参数加上来自基础单元的`AIFriendlyDistance`（否则`AISafeDistance`）单元格（`1003A2A0`，钩子`0x6EFB69`）；动作53从敌方基地收集其参数加上`AISafeDistance`（`1003A270`，钩子`0x6EF8A1`）。
-- `sim/scenario_bootstrap.rs`：一组`StartInMultiplayerUnitCost`为每个起始单位定价（`1001EE10`，钩`0x5D6D9A`）。
-- `sim/world/disk_laser.rs`：盘状激光器的命中使其弹头闪烁，并使用`DiskLaserAnimEnabled`播放其伤害动画（`1004CFF0`，钩`0x4A76ED`）。
-- `app/presentation/ui_overlays.rs`：`EnemyWrench`，扭曲测试，修理扳手的框架和偏移，以及所有者将其关闭的建筑物上的电源标记，供该玩家和观察者使用（`10049FE0`，钩`0x6F526C`；它仅覆盖建筑物，不包括停用的单位）。乘客点（`1004A280`，钩`0x709D38`）采用TechnoExt::GetPassengerPips（`10044C90`）：只有`PipScale=Passengers`类型，最后一位乘客在前，每个人都夹在左边的点上，在炮手的第一个点之后有一个间隙步骤，`Passengers.BySize`，以及隧道网络；另一个 PipScale 则绘制自己的比例。
+- `sim/team_script_vm/actions.rs`：脚本操作 54 重新组合其参数加上来自基础单元的`AIFriendlyDistance`（否则`AISafeDistance`）单元格（`1003A2A0`，钩子`0x6EFB69`）；动作 53 收集其参数以及来自敌方基地的`AISafeDistance`（`1003A270`，钩子`0x6EF8A1`）。
+- `sim/scenario_bootstrap.rs`：一组`StartInMultiplayerUnitCost`每个起始单位的价格（`1001EE10`，钩`0x5D6D9A`）。
+- `sim/world/disk_laser.rs`：盘状激光器的命中使其弹头闪烁，并与`DiskLaserAnimEnabled`一起播放其伤害动画（`1004CFF0`，钩`0x4A76ED`）。
+- `app/presentation/ui_overlays.rs`：`EnemyWrench`，扭曲测试，修理扳手的框架和偏移，以及所有者将其关闭的建筑物上的断电标记，供该玩家和观察者使用（`10049FE0`，钩`0x6F526C`；它仅覆盖建筑物，不包括停用的单位）。乘客点（`1004A280`，钩`0x709D38`）采用TechnoExt::GetPassengerPips（`10044C90`）：只有`PipScale=Passengers`类型，最后一位乘客在前，每个人都夹在左边的点上，在枪手的第一个点之后一个间隙步骤，`Passengers.BySize`，以及隧道网络；另一个 PipScale 则绘制自己的比例。
 
 ### 未涵盖 <a id="not-covered"></a>
 
 - `TeamRetaliate`（`1003A180`，钩子`0x6EB432`）被`team_ai::ares_team_retaliate`（[ares-warhead-residuals.md](ares-warhead-residuals.md)）消耗。
-- `CanMakeStuffUp` (`100677B0`, hook `0x687C16`; `100680F0`, hook `0x55AFB3`)：Ares 的随机 VeteranRatio/BuildSpeed/BuildupTime 写入不可变规则，其 90 帧步兵恐慌未移植。
-- `Message.SilosNeeded`（`10024AE0`，钩子`0x4F8C23`）被读取但不打印：筒仓nag的EVA线播放（`sim/house_eva.rs`），其消息线需要客户端消息事件（[ares-tiberium.md](ares-tiberium.md)）。
+- `CanMakeStuffUp` (`100677B0`, hook `0x687C16`; `100680F0`, hook `0x55AFB3`)：Ares 的随机 VeteranRatio/BuildSpeed/BuildupTime 编写了不可变规则，其 90 帧步兵恐慌未移植。
+- `Message.SilosNeeded` (`10024AE0`, hook `0x4F8C23`) 被读取但未打印：筒仓 nag 的 EVA 线播放 (`sim/house_eva.rs`)，其消息线需要客户端消息事件 ([ares-tiberium.md](ares-tiberium.md))。
 - `UnitsUnsellable`：仓库的单位销售 ([ares-reverse-engineering.md](ares-reverse-engineering.md))。
 - `HunterSeeker*` 默认值：[ares-hunter-seeker.md](ares-hunter-seeker.md)。
 
@@ -141,14 +141,14 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 | `5203F7` | InfantryClass_UpdateVehicleThief_Hijack | 步兵类_更新车辆盗贼_劫持 | `100499A0` |较早移植 |
 | `52138C` |步兵类_更新部署_Deso2 | `100497F0` |较早移植 |
 | `5215F9` | InfantryClass_UpdateDeployment_Deso1 | `100497C0` |较早移植 |
-| `5240BD` | InfantryTypeClass_LoadFromINI_DamageSparks | InfantryTypeClass_LoadFromINI_DamageSparks | InfantryTypeClass_LoadFromINI_DamageSparks `100499E0` |移植：跳过步兵火花旗的单次清除（`RulesPassProcessor::process_techno_family`）|
+| `5240BD` | InfantryTypeClass_LoadFromINI_DamageSparks | InfantryTypeClass_LoadFromINI_DamageSparks | InfantryTypeClass_LoadFromINI_DamageSparks `100499E0` |移植：跳过步兵火花旗的每次清除（`RulesPassProcessor::process_techno_family`）|
 | `53C450` |技术课_CanBePermaMC | `10049DA0` |较早移植 |
 | `54C767` | JumpjetLocomotionClass_State4_54C550_DeployDir | JumpjetLocomotionClass_State4_54C550_DeployDir | JumpjetLocomotionClass_State4_54C550_DeployDir `100499F0` |移植：jumpjet DeployDir 仅带有 DeployingAnim |
 | `5F3FB2` | ObjectClass_Update_MaxFallRate | ObjectClass_Update_MaxFallRate | `10049BA0` |较早移植 |
 | `629804` | ParasiteClass_UpdateSquiddy | `10049C60` |剩余：寄生武器槽（Init_1寄生部分）|
 | `62A020` | ParasiteClass_更新 | `10049C30` |剩余：寄生武器槽（Init_1寄生部分）|
 | `62A7B1` | Parasite_ExitUnit | `10049C90` |剩余：寄生武器槽（Init_1寄生部分）|
-| `6B783B` | SpawnManagerClass_Update_SpawnHigh | SpawnManagerClass_Update_SpawnHigh | `10049CC0` |剩余：飞行载体瞄准其单元格生成|
+| `6B783B` | SpawnManagerClass_Update_SpawnHigh | SpawnManagerClass_Update_SpawnHigh | `10049CC0` |剩余：飞行载体瞄准其细胞生成|
 | `6F3283` | TechnoClass_CanScatter_KillDriver | TechnoClass_CanScatter_KillDriver | `10049F90` |较早移植 |
 | `6F407D` | TechnoClass_Init_1 | `1004A530` |较早移植：颞槽；捕获管理器和任何插槽的寄生虫都是残留的|
 | `6F4103` | TechnoClass_Init_2 | `1004A870` |等效：跳过股票经理； Init_1 取代了它们 |
@@ -183,7 +183,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 | `707B19` | TechnoClass_PointerGotInvalid_SpawnCloakOwner | TechnoClass_PointerGotInvalid_SpawnCloakOwner | `1004A910` |移植：隐形航母保留其产卵|
 | `7087EB` | TechnoClass_ShouldRetaliate_KillDriver | TechnoClass_ShouldRetaliate_KillDriver | `1004B2D0` |较早移植 |
 | `7090A8` | TechnoClass_SelectFiringVoice | `1004B1D0` |移植：`sim::world::selection_voice` |
-| `7091D6` | TechnoClass_CanPassiveAquire_KillDriver | TechnoClass_CanPassiveAquire_KillDriver | `10049F70` |较早移植 |
+| `7091D6`| TechnoClass_CanPassiveAquire_KillDriver | TechnoClass_CanPassiveAquire_KillDriver | `10049F70` |较早移植 |
 | `709D38` | TechnoClass_DrawPipscale_Passengers | `1004A280` |移植：`scale_pip_draws` 与 GetPassengerPips `10044C90` (`app/presentation/ui_overlays.rs`) |
 | `70BE80` | TechnoClass_ShouldSelfHealOneStep | TechnoClass_ShouldSelfHealOneStep | `1004B2F0` |较早移植 |
 | `70DEBA` | TechnoClass_UpdateGattling_Cycle | `1004B6C0` |较早移植 |
@@ -197,7 +197,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 | `735584` |单位类别_CTOR_TurretROT | `1004BC40` |移植：单元二次面向 TurretROT |
 | `73758A` | | UnitClass_ReceivedRadioCommand_QueryEnterAsPassenger_KillDriver | UnitClass_ReceivedRadioCommand_QueryEnterAsPassenger_KillDriver | `1004C250` |较早移植 |
 | `73762B` | UnitClass_ReceivedRadioCommand_BySize1 | `1004C150` |移植：Passengers.BySize=no counts head |
-| `73769E` | | UnitClass_ReceivedRadioCommand_SpecificPassengers | UnitClass_ReceivedRadioCommand_SpecificPassengers | `1004C270` |移植：`sim::radio::receive::unit_can_enter_radio`（乘客.允许/不允许，[ares-building-hooks.md](ares-building-hooks.md)）|
+| `73769E` | | UnitClass_ReceivedRadioCommand_SpecificPassengers | UnitClass_ReceivedRadioCommand_SpecificPassengers | `1004C270` |移植：`sim::radio::receive::unit_can_enter_radio`（乘客.允许/禁止，[ares-building-hooks.md](ares-building-hooks.md)）|
 | `73778F` | | UnitClass_ReceivedRadioCommand_BySize2 | `1004C190` |不适用：未表示单位 DockNow (0x15) 臂 |
 | `73782F` | | UnitClass_ReceivedRadioCommand_BySize3 | `1004C1D0` |移植：Passengers.BySize=no counts head |
 | `737994` | UnitClass_ReceivedRadioCommand_BySize4 | `1004C210` |移植：Passengers.BySize=no counts head |
@@ -214,7 +214,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 | `741206` | UnitClass_CanFire | `1004BC80` |移植：移动步兵战车除非其炮手武器是时间武器否则会开火
 | `741613` | UnitClass_ApproachTarget_OmniCrusher | UnitClass_ApproachTarget_OmniCrusher | `1004BC10` |较早移植 |
 | `7418AA` | | UnitClass_CrushCell_CrushDamage | `1004BCE0` |较早移植 |
-| `7441B6` | UnitClass_MarkOccupationBits | 单位类别_标记职业位`1004BFF0` |移植：`track_host::track_raw_mark_at` 记录标记平面 (`GameEntity::ares_alt_occupation`) |
+| `7441B6` | UnitClass_MarkOccupationBits | 单位类别_标记职业位`1004BFF0` |移植：`track_host::track_raw_mark_at` 记录标记的平面 (`GameEntity::ares_alt_occupation`) |
 | `744216` | | UnitClass_UnmarkOccupationBits | `1004C3E0` |移植：`track_host::track_raw_mark_at` 也会清除记录的平面； VERA 的零售桥穿越和倒塌标记并清除一个平面，因此仅对于没有桥位的单元上方的甲板高单元很重要 |
 | `74642C` | UnitClass_接收枪手 | `1004C110` |残差：炮手时间交换 |
 | `74653C` | UnitClass_RemoveGunner | UnitClass_RemoveGunner | `1004C2A0` |残差：炮手时间交换 |
@@ -249,7 +249,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 
 |钩|名称 | Ares.dll |处置 |
 |---|---|---|---|
-| `44E2B0` | BuildingClass_Mi_Unload_LargeGap | `1004D1B0` |移植：int 半径 (`toggle_gap_supercharge`)。 Ares 仅在电量发生变化时才起作用，因此它会跳过库存移除和对不运行的未充电发电机进行空重新添加 (`0x44E30E..0x44E326`)：等效：运行边缘 (`0x454B91..0x454BEB`、Ares `0x454BDC`) 会删除正在运行的客户端在更新结束时所持有的间隙，无论哪种方式，库存的添加在不运行时不会存款 |
+| `44E2B0` | BuildingClass_Mi_Unload_LargeGap | `1004D1B0` |移植：int 半径 (`toggle_gap_supercharge`)。 Ares 仅在电量发生变化时才起作用，因此它会跳过库存移除和对不运行的未充电发电机进行空重新添加 (`0x44E30E..0x44E326`)：等效：运行边缘 (`0x454B91..0x454BEB`、Ares `0x454BDC`) 会删除正在运行的客户端在更新结束时所持有的间隙，无论哪种方式，库存的添加在不运行时不会存入任何内容 |
 | `454BDC` | BuildingClass_UpdatePowered_LargeGap | `1004D250` |移植：int GapRadiusInCells |
 | `4566D5` | BuildingClass_GetRangeOfRadial_LargeGap | BuildingClass_GetRangeOfRadial_LargeGap | `1004D170` |移植：GetSensorRange 中的 int radius |
 | `65731F` | RadarClass_UpdateMinimap_Lock | RadarClass_UpdateMinimap_Lock | RadarClass_UpdateMinimap_Lock `1004D2C0` |不适用：雷达表面锁定（DirectDraw 性能）|
@@ -275,7 +275,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 | `6F8F1F` | TechnoClass_FindTargetType_Heal | TechnoClass_FindTargetType_Heal | `1004E4A0` |移植：治疗者目标类别 0x403C |
 | `6FA361` | TechnoClass_Update_LoseTarget | `1004E4C0` |移植：电脑治疗师保持盟友，减少敌人|
 | `736E8E` | UnitClass_UpdateFiringState_Heal | UnitClass_UpdateFiringState_Heal | UnitClass_UpdateFiringState_Heal `1004E6E0` |移植：治疗单位保留任何受损的技术目标 |
-| `73FDBD` | UnitClass_GetActionOnObject_Heal | UnitClass_GetActionOnObject_Heal | `1004E5A0` |移植：`Simulation::unit_repair_action`（Ares分支）|
+| `73FDBD` | UnitClass_GetActionOnObject_Heal | UnitClass_GetActionOnObject_Heal | `1004E5A0` |移植：`Simulation::unit_repair_action`（Ares手臂）|
 | `741113` | UnitClass_CanFire_Heal | 单位类别_CanFire_Heal | `1004E540` |移植：治疗单位对任何受损的 Techno 开火 |
 
 ### Hooks.Spotlights.cpp <a id="hooksspotlightscpp"></a>
@@ -300,10 +300,10 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 |钩|名称 | Ares.dll |处置 |
 |---|---|---|---|
 | `5F8084` | | ObjectTypeClass_UnloadTurretArt | `100423B0` |等效：没有 18 槽体素绑定到空闲 |
-| `5F8277` | | ObjectTypeClass_Load3DArt_NoSpawnAlt1 | `10041280` |移植：需要一个单位的 NoSpawnAlt `<Image>WO` 对，无论其 `Turret=` (`rules::voxel_model_plan`) |
-| `5F848C` | | ObjectTypeClass_Load3DArt_NoSpawnAlt2 | ObjectTypeClass_Load3DArt_NoSpawnAlt2 | `100413A0` |移植：跳过库存WO加载到炮塔槽中（`rules::voxel_model_plan`）|
+| `5F8277` | | ObjectTypeClass_Load3DArt_NoSpawnAlt1 | `10041280` |移植：需要一个单位的 NoSpawnAlt `<Image>WO` 对，无论它的 `Turret=` (`rules::voxel_model_plan`) |
+| `5F848C` | | ObjectTypeClass_Load3DArt_NoSpawnAlt2 | ObjectTypeClass_Load3DArt_NoSpawnAlt2 | `100413A0` |移植：跳过库存WO加载到炮塔插槽中（`rules::voxel_model_plan`）|
 | `73B6E3` | UnitClass_DrawVXL_NoSpawnAlt | UnitClass_DrawVXL_NoSpawnAlt | `10041460` |等效：单元绘制在每个构建中按名称读取 `{type}WO` 对 (`voxel_frame_catalog::unit_atlas_variants`)；残差：`Turret=yes` NoSpawnAlt 单位绘制没有炮塔的主体，而Ares在其上方绘制炮塔（零售和蛮力没有这种类型） |
-| `5F9634` |对象类型类_LoadFromINI | `100413B0` |移植：TechnoType 以 Ares 方式读取 `AlternateTheaterArt` (`ObjectImageState::read_ares_alternate_theater_art`)；它的消费者Load2DArt（`10041040`，钩`0x5F9070`）被移植到`ObjectImageState::load_unowned_shp`：图像加上剧院字母，一旦艺术INI有该部分，就代替AlternateArcticArt |
+| `5F9634` |对象类型类_LoadFromINI | `100413B0` |移植：TechnoType 以 Ares 方式读取 `AlternateTheaterArt` (`ObjectImageState::read_ares_alternate_theater_art`)；它的消费者Load2DArt（`10041040`，钩`0x5F9070`）被移植到`ObjectImageState::load_unowned_shp`：图像加上剧院字母，一旦艺术INI有该部分，代替AlternateArcticArt |
 | `5F865F` | | ObjectTypeClass_Load3DArt_Turrets | ObjectTypeClass_Load3DArt_Turrets `10042220` |等效：炮塔体素枚举没有 18 界 |
 | `5F887B` | | ObjectTypeClass_Load3DArt_Barrels | ObjectTypeClass_Load3DArt_Barrels `10042090` |等效：桶体素枚举没有 18 界 |
 | `70DC70` |技术类_SwitchGunner | `10042480` |较早移植 |

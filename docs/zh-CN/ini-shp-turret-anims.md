@@ -24,7 +24,7 @@ TurretAnimZAdjust=-15
 TurretAnimYSort=0
 ```
 
-所有这些都是从建筑物的规则部分读取的。艺术文件中的`TurretAnim` 未被读取。未在 `[Animations]` 中列出的名称，或者其 SHP 档案中没有保存的名称，离开该建筑物时将没有炮塔图片。
+所有这些都是从建筑物的规则部分读取的。艺术文件中的`TurretAnim`未被读取。未在 `[Animations]` 中列出的名称，或者其 SHP 档案中没有保存的名称，离开建筑物时将没有炮塔图片。
 
 ## 帧顺序 <a id="frame-order"></a>
 
@@ -39,12 +39,12 @@ frame = (28 - bucket) & 31
 ## 本地站点 <a id="native-sites"></a>
 
 - `BuildingTypeClass::ReadINI` `0x00464450..0x00464647` 从规则 INI 中读取密钥。
-- Grand_Opening `0x00446580..0x004466D5` 在建筑物第一次打开时构建 slot-9 动画，适用于具有炮塔且不是 `TurretAnimIsVoxel` 的建筑物。
-- 该帧来自`0x007F4890`处的表，写在`0x004466BE`（Grand_Opening）、`0x0045127F`（每一帧）和`0x0044FE10`（地图加载）处。
+- Grand_Opening `0x00446580..0x004466D5` 会在建筑物第一次打开时为具有炮塔且不是 `TurretAnimIsVoxel` 的建筑物构建 slot-9 动画。
+- 该帧来自 `0x007F4890` 处的表格，写在`0x004466BE` (Grand_Opening)、`0x0045127F` (每一帧) 和`0x0044FE10` (地图加载)。
 
 在VERA20K中，行是`rules::art_data::building_turret_anim_config`，开口是`Simulation::open_turret_anim`，帧写入是`Simulation::aim_building_turret_anim`。
 
 ## 未完成 <a id="not-done"></a>
 
-- `TurretAnimGarrisoned=` 未被读取；驻防建筑保持其正常的炮塔动画。
+- `TurretAnimGarrisoned=` 未读取；驻防建筑保持其正常的炮塔动画。
 - 映射加载写入不是一个单独的步骤；每帧写入都会在第一个游戏帧上设置相同的帧。

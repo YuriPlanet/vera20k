@@ -38,10 +38,10 @@ MyTeal=123,255,145
 - Jede Zeile benennt einen `[Colors]`-Eintrag. `[Colors]` Werte sind Farbton, Sättigung, Wert, jeweils 0 bis 255, wie für jede andere Farbe im Spiel.
 - Die Liste enthält maximal 22 Namen. Spätere werden ignoriert.
 - Ein Name, den `[Colors]` nicht hat, wird übersprungen, es sei denn, es handelt sich um einen eigenen Namen von VERA20k (unten).
-- `none` wird übersprungen, sodass `1=none` allein die Lobby mit den ursprünglichen Acht verlässt.
+- `none` wird übersprungen, sodass `1=none` allein die Lobby mit den ursprünglichen acht verlässt.
 - Eine doppelt aufgeführte Farbe oder einer der acht eigenen `[Colors]`-Einträge wird einmal aufgeführt.
-- Ohne einen `[SkirmishColors]`-Abschnitt verwendet die Lobby die Liste von VERA20k.
-- Regeln, deren `[Colors]` weniger als die 15 Einträge hat, die ursprünglich acht waren, müssen keine der VERA20k-eigenen Farben erhalten; Namen, deren `[Colors]` Definitionen funktionieren immer noch.
+- Ohne einen Abschnitt `[SkirmishColors]` verwendet die Lobby die Liste von VERA20k.
+- Regeln, deren `[Colors]` weniger als die 15 Einträge hat, die die ursprünglichen acht benötigen, erhalten keine der eigenen Farben von VERA20k; Namen, deren `[Colors]`-Definitionen funktionieren immer noch.
 
 Fügen Sie den Abschnitt in `rulesmd.ini` eines Mods ein. In einem Netzwerkspiel benötigt jeder Spieler die gleiche Liste, und die Setup-Bildschirme eines Raums lesen sie aus den eigenen Regeln jedes Spielers.
 
@@ -90,21 +90,21 @@ Ein Spielraum schreibt den Namen jedes Teams in die Farbe seiner Spieler: die Fa
 
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
-- `rules/skirmish_colors.rs`: die Liste, die eingebauten Farben und die Konvertierung von einer Farbnummer in ihren `[Colors]`-Eintrag (`SkirmishColorMode`).
+- `rules/skirmish_colors.rs`: die Liste, die eingebauten Farben und die Konvertierung von einer Farbnummer in ihren `[Colors]` Eintrag (`SkirmishColorMode`).
 - `skirmish_launch.rs`: die zufällige Farbauslosung (`draw_collision_free_color`).
-- `ui/skirmish_shell/state/combos.rs`: Die Liste zeigt jedes Farbfeld (`available_color_choices`).
+- `ui/skirmish_shell/state/combos.rs`: Die Liste, die jedes Farbfeld zeigt (`available_color_choices`).
 - `app/frontend/skirmish_shell_render/controls.rs`: die Farbfelder (`house_color_tint`) und die Farbe eines Teamnamens (`team_caption_tint`).
-- `ui/team_tools.rs`: Bereiche der Teamfarben (`colors_by_team`), die von Scharmützeln und Spielräumen verwendet werden.
+- `ui/team_tools.rs`: Bereiche der Teamfarben (`colors_by_team`), die von Gefechts- und Spielräumen verwendet werden.
 - `app/frontend/cncnet_spawn.rs`: die Farben, die ein `spawn.ini` benennen kann (`color`), und `app/spawn_probe.rs` die Liste, die `--probe` meldet (`color_names`).
 
 ## Reste <a id="residuals"></a>
 
-- Die neuen Farben haben in der Statuszeile unter der Lobby keinen Namen; die acht behalten gamemds (`STT:PlayerColor*`).
+- Die neuen Farben haben in der Statuszeile unter der Lobby keinen Namen; die acht Keep Gamemds (`STT:PlayerColor*`).
 - Quick Match spielt im Original Acht. Eine gespeicherte neue Farbe wird dort als „Zufällig“ angezeigt.
-- Ein Spiel, das von einem `spawn.ini` aus gestartet wird, nimmt die Farben 0 bis 7 und 9 bis 30 an, wie es bei einem Raum der Fall ist; 8 gehört dem Beobachter und wird abgelehnt. `--probe` listet die zusätzlichen Farben auf, die die Regeln enthalten. Das `spawn.ini` eines `phobos`-Builds nimmt eine beliebige Zahl an, und dort bedeuten 9 bis 30 diese Liste, es sei denn, `SkirmishUnlimitedColors` ist aktiviert. Ein Launcher sollte 9 bis 30 nur an diese Version oder höher senden: Ein älteres Spiel lehnt die `spawn.ini` ab.
-- Eine `spawn.ini` Farbe von 9 bis 30, die die Regelliste nicht enthält (die eigene kürzere `[SkirmishColors]` eines Mods), wird nicht abgelehnt: Sie durchläuft die GameMD-Konvertierung und kann wie eine der acht Farben aussehen, die ein anderer Spieler hat. Die Einzelhandelsregeln listen alle 22 auf.
+- Ein Spiel, das von einem `spawn.ini` aus gestartet wird, nimmt die Farben 0 bis 7 und 9 bis 30 an, wie es bei einem Raum der Fall ist; 8 gehört dem Beobachter und wird abgelehnt. `--probe` listet die zusätzlichen Farben auf, die die Regeln enthalten. Der `spawn.ini` eines Builds von `phobos` nimmt eine beliebige Zahl an, und dort bedeuten 9 bis 30 diese Liste, es sei denn, `SkirmishUnlimitedColors` ist aktiviert. Ein Launcher sollte 9 bis 30 nur an diese Version oder höher senden: Ein älteres Spiel lehnt das `spawn.ini` ab.
+- Eine `spawn.ini` Farbe von 9 bis 30, die die Regelliste nicht enthält (die eigene kürzere `[SkirmishColors]` eines Mods), wird nicht abgelehnt: Sie durchläuft die GameMD-Konvertierung und kann wie eine der acht aussehen, die ein anderer Spieler hat. Die Einzelhandelsregeln listen alle 22 auf.
 - Der Ladebildschirm wählt die Farbe jedes Spielers aus, wobei die Regeln vor der Karte geladen werden. Eine Map- oder Modus-INI, die ihre eigenen `[Colors]`-Einträge hinzufügt, kann dort eine neue Farbe als eine andere anzeigen lassen; im Match stimmt es.
 - Ein Host wandelt eine von einem geänderten Spiel gesendete Farbnummer, die in seiner Lobby nicht aufgeführt ist, noch nicht in „Zufällig“ um. Es wird wie vor dieser Liste in Grau oder einer anderen Hausfarbe gezeichnet.
 - Wenn Phobos [`SkirmishUnlimitedColors`](phobos-skirmish-unlimited-colors.md) aktiviert ist, listet die Lobby nur die ursprünglichen acht auf: Dieser Haken gibt jeder Farbnummer ihre eigene Bedeutung.
-- Eine Karte, deren eigene Regeln sich `[SkirmishColors]` ändern, ändert die ausgewählte Farbe in diesem Spiel; In der Lobby wird die Liste der vor der Karte geladenen Regeln angezeigt.
-- Ares' `uimd.ini` Farbslots werden immer noch nicht gelesen ([R2](ares-sidebar-ui-hooks.md)).
+- Eine Karte, deren eigene Regeln sich ändern `[SkirmishColors]` ändert, was eine ausgewählte Farbe in diesem Spiel ist; In der Lobby wird die Liste der vor der Karte geladenen Regeln angezeigt.
+- Die `uimd.ini`-Farbslots von Ares werden immer noch nicht gelesen ([R2](ares-sidebar-ui-hooks.md)).

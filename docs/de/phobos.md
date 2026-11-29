@@ -28,7 +28,7 @@ Der Rest benötigt einen Build mit der `phobos`-Funktion, die Phobos in jedem Sp
 cargo run --release --bin vera20k --features phobos
 ```
 
-Die Funktion ist unabhängig von Ares und NPatch: Ein Phobos-Build benötigt keines von beiden. Jeder Build enthält Ares, den die Daten eines Spiels einschalten ([Ares](ares.md)), und Phobos wird mit NPatch als `--features phobos,npatch` kombiniert. Jede implementierte Phobos-Kette muss weiterhin funktionieren, wenn Ares abgespielt wird oder die anderen Funktionen einkompiliert werden – die Kompatibilitätsregel und das Muster für zwei Erweiterungen, die eine native Site berühren, sind in [NPatch placeholder](npatch.md#cross-extension-compatibility).
+Die Funktion ist unabhängig von Ares und NPatch: Ein Phobos-Build benötigt keines von beiden. Jeder Build enthält Ares, das durch die Daten eines Spiels aktiviert wird ([Ares](ares.md)), und Phobos wird mit NPatch als `--features phobos,npatch` kombiniert. Jede implementierte Phobos-Kette muss weiterhin funktionieren, wenn Ares abgespielt wird oder die anderen Funktionen einkompiliert werden – die Kompatibilitätsregel und das Muster für zwei Erweiterungen, die eine native Site berühren, sind in [NPatch placeholder](npatch.md#cross-extension-compatibility).
 
 Phobos-Builds identifizieren sich im Fenstertitel, im Startprotokoll und in der Build-Beschreibung oben rechts in der taktischen Ansicht während eines Spiels. Diese Beschreibung ist der eigene Text von Phobos: Der Produktname, die Version und die Build-Typ-Warnung werden genau so abgeleitet, wie `Phobos.version.h` sie ableitet, sodass ein Phobos-Build gedruckt wird
 
@@ -55,7 +55,7 @@ Unterstützte Erweiterungen:
 - [Building production queue](phobos-building-queue.md) (Gebäude in die Warteschlange stellen und nach der Platzierung mit dem nächsten beginnen)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md) (Sale/Hunt-Wechsel der letzten Legislative und MCV-Deployment-Neugruppierung)
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md) (KI-Klon pro Kategorie und pro Typ verbietet)
-- [AI spare power](phobos-power-surplus.md) (`[AI] EnablePowerSurplus` hält `PowerSurplus` Stromreserven in der KI-Basisplanung)
+- [AI spare power](phobos-power-surplus.md) (`[AI] EnablePowerSurplus` hält `PowerSurplus` Stromreserve in der KI-Basisplanung)
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lässt Jagdeinheiten Ziele außerhalb ihrer Bewegungszone auswählen)
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (Spawner-Farbindizes adressieren jeden `[Colors]`-Eintrag)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (Superwaffen-Cameos am linken Rand, Umschalt- und Positions-Hotkeys)
@@ -64,7 +64,7 @@ Unterstützte Erweiterungen:
 - [Timer blink colour](phobos-timer-blink-color.md) (`[AudioVisual] TimerBlinkColorScheme=` benennt einen `[Colors]` Eintrag)
 - [Missing cameo](phobos-missing-cameo.md) (`[AudioVisual] MissingCameo=` für Typen ohne Cameo-Grafik)
 - [Power plant enhancers](phobos-power-plant-enhancer.md) (`PowerPlantEnhancer.*` Ausgangsverstärkungen, `PowerPlant.DamageFactor` und Platzierungsbereichsringe)
-- [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` pro Sprengkopf und global, und die Luftlandestation `DamageSelf` Fix)
+- [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` pro Gefechtskopf und global, und die luftgestützte `DamageSelf` Lösung)
 - [Projectile gravity](phobos-projectile-gravity.md) (`[Projectile] Gravity=` pro Projektiltyp)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` pro Sprengkopf und weltweit)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` und `AirstrikeLineColor` pro TechnoType und die Zeilentiefenkorrektur)
@@ -126,10 +126,10 @@ Die hier portierten Funktionen stammen aus:
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 
-- **1372704087** – die hier genannten Phobos-Ketten: Schilde, benutzerdefinierte Strahlungstypen, die drei Erzketten, Superwaffen-Techno-Tore, digitale Anzeige, Platzierungsvorschau, GDI/NOD-Positionen in der Seitenleiste, automatische Infanteriebereitstellung, `FlyNoWobbles`, der Hintergrund des zentrierten Pausenmenüs, Gebäude-Produktionswarteschlange, Dehardcodierung der Scharmützel-KI, Verbote der parallelen KI-Warteschlange, unbegrenzte Scharmützelfarben, die Superwaffen-Seitenleiste, Liegendgeschwindigkeit, Typauswahl für Gebäude, Timer-Blinkfarbe, fehlender Cameo-Auftritt, Kraftwerksverstärker, semantische Aliase für den Bewegungsapparat, Auswahlblitz, `AllowDamageOnSelf`, `DecloakDamagedTargets`, Projektilschwerkraft, die Luftangriffs-Fackelfarben, AttachEffect mit der Kette für kritische Treffer und die nativen `$Include`/`$Inherits`-Hooks.
+- **1372704087** – die hier genannten Phobos-Ketten: Schilde, benutzerdefinierte Strahlungstypen, die drei Erzketten, Superwaffen-Techno-Tore, digitale Anzeige, Platzierungsvorschau, GDI/NOD-Positionen in der Seitenleiste, automatische Infanteriebereitstellung, `FlyNoWobbles`, der Hintergrund des zentrierten Pausenmenüs, Gebäudeproduktionswarteschlange, Dehardcodierung der Gefechts-KI, Verbote der parallelen KI-Warteschlange, unbegrenzte Gefechtsfarben, die Superwaffe Seitenleiste, Liegendgeschwindigkeit, Typauswahl für Gebäude, Timer-Blinkfarbe, fehlender Cameo-Auftritt, Kraftwerksverstärker, semantische Aliase für den Bewegungsapparat, Auswahlblitz, `AllowDamageOnSelf`, `DecloakDamagedTargets`, Projektilschwerkraft, die Luftangriffs-Fackelfarben, AttachEffect mit der Kette für kritische Treffer und die nativen `$Include`/`$Inherits`-Hooks.
 - **Krisztiaan** – der Fix für die Hakenreihenfolge bei Schildschaden/Wiederherstellung.
 - **CCDawn** – die Beschreibung des Phobos-Builds oben rechts in der taktischen Ansicht.
 
-Die vollständige Mitwirkendenliste des Projekts finden Sie unter [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md). VERAs Include- und Vererbungsdurchlauf passt auch ra2-monos `IniFile` an; siehe [INI directives](ini-directives.md#source-mapping).
+Die vollständige Mitwirkendenliste des Projekts finden Sie unter [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md). VERAs Include- und Vererbungsdurchlauf passt auch `IniFile` von ra2-mono an; siehe [INI directives](ini-directives.md#source-mapping).
 
 简体中文:[扩展支持与原作者](zh-CN/credits.md).

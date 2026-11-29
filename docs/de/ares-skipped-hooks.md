@@ -115,7 +115,7 @@ Ordnen Sie das Ares ExtData-Objekt neben seinem GameMD-Eigentümer zu, geben Sie
 
 ## Einstiegspunkte des ExtData-Readers (äquivalent) <a id="extdata-reader-entry-points-equivalent"></a>
 
-Führen Sie ExtData `LoadFromINI` nach dem nativen Lesevorgang aus. VERA20K führt den passenden `src/rules/ares_*.rs`-Leser am selben Punkt seines Typdurchlaufs aus; Jeder Schlüssel, den sie lesen, ist abgedeckt.
+Führen Sie ExtData `LoadFromINI` nach dem nativen Lesevorgang aus. VERA20K führt den passenden `src/rules/ares_*.rs` Reader am gleichen Punkt seines Typdurchlaufs aus; Jeder Schlüssel, den sie lesen, ist abgedeckt.
 
 | Haken | Ares.dll | Name | Quelle |
 |---|---|---|---|
@@ -150,7 +150,7 @@ Schreiben und überspringen Sie den SideExt-Vektor von Ares um den Speicherstrea
 
 ## Stream und Header speichern (äquivalent) <a id="save-stream-and-header-equivalent"></a>
 
-Ares schreibt seine eigenen Daten nach dem Save-Stream von gamemd, liest sie zurück, stempelt den Save-Header mit der Mod- und Ares-Version und verbirgt einen Save vor einem anderen Mod oder einer anderen Ares-Version im Ladedialog (`0x559F48` setzt das Flag für andere Versionen der Zeile). VERA20K speichert den Ares-Zustand in seinem eigenen Snapshot (serde) mit den verarbeiteten Regeln des Spiels, und sein Ladevorgang verweigert eine Speicherung aus einem anderen Spiel durch den festen ARTMD-Hash und die Ares-Lesewegprüfung (`app::persistence::resource_load`, `rules::process_owner`). Die Start-Hooks und die Protokollzeile reparieren nur das Protokoll.
+Ares schreibt seine eigenen Daten nach dem Save-Stream von gamemd, liest sie zurück, stempelt den Save-Header mit dem Mod und der Ares-Version und verbirgt einen Save vor einem anderen Mod oder einer anderen Ares-Version im Ladedialog (`0x559F48` setzt das Flag für andere Versionen der Zeile). VERA20K speichert den Ares-Status in seinem eigenen Snapshot (serde) mit den verarbeiteten Regeln des Spiels, und sein Ladevorgang verweigert eine Speicherung aus einem anderen Spiel durch den festen ARTMD-Hash und die Ares-Lesewegprüfung (`app::persistence::resource_load`, `rules::process_owner`). Die Start-Hooks und die Protokollzeile reparieren nur das Protokoll.
 
 | Haken | Ares.dll | Name | Quelle |
 |---|---|---|---|
@@ -179,7 +179,7 @@ Ares ersetzt die Checksummer-Addierer von gamemd, protokolliert die INI-Prüfsum
 
 ## Start der ausführbaren Datei, CD und Befehlszeile (nicht anwendbar) <a id="executable-start-cd-and-command-line-not-applicable"></a>
 
-Die Start- und Exit-Hooks von Ares, seinen Befehlszeilenschalter (`-LOG`, `-CD`, `-NOLOGO`, `-STRICT`, `-AI-CONTROL`, `-LOG-CSF`, `-AFFINITY:`), die CD-Dateisuche und die Einstellung `Ares.ini` `DirectX.Force`. VERA20K verfügt über einen eigenen Launcher, liest keine CDs und zeichnet mit wgpu.
+Ares' Start- und Exit-Hooks, seinen Befehlszeilenschalter (`-LOG`, `-CD`, `-NOLOGO`, `-STRICT`, `-AI-CONTROL`, `-LOG-CSF`, `-AFFINITY:`), die CD-Dateisuche und die Einstellung `Ares.ini` `DirectX.Force`. VERA20K verfügt über einen eigenen Launcher, liest keine CDs und zeichnet mit wgpu.
 
 | Haken | Ares.dll | Name | Quelle |
 |---|---|---|---|

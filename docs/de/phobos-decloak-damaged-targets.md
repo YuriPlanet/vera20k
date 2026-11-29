@@ -21,19 +21,19 @@ DecloakDamagedTargets=true    ; boolean, default yes
 DecloakDamagedTargets=        ; boolean, defaults to [General]
 ```
 
-Der Sprengkopfschlüssel ist ein Phobos `Nullable<bool>`: `yes` und `no` überschreiben den globalen Wert, während ein leerer, `none` oder ungültiger Wert ihn auf `[General]` belässt.
+Der Sprengkopfschlüssel ist ein Phobos `Nullable<bool>`: `yes` und `no` überschreiben den globalen, während ein leerer, `none` oder ungültiger Wert ihn bei `[General]` belässt.
 
 ## Native Websites <a id="native-sites"></a>
 
 - `TechnoClass::ReceiveDamage @ 0x00701900` ruft virtuelles `+0xFC` (`0x00703850`, `StartUncloaking(0)`) bei `0x0070281D` für jedes Ergebnis auf, das nicht NowDead ist. Phobos `TechnoClass_ReceiveDamage_Decloak` (`0x00702819`) ersetzt diesen Aufruf und fährt bei `0x00702823` fort: Nur ein Sprengkopf mit dem Wert „Ja“ enttarnt das Objekt, und ein Sprengkopf ohne Phobos-Erweiterung überspringt es.
-- Phobos `ShieldClass::ReceiveDamage` enttarnt den Besitzer des Schildes, wenn der Schild einen positiven Treffer erleidet, nachdem seine `ReceivedDamage` Klammern vorhanden sind und der Gefechtskopf dies zulässt, bevor der native Empfängerkörper läuft. Ein Treffer, den der Schild vollständig absorbiert, taucht immer noch beim Besitzer auf; Eine Heilung tut das nie.
-- Wenn Ares in einem `phobos`-Build spielt, überspringt Ares‘ Nachspiel bei `0x00702819` die native Enttarnung für einen Treffer, der das Objekt unberührt lässt, sodass ein vollständig absorbierter Treffer den Besitzer nur durch den Schild zum Vorschein bringt.
+- Phobos `ShieldClass::ReceiveDamage` enttarnt den Besitzer des Schildes, wenn der Schild einen positiven Treffer erleidet, nachdem seine `ReceivedDamage` Klammern vorliegen und der Gefechtskopf dies zulässt, bevor der native Empfängerkörper läuft. Ein Treffer, den der Schild vollständig absorbiert, taucht immer noch beim Besitzer auf; Eine Heilung tut das nie.
+- Wenn Ares in einem `phobos`-Build spielt, überspringt Ares‘ Nachspiel bei `0x00702819` die native Enttarnung für einen Treffer, der das Objekt unberührt lässt, sodass ein vollständig absorbierter Treffer den Besitzer nur durch den Schild hindurch zum Vorschein bringt.
 
 Quelle: `src/Ext/Techno/Hooks.ReceiveDamage.cpp`, `src/New/Entity/ShieldClass.cpp`, `src/Ext/WarheadType/Body.cpp` und `src/Ext/Rules/Body.cpp`, von Starkku.
 
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
 - `rules/warhead_type.rs`: der Sprengkopf pro Sprengkopf `DecloakDamagedTargets`.
-- `rules/ruleset.rs`: `[General] DecloakDamagedTargets` und `RuleSet::decloak_damaged_targets_for`, die vom Gefechtskopf auf das Globale zurückfallen.
+- `rules/ruleset.rs`: `[General] DecloakDamagedTargets` und `RuleSet::decloak_damaged_targets_for`, die vom Sprengkopf auf das Globale zurückfallen.
 - `sim/shield.rs`: `ShieldReceipt::shield_damage_positive`.
 - `sim/combat/world_receiver.rs`: beide Uncloak-Aufrufe, bis `start_uncloaking_for_damage`.

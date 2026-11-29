@@ -11,7 +11,7 @@ lang: zh-CN
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
 
-发行 `ares.mix` 的游戏在每个构建 ([Ares](ares.md)) 中都使用这个 Rust 原生先决条件子集。其他游戏保留零售先决条件，包括`PrerequisiteProcAlternate`，并忽略`[GenericPrerequisites]`和Ares的其他通用备用列表。此支持不提供模组的规则、地图或资源。
+发行 `ares.mix` 的游戏在每个构建中都使用这个 Rust 原生先决条件子集 ([Ares](ares.md))。其他游戏保留零售先决条件，包括`PrerequisiteProcAlternate`，并忽略`[GenericPrerequisites]`和Ares的其他通用备用列表。此支持不提供模组的规则、地图或资源。
 
 ```ini
 [GenericPrerequisites]
@@ -24,21 +24,21 @@ PrerequisiteCustomAlternate=TANK,INF
 Prerequisite=custom
 ```
 
-成员建筑和替代技术类型必须已在读取点注册；未知名称将被跳过而不分配类型。自有成员建筑或替代类型满足`custom`。正常的人类先决条件清单需要每项条目；人工智能计划建设检查会忽略替代方案。替代计数使用构造函数到析构函数的所有权，因此临时对象、工厂持有的产品和传输的单元仍然有效。
+成员建筑和替代技术类型必须已在读取点注册；未知名称将被跳过而不分配类型。自有成员建筑或备用类型满足`custom`。正常的人类先决条件清单需要每项条目；人工智能计划建设检查会忽略替代方案。替代计数使用构造函数到析构函数的所有权，因此临时对象、工厂持有的产品和传输的单元仍然有效。
 
 保留的规则目录以`POWER`、`FACTORY`、`BARRACKS`、`RADAR`、`TECH`和`PROC`开头；自定义组按照注册顺序排列，完整索引从 6 开始。 Ares 在名称冲突时先解析 BuildingTypes；零售首先解析其六个组名称。组查找是 ASCII 大小写不敏感的，并且成员引用不会递归扩展。
 
 每一遍读取一般成员、通用成员，然后是一般候补成员。对于`custom`，这些键是`[General] PrerequisiteCustom`、`[GenericPrerequisites] custom` 和`[General] PrerequisiteCustomAlternate`。 General 后缀将名称小写，仅将首字母 ASCII 字母大写。部分/关键读数保持精确大小写；注册保留第一组拼写。列表使用共享的 2048 字节读取器和仅逗号标记。缺失/空读保留先前的值；非空读取会替换它们，包括仅逗号列表和所有未知列表。存储的组名称限制为 31 个字节。
 
-特定的建筑要求接受正的活动计数。否则，已安装的升级可以通过其声明的 `PowersUpBuilding` 主机进行资格认证：该主机需要在其三个插槽中的任何一个中具有正的活动计数和匹配的安装类型。 Ares 后备扫描所有匹配的主机，不会过滤健康状况、边缘状态、在线、销售或单独的升级计数字段。这适用于直接要求和直接小组成员。
+特定的建筑要求接受正的活动计数。否则，已安装的升级可以通过其声明的 `PowersUpBuilding` 主机进行限定：该主机需要一个正的活动计数以及在其三个插槽中的任何一个中匹配的安装类型。 Ares 后备扫描所有匹配的主机，不会过滤健康状况、边缘状态、在线、销售或单独的升级计数字段。这适用于直接要求和直接小组成员。
 
 匹配备用生命周期回调请求现有的 House 技术树和侧边栏通过 Foot Put，到达非建筑发现尾部、移动销毁和所有权变更；所有权变更要求两院。在普通的切换和 Rust 保存/加载过程中，该目录仍然保留在规则注册表中。破坏性场景重置会重建六个默认值。定义输入模拟配置哈希；房屋数量和侧边栏会员资格仍归其现有所有者所有。
 
 ## 清单、底片、剧院和被盗技术 <a id="lists-negatives-theaters-and-stolen-technology"></a>
 
-TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Prerequisite.Lists`（默认读取整数，默认当前计数减一，至少为 0，加一；向量增长或截断）、`Prerequisite.List0`..`Prerequisite.List<n>` 通过与 `Prerequisite=`、`Prerequisite.Negative` 相同的 Parse `100085F0`，然后 `Prerequisite.RequiredTheaters`（非空值替换all-theaters 构造函数掩码及其名称的 FindTheater 位），以及 CameoPalette 之后的 `Prerequisite.StolenTechs` （非空值将集合替换为低于 32 的每个标记的 `atoi`）。列表 0 是 `ObjectType::prerequisite`：Ares 使用股票读取已经使用的解析器将 `Prerequisite=` 解析到其中，并且一旦 CanBuild、规划器检查和发电厂选择被替换，股票列表的股票读取器就不再保留。列表 1.. 和其他密钥位于 `AresPrerequisiteRules` (`rules::ares_techno_type`) 中，与 Ares 类型数据一起保存，并在恢复时对照注册表进行检查。
+TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Prerequisite.Lists`（默认读取整数，默认当前计数减一，至少为 0，加一；向量增长或截断），`Prerequisite.List0`..`Prerequisite.List<n>` 通过与 `Prerequisite=` 相同的 Parse `100085F0`， `Prerequisite.Negative`，然后`Prerequisite.RequiredTheaters`（非空值用其名称的 FindTheater 位替换所有剧院构造函数掩码），在 CameoPalette 之后，`Prerequisite.StolenTechs`（非空值用低于 32 的每个标记的 `atoi` 替换集合）。列表 0 是 `ObjectType::prerequisite`：Ares 使用库存读取已经使用的解析器将 `Prerequisite=` 解析到其中，一旦 CanBuild、规划器检查和电厂选择被替换，库存列表的库存读取器就不再保留。列表 1.. 和其他密钥位于 `AresPrerequisiteRules` (`rules::ares_techno_type`) 中，与 Ares 类型数据一起保存，并在恢复时对照注册表进行检查。
 
-`production::requirements_met` (`RequirementsMet @ 10021FF0`) 答案，按 DLL 顺序：对于面具之外的场景剧院无法构建；当房屋拥有任何`Prerequisite.Negative`条目时禁止（HouseOwnsAny `100081E0`）；对于逆向工程类型被覆盖；当房屋的 HouseExt StolenTech 缺少必需的位时，不完整；然后是现有的覆盖、实验室、技术级别、被盗端技术、房屋、工厂所有者、外壳和技术级别答案。 CanBuild (PrereqValidate `10021B00`) 拒绝完成以下的所有答案；实验室恩惠选择仍然只选择“禁止”和“不完整”。 `production::owns_prerequisites`（`PrerequisitesMet @ 10021CA0`，人类分支和AI发电厂过滤器）和规划者的`prerequisites_satisfied`（钩`0x505360` -> `10024520` -> `PrerequisitesListed @ 10021C50`）接受任何一个完全满足的列表。 `SpyEffect.StolenTechIndex` 提供位 (`docs/ares-infiltration.md`)。
+`production::requirements_met` (`RequirementsMet @ 10021FF0`) 按 DLL 顺序回答：对于面具之外的场景剧院无法构建；当房屋拥有任何 `Prerequisite.Negative` 条目 (HouseOwnsAny `100081E0`) 时禁止；对于逆向工程类型被覆盖；当房屋的 HouseExt StolenTech 缺少必需的位时，不完整；然后是现有的覆盖、实验室、技术级别、被盗端技术、房屋、工厂所有者、外壳和技术级别答案。 CanBuild (PrereqValidate `10021B00`) 拒绝完整以下的所有答案；实验室恩惠选择仍然只选择“禁止”和“不完整”。 `production::owns_prerequisites`（`PrerequisitesMet @ 10021CA0`，人类手臂和AI发电厂过滤器）和规划者的`prerequisites_satisfied`（钩子`0x505360` -> `10024520` -> `PrerequisitesListed @ 10021C50`）接受任何一个完全满足的列表。 `SpyEffect.StolenTechIndex` 提供位 (`docs/ares-infiltration.md`)。
 
 残差：Ares 构造函数将列表向量留空，直到第一次读取规则部分（初始化 `1003DEC0` 将其大小调整为 1），因此，没有任何部分的列出类型本身就不会与列表匹配； VERA 始终具有列表 0（对于此类类型为空）。这样的类型保留`TechLevel=-1`，因此人类无法以任何方式构建它；只有计划者可以有所不同。解析器和剧院日志不会被写入。
 

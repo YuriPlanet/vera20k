@@ -22,11 +22,11 @@ Das `rulesmd.ini` eines Mods oder eine Karte kann es festlegen. In einem Online-
 
 ## Was das Original macht <a id="what-the-original-does"></a>
 
-Ein Computerhaus ohne Feind sucht nach einem (`HouseClass::AI_Building_Strategy`, `0x004FD538..0x004FD71E`). Die Suche bedeutet, das nächstgelegene Haus zu nehmen, liest jedoch das Basiszentrum jedes Kandidaten aus dem suchenden Haus selbst (`0x004FD635..0x004FD657`), sodass alle Abstände Null sind und das erste Haus in der Häuserliste gewinnt. In dieser Liste stehen die menschlichen Spieler an erster Stelle, sodass jeder Computerspieler in einem Wettkampf mit dem Menschen als Feind beginnt.
+Ein Computerhaus ohne Feind sucht nach einem (`HouseClass::AI_Building_Strategy`, `0x004FD538..0x004FD71E`). Die Suche bedeutet, das nächstgelegene Haus zu nehmen, liest aber das Basiszentrum jedes Kandidaten aus dem suchenden Haus selbst (`0x004FD635..0x004FD657`), sodass alle Abstände Null sind und das erste Haus in der Häuserliste gewinnt. In dieser Liste stehen die menschlichen Spieler an erster Stelle, sodass jeder Computerspieler in einem Wettkampf mit dem Menschen als Feind beginnt.
 
 Die Wut wächst dann nur bei einem Haus, das Schaden verursacht, sinkt alle 100 Frames um eins auf eins, und die gleiche Wut geht wieder auf das frühere Haus (`HouseClass::UpdateAngerNodes`, `0x00504790`) über. Die Computerspieler gehen selten aufeinander los und der Mensch, der zurückschießt, behält die Führung.
 
-Wenn der Modus Allianzen (`AlliesAllowed=yes`, wie im Kampf) oder im Kooperativen Modus zulässt und keinem Computerspieler ein Team zugewiesen wurde, gibt es noch mehr: Jedes Mal, wenn ein Computerspieler seinen Bauhof aufstellt und wenn einer besiegt wird, verbündet sich jeder Computerspieler mit jedem anderen und erhält einen Wutpunkt gegen jeden Menschen (`HouseClass::Computer_Paranoid`, `0x00501640`). Die Computerspieler kämpfen dann nur noch gegen die Menschen.
+Wenn der Modus Allianzen zulässt (`AlliesAllowed=yes`, wie im Kampf) oder im kooperativen Modus und kein Computerspieler ein Team erhalten hat, gibt es noch mehr: Jedes Mal, wenn ein Computerspieler seinen Bauhof aufstellt und wenn einer besiegt wird, verbündet sich jeder Computerspieler mit jedem anderen und erhält einen Wutpunkt gegen jeden Menschen (`HouseClass::Computer_Paranoid`, `0x00501640`). Die Computerspieler kämpfen dann nur noch gegen die Menschen.
 
 ## Was sich durch die Option ändert <a id="what-the-option-changes"></a>
 

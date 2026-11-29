@@ -13,7 +13,7 @@ lang: zh-CN
 
 `[VERA] HealthBars=` 选择哪些对象绘制健康条。 gamemd 为选定的对象（带有 PIPBRD 括号）绘制一个，并为光标下的对象绘制一条裸带；其他所有物体都不绘制任何东西。这是一种 VERA 显示模式：`sim/` 从不读取它，因此保存、回放、网络同步和 AI 不受影响。
 
-在**选项→界面→生命条**中设置。立即应用，保存为`VERA.INI`中的`[VERA] HealthBars=`；配置文件编写器再次将密钥与其他 `[VERA]` 值一起存储，并且直接编辑文件也可以。
+在**选项→界面→生命条**中设置。立即应用，并在`VERA.INI`中保存为`[VERA] HealthBars=`；配置文件编写器再次将密钥与其他 `[VERA]` 值一起存储，并且直接编辑文件也可以。
 
 |价值|行为 |
 |---|---|
@@ -33,9 +33,9 @@ lang: zh-CN
 
 ## 什么模式不加宽 <a id="what-the-mode-does-not-widen"></a>
 
-只有健康条遵循该模式。 PIPBRD 括号保持仅选定状态，这些保留了 gamemd 的选定或悬停入场信息：货物、弹药和驻军点数、自我修复图标、控制组数字和 Phobos `DigitalDisplay`。编译`phobos`后，健康条内绘制的屏蔽条会跟随健康条，因为它共享相同的块。
+只有健康条遵循该模式。 PIPBRD 支架保持仅选定状态，这些保留了 gamemd 的选定或悬停入场信息：货物、弹药和驻军点数、自我修复图标、控制组数字和 Phobos `DigitalDisplay`。编译`phobos`后，在健康条内绘制的屏蔽条会跟随健康条，因为它共享相同的块。
 
 ## 残差 <a id="residuals"></a>
 
 - 可见对象计数乘以 pip 计数（移动设备为 17，步兵为 8）是模式 1 和 2 中的额外实例负载。尚未记录 20,000 单位帧时间测量。
-- `docs/ini-commander-personalities.md`和其他产品扩展保留自己的呈现开关；该选项独立于它们。
+- `docs/ini-commander-personalities.md`和其他产品扩展保留自己的演示开关；该选项独立于它们。

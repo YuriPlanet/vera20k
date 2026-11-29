@@ -17,7 +17,7 @@ See [`vera20k-gui`](../gui/src/lib.rs) for the current implementation. The game 
 
 This library is extracted from vera20k and uses a retained node tree to describe the interface, covering all interface functions of the current engine. It is consistent with two existing designs:
 
-- `docs/interface-layout.md`: `veraui.ini` format used by the module author, the key name is stable for a long time;
+- `docs/interface-layout.md`: The `veraui.ini` format used by the module author, the key name is stable for a long time;
 - `docs/rfcs/0001-wasm-extension-modules*.md`: UI tree, node type and `client_*` interface of client WASM module.
 
 ## 0. Evidence and Agreement <a id="0-证据与约定"></a>
@@ -30,17 +30,17 @@ This library is extracted from vera20k and uses a retained node tree to describe
 
 Target:
 
-1. Retained: The interface is a persistent node tree, with stable nodes `NodeId`, which are added, deleted, or modified by the host.
+1. Retained: The interface is a persistent node tree, and the nodes are stable `NodeId`, which are added, deleted, and modified by the host.
 2. Covers all existing interfaces: main menu and dialog box, game settings, online lobby, options, scoring, game inner sidebar, messages, timers, banners, prompt boxes, minimaps, and player-customized layouts.
 3. Two layout entrances: Rust code (`NodeSpec`) and layout file (`veraui.ini` syntax). Both generate the same `NodeSpec` tree.
 4. The RFC client interface is the ABI translation layer of this API (§15).
-5. Rendering goes to wgpu; host owns windows, `Device`, `Queue` and `Renderer`.
+5. Rendering goes to wgpu; host owns window, `Device`, `Queue` and `Renderer`.
 
 Non-targets: windows and event loops, game rules and simulation, resource decoding, online, startup process, seeds and map storage.
 
 ## 2. Core API <a id="2-核心-api"></a>
 
-### 2.1 `Gui` and host loop <a id="21-gui-与宿主循环"></a>
+### 2.1 `Gui` and host loop <a id="21-c16-与宿主循环"></a>
 
 ```rust
 pub struct Gui { /* 节点树、对话框栈、动画、事件队列、布局表。不持有 GPU 对象 */ }
@@ -117,18 +117,18 @@ pub enum Clock { Ui, Game }
 rule:
 
 - The change method returns `Result<_, Refused>`, and the status remains unchanged when it fails.
-- `NodeId` with algebra; the old ID after deletion returns `Refused::Stale`.
+- `NodeId` With algebra; old ID after deletion returns `Refused::Stale`.
 - `Owner` Set by the host, only checked by the library (§15.3).
-- `Gui` does not hold a GPU object; the renderer is held by the host, passed in at `draw` (§12.1).
+- `Gui` does not hold GPU objects; the renderer is held by the host and passed in at `draw` (§12.1).
 - Thread: `Gui` is only used in the UI thread (not `Sync`). The simulation thread sends the value to the UI thread through the host's own channel, and then calls `bind` or `set`.
 
-### 2.2 Node type ``NodeKind` <a id="22-节点种类-nodekind"></a>
+### 2.2 Node types `NodeKind` <a id="22-节点种类-c27"></a>
 
 | Category | Purpose | Child Node (API) | Focusable |
 |---|---|---|---|
 | `Panel` | Background, grouping | Any | No |
 | `Dialog` | Dialog root (page, modal, popup) | Any | No |
-| `ScrollArea` | Cropped and scrollable container | Any | No (child nodes can be focused) |
+| `ScrollArea` | Cropped and scrolled container | Any | No (child nodes can be focused) |
 | `Row`, `Column` | Order | Any (including `Row`, `Column`) | No |
 | `Field` | Battlefield Area (§11.4) | Any | No |
 | `Text` | Static or bound text | None | No |
@@ -138,20 +138,20 @@ rule:
 | `Combo` | Drop-down box | None | Yes |
 | `List` | Multi-column list | None | Yes |
 | `Trackbar` | Slider | None | Yes |
-| `ScrollBar` | Scroll `Bar` | None | Yes |
+| `ScrollBar` | Scroll bar | None | Yes |
 | `Edit` | Single line text box | None | Yes |
 | `ChatLog` | Message list with scrolling | None | No |
 | `Bar` | Segmented or continuous progress bar | None | No |
-| `CameoGrid` | Creation Icon Grid | None | Yes (click) |
+| `CameoGrid` | Creation Icon Grid | None | Yes (Click) |
 | `Tooltip` | Prompt box | None | No |
 | `External` | External texture (minimap) | None | Yes (pointer) |
 | `Decoration` | Decorations attached to world objects | None | No |
 | `MapMarker` | Minimap or marker on map | None | No |
-| `Custom` | Host draw callback (§12.6) | None | No |
+| `Custom` | Host drawing callback (§12.6) | None | No |
 
 The INI layout still only allows rows and columns not to be nested (`interface-layout.md`, "A row or column can't hold another row or column yet"), and the loader reports `LayoutProblem` for nesting.
 
-### 2.3 Attribute `Prop` and value `Value` (complete table) <a id="23-属性-prop-与值-value完整表"></a>
+### 2.3 Attribute `Prop` and value `Value` (complete table) <a id="23-属性-c55-与值-c56完整表"></a>
 
 ```rust
 pub enum Value {
@@ -181,7 +181,7 @@ pub enum Value {
 | `Visible` | Bool | All | Do not draw when invisible, do not receive input, do not participate in focus |
 | `Enabled` | Bool | All | Grayed out and disabled when disabled; affects subtrees (§8.9) |
 | `Text` | Text | Text, Button, Edit, Dialog | Direct text; mutually exclusive with `Label` |
-| `Label` | Text | Text, Button, `Checkbox` | CSF key or literal (literal displayed when key not found) |
+| `Label` | Text | Text, Button, Checkbox | CSF key or literal (literal displayed when key not found) |
 | `Bind` | Text | Text, Bar | Binding name (§7.4) |
 | `Format` | Text | Text (when bound to Time) | Time format, default `m:ss` |
 | `Placeholder` | Text | Edit | Gray text displayed when empty text |
@@ -192,16 +192,16 @@ pub enum Value {
 | `Target` | Node | Button | Object of command `Scroll:±n` (§5.5) |
 | `Result` | Result | Button | The result of closing the dialog box when activated (§6.2) |
 | `ActivateOn` | ActivateOn | Button | `Release` (default) or `Press` (§8.2) |
-| `Toggled` | Bool | Button | Pressed state (for tabs, mode buttons, §5.5) |
+| `Toggled` | Bool | Button | Pressed state (used for tabs and mode buttons, §5.5) |
 | `Checked` | Bool | Checkbox | |
-| `Pos` | Int | Trackbar, `ScrollBar` | Current location |
-| `ShowValue` | Bool | Trackbar | Display a value on a slider (§5.7) |
+| `Pos` | Int | Trackbar, ScrollBar | Current location |
+| `ShowValue` | Bool | Trackbar | Display values ​​on the slider (§5.7) |
 | `Min`, `Max`, `Step` | Int | Trackbar, ScrollBar | |
 | `Fill` | Int | Bar | 0..100 |
 | `Segments` | Segments | Bar | §4.3 |
 | `Smooth` | Int (milliseconds) | Bar | Smoothing time of bound values, default 0 (§5.6) |
-| `Items` | Items | Combo, `CameoGrid` | §5.1 |
-| `Rows` | Rows | `List` | Each row is a group of `Cell` (§5.3) |
+| `Items` | Items | Combo, CameoGrid | §5.1 |
+| `Rows` | Rows | List | Each row is a group `Cell` (§5.3) |
 | `Columns` | Columns | List (`Column` definition), CameoGrid (Int: number of columns) | The type is determined by the type |
 | `Selected` | Int | Combo, List | Row number or item number, −1 means none |
 | `ItemProgress` | Ints | CameoGrid | Each item −1..100, −1 is not displayed |
@@ -209,20 +209,20 @@ pub enum Value {
 | `Tab` | Text | CameoGrid | `Building`, `Defense`, `Infantry`, `Vehicle` |
 | `GridRows` | Int | CameoGrid | Number of rows 1..60 |
 | `CellSize` | Int | CameoGrid | The side length of the icon (square, §5.5) |
-| `Scroll` | Int | `ScrollArea`, `ChatLog`, CameoGrid, List | Pixels (ScrollArea) or Rows (rest) |
+| `Scroll` | Int | ScrollArea, ChatLog, CameoGrid, List | Pixels (ScrollArea) or Rows (rest) |
 | `ScrollBar` | Bool | ScrollArea, List, ChatLog | Whether to display the attached scroll bar, default 1 |
 | `Dropped` | Int (read-only) | ChatLog | Number of rows eliminated due to historical upper limit |
 | `AutoClose` | Bool | Dialog | Whether to automatically close when the button has `Result`, default 1 (§6.2) |
 | `MaxHeight` | Int | Dialog | The maximum height of the message box (screen pixels, 80% of the default screen height) |
 | `Password` | Bool | Edit | Show as asterisk |
 | `MaxLen` | Int | Edit | |
-| `MaxBytes` | Int | Edit | The upper limit of text in bytes in the host code page (`Gui::set_byte_len`) |
+| `MaxBytes` | Int | Edit | The upper limit of bytes of text in the host code page (`Gui::set_byte_len`) |
 | `SelectOnFocus`, `AllSelected` | Bool | Edit | Select all every time you press; enter to replace the full text when selecting all, backspace/delete to clear, move the cursor to cancel |
-| `History`, `FadeMs`, `MaxRows` | Int | ChatLog | History upper limit (default 200), fadeout duration (default 800 milliseconds), number of lines visible at the same time (default 8) (§5.4) |
+| `History`, `FadeMs`, `MaxRows` | Int | ChatLog | History upper limit (default 200), fadeout duration (default 800 milliseconds), number of visible lines at the same time (default 8) (§5.4) |
 | `Title` | Text | Dialog | Dialog title (shared with title bar, message box and page) |
 | `Rect` | Rect | Custom | The rectangular data set by the host for each frame, as the third parameter of the callback (§12.6) |
 | `Gap` | Int | Row, Column | |
-| `Hold` | `Hold` | A widget in the layout; a child node of `Dialog`, `Field`, `Panel` | Nine positions or four edges (§11.2) |
+| `Hold` | Hold | A widget in the layout; a child node of `Dialog`, `Field`, `Panel` | Nine positions or four edges (§11.2) |
 | `X`, `Y`, `Width`, `Height` | Int or Size | Same as above | See §7.2 |
 | `Anchor` | Anchor | Any (via `set_anchor`) | Set to replace `Hold`, `X`, `Y` |
 | `OffsetX`, `OffsetY` | Int | Any (for animation) | Acts on the node and its subtrees, including hit testing (§9.2) |
@@ -233,11 +233,11 @@ pub enum Value {
 | `Clickable`, `Hoverable`, `Dismissable` | Bool | All | Same name as RFC (§3.4) |
 | `HitTest` | Bool | All | When 0, the node does not receive pointers (penetration), default 1 (§12.5) |
 | `Movable` | Bool | Widgets in the layout | Players can drag in edit mode (§11.6) |
-| `Name` | Text | All | Layout name, for `find` |
+| `Name` | Text | All | Layout name, used for `find` |
 | `Texture` | Texture | External | External texture ID (§12.5) |
 | `Mapping` | Rect | External | The position and size of the image within the external node |
 
-`set` Returns `Refused::WrongKind` for values ​​that do not match the type. `Command`, `Target`, `Result`, `ActivateOn` can only be used with `Button`. `Result` The button does not close the dialog box when empty.
+`set` Returns `Refused::WrongKind` for values ​​that do not match the type. `Command`, `Target`, `Result`, `ActivateOn` can only be used with `Button`. `Result` The button does not close the dialog box when it is empty.
 
 ### 2.4 Rust Example: Checkboxes on Options Page <a id="24-rust-示例选项页的复选框"></a>
 
@@ -250,7 +250,7 @@ gui.set(cb, Prop::Checked, Value::Bool(settings.shadows))?;
 
 ## 3. Event <a id="3-事件"></a>
 
-### 3.1 `UiEvent` (full enumeration) <a id="31-uievent完整枚举"></a>
+### 3.1 `UiEvent` (full enumeration) <a id="31-c165完整枚举"></a>
 
 ```rust
 pub enum UiEvent {
@@ -283,8 +283,8 @@ pub enum DragPhase { Start, Move, End, Cancel }
 pub enum PointerPhase { Down, Move, Up }
 ```
 
-- The `final_` of `Changed` is `false` for the intermediate value in the drag (at most once per frame, §5.7), and `true` for the final value. `Checkbox`, `Combo` always `final_ = true`.
-- See §6.4 for the order of `Dismissed`, `DialogClosed`; the order of events is always consistent with the order of the inputs that produced them.
+- `Changed` of `final_` is `false` for intermediate values ​​in the drag (at most once per frame, §5.7), and `true` for final values. `Checkbox`, `Combo` always `final_ = true`.
+- See §6.4 for the order of `Dismissed`, `DialogClosed`; the order of events is always consistent with the order of the inputs that generated them.
 
 ### 3.2 Mapping with RFC events <a id="32-与-rfc-事件的映射"></a>
 
@@ -298,17 +298,17 @@ pub enum PointerPhase { Down, Move, Up }
 
 ### 3.3 Mapping with RFC nodes <a id="33-与-rfc-节点的映射"></a>
 
-The node types of RFC §7.10 are all in §2.2. Additional library types (`Panel`, `Dialog`, `ScrollArea`, `Edit`, `Checkbox`, `Combo`, `Trackbar`, `ScrollBar`, `ChatLog`, `Tooltip`, `External`, `Custom`) are proposed to be added to the v1 list of the RFC (Answer to RFC Open Question 14).
+The node types of RFC §7.10 are all in §2.2. Additional library types (`Panel`, `Dialog`, `ScrollArea`, `Edit`, `Checkbox`, `Combo`, `Trackbar`, `ScrollBar`, `ChatLog`, `Tooltip`, `External`, `Custom`) are recommended to be added v1 list of RFCs (answer to RFC open question 14).
 
 ### 3.4 Differences in attributes between RFC and INI <a id="34-rfc-与-ini-的属性差异"></a>
 
-- `Clickable`: INI’s `Button` defaults to 1, and the rest default to 0 (same as RFC).
+- `Clickable`: INI's `Button` defaults to 1, and the rest default to 0 (same as RFC).
 - `Dismissable`: Only takes effect on visible nodes (§8.4).
 - `Visible`: INI is not exposed. Hiding is still expressed by "not in `Parts=`".
 
 ## 4. Style and theme <a id="4-样式与主题"></a>
 
-### 4.1 ``Theme` <a id="41-theme"></a>
+### 4.1 `Theme` <a id="41-c200"></a>
 
 ```rust
 pub struct Theme {
@@ -336,36 +336,36 @@ The engine provides the retail theme. Mod themes are outside the scope of v5 (§
 pub struct Segment { pub from: u8, pub to: u8, pub color: Rgba, pub blink: bool }  // 按 Fill 0..100 映射
 ```
 
-The green, yellow, and red segments of the power bar on the sidebar are three `Segment`. The segment at `blink = true` flashes under `Anim::Flash` (§9.2). The number of segments is `Segments` in length; continuous bars use one segment covering 0..100.
+The green, yellow, and red segments of the power bar on the sidebar are three `Segment`. The segment of `blink = true` flashes under `Anim::Flash` (§9.2). The number of segments is the length of `Segments`; continuous bars use one segment covering 0..100.
 
 ### 4.4 Prompt box location <a id="44-提示框位置"></a>
 
-- Hover tip (`Tooltip`): Located 12 × 16 pixels below and to the right of the pointer; flips to the upper left if it exceeds the viewport; clamps if still beyond. Displayed after `TooltipDelay`.
-- The tooltip is an overlay and is not clipped by any `ScrollArea`.
+- Hover tip (`Tooltip`): Located 12 × 16 pixels below and to the right of the pointer; flips to the upper left when it exceeds the viewport; clamps if it is still beyond the viewport. `TooltipDelay` will be displayed later.
+- The tooltip is an overlay and will not be clipped by any `ScrollArea`.
 
 ## 5. Collection controls <a id="5-集合类控件"></a>
 
-### 5.1 `Item` (Combo and CameoGrid) <a id="51-itemcombo-与-cameogrid"></a>
+### 5.1 `Item` (Combo and CameoGrid) <a id="51-c211combo-与-cameogrid"></a>
 
 ```rust
 pub struct Item { pub label: String, pub enabled: bool, pub swatch: Option<Rgba>, pub picture: Option<Picture>, pub tooltip: Option<String> }
 ```
 
-- `Combo`: drop-down box. When closed, the `swatch` and text of the current item are displayed. Items for `enabled = false` are grayed out and unselectable. Font is the same as `Font` attribute.
-- The drop-down list is drawn on the overlay and is not clipped by the `ScrollArea` in which it is located. When the drop-down list is open: **scrolling the container will close it** (without issuing `Changed`); clicking outside or pressing Escape will also close it without issuing `Changed`, and this Escape will not trigger `EscapePolicy` of the dialog box.
-- Emits `Changed { value: Int(index), final_: true }` when an item is selected.
-- The drop-down list scrolls internally (`Scroll`, line number) when the list exceeds the visible height.
-- `OpenAnywhere` (Bool): Press anywhere on the box to open the list, not just the arrow area (VERA's option page list).
-- `PopupBottom` (Int): Move the drop-down list up so that its bottom edge is no lower than this y, but not past the top of the window (VERA's Esc menu).
+- `Combo`: drop-down box. When closed, the `swatch` and text of the current item are displayed. The item for `enabled = false` is grayed out and unselectable. Font is the same as `Font` attribute.
+- The drop-down list is drawn on the overlay and is not clipped by the `ScrollArea` in which it is located. When the drop-down list is open: **scrolling the container will close it** (`Changed` will not be emitted); clicking outside or pressing Escape will also close it without emitting `Changed`, and this Escape will not trigger the `EscapePolicy` of the dialog box.
+- Issues `Changed { value: Int(index), final_: true }` when an item is selected.
+- The drop-down list scrolls internally when the list exceeds the visible height (`Scroll`, line number).
+- `OpenAnywhere` (Bool): Press anywhere in the box to open the list, not just the arrow area (VERA's option page list).
+- `PopupBottom` (Int): Move the drop-down list up so that its bottom edge is not lower than this y, but not past the top of the window (VERA's Esc menu).
 
-### 5.2 `ScrollArea <a id="52-scrollarea"></a>
+### 5.2 `ScrollArea` <a id="52-c224"></a>
 
-- When the child node exceeds, it is clipped by `ScrollArea`; the `ScrollBar` attribute (default 1) determines whether to draw the attached scroll bar.
+- When the child node exceeds, it is cropped by `ScrollArea`; the `ScrollBar` attribute (default 1) determines whether to draw the attached scroll bar.
 - `Scroll` is the pixel offset, the range is `0..content_height − viewport_height`.
-- The wheel scrolls one step at `ScrollArea` (default 30 pixels); the library scrolls by itself and emits `Scrolled`.
-- Each row of the settings page is a child node `Row` of `ScrollArea` (API allows nesting, INI does not).
+- The wheel scrolls `ScrollArea` by one step (default 30 pixels); the library scrolls by itself and emits `Scrolled`.
+- Each row of the settings page is a child node of `ScrollArea` `Row` (API allows nesting, INI does not).
 
-### 5.3 `List <a id="53-list"></a>
+### 5.3 `List` <a id="53-c233"></a>
 
 ```rust
 pub struct Column { pub title: Option<String>, pub width: Size, pub align: Align }   // Size 只能是 Px 或 Rest
@@ -374,16 +374,16 @@ pub enum Align { Left, Center, Right }
 pub struct Cell { pub text: String, pub color: Option<Rgba>, pub picture: Option<Picture> }
 ```
 
-- `List` Only use `Columns` and `Rows`. `Items` is not used for `List`.
+- `List` Only use `Columns` and `Rows`. `Items` is not intended for use with `List`.
 - Keyboard: `Up`, `Down`, `PageUp`, `PageDown`, `Home`, `End` Change `Selected`, issue `ListSelected` (user operation); `Enter` issue `ListDoubleClicked` (open the current line).
 - The time interval between double clicks uses the theme's `double_click_ms` (default 400 milliseconds, consistent with the system).
-- `DoubleClick` (Bool, default on): When off, select rows on each press and do not check for double clicks (VERA's Mods page).
+- `DoubleClick` (Bool, default on): When turned off select rows on each press and do not check for double clicks (VERA's Mods page).
 - The title row is clickable, emitting `ListColumnClicked`. Column width cannot be adjusted by the user (not supported in v5).
 - The scroll bar is displayed by default (`ScrollBar`).
 - Program settings `Selected` do not emit events.
 - `row_rect(id, row)` Returns the rectangle that lines the viewport (§7.5).
 
-### 5.4 `ChatLog <a id="54-chatlog"></a>
+### 5.4 `ChatLog` <a id="54-c255"></a>
 
 ```rust
 pub struct ChatLine { pub text: String, pub color: Rgba, pub expires: Option<Expiry>, pub sticky: bool }
@@ -391,15 +391,15 @@ pub struct Expiry { pub ms: u32, pub clock: Clock }
 ```
 
 - `chat_append(id, line)` Append a line. When it exceeds `History` (default 200), the oldest row is eliminated and the `Dropped` count is incremented by one.
-- `sticky = true`'s row never expires and has nothing to do with `expires`. `sticky = false` and `expires = None` rows do not expire and only disappear when they are eliminated.
-- After `expires` expires, rows within `FadeMs` (default 800) have alpha linearly reduced to 0 and are then removed.
+- `sticky = true`'s row never expires and has nothing to do with `expires`. The `sticky = false` and `expires = None` rows do not expire and only disappear when they are eliminated.
+- `expires` After expiration, rows within `FadeMs` (default 800) have alpha linearly reduced to 0 and are then removed.
 - `MaxRows` (default 8) determines the number of rows visible at the same time.
 - Posting rules: automatically follow the latest line by default. The user stops following after scrolling up; resumes following after scrolling back to the bottom. Scroll only in follow state when new line arrives.
-- The input lines are independent `Edit`, placed by the host in `Row` below `ChatLog`. `ChatLog` Does not contain input lines (§13.1).
+- Input lines are independent `Edit`, placed by the host in `Row` below `ChatLog`. `ChatLog` Does not contain input lines (§13.1).
 - `ChatLog` Not focusable, but receives scroll wheel (§8.8).
-- `chat_clear(id)` Clear all lines and zero out `Dropped`.
+- `chat_clear(id)` Clear all lines and reset `Dropped` to zero.
 
-### 5.5 `CameoGrid <a id="55-cameogrid"></a>
+### 5.5 `CameoGrid` <a id="55-c273"></a>
 
 | Properties | Description |
 |---|---|
@@ -410,35 +410,35 @@ pub struct Expiry { pub ms: u32, pub clock: Clock }
 | `Scroll` | Current row offset |
 | `ItemProgress`, `ItemReady` | Progress and readiness marks for each item |
 
-- The existing code does not have `CameoGrid` nodes: the creation grid is the `PressActivates` button of the chrome layer (§8.10), and the icon and mask are instances directly generated by the host. What follows is a draft.
-- Tab page: Each tab page is a grid with `Button`, `Command = "Tab:Infantry"`, `ActivateOn = Press`, `Target`. After receiving `Activated`, the host sets the grid's `Tab` and refills `Items`; the button of the current tab is set to `Toggled = true`.
-- Scroll buttons: `Button`, `Command = "Scroll:-1"` or `"Scroll:+1"`, `Target` is the grid. **Library** directly changes `Target`’s `Scroll` without issuing `Activated`. (The ambiguity of "host or library" in v4 is now resolved.)
+- There is no `CameoGrid` node in the existing code: the creation grid is the `PressActivates` button of the chrome layer (§8.10), and the icon and mask are instances directly generated by the host. What follows is a draft.
+- Tab page: Each tab page is a grid with `Button`, `Command = "Tab:Infantry"`, `ActivateOn = Press`, and `Target`. After receiving `Activated`, the host sets the `Tab` of the grid and refills `Items`; the button of the current tab page is set to `Toggled = true`.
+- Scroll button: `Button`, `Command = "Scroll:-1"` or `"Scroll:+1"`, `Target` is the grid. **Library** directly changes `Target`’s `Scroll` without issuing `Activated`. (The ambiguity of "host or library" in v4 is now resolved.)
 - The text for the `Ready` label is the CSF key `CSF:Ready` (theme provides the default text).
 - `GridClicked` Emitted when pressed, carrying the button (right-click cancellation is handled by the host).
 - The scroll wheel is handled by the library: the library updates `Scroll` and emits `GridWheel`.
 
-### 5.6 `Bar <a id="56-bar"></a>
+### 5.6 `Bar` <a id="56-c313"></a>
 
-- `Segments` (§4.3), `Fill` (0..100), `Bind` (binding name, §7.4), `Smooth` (milliseconds). The number of segments is `Segments` length.
-- Draw (`vera20k_gui::shell::bar`, original version 0x0064A7B0): `Background` is the one-pixel outer frame (default 255,0,0), `Color` is the padding on it (default white; the dialog box is drawn with the host style color), the padding is shrunk by 2 pixels and at least 6 pixels wide, `Fill` defaults to 100. The drawing list of the HUD and the drawing of the host's dialog box only use this meaning.
+- `Segments` (§4.3), `Fill` (0..100), `Bind` (binding name, §7.4), `Smooth` (milliseconds). The number of segments is the length of `Segments`.
+- Drawing (`vera20k_gui::shell::bar`, original version 0x0064A7B0): `Background` is the one-pixel outer frame (default 255,0,0), `Color` is the padding on it (default white; the dialog box is drawn with the host style color), the padding is shrunk by 2 pixels and at least 6 pixels wide, `Fill` defaults to 100. The drawing list of the HUD and the drawing of the host's dialog box only use this meaning.
 - Battery bar: `Bind = "PowerRatio"`. The host calculates the ratio of `Power` to `Drain` and binds it to an integer (0..100). Library is unaware of the existence of Power and Drain.
-- Smoothing: `Bind` sets the target value; the library moves the displayed `Fill` from the current value to the target value within `Smooth` milliseconds. The animation is started internally by the library and the host does not participate. Displayed immediately when `Smooth = 0`. The bound Bar does not accept `Anim::Fill` (returns `Refused::Locked`), so there is no conflict between the two. The original battery bar is CdTimer stepped, as opposed to linear smoothing, listed as a known difference (§16).
+- Smoothing: `Bind` Set the target value; the library moves the displayed `Fill` from the current value to the target value within `Smooth` milliseconds. The animation is started internally by the library and the host does not participate. Displayed immediately when `Smooth = 0`. The bound Bar does not accept `Anim::Fill` (returns `Refused::Locked`), so there is no conflict between the two. The original battery bar is CdTimer stepped, as opposed to linear smoothing, listed as a known difference (§16).
 
-### 5.7 `Trackbar` and `ScrollBar <a id="57-trackbar-与-scrollbar"></a>
+### 5.7 `Trackbar` and `ScrollBar` <a id="57-c332-与-c333"></a>
 
-- `Trackbar` draws horizontally; `ShowValue = true` displays the current value (formatted as an integer) on the slider. When `ShowValue = false` there is no value card, the track occupies the entire window (`0x4AC` is set to 0).
+- `Trackbar` Draw horizontally; `ShowValue = true` Display the current value (format is an integer) on the slider. `ShowValue = false` When there is no value card, the track occupies the entire window (`0x4AC` is set to 0).
 - `Changed` is emitted at most once per frame during dragging (`final_ = false`), and `final_ = true` is emitted when releasing.
 - Keyboard: Use the left and right direction keys to subtract or add one `Step`, and issue `Changed` (`final_ = true`).
 
-### 5.8 `Checkbox <a id="58-checkbox"></a>
+### 5.8 `Checkbox` <a id="58-c344"></a>
 
-- A space (focus on `Checkbox`) switches `Checked`, issuing `Changed` (`final_ = true`).
+- Space (focus on `Checkbox`) toggles `Checked`, emitting `Changed` (`final_ = true`).
 - Clicking the toggle also emits `Changed`.
-- `HitRect` (Rect, any interactive node): The area hit by the pointer, replacing `Rect`. Has it `Checkbox` toggled on pressing anywhere in it (VERA's Esc menu line), otherwise only the top left 18x18 icon accepts pressing (`0x006163A0`).
+- `HitRect` (Rect, any interactive node): the area hit by the pointer, replacing `Rect`. Has it `Checkbox` toggles when pressed anywhere in it (VERA's Esc menu line), otherwise only the top left 18x18 icon accepts presses (`0x006163A0`).
 
 ## 6. Dialog boxes, modal boxes and message boxes <a id="6-对话框模态框与消息框"></a>
 
-### 6.1 `NodeSpec`, ``DialogSpec` <a id="61-nodespecdialogspec"></a>
+### 6.1 `NodeSpec`, `DialogSpec` <a id="61-c354c355"></a>
 
 ```rust
 pub struct NodeSpec {
@@ -474,33 +474,33 @@ pub enum Side { Left, Right, Above, Below }
 ```
 
 - `default_button`, `cancel_button`, `initial_focus` are local names and are resolved to `NodeId` when pushed. When the name does not exist `push_dialog` returns `Refused::NoSuchName`.
-- The position of `Beside` and `Near`: first press `side` and `offset` to place; when it exceeds the viewport, turn it to the other side; if it is still beyond the viewport, clamp it. The `target` of `Near` must be an existing node; the rectangle of `Beside` is obtained when pushing and will not be followed thereafter (after the list is scrolled, the host should re-push or use `Near` instead).
+- The position of `Beside` and `Near`: first press `side` and `offset` to place; when it exceeds the viewport, turn it to the other side; if it is still beyond the viewport, clamp it. The `target` of `Near` must be an existing node; the rectangle of `Beside` is obtained when pushing and is not followed thereafter (after the list is scrolled, the host should re-push or use `Near` instead).
 
-### 6.2 Button `Result` and automatic closing <a id="62-按钮的-result-与自动关闭"></a>
+### 6.2 Button `Result` and automatic shutdown <a id="62-按钮的-c370-与自动关闭"></a>
 
-- When the button with `Result` is activated: `Activated` is issued; if the `AutoClose` in the dialog box is 1, the dialog box is immediately closed with the `Result` (`DialogClosed` is issued).
+- When the button with `Result` is activated: `Activated` is issued; if the `AutoClose` in the dialog box is 1, the dialog box is immediately closed with the `Result` (issuance of `DialogClosed`).
 - Buttons without `Result` only emit `Activated` and the dialog box is not closed. The host can then call `pop_dialog`.
 - Dialog box that needs to be verified (cannot be determined if the name is empty): set `auto_close = false` when pushing. After the button is activated, the host will verify it and call `pop_dialog(id, Ok)` if it is legal; if it is illegal, an error will be displayed and the dialog box will remain open. This solves the "no veto" issue with v4.
 - The default button and the cancel button are ordinary buttons, and the rules are the same: the `Result` of the default button is usually `Ok`, and the `Result` of the cancel button is `Cancel`.
 - `pop_dialog` Close directly, no button required.
-- Busy state (such as connecting): The host pushes an `Modal`, the content is an `Text`, there is no button, `escape = Ignore`. After completion, the host calls `pop_dialog`. Other modal boxes can be pushed above the busy box; the layers below ignore input (§6.4).
-- `EscapePolicy` and `auto_close` are fixed on push. To change them, the host closes the dialog and pushes again.
+- Busy state (such as connecting): The host pushes a `Modal`, the content is a `Text`, there is no button, `escape = Ignore`. After completion, the host calls `pop_dialog`. Other modal boxes can be pushed above the busy box; the layers below ignore input (§6.4).
+- `EscapePolicy` and `auto_close` are fixed when pushing. To change them, the host closes the dialog and pushes again.
 - There is no separate event for screen opening: the return value of `push_dialog` is that the opening is completed. Work that needs to be performed after opening is performed by the host after the call.
 - All buttons of the message box (§6.5) have `Result` and `AutoClose` is 1.
 
-### 6.3 `DialogClosed` and value snapshot <a id="63-dialogclosed-与值快照"></a>
+### 6.3 `DialogClosed` and value snapshot <a id="63-c395-与值快照"></a>
 
-- When the dialog box is closed (automatically or `pop_dialog`), the library first collects `values`: the current values of all `Edit` (`Text`), `Checkbox` (`Bool`), `Trackbar`, `Combo`, `List` (`Selected`, `Int`) with local names in the dialog tree; including hidden and disabled nodes, excluding nodes of other dialog boxes, and then issues `DialogClosed { result, values }`, and finally remove the node of the dialog box.
+- When the dialog box is closed (automatically or `pop_dialog`), the library first collects `values`: all the local names in the dialog tree The current values of `Edit` (`Text`), `Checkbox` (`Bool`), `Trackbar`, `Combo`, `List` (`Selected`, `Int`); including hidden and disabled nodes, excluding nodes of other dialog boxes, then issue `DialogClosed { result, values }`, and finally remove the nodes of the dialog box.
 - The host no longer needs to read the text box before closing (the "text is lost when closing" problem in v4 is solved).
-- After closing, the IDs in `dialog_root` and `named` become invalid (returning to `Stale`).
+- After closing, the IDs in `dialog_root` and `named` become invalid (return to `Stale`).
 
 ### 6.4 Sequence of input and closing <a id="64-输入与关闭的顺序"></a>
 
-- External press of `Popup` (the pointer is pressed, not within the dialog box rectangle): the library sends out `Dismissed { node: popup_root }`, `DialogClosed { result: Cancel }` in sequence, and then hands the press to the lower layer for processing (the event is later). The host can push a new `Popup` while processing `DialogClosed`.
+- External press of `Popup` (the pointer is pressed, not within the dialog box rectangle): the library sends out `Dismissed { node: popup_root }`, `DialogClosed { result: Cancel }` in sequence, and then hands the press to the lower layer for processing (the event is later). The host can push new `Popup` while processing `DialogClosed`.
 - External pressing of `Modal` and `Page`: consumed, not penetrated.
-- Only the top dialog box accepts keyboard and pointer input. Layers below `Modal` ignore input. `Page` replaces the page above the bottom of the stack and does not affect `Modal`.
+- Only the top dialog box accepts keyboard and pointer input. All layers below `Modal` ignore input. `Page` Replaces the page above the bottom of the stack and does not affect `Modal`.
 
-### 6.5 `ModalResult` and `message_box <a id="65-modalresult-与-`message_box`"></a>
+### 6.5 `ModalResult` and `message_box` <a id="65-c421-与-c422"></a>
 
 ```rust
 pub enum ModalResult { Ok, Cancel, Yes, No, Custom(u16) }
@@ -511,7 +511,7 @@ pub enum MsgKind { Info, Warning, Error, Question }
 ```
 
 - `message_box` Returned `DialogSpec`: `kind = Modal`, `backdrop = Dim(160)`, `anchor = Center`, `auto_close = true`, `escape = Cancel`.
-- The local names of the buttons are `"btn0"`, `"btn1"`…, in the order of `buttons`. Buttons where `default` and `cancel` are true become `default_button` and `cancel_button` respectively.
+- The local names of the buttons are `"btn0"`, `"btn1"`…, in the order of `buttons`. The buttons that are true for `default` and `cancel` become `default_button` and `cancel_button` respectively.
 - Message box without `cancel`: Escape is equivalent to closing and returning `Cancel` (`ModalResult::Cancel`), regardless of the button.
 - `MsgKind` Determine the icon and title colors (`Theme.text_warn`, `Theme.text_error`).
 - The literal is a localization key or literal. The text that needs to be spelled out, such as the seed name, is first spelled into literal values ​​by the host.
@@ -519,7 +519,7 @@ pub enum MsgKind { Info, Warning, Error, Question }
 
 ### 6.6 Background Darkening <a id="66-背景压暗"></a>
 
-`Backdrop::Dim(alpha)` Draws a semi-transparent rectangle covering the viewport below `Modal`.
+`Backdrop::Dim(alpha)` Draw a semi-transparent rectangle covering the viewport underneath `Modal`.
 
 ## 7. Layout, binding and data flow <a id="7-布局绑定与数据流"></a>
 
@@ -532,7 +532,7 @@ pub enum MsgKind { Info, Warning, Error, Question }
 ```
 
 - The host calls `bind` or `set` after each simulation update. The library does not poll the host status.
-- The `Items`, `ItemProgress`, and `ItemReady` of the Creation Grid are set by the host. Players cannot change them through the interface.
+- The `Items`, `ItemProgress`, `ItemReady` of the Creation Grid are set by the host. Players cannot change them through the interface.
 
 ### 7.2 Positioning rules <a id="72-定位规则"></a>
 
@@ -542,7 +542,7 @@ The position of each node is determined by one of the following, with priority f
 2. When the parent node is `Row` or `Column`, the sequential layout: `Gap` takes effect; the child nodes of `Row` use `Width` (as column width), the child nodes of `Column` use `Height` (as row height), `X`, `Y` are ignored;
 3. Default: `Space { Dlu, TopLeft, 0, 0 }`.
 
-- `X`, `Y`, `Width`, `Height`, `Hold` are the abbreviations of `Anchor`, and can be used in both code and INI.
+- `X`, `Y`, `Width`, `Height`, `Hold` are abbreviations of `Anchor`, and can be used in both code and INI.
 - Type of `Anchor`:
 
 ```rust
@@ -555,8 +555,8 @@ pub enum Space { Dlu, Logical, Screen }
 ```
 
 - Sibling nodes use the same `Space`. The parent and child can be different (`Dialog` is `Dlu`, and its child node is `Dlu`; the child node of `Field` is `Screen`).
-- Sidebar changing edge: `set(sidebar, Prop::Hold, ...)` takes effect at runtime, library relayout (§11.2).
-- The animation displacement uses `OffsetX`, `OffsetY` (§9.2), and `Anchor` does not change.
+- Sidebar changes edges: `set(sidebar, Prop::Hold, ...)` Takes effect at runtime, library relayout (§11.2).
+- The displacement of animation uses `OffsetX`, `OffsetY` (§9.2), and `Anchor` does not change.
 
 ### 7.3 Dimensions <a id="73-尺寸"></a>
 
@@ -565,9 +565,9 @@ pub enum Size { Px(i32), Rest, Auto }
 ```
 
 - `Value::Int(n)` is equivalent to `Size::Px(n)`.
-- `Rest`: Occupies the remaining space of the parent node (only in the INI where the document allows).
+- `Rest`: Occupy the remaining space of the parent node (only in the INI where the document allows).
 - `Auto`: Press text or picture.
-- `Auto` cannot be used with column widths of `List` (only Px or Rest).
+- `Auto` cannot be used for column widths of `List` (only Px or Rest).
 
 ### 7.4 Binding <a id="74-绑定"></a>
 
@@ -576,14 +576,14 @@ pub enum BoundValue { Text(String), Int(i32), Time(GameTime), Credits(i64), Powe
 ```
 
 - `bind(name, value)` Updates all nodes bound to `name` (`Text.Bind`, `Bar.Bind`).
-- Time formatting: `Time` Press `Format` (default `m:ss`; over one hour `h:mm:ss`).
-- Timers: `Timers` is `Column`; each timer is `Row`, consisting of a `Text` (label, `Label`) and a `Text` (value, `Bind = "Timer.<n>"`, `Format`). API allows (§2.2); INI only displays numerical values ​​(§13.1).
+- Time formatting: `Time` Press `Format` (default `m:ss`; more than one hour `h:mm:ss`).
+- Timers: `Timers` are `Column`; each timer is `Row`, consisting of a `Text` (label, `Label`) and a `Text` (value, `Bind = "Timer.<n>"`, `Format`). API allows (§2.2); INI only displays numerical values ​​(§13.1).
 - `Value=Credits` in the layout is equivalent to `Text.Bind = "Credits"`, and the host is responsible for `bind("Credits", ...)`.
 
 ### 7.5 Pop-up window positioning <a id="75-弹窗定位"></a>
 
 - Point to list row: `row_rect(list, row)` Get rectangle, `DialogAnchor::Beside { rect, side: Right, offset: 4 }`.
-- Pointing to node: `DialogAnchor::Near`.
+- Pointing node: `DialogAnchor::Near`.
 - Centered: `DialogAnchor::Center`.
 
 ## 8. Input and focus <a id="8-输入与焦点"></a>
@@ -608,7 +608,7 @@ pub enum ImeEvent { Preedit { text: String, cursor: Option<(usize, usize)> }, Co
 
 ### 8.2 Timing of button activation <a id="82-按钮的激活时机"></a>
 
-- Default `ActivateOn::Release`: emit `Activated` when pressing and releasing fall on the same node.
+- Default `ActivateOn::Release`: emitted when pressing and releasing fall on the same node `Activated`.
 - `ActivateOn::Press`: Emitted when pressed (sidebar button, creation grid, tab).
 
 ```rust
@@ -618,7 +618,7 @@ pub enum ActivateOn { Release, Press }
 ### 8.3 Programming and user operations <a id="83-程序化与用户操作"></a>
 
 - User actions (click, keyboard, drag) emit events.
-- The program modifies `Selected`, `Checked`, `Pos`, `Fill`, `Items`, `Rows`, `Toggled`, `Text` (`Edit`) by `set` not to emit events. `TextChanged` Generated only by user input.
+- The program modified by `set` `Selected`, `Checked`, `Pos`, `Fill`, `Items`, `Rows`, `Toggled`, `Text` (`Edit`) does not emit events. `TextChanged` Generated only by user input.
 
 ### 8.4 Focus range <a id="84-焦点范围"></a>
 
@@ -630,35 +630,35 @@ pub enum ActivateOn { Release, Press }
 
 - `Enter`：
   - Focus on `Button`: activate it;
-  - Focus on `Edit`: Issue `Submitted`, **then** activate `default_button` of the dialog (if any). Both occur (v4's "Only Submitted" is changed to both, the host can handle it in `Submitted`, or just rely on the button);
+  - Focus on `Edit`: Issue `Submitted`, **then** activate the dialog's `default_button` (if any). Both occur (v4's "Only Submitted" is changed to both, the host can handle it in `Submitted`, or just rely on the button);
   - Focus on `List`: emit `ListDoubleClicked`;
-  - Otherwise: activate `default_button` of the dialog (if any).
-- `Space`: Activate it when the focus is on `Button`; toggle it when the focus is on `Checkbox` (§5.8).
+  - Otherwise: activate the `default_button` of the dialog (if any).
+- `Space`: Activate it when focus is on `Button`; toggle it when focus is on `Checkbox` (§5.8).
 - `Escape`：
   - Focus is on `Edit`: `Cancelled` is issued first, and then processed by `EscapePolicy` of the dialog box (both occur);
   - The focus is on `Combo` and its drop-down list is open: close the drop-down list and do not continue processing;
-  - Rest: `EscapePolicy`. `Cancel` activates `cancel_button` (if not, closes and returns `Cancel`); `Ignore` consumes input but does nothing; `Dismiss` issues `Dismissed` and closes.
+  - The rest: `EscapePolicy`. `Cancel` activates `cancel_button` (if none, closes and returns `Cancel`); `Ignore` consumes input but does nothing; `Dismiss` issues `Dismissed` and closes.
 - Direction keys: `Trackbar`, `ScrollBar` Subtract and add left and right; `Combo` Change selection up and down (`final_ = true`); `List` Scroll up and down (§5.3).
 
-### 8.6 `InputResult` and hierarchy <a id="86-inputresult-与层次"></a>
+### 8.6 `InputResult` and hierarchy <a id="86-c565-与层次"></a>
 
 - `input()` returns `consumed`.
 - Host rules (§14.2): Events consumed by the library are no longer passed to the game hotkey; unconsumed events enter the game.
 - Consumption rules:
-  - Mouse: consumed when the click falls on a visible and interactive node or the `Modal` dialog box; external presses of `Popup` are not consumed (§6.4). The node at `HitTest = 0` does not receive pointers.
+  - Mouse: consumed when pressed on a visible and interactive node or `Modal` dialog box; `Popup` external pressed is not consumed (§6.4). `HitTest = 0`'s node does not receive pointers.
   - keyboard:
   - When the focus is on `Edit`, character keys and text are consumed;
   - When `Modal` is turned on, all keys and text are consumed (letter keys are no longer passed to game hot keys);
-  - When there is only `Page`, Tab, Enter, Space, Escape, and direction keys are consumed, and other keys (including letters) are given to the game;
-  - When there is no dialog box and the focus is not on `Edit`, the navigation key is not consumed.
+  - When only `Page` is used, Tab, Enter, Space, Escape, and direction keys are consumed, and other keys (including letters) are given to the game;
+  - When there is no dialog box and the focus is not on `Edit`, the navigation keys are not consumed.
 - In layout editing mode (§11.6), the library consumes all pointer events and Escape.
 
 ### 8.7 Pointer capture, dragging and leaving <a id="87-指针捕获拖动与离开"></a>
 
-- After `PointerDown` hits a node, the node captures pointers until `PointerUp`.
+- `PointerDown` After hitting a node, the node captures the pointer until `PointerUp`.
 - `Movable` Node (edit mode only): Move emits `Dragged` when pressed, and the position is updated by the library.
-- `External` Node pressing, moving, and releasing emits `ExternalPointer`. `External` does not issue `Dragged`.
-- The mouse leaves the node and emits `PointerLeave`.
+- `External` Node pressing, moving, and releasing issues `ExternalPointer`. `External` does not issue `Dragged`.
+- The mouse leaves the node and sends `PointerLeave`.
 - Hit test: Take the last drawing order among the nodes that cover the point, are visible, interactive, and `HitTest = 1` (last drawing priority).
 
 ### 8.8 Roller <a id="88-滚轮"></a>
@@ -666,14 +666,14 @@ pub enum ActivateOn { Release, Press }
 - The host converts pixel increments into lines (one line every 30 pixels, limited to ±3, `app/handler.rs` wheel processing, analysis report gives approximately `:1916`).
 - When it falls on `ScrollArea`, `ChatLog`, `List`, `CameoGrid`, it will be processed by the node; otherwise it will not be consumed.
 
-### 8.9 Scope of `Enabled <a id="89-enabled-的作用范围"></a>
+### 8.9 Scope of `Enabled` <a id="89-c591-的作用范围"></a>
 
-- `Enabled = 0` Acts on the node and its entire subtree: Interactive nodes in the subtree receive no input and are grayed out.
-- When a dialog box or panel is disabled, its buttons cannot be activated, but Escape still works `EscapePolicy` (disabling only affects interactive nodes, not the closing of the dialog box itself).
+- `Enabled = 0` Acts on a node and its entire subtree: Interactive nodes in the subtree do not receive input and appear gray.
+- When a dialog box or panel is disabled, its buttons cannot be activated, but Escape still works as `EscapePolicy` (disabling only affects interactive nodes, not the closing of the dialog box itself).
 
 ### 8.10 chrome layer (implemented) <a id="810-chrome-层已实现"></a>
 
-The host's own resident controls (game sidebar buttons, creation grid, command bar, timer dock, buttons added to the layout, super weapon column, battlefield and radar receiving area) are placed on the chrome layer: `Button` nodes under the root of a `Dialog` tree, located under all dialog boxes. The rules are the rules of the original gadget list.
+The host's own resident controls (game sidebar buttons, creation grid, command bar, timer dock, layout added buttons, super weapon column, battlefield and radar receiving area) are placed on the chrome layer: `Button` node under the root of a tree `Dialog`, located under all dialog boxes. The rules are the rules of the original gadget list.
 
 ```rust
 impl Gui {
@@ -690,7 +690,7 @@ pub struct InputResult { pub consumed: bool, pub passthrough: Option<NodeId> }
 pub enum UiEvent { /* … */ RightActivated { node: NodeId }, /* … */ }
 ```
 
-Properties only for chrome layer `Button`:
+Properties only used for chrome layer `Button`:
 
 | Properties | Type | Meaning |
 |---|---|---|
@@ -703,7 +703,7 @@ Properties only for chrome layer `Button`:
 Routing (only if no dialog is overriding the chrome layer):
 
 - Move: Hover to take the smallest available node (the latter is the same if the area is the same); capture whether the button in the capture pointer is pressed within the rectangle. Consumed when hovering over a non-`Passthrough` node.
-- Pressed: handed to the first available node in the tree order that receives the key; `PressActivates` is activated immediately, otherwise captured (not `Passthrough` is issued `Pressed`).
+- Pressed: handed to the first available node in the tree order that receives the key; `PressActivates` is activated immediately, otherwise captured (not issued by `Passthrough` `Pressed`).
 - During capture, the holder receives all key press messages (available or not) until the key it receives is released; release activates it when the last movement leaves the pointer within the rectangle.
 - Wheel: handed to the node at `(x, y)`; `Passthrough` node is handed back to the host, and other nodes consume it. The scroll wheel in the dialog box is still given to the hover node (§8.8).
 - Keys and text do not go through the chrome layer.
@@ -734,21 +734,21 @@ pub struct RetailWave { pub tick_ms: u32, pub tail_ticks: u32, pub ramp_steps: u
 ```
 
 - `Slide` Modify `OffsetX` or `OffsetY`; `duration_ms` determines the duration, and the beat of `Wave` only determines the sampling of the curve (no additional extension of duration).
-- The units for `from`, `to` are logical canvas pixels (800 × 600, multiplied by `ShellScale`). `from` When the value is negative, the dialog box is outside the left side or above the viewport. `slide_in(dialog, edge, ms)` Calculate `from` from outside the edge of the viewport to 0, which is the standard way of writing a dialog box when sliding in (§2.1).
+- The units of `from`, `to` are logical canvas pixels (800 × 600, multiplied by `ShellScale`). `from` When the value is negative, the dialog box is outside the left side or above the viewport. `slide_in(dialog, edge, ms)` Calculate `from` from outside the edge of the viewport to 0, which is the standard way of writing a dialog box (§2.1).
 - Animation blocking range:
-  - `Slide` While running, the dialog box ignores all input (pointer, keyboard, text) until the animation ends;
-  - `Reveal` Does not block input: buttons with `Edit` are always available; display will be skipped only if pressed on `Text` being displayed;
+  - `Slide` During operation, the dialog box ignores all input (pointer, keyboard, text) until the animation ends;
+  - `Reveal` Does not block input: buttons and `Edit` are always available; display will be skipped only if pressed on `Text` being displayed;
   - `Fill` (unbound Bar) and `Flash` do not block input.
-- The animation ends with `AnimationFinished`. The host uses it to switch pages after "slide out".
+- `AnimationFinished` is issued when the animation ends. The host uses it to switch pages after "slide out".
 - Close after sliding out: The host listens to `AnimationFinished` and then calls `pop_dialog`. Dialogs are not closed prematurely by default buttons during slide-out: activation of buttons during animation is ignored (consistent with input ignoring).
 - `Reveal` Acts on the content of `Text`; restarts when the content changes.
-- Verbatim display skipping: When the pointer is pressed over the `Text` being displayed, the library immediately completes the display (emits `AnimationFinished`).
+- Skip for verbatim display: When the pointer is pressed over a `Text` that is being displayed, the library immediately completes the display (emits `AnimationFinished`).
 - The beat and step length follow the original version: menu slide 30 milliseconds, 6 tail beats, 6 gradient steps (`ui/shell/slide.rs` about `:29-34`); title verbatim `step_ms=30, step_chars=1`; status line `step_ms=15, step_chars=3` (`ui/shell/static_reveal.rs:13`).
-- `cancel_anim(id)` Cancel, no completion event is emitted.
+- `cancel_anim(id)` Cancel without issuing completion event.
 
 ### 9.3 Hover flash <a id="93-悬停闪烁"></a>
 
-`Button` Blinking on hover is automatically driven by `Theme.hover_flash_hz` and cannot be turned off for individual buttons (theme value takes effect globally). `Anim::Flash` is not used for buttons.
+`Button` The flickering on hover is automatically driven by `Theme.hover_flash_hz` and cannot be turned off for individual buttons (theme value takes effect globally). `Anim::Flash` Not used for buttons.
 
 ## 10. Reading of events <a id="10-事件的读取"></a>
 
@@ -775,12 +775,12 @@ Hold=Left
 
 - `[Layouts]`: One line for each side (`SideId` is the side name, such as `GDI`); `Default=` is for the side that is not listed.
 - Sides not listed and without `Default=`: use `RetailLayout` (§11.8).
-- No `[Layouts]` segment: use `RetailLayout` on all sides, no problem logged.
+- No `[Layouts]` segment: all sides use `RetailLayout`, no problem logged.
 - File encoding: UTF-8, BOM allowed. If it is not legal UTF-8, the entire file will be invalidated, and a `LayoutProblem` will be recorded, and `RetailLayout` will be used on all sides.
 - Layout segment `[名字]`: `Version`, `Parts`.
 - Part segment `[名字.部件]`: Key is the same as `interface-layout.md`.
 
-Allowed values ​​for `Type` for INI (full table):
+Allowed values ​​for INI `Type` (full table):
 
 | `Type` | Node type | Remarks |
 |---|---|---|
@@ -792,36 +792,36 @@ Allowed values ​​for `Type` for INI (full table):
 | `Tabs` | `Row`, containing four `Button` (`Command = Tab:<名>`, `ActivateOn = Press`) | Generated by the library; the tag order is consistent with `interface-layout.md` |
 | Others | — | `LayoutProblem`, skip |
 
-Correspondence between INI keys and attributes: `Art` → `Picture` (Button, Image, Decoration); `Rows` → `GridRows` in the grid, not applicable in the list; `Columns` → `Columns` (number of columns in the grid); `Movable=yes|no` → `Movable` (default: sidebar `Credits`, `Top`, `Radar`, `Middle`, `Cameos`, `Power`, and `Messages`, `Timers`, `Banner` in the battlefield, edit list by `interface-layout.md`).
+Correspondence between INI keys and attributes: `Art` → `Picture` (Button, Image, Decoration); `Rows` → `GridRows` in the grid, not applicable in the list; `Columns` → `Columns` (number of columns in the grid); `Movable=yes|no` → `Movable` (default: sidebar `Credits`, `Top`, `Radar`, `Middle`, `Cameos`, `Power`, and battlefield `Messages`, `Timers`, `Banner`, edit list by `interface-layout.md`).
 
-### 11.2 Value of `Hold <a id="112-hold-的取值"></a>
+### 11.2 Value of `Hold` <a id="112-c709-的取值"></a>
 
-Nine positions (`TopLeft`, `Top`, `TopRight`, `Left`, `Middle`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`) or four sides (`Left`, `Right`, `Top`, `Bottom` in the sidebar). INI is not case sensitive. `Left`, `Right` sides of the sidebar: child nodes are stacked vertically (`Column`); `Top`, `Bottom` sides: child nodes are arranged horizontally (`Row`).
+Nine positions (`TopLeft`, `Top`, `TopRight`, `Left`, `Middle`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`) or four sides (sidebar’s `Left`, `Right`, `Top`, `Bottom`). INI is not case sensitive. The `Left`, `Right` edges of the sidebar: child nodes are stacked vertically (`Column`); the `Top`, `Bottom` edges: the child nodes are arranged horizontally (`Row`).
 
 ### 11.3 How to write size INI <a id="113-尺寸的-ini-写法"></a>
 
 - `Rest` is used only where the documentation permits; elsewhere it is `LayoutProblem`.
 
-### 11.4 ``Field` <a id="114-field"></a>
+### 11.4 `Field` <a id="114-c731"></a>
 
 - `Field` is a node in `Screen` space. The size is the space remaining in the viewport minus the sidebar and command bar.
 - Child nodes: `Messages` (`ChatLog`), `Timers` (`Column`), `Banner` (`Text`, `Space { Screen, Middle }`), `Powers` (`Column`’s `Button`).
-- Banner centering is based on `Field`.
+- Banner centering shall be subject to `Field`.
 
 ### 11.5 Timer <a id="115-计时器"></a>
 
-`Timers` is `Column`, `Hold=BottomRight`. The INI version has only numeric values, and the API version has `Row { Text(Label), Text(Bind="Timer.<n>") }` for each timer.
+`Timers` is `Column`, `Hold=BottomRight`. The INI version has only numeric values, the API version is `Row { Text(Label), Text(Bind="Timer.<n>") }` for each timer.
 
 ### 11.6 Player layout editing <a id="116-玩家布局编辑"></a>
 
 The library is responsible for the entire editing interface:
 
-- `begin_edit(side)`: Enter editing mode. Only `Movable` nodes participate; the library draws outlines, name tags, and two buttons **Save** and **Reset** (built-in to the library, not the host node).
+- `begin_edit(side)`: Enter editing mode. Only the `Movable` node participates; the library draws outlines, name tags, and two buttons **Save** and **Reset** (built-in to the library, not the host node).
 - Drag: Library updates `X`, `Y` (relative to the node’s `Anchor` space: `Dlu`, `Logical` or `Screen`, consistent with the node’s space). `Hold` Cannot be changed by dragging.
-- Save: Library computes the `OverrideChange` list, exits edit mode, and issues `LayoutEdited { side, changes }`. The host writes `changes` to the player's `veraui.ini`.
-- Reset: Library reverts this side to **Mod Layout** (`load_layout` copy of `mod_file` record, without player overlay), emits `LayoutReset { side, changes }`; still in edit mode. Subsequent saves only compare the differences between the current drag and the module layout.
+- Save: The library computes the `OverrideChange` list, exits edit mode, and issues `LayoutEdited { side, changes }`. The host writes `changes` to the player's `veraui.ini`.
+- Reset: The library reverts the side to **mod layout** (`load_layout`'s `mod_file` copy of the record, without player overlays), emitting `LayoutReset { side, changes }`; still in edit mode. Subsequent saves only compare the differences between the current drag and the module layout.
 - Esc: The library exits edit mode, restores all drags, and issues `LayoutCancelled { side }`.
-- `end_edit(side, save)`: The host ends editing (such as the game starts). `save = true` is equivalent to saving (issuing `LayoutEdited`), `save = false` is equivalent to Esc (issuing `LayoutCancelled`).
+- `end_edit(side, save)`: The host ends editing (such as the game starts). `save = true` is equivalent to Save (issues `LayoutEdited`), `save = false` is equivalent to Esc (issues `LayoutCancelled`).
 - The library does not do I/O. `OverrideChange { section: String, key: String, value: Option<String> }`; `section` is the complete section name, such as `Mine.Side`; `value = None` means deletion.
 
 ### 11.7 Layout loaders and merging <a id="117-布局加载器与合并"></a>
@@ -846,18 +846,18 @@ pub struct NamedLayout { pub name: String, pub parts: Vec<NodeSpec>, pub version
 pub struct LayoutProblem { pub line: u32, pub section: String, pub key: String, pub reason: String }
 ```
 
-- Use of player overlay: The host first `parse_layout` the module file, then `parse_layout` the player file, and use `merge_layout(base, overlay)` to merge. The key of the overlay wins; the sections that are in the overlay but not in the module are regarded as "not in the layout" and will not be used ("Not valid in other modules" in §11.6).
+- Use of player overlay: The host first `parse_layout` module files, then `parse_layout` player files, and merge them with `merge_layout(base, overlay)`. The key of the overlay wins; the sections that are in the overlay but not in the module are regarded as "not in the layout" and will not be used ("Not valid in other modules" in §11.6).
 - Parsing always returns `LayoutOutcome`.
-- `version_ok = false`: Use `RetailLayout` on this side and log the problem.
-- `Command=` Not recognized by `known_commands`: The widget is not displayed and a problem is logged.
+- `version_ok = false`: Use `RetailLayout` on this side and record the problem.
+- `Command=` Not recognized by `known_commands`: The component is not displayed and the problem is logged.
 - `Tab=` Expand the createable object of this tab by `tab_items`.
 - `Label` occurs simultaneously with `Value`: To log the problem, use `Value`.
 - Nested rows or columns: The problem is logged and nested parts are ignored.
-- Unknown key, unknown part, not allowed `Type`: Log problem, skip.
+- Unknown key, unknown part, not allowed `Type`: Log the problem, skip.
 
 ### 11.8 Original layout <a id="118-原始布局"></a>
 
-- `RetailLayout` is the built-in value of the library (`retail_layout()`), and the game provides the original value table (the original value of `ui/match_layout.rs`). The library does not have built-in resources.
+- `RetailLayout` is the built-in value of the library (`retail_layout()`), and the original value table is provided by the game (the original value of `ui/match_layout.rs`). The library does not have built-in resources.
 
 ## 12. Rendering and backend <a id="12-渲染与后端"></a>
 
@@ -883,7 +883,7 @@ pub struct FrameTarget<'a> {
 }
 ```
 
-- `Renderer` Save clones of `Device` and `Queue` at `new` (wgpu handles are reference counted). The host can later discard its own reference.
+- `Renderer` Save clones of `Device` and `Queue` when `new` (wgpu handles are reference counted). The host can later discard its own reference.
 - The target format is fixed: to change the format, you need to create a new `Renderer`.
 - `Gui::draw(&mut frame, &mut renderer)`: First call `pre_pass`, then draw the interface, and finally (if enabled) pass the filter.
 
@@ -904,9 +904,9 @@ pub trait Assets {
 
 ### 12.3 Filters <a id="123-滤镜"></a>
 
-- `set_smooth(true)`: The output of the interface channel is passed through a smoothing filter (the original `SmoothOnlineMenus` effect).
+- `set_smooth(true)`: The output of the interface channel is passed through a smoothing filter (original `SmoothOnlineMenus` effect).
 - Sequence: `pre_pass` (host work) → interface drawing → filter (only applies to the interface layer; the library renders the interface layer to the internal intermediate texture, and then alpha-composites it onto the content of `pre_pass` after filtering) → host quantization.
-- The internal intermediate texture uses the same format as `format` for `Renderer::new`; the library does not choose another format.
+- Internal intermediate textures use the same format as `Renderer::new`'s `format`; the library does not choose another format.
 
 ### 12.4 Text and fonts <a id="124-文字与字体"></a>
 
@@ -914,20 +914,20 @@ pub trait Assets {
 pub enum FontRole { Body, Title, Small, Bitmap }
 ```
 
-- Fonts: built-in fonts (21 files), GAME.FNT bitmap fonts (`FontRole::Bitmap`, dependent on `assets::fnt_file`, about 405 lines, self-contained), parley 0.12 + swash 0.2.10 (others `FontRole`).
-- `is_cjk_sized` (`i18n/mod.rs:121`) belongs to text measurement and is moved into the library.
-- `CustomCanvas` cannot draw text; when text is needed, the host first renders it into a texture and then displays it with `Picture::Texture`.
+- Fonts: built-in fonts (21 files), GAME.FNT bitmap font (`FontRole::Bitmap`, dependent on `assets::fnt_file`, about 405 lines, self-contained), parley 0.12 + swash 0.2.10 (other `FontRole`).
+- `is_cjk_sized` (`i18n/mod.rs:121`) belongs to text measurement and is moved into the database.
+- `CustomCanvas` cannot draw text; when text is needed, the host first renders it into a texture and then uses `Picture::Texture` to display it.
 
 ### 12.5 External textures (minimap) <a id="125-外部纹理小地图"></a>
 
-- The radar is the `External` node, `Texture` points to `ExternalId`, and `Mapping` is the position and size of the image within the node (INI's `MapX`, `MapY`, `MapWidth`, `MapHeight`).
+- The radar is the `External` node, `Texture` points to `ExternalId`, and `Mapping` is the position and size of the image within the node (INI’s `MapX`, `MapY`, `MapWidth`, `MapHeight`).
 - `ExternalPointer.local` are **texel coordinates** (range 0..width, 0..height, same as `size` for `register_external`). The library gives the pointer position within the node after inverse transformation of `Mapping` and `Fit`, regardless of the upper left corner of the node.
 - The host calls `update_external` every frame; the library does not cache external textures.
-- Viewport box (white rectangle): `Custom` nodes, `HitTest = 0`, so not blocking map clicks (problem with v4).
+- Viewport box (white rectangle): `Custom` node, `HitTest = 0`, so does not block map clicks (problem with v4).
 - The size and position of the minimap: change `Width`, `Height`, `Mapping` at runtime; library re-layout.
 - The original sidebar's "radar" widget (`Radar`) becomes the `External` node in the layout (§13.1).
 
-### 12.6 `Custom` node <a id="126-custom-节点"></a>
+### 12.6 `Custom` node <a id="126-c845-节点"></a>
 
 ```rust
 pub type CustomDraw = Box<dyn FnMut(&mut CustomCanvas, Rect, Option<Rect>)>;  // 节点矩形，宿主每帧数据（Prop::Rect）
@@ -935,7 +935,7 @@ pub struct CustomCanvas { /* fill(rect, rgba)、outline(rect, rgba, width)、pic
 ```
 
 - The callback is executed in the interface channel and can only use the `CustomCanvas` method.
-- The third parameter is the value set by the host through `set(id, Prop::Rect, Value::Rect(r))` each frame (`None` if not set), which is used for each frame data such as the viewport frame.
+- The third parameter is the value set by the host through `set(id, Prop::Rect, Value::Rect(r))` in each frame (`None` if not set), which is used for each frame data such as the viewport frame.
 - `set_custom(id, draw)` Register callback (§2.1).
 
 ### 12.7 Cursor <a id="127-光标"></a>
@@ -948,26 +948,26 @@ The library does not draw the cursor. `InputResult.cursor` Returns the shape tha
 
 | Rules | Decisions |
 |---|---|
-| `Type` Aliases | `PowerBar` is `Bar`, `Battlefield` is `Field` (full table in §11.1) |
+| `Type` aliases | `PowerBar` is `Bar`, `Battlefield` is `Field` (full table in §11.1) |
 | `Text`’s `Label` and `Value` | appear simultaneously: `LayoutProblem`, use `Value` |
 | `CellX`, `CellY` | The position of the first icon (original key, reserved) |
-| `CellWidth`, `CellHeight` | Layout reader already supported (`Cameos`); this draft API uses `CellSize` |
+| `CellWidth`, `CellHeight` | The layout reader already supports (`Cameos`); the API for this draft uses `CellSize` |
 | `ActivateOn=Press` | Not yet supported in INI (§16) |
-| Chat input line | Independent `Edit`, not owned by `ChatLog` |
+| Chat input line | Independent of `Edit`, not owned by `ChatLog` |
 | Row and column nesting | API allowed; INI not allowed (`LayoutProblem`) |
 | Timer tag | API: `Row { Label, Bind }`; INI only numeric value (known difference) |
 | Radar | The `Radar` component of INI corresponds to `External`; `MapX` and so on correspond to `Mapping` |
-| Sidebar edge | INI `Hold` is determined when the layout is loaded; changed at runtime with `set(Prop::Hold)` (§7.2) |
+| Sidebar edge | INI's `Hold` determined when layout is loaded; changed at runtime using `set(Prop::Hold)` (§7.2) |
 
 ### 13.2 Runtime shape of radar <a id="132-雷达的运行时形状"></a>
 
 - Show or hide the minimap: `Visible`.
-- Size switching: host settings `Width`, `Height` and `Mapping`, library re-layout.
+- Size switching: host settings `Width`, `Height` and `Mapping`, library rearrangement.
 
 ### 13.3 Map click <a id="133-地图点击"></a>
 
 - Clicking on the map (left or right click on the battlefield) does not go through the `External` node of the interface library, `External` only covers the mini map.
-- When the `input()` event is not consumed, the host determines whether the click is on the battlefield and processes the map click. The RFC's `CaptureMapClick` semantics are implemented by the host WASM bridge.
+- When `input()` has not consumed the event, the host will judge whether the click is on the battlefield and handle the map click. The RFC's `CaptureMapClick` semantics are implemented by the host WASM bridge.
 
 ## 14. Host Adapter <a id="14-宿主适配器"></a>
 
@@ -982,12 +982,12 @@ The library does not depend on winit. The host adapter is responsible for:
 
 ### 14.1 The part left on the game side <a id="141-游戏侧留下的部分"></a>
 
-`ModalPage`, `ScreenPage`, `GameScreen` enumerations; plan mode and hotkeys; network wait pages; event persistence for simulated threads; RGB565 rendering; SHP cursor; CSF text; original layout value table (`RetailLayout`); map click (§13.3).
+`ModalPage`, `ScreenPage`, `GameScreen` enumerations; plan mode and hotkeys; network wait pages; event holding for simulated threads; RGB565 rendering; SHP cursor; CSF text; original layout value table (`RetailLayout`); map clicks (§13.3).
 
 ### 14.2 Levels of input <a id="142-输入的层次"></a>
 
 1. If the IME is in composition, the host hands the event to the IME first.
-2. Call `Gui::input(event, now)`; end if `consumed` is true.
+2. Call `Gui::input(event, now)`; if `consumed` is true, end.
 3. When `passthrough` is `Some(node)`, it is handed over to the host of the receiving area (battlefield or radar in the game).
 4. Otherwise leave it to the game (hotkeys, commands, map clicks).
 
@@ -1010,16 +1010,16 @@ The library does not depend on winit. The host adapter is responsible for:
 ### 15.3 Ownership <a id="153-所有权"></a>
 
 - `Owner` Set by the host.
-- The RFC's permission rules are checked by the host WASM bridge; the library only rejects non-existent nodes, type mismatches, and locked writes (`Refused`).
+- RFC's permission rules are checked by the host WASM bridge; the library only rejects non-existent nodes, type mismatches, and locked writes (`Refused`).
 - `MapUI=overlay`: The new top-level node of the map module is implemented with `Popup` or a separate overlay root node.
 
 ## 16. Open questions <a id="16-开放问题"></a>
 
-1. INI key of `ActivateOn=Press`: whether to add it (it is recommended to add it).
+1. INI key of `ActivateOn=Press`: Whether to add it (it is recommended to add it).
 2. Module theme (color, font overlay): It is recommended to decide on v6.
 3. Whether to use INI for the layout of the menu page: It is recommended to keep the code definition first.
 4. World space animation (`Decoration`): It is recommended to leave it to `Custom` on the game side.
-5. Which clock to use for RFC's `Tick` event: It is recommended to provide both, with `Clock` deciding.
+5. Which clock to use for RFC's `Tick` event: It is recommended to provide both, decided by `Clock`.
 6. `Radio` Control: Reserve the descriptor and do not implement it.
 7. `Key` Full consistency with RFC key names: need to be checked one by one.
 8. The difference between the smoothness of the power bar (`Smooth`, linear) and the stepping of the original CdTimer: it needs to be compared with the original version in the prototype, and the stepping mode is added if necessary.
@@ -1033,13 +1033,13 @@ Same as v2 §14, and added in step 0: first write the test fixtures of `UiEvent`
 
 | v4 Blind Review Question | v5 Decision |
 |---|---|
-| Button closing rules are only defined for the default and cancel buttons; `MsgButton.result` is not connected | Buttons can be accompanied by `Result`; buttons with `Result` are automatically closed when activated (`AutoClose`), `Result` enters `DialogClosed` (§6.2) |
+| Button closing rules are only defined for the default and cancel buttons; `MsgButton.result` is not connected | The button can be accompanied by `Result`; the button with `Result` is automatically closed when activated (`AutoClose`), `Result` enters `DialogClosed` (§6.2) |
 | Close without verification | `auto_close = false`, after host verification `pop_dialog` (§6.2) |
-| Text lost after dialog closed | `DialogClosed` Value snapshot with named control (§6.3) |
+| Text is lost after dialog box is closed | `DialogClosed` With value snapshot of named control (§6.3) |
 | The conflict between Escape and Enter in the text box | Edit's Escape sends `Cancelled` first and then presses `EscapePolicy`; Enter sends `Submitted` first and then activates the default button (§8.5) |
 | `Fixed` has no side and offset | `Beside { rect, side, offset }` and `Near` (§6.1, §7.5) |
-| Popup penetration and event sequence | First `Dismissed`, `DialogClosed`, and then handed over to the lower layer (§6.4) |
-| `Enabled` Scope | Acts on the subtree and does not affect the closing of the dialog box itself (§8.9) |
+| Popup penetration and sequence of events | First `Dismissed`, `DialogClosed`, and then handed over to the lower layer (§6.4) |
+| Enabled Scope | Acts on the subtree and does not affect the closing of the dialog box itself (§8.9) |
 | The button is not pressed | `Toggled` Properties (§2.3, §5.5) |
 | Sidebar rearrangement and edge switching | `Hold` Can be changed at runtime, library rearrangement (§7.2) |
 | The power bar flashes in segments | `Segment.blink` and `Anim::Flash` (§4.3, §9.2) |
@@ -1048,45 +1048,45 @@ Same as v2 §14, and added in step 0: first write the test fixtures of `UiEvent`
 | `set_custom` Missing | Added §2.1 |
 | `Clock` Undefined; `sticky` meaning; `Count` Duplicate name | `Clock` enumeration (§2.1); `sticky` and `expires` rules (§5.4); dropped count changed to `Dropped` (§2.3) |
 | `Art`, `Rows`, `Movable`, merge of layout files | Key correspondence table and `merge_layout` (§11.1, §11.7) |
-| No complete table of `Art`, `Type` | Complete table of §11.1 |
+| No complete table for `Art`, `Type` | Complete table for §11.1 |
 | Focus range on HUD | Focus only within dialog box or `Edit` (§8.4) |
 | Clipping of drop-down boxes in scroll containers | Not clipped; closed on scroll (§5.1) |
 | Inline child node width | `Row` child nodes use `Width`, `Column` child nodes use `Height` (§7.2) |
-| `Trackbar` Numerical display and continuous emission | `ShowValue`; at most once per frame (§5.7) |
+| `Trackbar` Numerical display and continuous emission | `ShowValue`; At most once per frame (§5.7) |
 | Conflicting rules for chat posting | Clear following rules (§5.4) |
 | `List` Keyboard and scroll bars | Keyboard rules and `ScrollBar` default display (§5.3) |
 | Double-click interval | Topic `double_click_ms` (§5.3) |
-| `message_box`'s `cancel` type is the same as Escape | `MsgButton.cancel: bool`; Escape is closed when there is no cancel button (§6.5) |
+| `message_box`'s `cancel` type and Escape | `MsgButton.cancel: bool`; Escape is closed when there is no cancel button (§6.5) |
 | Skip of verbatim display | Press to complete display (§9.2) |
-| Layout's `reset_layout` overlaps the reset button | Delete `reset_layout`; only keep the reset button in the library (§2.1, §11.6) |
+| The `reset_layout` of the layout overlaps with the reset button | Delete `reset_layout`; only the reset button in the library is retained (§2.1, §11.6) |
 | `Dragged` Both consume and emit | The library has processed it and the host can ignore it (§3.1) |
 | The path of the map click | `External` only covers the mini map; the map click is on the host (§13.3) |
 | Missing `Target` and `Result` attributes | Added §2.3 |
 | Sliding and duration | `duration_ms` determines the duration, `Wave` only determines the sampling (§9.2) |
-| Value missing Size, Fit, ActivateOn, FontRole, Align | Added `Value` variant (§2.3); `Width` accepted `Value::Int` (§7.3) |
+| Value is missing Size, Fit, ActivateOn, FontRole, Align | Added `Value` variant (§2.3); `Width` accepted `Value::Int` (§7.3) |
 | `History`, `FadeMs`, `MaxRows` are not in the attribute table | Add to the attribute table (§2.3) |
 | `Theme` is missing `double_click_ms`; the dialog box has no title | `Theme.double_click_ms` (§4.1); `Title` attributes are the same as `DialogSpec.title` (§2.3, §6.1) |
-| `Count` is repeated with three `Segments` | Remove `Count`; the number of segments is the length of `Segments` (§4.3, §5.6) |
-| Battery bar binding conflicts with `Anim::Fill` | `Smooth` Property: library internal smoothing; bound Bar rejected `Anim::Fill` (§5.6) |
-| Sliding unit and starting point undefined | Logical canvas pixels; `slide_in` Slide in from viewport edge (§9.2) |
+| `Count` is repeated with three `Segments` | Delete `Count`; the number of segments is the length of `Segments` (§4.3, §5.6) |
+| Power bar binding conflicts with `Anim::Fill` | `Smooth` Properties: library internal smoothing; bound Bar rejected `Anim::Fill` (§5.6) |
+| The sliding unit and starting point are undefined | Logical canvas pixels; `slide_in` Slide in from the edge of the viewport (§9.2) |
 | Animation blocks the input range | `Slide` blocks the entire dialog box; `Reveal` does not block (§9.2) |
 | Letter keys penetrate when the modal box is opened | `Modal` consumes all keys and text; `Page` only consumes navigation keys (§8.6) |
 | The HUD focus conflict between §8.4 and §8.6 | The focus is only in the dialog box on the top of the stack, or `Edit` set by `set_focus` (§8.4) |
 | `DialogClosed` Value snapshot range | All named nodes in the dialog tree, including hidden and disabled, including `List.Selected` (§6.3) |
 | Busy status and `EscapePolicy` cannot be changed after pushing | Busy box mode; fixed when pushing, changes need to be pushed again (§6.2) |
 | `Gui` Thread | Only used in UI thread; simulates thread through host channel (§2.1) |
-| `Edit.Text` is set by code whether to send `TextChanged` | Not sent; only user input is sent (§8.3) |
+| `Edit.Text` Set by code whether to send `TextChanged` | Not sent; only user input is sent (§8.3) |
 | Prompt box position at cursor | Pointer lower right 12×16, flip and clamp (§4.4) |
 | The layout lacks the end editing interface and baseline | `end_edit(side, save)`; `load_layout` Record module baseline (§2.1, §11.6) |
 | `Tabs`, `Radar`, `Panel` Mapping | `Panel`→`Panel`; `Radar`→`External`; `Tabs`→`Row` Add four buttons (§11.1) |
 | Behavior when `[Layouts]` is missing; encoding | All `RetailLayout`, no problem; UTF-8 and BOM (§11.1) |
 | Arrangement of the upper and lower edges of the sidebar | Left and right vertical, top and bottom horizontal (§11.2) |
-| Picture upload timing | `preload(names, renderer)`; default is uploaded when first drawn (§12.2) |
+| Picture upload timing | `preload(names, renderer)`; The default is to upload when first drawn (§12.2) |
 | Intermediate texture format | Same as rendering format (§12.3) |
 | Each frame data of the radar viewport frame | `Prop::Rect` is passed to `CustomDraw` (§12.6) |
 | `ExternalPointer.local` Coordinate space | Texture pixel coordinates (§12.5) |
 | `OverrideChange.section` Format | Complete section name `Mine.Side` (§11.7) |
-| The definition locations of `ActivateOn`, `FontRole`, and `Fit` | are defined in §8.2, §12.4, and §12.2 respectively |
+| The definition locations of `ActivateOn`, `FontRole`, `Fit` | defined in §8.2, §12.4, §12.2 respectively |
 
 ## 19. Content not in this document <a id="19-不在本文档中的内容"></a>
 

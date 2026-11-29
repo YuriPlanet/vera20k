@@ -26,19 +26,19 @@ ForbidParallelAIQueues.Building=no ; boolean
 ForbidParallelAIQueues=false       ; boolean
 ```
 
-Die Tags gelten, es sei denn, `AllowParallelAIQueues=no`: Phobos setzt das Gate standardmäßig auf „Ja“ und Ares dokumentiert `no` als den Schalter, der das KI-Klonen stoppt. Bei geöffnetem Tor beansprucht das erste Fabrikgebäude einer Kategorie den Platz des Hauses. Ein zweites Gebäude derselben Kategorie beginnt nicht mit dem Bau, solange `ForbidParallelAIQueues.<Category>` für diese Kategorie festgelegt ist oder während die aktuelle Auswahl des Hauses für diese Kategorie (`Producing*TypeIndex`) `ForbidParallelAIQueues=yes` hat. Eine Einheit, ein Infanterist oder ein Flugzeug, die ihre Fabrik verlässt oder eine verbotene Kategorie/einen verbotenen Typ aufgibt, gibt den Platz frei, ebenso wie die Entfernung des Gebäudes, in dem er sich befindet (verkauft, zerstört oder nicht eingesetzt, ungenutzt oder nicht). Eine platzierte Struktur behält den Gebäudeplatz: Der Hook des Gebäudeausgangs (0x44531F) wird nie erreicht, da der Ausgang die Gebäudeauswahl des Hauses zu Beginn auf -1 setzt (0x444F3F) und der Vergleich vor dem Hook (0x44531B) dann fehlschlägt.
+Die Tags gelten, es sei denn, `AllowParallelAIQueues=no`: Phobos setzt das Gate standardmäßig auf „Ja“ und Ares dokumentiert `no` als den Schalter, der das KI-Klonen stoppt. Bei geöffnetem Tor beansprucht das erste Fabrikgebäude einer Kategorie den Platz des Hauses. Ein zweites Gebäude derselben Kategorie beginnt nicht mit dem Bau, solange `ForbidParallelAIQueues.<Category>` dieser Kategorie festgelegt ist oder während die aktuelle Wahl des Hauses für diese Kategorie (`Producing*TypeIndex`) `ForbidParallelAIQueues=yes` hat. Eine Einheit, ein Infanterist oder ein Flugzeug, die ihre Fabrik verlässt oder eine verbotene Kategorie/einen verbotenen Typ aufgibt, gibt den Platz frei, ebenso wie die Entfernung des Gebäudes, in dem er sich befindet (verkauft, zerstört oder nicht eingesetzt, ungenutzt oder nicht). Eine platzierte Struktur behält den Gebäudeplatz: Der Hook des Gebäudeausgangs (0x44531F) wird nie erreicht, da der Ausgang die Gebäudeauswahl des Hauses zu Beginn auf -1 setzt (0x444F3F) und der Vergleich vor dem Hook (0x44531B) dann fehlschlägt.
 
-Quelle: `RulesExt` liest `src/Ext/Rules/Body.cpp` ein, der TechnoType liest `src/Ext/TechnoType/Body.cpp`, `src/Ext/Building/Hooks.Production.cpp` (0x4401BB, 0x4502F4, 0x4CA07A, 0x444119, 0x444131, 0x443CCA, 0x44531F) und `HouseExt::OnDetach` in `src/Ext/House/Body.cpp`, was die `AnnounceInvalidPointer` Hook (0x7258D0, `src/Phobos.Ext.cpp`) greift nach einem entfernten Gebäude.
+Quelle: `RulesExt` liest `src/Ext/Rules/Body.cpp` ein, der TechnoType liest `src/Ext/TechnoType/Body.cpp`, `src/Ext/Building/Hooks.Production.cpp` (0x4401BB, 0x4502F4, 0x4CA07A, 0x444119, 0x444131, 0x443CCA, 0x44531F) und `HouseExt::OnDetach` ein `src/Ext/House/Body.cpp`, den der `AnnounceInvalidPointer` Hook (0x7258D0, `src/Phobos.Ext.cpp`) für ein entferntes Gebäude erreicht.
 
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
-- `rules/phobos_parallel_ai_queues.rs` – die `[GlobalControls]`-Lesungen und die Kategorieabfrage.
+- `rules/phobos_parallel_ai_queues.rs` – der `[GlobalControls]` liest und die Kategorieabfrage.
 - `rules/phobos_switch.rs` – ob Phobos (`RuleSet::phobos`) spielt, was `RuleSet::parallel_ai_queues_act` für jeden Hook unten zu Ares' Gate hinzufügt.
 - `rules/ruleset.rs` – Projektions- und Konfigurations-Hash.
 - `rules/object_type.rs` – pro Typ `ForbidParallelAIQueues=`.
 - `sim/ai_base_building.rs` – der Fabrikplatz pro Haus pro Kategorie, den auch die seriellen Warteschlangen von Ares unter `AllowParallelAIQueues=no` verwenden ([ares-building-house-hooks.md](ares-building-house-hooks.md)); Das Tor lässt nur einen der beiden in einem Spiel agieren.
 - `sim/production/factory_ai.rs` – das Starttor.
-- `sim/production/production_queue.rs` – die vorläufige Freigabe des Einheiten-/Infanterie-/Flugzeugausgangs, bevor FreeRadio und Platzierungsversuche wiederholt werden.
+- `sim/production/production_queue.rs` – die vorläufige Freigabe des Einheiten-/Infanterie-/Flugzeugausgangs, bevor FreeRadio und die Platzierung erneut versucht werden.
 - `sim/production/factory_lifecycle.rs` – die Abbruchfreigabe.
 - `sim/world/lifecycle/pointer_expiry.rs` – die Entfernungsfreigabe in der Pointer-Expiry-Broadcast.
 

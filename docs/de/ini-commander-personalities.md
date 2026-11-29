@@ -13,9 +13,9 @@ lang: de
 
 Eine *Persönlichkeit* ist ein benanntes Bündel aus zwei Dingen: einer Neigung des Auslösers der Scharmützel-KI und einer Reihe kurzer Feedback-Einträge, die wie bei einer Kampagnenübertragung über das Radarfilmfenster abgespielt werden. Das Datenmodell ist dem `AIPersonalityDefinition` (`Schemas/xsd/SkirmishAI/AssetTypeAIPersonalityDefinition.xsd` im RA3 MOD SDK) von Red Alert 3 nachempfunden. Bei den Clips handelt es sich um die Talking Heads von RA3, die im Bink-Format von RA2 neu kodiert wurden.
 
-Dies ist eine Produkterweiterung. gamemd hat weder Persönlichkeiten noch diese Videos, daher wird hier nicht eine native Adresse genannt: Die einzigen nativen Pfade, die es speist, sind diejenigen, auf die es projiziert (`draw_ai_trigger`, der Team-Timer, `House+0x565C`).
+Dies ist eine Produkterweiterung. gamemd hat weder Persönlichkeiten noch diese Videos, daher wird hier nichts auf eine native Adresse verwiesen: Die einzigen nativen Pfade, die es speist, sind diejenigen, auf die es projiziert (`draw_ai_trigger`, der Team-Timer, `House+0x565C`).
 
-**Zuweisung ist Opt-In.** Ein Haus, für das nichts angefordert wurde, behält personality = None, und jeder Verbraucher übernimmt seinen nativen Zweig: Kein Auslöser wird verweigert oder neu gewichtet, keine Teamverzögerung wird skaliert, kein Clip wird abgespielt. Einzelhandelsdaten – die überhaupt kein `[AIPersonalities]` haben – bleiben unberührt.
+**Zuweisung ist Opt-in.** Ein Haus, für das nichts angefordert wurde, behält `personality = None`, und jeder Verbraucher übernimmt seinen nativen Zweig: Kein Auslöser wird verweigert oder neu gewichtet, keine Teamverzögerung wird skaliert, kein Clip wird abgespielt. Einzelhandelsdaten – die überhaupt kein `[AIPersonalities]` haben – bleiben unberührt.
 
 ## Registrierung <a id="registry"></a>
 
@@ -51,24 +51,24 @@ Entry1.Timeout=9999999
 
 | Schlüssel | Wert | Standard | Was es tut |
 |---|---|---|---|
-| `Country=` | `[Countries]` Schlüssel, durch Komma oder Leerzeichen getrennt, auf jeden Fall; `*` oder `All` für jedes Land | abwesend = jedes Land | Welchen Ländern diese Persönlichkeit angeboten werden kann, mit der Granularität von `rules.ini` `Owner=`. Exakte Schlüsselübereinstimmung: keine Seitenerweiterung, keine `ParentCountry=`-Vererbung, daher funktioniert ein Land, das ein Mod unter seinem eigenen Namen hinzufügt, einfach. `Side=` wird nicht unterstützt: Es wurde neu formuliert, was ein `[Countries]`-Schlüssel bereits sagt, und ein Abschnitt, der es immer noch schreibt, wird mit einer Warnung ignoriert und nicht stillschweigend neu interpretiert. |
+| `Country=` | `[Countries]` Schlüssel, durch Komma oder Leerzeichen getrennt, auf jeden Fall; `*` oder `All` für jedes Land | abwesend = jedes Land | Welchen Ländern diese Persönlichkeit angeboten werden kann, in der `Owner=` Granularität von `rules.ini`. Genaue Schlüsselübereinstimmung: keine Seitenerweiterung, keine `ParentCountry=`-Vererbung, daher funktioniert ein Land, das ein Mod unter seinem eigenen Namen hinzufügt, einfach. `Side=` wird nicht unterstützt: Es wurde neu formuliert, was ein `[Countries]`-Schlüssel bereits sagt, und ein Abschnitt, der es immer noch schreibt, wird mit einer Warnung ignoriert und nicht stillschweigend neu interpretiert. |
 | `DisplayName=` | CSF-Schlüssel oder Klartext (256) | keine | Für einen Selektor. Die Simulation liest es nie. |
 | `DisplayDesc=` | CSF-Schlüssel oder Klartext (1024) | keine | Einzeilige Beschreibung für einen Selektor. Nie von der Simulation gelesen. |
 | `TriggerDeny=` | `[AITriggerTypes]` Schlüssel, durch Komma oder Leerzeichen getrennt | leer | Diese Auslöser beeinflussen die Auslosung dieses Hauses: nie gebaut, nie gezählt. |
 | `TriggerWeight.<id>=` | Prozent, `0..65535` | `100` | Dieser Auslöser wiegt `native * percent / 100`. |
 | `TriggerRatio=` | `0..100` | `100` | Der `+0x565C` Startwert des Hauses: wie oft ein Team-Creation-Pass überhaupt einen Auslöser auslöst. Niedrig = geduldig. `RatioAITriggerTeam=` und Trigger op 76 einer Karte überschreiben sie immer noch. |
-| `TeamDelayPercent=` | `1..1000` | `100` | Skalen `[General] TeamDelays=` für dieses Haus. Unter 100 Anstürmen, über 100 Ansammlungen. Der Phasenversatz von `175 * HouseIndex` ist nicht skaliert, daher starten immer noch nicht alle Häuser in einem Frame neu. |
+| `TeamDelayPercent=` | `1..1000` | `100` | Waage `[General] TeamDelays=` für dieses Haus. Unter 100 Anstürmen, über 100 Ansammlungen. Der Phasenversatz von `175 * HouseIndex` ist nicht skaliert, daher starten immer noch nicht alle Häuser bei einem Frame neu. |
 
-Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte zurückgesetzt, anstatt stillschweigend geklemmt zu werden. `TeamDelayPercent` erzeugt niemals eine Verzögerung unter einem Frame, da ein Neustart bei einem Frame bei Null dazu führen würde, dass ein Haus bei jedem Pass ein Team bilden würde.
+Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte zurückgesetzt, anstatt stillschweigend geklemmt zu werden. `TeamDelayPercent` erzeugt nie eine Verzögerung unter einem Frame, da ein Null-Frame-Neustart es einem Haus ermöglichen würde, bei jedem Pass ein Team zu bilden.
 
-### `TriggerWeight.<id>`` benötigt den echten Schlüssel <a id="triggerweight-needs-the-real-key"></a>
+### `TriggerWeight.<id>` benötigt den echten Schlüssel <a id="c36-needs-the-real-key"></a>
 
-`<id>` ist der **Abschnittsschlüssel** in `[AITriggerTypes]`, die Hex-Identität am Anfang der Zeile – `0CA2F7C0-G` oder eine bloße Hex-Zeichenfolge in Daten ohne Suffix. Es ist *nicht* das `Name=` (`Allied Anti-Nuke 1`) des Auslösers und kein Einheitenname.
+`<id>` ist der **Abschnittsschlüssel** in `[AITriggerTypes]`, die Hex-Identität am Anfang der Zeile – `0CA2F7C0-G` oder eine bloße Hex-Zeichenfolge in Daten ohne Suffix. Es ist *nicht* der `Name=` (`Allied Anti-Nuke 1`) des Auslösers und kein Einheitenname.
 
-- Das Präfix wird als Ganzes ohne Berücksichtigung der Groß-/Kleinschreibung abgeglichen ((`TriggerWeight.`, `triggerweight.`, `TRIGGERWEIGHT.` funktionieren alle), aber auf den Punkt muss unmittelbar der Schlüssel folgen: Ein Leerzeichen wird Teil des Schlüssels und entspricht nichts.
-- Ein Schlüssel, der mit keinem geladenen Trigger übereinstimmt, bewirkt nichts. Fügen Sie das `Name=` des Auslösers in einen Kommentar in derselben Zeile ein – dafür ist der Kommentar da.
+- Das Präfix wird als Ganzes ohne Berücksichtigung der Groß- und Kleinschreibung abgeglichen ((`TriggerWeight.`, `triggerweight.`, `TRIGGERWEIGHT.` funktionieren alle), aber auf den Punkt muss unmittelbar der Schlüssel folgen: Ein Leerzeichen wird Teil des Schlüssels und entspricht nichts.
+- Ein Schlüssel, der mit keinem geladenen Trigger übereinstimmt, bewirkt nichts. Fügen Sie das `Name=` des Triggers in einen Kommentar in derselben Zeile ein – dafür ist der Kommentar gedacht.
 - `5000` ist der Wächter des Selektors zum Löschen der Kandidatenliste. Es markiert eher den Vorrang als die Größe, daher wird kein Prozentsatz darauf angewendet.
-- `0` ist eine sanfte Deaktivierung: Der Trigger bleibt in der Tabelle, gewinnt aber nie. Verwenden Sie `TriggerDeny=`, um es vollständig zu entfernen.
+- `0` ist eine Soft-Deaktivierung: Der Trigger bleibt in der Tabelle, gewinnt aber nie. Verwenden Sie `TriggerDeny=`, um es vollständig zu entfernen.
 
 ### Feedback-Einträge <a id="feedback-entries"></a>
 
@@ -77,7 +77,7 @@ Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte 
 | Schlüssel | Wert | Standard |
 |---|---|---|
 | `EntryN.Key=` | eines der folgenden sechs Ereignisse | erforderlich – ein Eintrag ohne ihn kann nicht ausgelöst werden |
-| `EntryN.Video=` | eine `[Videos]`-Taste, z.B. `AWAGR1` | none (der Eintrag kann nichts abspielen) |
+| `EntryN.Video=` | ein `[Videos]` Schlüssel, z.B. `AWAGR1` | none (der Eintrag kann nichts abspielen) |
 | `EntryN.To=` | `ALLIES`, `ENEMIES`, `NEUTRAL`, kombiniert mit Kommas oder Leerzeichen | `ALL` |
 | `EntryN.Timeout=` | Sekunden bevor derselbe Eintrag erneut ausgelöst werden kann; ein negativer Wert oder das Fehlen bedeutet keine Begrenzung | keine Begrenzung |
 
@@ -88,7 +88,7 @@ Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte 
 | Veranstaltung | Wird ausgelöst, wenn | Gesprochen von |
 |---|---|---|
 | `StartGame` | das Spiel beginnt | ein Freund |
-| `InTrouble` | Die Gebäudezahl des Hauses fällt um `TroubleBuildingsLost=` | unter die eigene Höchstwassermarke ein Freund |
+| `InTrouble` | Die Gebäudeanzahl des Hauses fällt um `TroubleBuildingsLost=` | unter die eigene Höchstwassermarke ein Freund |
 | `FirstSeen` | Eine Einheit, Struktur oder ein Flugzeug des Hauses steht zuerst in einer Zelle, die der lokale Spieler sehen kann | ein Gegner |
 | `DefeatedLocalPlayer` | Dieses Haus hat den lokalen Spieler besiegt | ein Gegner |
 | `DefeatedByLocalPlayer` | Der lokale Spieler hat dieses Haus zerstört | wer auch immer verloren hat |
@@ -112,14 +112,14 @@ Assign.Computer1=Warren
 | Schlüssel | Standard | Wirkung |
 |---|---|---|
 | `Enabled=` | `yes` | `no` spielt keine Clips ab. Jedes Computerhaus behält seine Persönlichkeit und damit seine `TriggerDeny=` / `TriggerWeight.` / Taktneigung. |
-| `Personalities=` | `yes` | `no` verleiht keinem Haus überhaupt eine Persönlichkeit: die KI des Einzelhandels, die Gewichte unverändert, keine Clips. Das ist es, was eine Karte mit voreingestellter KI (Tower Defense, eine geskriptete Mission) will. |
-| `TroubleBuildingsLost=` | `1` | Gebäude, die ein Haus aufgrund seiner eigenen Hochwassermarke verlieren muss, bevor `InTrouble` es brennt. Mindestens 1. |
-| `TroubleQuiet=` | `180` | Sekundenlange Stille nach einem `InTrouble`-Clip, dessen Eintrag kein `Timeout=` nennt. |
-| `Assign.<house>=` | keine | Benennt eine Persönlichkeit für einen Startslot – `Computer1`…`ComputerN`, die gleichen Namen, die das Startprotokoll druckt. Die Testnaht, bis ein Selektor vorhanden ist; Das eigene `commander`-Feld eines Slots ist diesem überlegen. |
+| `Personalities=` | `yes` | `no` verleiht keinem Haus überhaupt eine Persönlichkeit: Einzelhandels-KI, Gewichte unberührt, keine Clips. Das ist es, was eine Karte mit voreingestellter KI (Tower Defense, eine geskriptete Mission) will. |
+| `TroubleBuildingsLost=` | `1` | Gebäude, die ein Haus aufgrund seiner eigenen Hochwassermarke verlieren muss, bevor `InTrouble` brennt. Mindestens 1. |
+| `TroubleQuiet=` | `180` | Sekunden der Stille nach einem `InTrouble`-Clip, dessen Eintrag kein `Timeout=` nennt. |
+| `Assign.<house>=` | keine | Benennt eine Persönlichkeit für einen Startslot – `Computer1`…`ComputerN`, die gleichen Namen, die im Startprotokoll gedruckt werden. Die Testnaht, bis ein Selektor vorhanden ist; Das eigene `commander`-Feld eines Slots ist diesem überlegen. |
 
-Der Player verfügt außerdem über das Feld „Commander-Clips“ auf der Seite „Gameplay“ der Optionen (`[VERA] CommanderFeedback=`, Standardeinstellung aktiviert), das die Clips stummschaltet, ohne die Daten zu berühren. Es ist nur Präsentation: Die Persönlichkeit und ihre Strategie bleiben bestehen. Es kann sich während eines Gefechts ändern (im Menü eines Online-Spiels wird es weggelassen, da dort kein Clip abgespielt wird): Wenn es nicht angekreuzt ist, schauen die Kommandeure weiter zu und geben das, was sie sehen, unausgesprochen aus.
+Der Player verfügt außerdem über das Feld „Commander-Clips“ auf der Seite „Gameplay“ der Optionen (`[VERA] CommanderFeedback=`, standardmäßig aktiviert), das die Clips stummschaltet, ohne die Daten zu berühren. Es ist nur Präsentation: Die Persönlichkeit und ihre Strategie bleiben bestehen. Es kann sich während eines Gefechts ändern (im Menü eines Online-Spiels wird es weggelassen, da dort kein Clip abgespielt wird): Wenn es nicht angekreuzt ist, schauen die Kommandeure weiter zu und geben das, was sie sehen, unausgesprochen aus.
 
-Möglichkeiten, für ein Haus „kein Kommandant“ zu sagen: `Assign.Computer2=none` (auch `off` oder `silent`) oder die zurückhaltende Persönlichkeit `Standard` – keine Clips, keine Neigung, die KI des Einzelhandels. `Standard` wird niemals ausgelost; es existiert, um benannt zu werden.
+Möglichkeiten, für ein Haus „kein Kommandant“ zu sagen: `Assign.Computer2=none` (auch `off` oder `silent`) oder die zurückhaltende Persönlichkeit `Standard` – keine Clips, keine Neigung, die KI des Einzelhandels. `Standard` wird nie per Losverfahren vergeben; es existiert, um benannt zu werden.
 
 ## Verifizieren <a id="verifying"></a>
 
@@ -137,7 +137,7 @@ Pro Spiel, sobald das Szenario erstellt ist:
 Commander feedback active: 6 personalities, 3 computer houses with a commander; local=Americans; speakers: Computer1 (Warren, ally), Computer2 (Oleg, enemy) …
 ```
 
-`0 computer houses with a commander` mit `Personalities=yes` bedeutet, dass nichts angefordert wurde – was der Standardstatus und kein Fehler ist. Fügen Sie eine `Assign.`-Zeile hinzu.
+`0 computer houses with a commander` mit `Personalities=yes` bedeutet, dass nichts angefordert wurde – was der Standardzustand und kein Fehler ist. Fügen Sie eine `Assign.`-Zeile hinzu.
 
 Jeder abgespielte Clip protokolliert eine eigene Zeile:
 

@@ -23,7 +23,7 @@ Keine Stärkekontrolle, keine CVD-sichere Palette, keine Formredundanz, keine ge
 
 ## Die Kontrolle <a id="the-control"></a>
 
-Ein `Setting::List` auf der Seite `Display` blieb als `[VERA] ColorVisionMode=<int>` erhalten.
+Ein `Setting::List` auf der Seite `Display` blieb als `[VERA] ColorVisionMode=<int>` bestehen.
 
 | Zeile | `ini_value` | Matrix | Bedeutung |
 |---|---|---|---|
@@ -33,9 +33,9 @@ Ein `Setting::List` auf der Seite `Display` blieb als `[VERA] ColorVisionMode=<i
 | `Red-green, red type` | 3 | Protanopie | Protanopie / Protanomalie |
 | `Blue-yellow` | 4 | Tritanopie | Tritan-Defekte |
 
-`Not sure? (red-green)` und `Red-green, green type` sind die **gleiche Matrix**. Beim ersten handelt es sich um eine Abkürzung zur Kennzeichnung von Spielern, die ihren Mangel nicht benennen können, und nicht um einen fünften Filter. In einer eigenen Zeile steht, welche Korrektur es verwendet. Unbekannte oder außerhalb des gültigen Bereichs liegende INI-Werte werden auf `Off` zurückgesetzt, sodass ein handbearbeitetes Profil niemals einen Filter aktiviert, den der Build nicht kennt.
+`Not sure? (red-green)` und `Red-green, green type` sind die **gleiche Matrix**. Beim ersten handelt es sich um eine Abkürzung zur Kennzeichnung von Spielern, die ihren Mangel nicht benennen können, und nicht um einen fünften Filter. In einer eigenen Zeile steht, welche Korrektur es verwendet. Unbekannte oder außerhalb des gültigen Bereichs liegende INI-Werte fallen auf `Off` zurück, sodass ein handbearbeitetes Profil niemals einen Filter aktiviert, den der Build nicht kennt.
 
-Die Statuszeilenhilfe muss in jeder ausgelieferten Sprache (`shell_text::every_status_help_fits_the_status_line_in_every_language`) in eine Zeile passen, sodass der ausgelieferte Text nur das enthält, was ein Spieler benötigt, bevor er den Schalter umlegt: Er wird sofort angewendet (im Gegensatz zu `HouseColorStrength`s „Der nächste Kampf nutzt ihn“), die Farbtöne werden verschoben, anstatt dass das Originalbild wiederhergestellt wird, und `Off` kehrt in den Einzelhandel zurück. „Nicht sicher? (rot-grün)“ sagt, was `Generic` tut; Die geringe Zuverlässigkeit und Seltenheit des blau-gelben Modells (< 0,01 % der Männer) werden hier erfasst und im einzeiligen Statustext nicht berücksichtigt. Der Einstellungsbildschirm selbst wird durch den Filter gezeichnet und dient daher gleichzeitig als Live-Vorschau.
+Die Statuszeilenhilfe muss in jeder ausgelieferten Sprache (`shell_text::every_status_help_fits_the_status_line_in_every_language`) in eine Zeile passen, sodass der ausgelieferte Text nur das enthält, was ein Spieler benötigt, bevor er den Schalter umlegt: Er wird sofort angewendet (im Gegensatz zu `HouseColorStrength`s „Die nächste Schlacht nutzt es“), die Farbtöne werden verschoben, anstatt dass das Originalbild wiederhergestellt wird, und `Off` kehrt in den Einzelhandel zurück. „Nicht sicher? (rot-grün)“ sagt, was `Generic` macht; Die geringe Zuverlässigkeit und Seltenheit des blau-gelben Modells (< 0,01 % der Männer) werden hier erfasst und im einzeiligen Statustext nicht berücksichtigt. Der Einstellungsbildschirm selbst wird durch den Filter gezeichnet und dient daher gleichzeitig als Live-Vorschau.
 
 ## Abdeckung: Warum keine Kraftkontrolle <a id="coverage-why-no-strength-control"></a>
 
@@ -50,7 +50,7 @@ Die beiden Funktionen ergänzen sich und sind nicht redundant, und das macht das
 | Unterscheiden Sie acht Teams im Kampf (farbschwach) | Band Boost (#3453, versendet) |
 | Lesen Sie *alle* farbcodierten Informationen auf dem Bildschirm (farbenblind) | Final-Frame-Filter (diese Spezifikation) |
 
-Band Boost betrifft nur die `[Colors]` Rampen mit 16 Farbtönen und ihre Verbraucher (Sprite-Atlas, Voxel-Rampentextur, Radarpunkte, Ziellinien, Seitenleistenreihen). Der Filter berührt jedes Pixel, einschließlich Gesundheitsstreifen, Auswahlklammern, Erz, Superwaffenanzeigen, Laser, Menüakzente und den Optionsbildschirm selbst. Ein farbschwacher Spieler, der nur die Teamidentität benötigt, muss den Filter nie aktivieren.
+Der Band-Boost betrifft nur die 16-Farben-`[Colors]`-Rampen und ihre Verbraucher (Sprite-Atlas, Voxel-Rampentextur, Radarpunkte, Ziellinien, Seitenleistenreihen). Der Filter berührt jedes Pixel, einschließlich Gesundheitsstreifen, Auswahlklammern, Erz, Superwaffenanzeigen, Laser, Menüakzente und den Optionsbildschirm selbst. Ein farbschwacher Spieler, der nur die Teamidentität benötigt, muss den Filter nie aktivieren.
 
 Rest, aufgezeichnet, aber nicht umgesetzt: Band-Boost hilft farbschwachen Spielern nicht, *Nicht-Team*-UI-Farben zu lesen. Sollte sich herausstellen, dass dies bei Spieltests von Bedeutung ist, handelt es sich bei der Lösung um eine mildere Voreinstellung desselben Filters und nicht um einen zweiten Mechanismus.
 
@@ -113,8 +113,8 @@ Das frühere Problem „zwei nicht übereinstimmende Matrixmodelle“ wird durch
 
 Bei der Überprüfung des Codes wurden zwei nicht offensichtliche Einschränkungen festgestellt:
 
-- Hängen Sie den neuen Schlüssel **am Ende** des Arrays `vera` an. Der Test `options_profile.rs:1583-1588` bestätigt einen zusammenhängenden Lauf der ersten zehn `[VERA]` Zeilen; Durch Einfügen in der Mitte wird es unterbrochen.
-- Fügen Sie das neue `Setting::List` zum Array `every` in `options.rs:2172-2238` (`every_control_is_on_exactly_one_page`) hinzu, andernfalls schlägt dieser Test fehl. Es gibt keine Golden-Profile-Datei; Die beiden `formatted_sections()`-Tests leiten ihre Erwartungen aus dem Array ab.
+- Hängen Sie den neuen Schlüssel **am Ende** des `vera`-Arrays an. Der Test `options_profile.rs:1583-1588` bestätigt einen zusammenhängenden Lauf der ersten zehn `[VERA]` Zeilen; Durch Einfügen in der Mitte wird es unterbrochen.
+- Fügen Sie das neue `Setting::List` zum Array `every` in `options.rs:2172-2238` (`every_control_is_on_exactly_one_page`) hinzu, andernfalls schlägt dieser Test fehl. Es gibt keine Golden-Profile-Datei; Die beiden `formatted_sections()` Tests leiten ihre Erwartungen aus dem Array ab.
 
 Fügen Sie die Aufzählung in `src/ui/` neben `HealthBarMode` ein (es besitzt seine i18n-Labels) und die Matrixkonstanten in `src/render/` neben dem Pass. `rules/` ist der Kern und dies ist ein reines Präsentationsproblem; Stellen Sie dort keinen Tisch auf. Behalten Sie einen Besitzer für den Modus: das Profilfeld, lesen Sie jeden Frame über einen Accessor.
 
@@ -124,23 +124,23 @@ Fügen Sie die Aufzählung in `src/ui/` neben `HealthBarMode` ein (es besitzt se
 |---|---|
 | Neue Dateien | `src/render/color_vision.rs`, `src/render/color_vision.wgsl` |
 | Moduldeklaration | `src/render/mod.rs:22-111` |
-| Passinhaber / Bau | `src/render/gpu.rs`: `GpuContext` besitzt ein `ColorVisionFilter`; kein `RendererState`-Feld, keine Größenänderungsverdrahtung – der Pass erstellt seinen Snapshot neu, wenn sich die Frame-Ausdehnung oder das Format ändert |
+| Passinhaber / Bau | `src/render/gpu.rs`: `GpuContext` besitzt einen `ColorVisionFilter`; kein `RendererState`-Feld, keine Größenänderungsverdrahtung – der Pass erstellt seinen Snapshot neu, wenn sich die Frame-Ausdehnung oder das Format ändert |
 | Einfügepunkt | `src/app/frame.rs` nach `timer.end_frame`, vor `queue.submit` / `output.present`, plus jedem anderen direkten gegenwärtigen Pfad (siehe unten) |
 | Vollbild-Passvorlage | `src/render/chrono_screen.rs` (Shader-Quelle + codierte Ansichten), `src/render/depth_shift.rs` (minimal), `src/render/scaled_copy.rs:404-475` (Pipeline + Dual-Shader-Test) |
 | Lesen/Schreiben mit gleicher Textur | `src/render/screen_presentation.rs:12-60` |
-| sRGB-Helfer | `src/render/webgl.rs`: `srgb_wgsl()` (geteilt `srgb_encode` / `srgb_decode` von `palette_light.wgsl`) |
+| sRGB-Helfer | `src/render/webgl.rs`: `srgb_wgsl()` (gemeinsam mit `srgb_encode` / `srgb_decode` von `palette_light.wgsl`) |
 
 Voraussetzungen für den Pass:
 
 - Ein Vollbild-Dreieck (`draw(0..3)`), `texture_2d<f32>` + `textureLoad`, eine einzelne Uniform, die die 3x3-Matrix hält. Keine Speicherpuffer, keine Berechnung, keine neu interpretierten Ansichten – der WebGL2-Fallback hat nichts davon (`src/render/webgl.rs:1-14`).
-- Zuerst `copy_texture_to_texture(output.texture -> scratch)`, dann mit der Scratch-Bindung in `output.texture` rendern; wgpu verbietet das Lesen und Schreiben derselben Textur in einem Durchgang. Beide Oberflächenpfade legen `COPY_SRC` offen, einschließlich der Offscreen-Textur des Browsers `WebPresent` (`web_present.rs:30-33`).
-- **Ein Shader für beide Builds.** Die Oberflächentextur hat keine unnormierte Geschwisteransicht (`gpu.rs:424` legt `view_formats: vec![]` fest), daher binden beide Pfade normale sRGB-Ansichten: Hardware dekodiert beim Laden, der Shader ruft `srgb_encode` auf, wendet die Matrix an, klemmt, dann `srgb_decode` für den Speicher. Gespeicherte Bytes stimmen auf nativem und WebGL2 überein, es ist kein `encoded_format`- oder `fallback_*`-Paar erforderlich.
+- Zuerst `copy_texture_to_texture(output.texture -> scratch)`, dann mit der Scratch-Bindung in `output.texture` rendern; wgpu verbietet das Lesen und Schreiben derselben Textur in einem Durchgang. Beide Oberflächenpfade legen `COPY_SRC` offen, einschließlich der Offscreen-Textur `WebPresent` des Browsers (`web_present.rs:30-33`).
+- **Ein Shader für beide Builds.** Die Oberflächentextur hat keine unnormierte Geschwisteransicht (`gpu.rs:424` setzt `view_formats: vec![]`), daher binden beide Pfade normale sRGB-Ansichten: Hardware dekodiert beim Laden, der Shader ruft `srgb_encode` auf, wendet die Matrix an, klemmt, dann `srgb_decode` für den Speicher. Gespeicherte Bytes stimmen auf nativem und WebGL2 überein, es ist kein `encoded_format`- oder `fallback_*`-Paar erforderlich.
 - Überspringen Sie den gesamten Durchgang, wenn der Modus `Off` ist: kein Kopieren, kein Zeichnen, kein einheitliches Schreiben. Dadurch bleibt das Einzelhandelsbild byteidentisch und die Standardkosten liegen bei Null.
 - Validieren Sie den einzelnen zusammengesetzten Shader über Naga, indem Sie `scaled_copy.rs:457-475` folgen.
 
-**Warum dieser Einfügepunkt die Benutzeroberfläche abdeckt.** Die Benutzeroberfläche des Spiels wird in `composition_view` innerhalb von `render_game` gezeichnet (Phase 4-6 von `src/app/presentation/render/mod.rs`), aber Menüs, Punktebildschirme, Leistungsüberlagerung, Statustext, Bildschirmverwacklungen und der Software-Cursor werden direkt in `output.texture` in `frame.rs:1008-1464` gezeichnet. `scaled_copy.wgsl` ist nur ein Zoom-/Seitenleisten-Resampler, der in der Mitte des Bildes verwendet wird und bei 100 % Zoom vollständig übersprungen wird (`src/app/renderer_state.rs:62-95` verwendet ein einfaches `copy_texture_to_texture`). Nur ein Durchgang ganz am Ende von `frame.rs` sieht jedes Pixel.
+**Warum dieser Einfügepunkt die Benutzeroberfläche abdeckt.** Die Spiel-Benutzeroberfläche wird in `composition_view` innerhalb von `render_game` gezeichnet (Phase 4-6 von `src/app/presentation/render/mod.rs`), aber Menüs, Ergebnisbildschirme, Leistungsüberlagerung, Statustext, Bildschirmverwacklungen und der Software-Cursor werden direkt in `output.texture` in `frame.rs:1008-1464` gezeichnet. `scaled_copy.wgsl` ist nur ein Zoom-/Seitenleisten-Resampler, der in der Mitte des Bildes verwendet wird und bei 100 % Zoom vollständig übersprungen wird (`src/app/renderer_state.rs:62-95` verwendet einen einfachen `copy_texture_to_texture`). Nur ein Durchgang ganz am Ende von `frame.rs` sieht jedes Pixel.
 
-**Jeder vorhandene Pfad verwendet denselben Filter.** Der Fortschrittsbildschirm für das Laden der Karte wird außerhalb der Frame-Schleife synchron neu gezeichnet: `pump/render.rs` (`present_blank`, `present_native_loading`), `pump.rs` (`present_saved_game_loading`) und `frontend/startup_splash.rs` (`render_and_present`) jeweils einen Frame abrufen, senden und `output.present` selbst aufrufen. Ein nur an `frame.rs` angeschlossener Filter zeigte daher für die gesamte Ladung unkorrigierte Farben an. `GpuContext` besitzt den Filter und veröffentlicht die Matrix einmal pro Frame (`AppState::color_vision_matrix`); alle fünf gegenwärtigen Pfade rufen `gpu.encode_color_vision(...)` vor ihrem `submit` auf. Der Startup veröffentlicht den persistenten Modus vor dem ersten Splash, da noch kein `AppState` existiert und `Off` immer noch die gesamte GPU-Arbeit überspringt. Der Test `every_direct_present_path_encodes_the_shared_filter` schlägt fehl, wenn ein neuer direkter `output.present` Pfad den Aufruf vergisst.
+**Jeder vorhandene Pfad verwendet den gleichen Filter.** Der Kartenlade-Fortschrittsbildschirm wird außerhalb der Frame-Schleife synchron neu gezeichnet: `pump/render.rs` (`present_blank`, `present_native_loading`), `pump.rs` (`present_saved_game_loading`) und `frontend/startup_splash.rs` (`render_and_present`) erhalten jeweils einen Frame, senden ihn und rufen `output.present` selbst auf. Ein nur an `frame.rs` angeschlossener Filter zeigte daher für die gesamte Ladung unkorrigierte Farben an. `GpuContext` besitzt den Filter und veröffentlicht die Matrix einmal pro Frame (`AppState::color_vision_matrix`); Alle fünf vorhandenen Pfade rufen `gpu.encode_color_vision(...)` vor ihrem `submit` auf. Der Startup veröffentlicht den persistenten Modus vor dem ersten Splash, da noch kein `AppState` existiert und `Off` immer noch die gesamte GPU-Arbeit überspringt. Der Test `every_direct_present_path_encodes_the_shared_filter` schlägt fehl, wenn ein neuer direkter `output.present` Pfad den Aufruf vergisst.
 
 **Screenshots und Aufnahmen bleiben ungefiltert.** Alle Rücklesungen (`frame.rs:1471-1576`) werden früher im selben Befehlspuffer codiert als die Zeichnung des Filters, sodass sie den unkorrigierten Frame beobachten. Es muss kein Screenshot-Code geändert werden.
 
@@ -150,12 +150,12 @@ Voraussetzungen für den Pass:
 
 Fokussierte Tests durch Produktionscode, mit Grenzen statt Sweeps:
 
-1. `Off` veröffentlicht keine Matrix (der Durchgang wird übersprungen); Ohne verlorene Informationen bleibt `correction(I, shift)` die Identität, und jeder der drei Modi erweitert sich auf die oben kompilierten `CORRECT`-Konstanten mit Zeilensummen gleich 1. Eine reine Nur-VERA-Funktion benötigt kein natives Oracle oder Golden.
-2. `[VERA] ColorVisionMode=`-Roundtrips durch `apply_ini` / `transform_settings` und unbekannte Werte (`7`, `-1`, nicht numerisch) werden auf `Off` beschränkt, während nicht besessene Schlüssel erhalten bleiben.
+1. `Off` veröffentlicht keine Matrix (der Durchgang wird übersprungen); Ohne verlorene Informationen behält `correction(I, shift)` die Identität bei, und jeder der drei Modi erweitert sich auf die oben kompilierten `CORRECT`-Konstanten mit Zeilensummen gleich 1. Eine reine Nur-VERA-Funktion benötigt kein natives Oracle oder Golden.
+2. `[VERA] ColorVisionMode=` Roundtrips durch `apply_ini` / `transform_settings` und unbekannte Werte (`7`, `-1`, nicht numerisch) werden auf `Off` geklemmt, während nicht besessene Schlüssel erhalten bleiben.
 3. Die zusammengestellte WGSL (gemeinsam genutzte sRGB-Helfer + Pass-Body) wird durch Naga analysiert und validiert; Eine Quelle deckt sowohl natives als auch WebGL2 ab.
 4. Ein Quellwächter bestätigt, dass jeder Produktions-`output.present(`-Pfad `encode_color_vision` aufruft, sodass ein neues synchrones Repaint den Filter nicht stillschweigend löschen kann (die Ladebildschirm-Regression oben).
 
-Objektives Akzeptanzziel aus den Messungen von #3453 (Machado 2009 + CIEDE2000, `dE00 < 10` zeigt die gleiche Farbe an): Erhöhen Sie die schlechtesten Paare – DarkSky/Magenta 2,7 unter Deuteranopie, DarkGreen/Orange 1,4 unter Protanopie, DarkGreen/DarkSky 7,7 unter Tritanopie – über 10 unter dem passenden Modell. Ein normalsichtiger Rezensent kann nicht beurteilen, inwieweit die Farbtonverschiebung angenehm bleibt, daher ist **die endgültige Freigabe eines Spieltests durch einen Spieler mit Farbsehbehinderung erforderlich**; dE00 ist ein Proxy, kein Ersatz. Stellen Sie außerdem sicher, dass der zusätzliche Vollbilddurchgang bei 20.000 Einheiten keine messbare Regression der Framekosten darstellt, bevor Sie ihn als kostenlos betrachten.
+Objektives Akzeptanzziel aus den Messungen von #3453 (Machado 2009 + CIEDE2000, `dE00 < 10` liest sich als die gleiche Farbe): Erhöhen Sie die schlechtesten Paare – DarkSky/Magenta 2,7 unter Deuteranopie, DarkGreen/Orange 1,4 unter Protanopie, DarkGreen/DarkSky 7,7 unter Tritanopie – über 10 unter dem passenden Modell. Ein normalsichtiger Rezensent kann nicht beurteilen, inwieweit die Farbtonverschiebung angenehm bleibt, daher ist **die endgültige Freigabe eines Spieltests durch einen Spieler mit Farbsehbehinderung erforderlich**; dE00 ist ein Proxy, kein Ersatz. Stellen Sie außerdem sicher, dass der zusätzliche Vollbilddurchgang bei 20.000 Einheiten keine messbare Regression der Framekosten darstellt, bevor Sie ihn als kostenlos betrachten.
 
 ## Implementierungsstatus <a id="implementation-status"></a>
 
@@ -163,7 +163,7 @@ Alles davon ist reiner VERA-Präsentationscode:
 
 - Neu: `src/render/color_vision.rs` (Kompilierungszeit-Matrizen, das Bestehen, vier Tests) und `src/render/color_vision.wgsl` (ein Vollbild-Dreieck, gespeist mit den gemeinsamen sRGB-Helfern von `palette_light.wgsl`).
 - Der Filter lebt von `GpuContext` (`src/render/gpu.rs`), dem einzigen Besitzer, den jeder Frame-Ausgabepfad teilt. `app/frame.rs` veröffentlicht den Modus oben in `render_frame` und codiert ihn vor `submit`; Die vier synchronen Lade-/Splash-Present-Pfade kodieren dieselbe veröffentlichte Matrix.
-- Einstellungen: `ColorVisionMode` enum + `Setting::List` auf der Anzeigeseite, `[VERA] ColorVisionMode=`, die Launcher-Ereigniskette, ein Accessor pro Frame in `app/state.rs` und 7 neue `VERA:ColorVision*` Schlüssel in allen 10 Sprachdateien. `docs/index.md` verlinkt diese Datei als Feature-Dokument.
+- Einstellungen: `ColorVisionMode` enum + `Setting::List` auf der Anzeigeseite, `[VERA] ColorVisionMode=`, die Launcher-Ereigniskette, ein Frame-Accessor in `app/state.rs` und 7 neue `VERA:ColorVision*` Schlüssel in allen 10 Sprachdateien. `docs/index.md` verlinkt diese Datei als Feature-Dokument.
 - Map-Load-Repaints umgehen die Frame-Schleife, sodass alle fünf vorhandenen Pfade jetzt `GpuContext::encode_color_vision` gemeinsam nutzen, das von einem Quellwächter fixiert wird.
 
 Vorgeschlagene Validierung: `cargo check`; die vier oben aufgeführten Schwerpunkttests; `cargo test -p vera20k --lib` für Regressionen anderswo; ein `--profile fast` nativer Build zur visuellen Überprüfung. Spiel-Screenshots und Capture-Readbacks werden vor dem Filter codiert und bleiben unkorrigiert. Vergleichen Sie daher den Bildschirm selbst.

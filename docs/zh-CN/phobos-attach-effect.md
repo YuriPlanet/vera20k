@@ -111,7 +111,7 @@ AttachEffect.CumulativeRemoveMinCounts=
 AttachEffect.CumulativeRemoveMaxCounts=
 ```
 
-武器将其射击瞄准航母的持有效果(`TechnoClass_CanFire 0x6FC339`)：
+武器将其射击瞄准航母的持有效果（`TechnoClass_CanFire 0x6FC339`）：
 
 ```ini
 [SOMEWEAPON]
@@ -135,17 +135,17 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
 ## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
 
 - `rules/attach_effect.rs`：`[AttachEffectTypes]`目录（`AttachEffectTypeClass`，`Enumerable`，其条目在每个到达的规则传递上重新读取自己的部分，保留缺失键的先前值）。
-- `rules/phobos_crit.rs`和`sim/combat/crit.rs`：`Crit.*`块和每目标弹头通过；参见[critical hits](phobos-critical-hit.md)。
+- `rules/phobos_crit.rs` 和`sim/combat/crit.rs`：`Crit.*` 块和每目标弹头通过；参见[critical hits](phobos-critical-hit.md)。
 - `rules/warhead_type.rs`和`rules/object_type.rs`：上面列出了弹头侧和TechnoType侧`AttachEffect.*`。
-- `sim/attach_effect.rs`：一个实例的计时状态和每帧 AI 行走 — 初始延迟、重新创建延迟、持续时间刷新、持续时间刻度以及每个效果显示的动画 (`AttachEffectClass::AI`)。
+- `sim/attach_effect.rs`：一个实例的计时状态和每帧AI行走——初始延迟、重新创建延迟、持续时间刷新、持续时间刻度以及每个效果显示的动画（`AttachEffectClass::AI`）。
 - `sim/game_entity/attach_effect.rs`：运营商侧附加站点（`CreateAndAttach` 门、堆叠计数、源屋）。
 - `sim/combat/world_receiver.rs`：伤害时武器 - 死亡时过期/复仇武器（`0x702050`），反射伤害，以及在本地区域伤害之前运行 AttachEffect 列表和暴击的每个目标通道（`BulletClass_Detonate 0x46920B`，`MapClass_DamageArea 0x489286`）。
 - `sim/combat/fire_error.rs`和武器侧门：`Required`/`Disallowed`类型和组、计数、`CheckOnFirer`、`IgnoreFromSameSource`、`SameSourceOnly`、`Required.Any`/`Disallowed.Any`、`Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`)。
-- 演示：色调块为现有的损伤色调通道提供信息；航空母舰的`ForceDecloak`贯穿了普通斗篷的过渡。
+- 演示：色调块为现有的损伤色调通道提供信息；航母的`ForceDecloak`贯穿了库存斗篷的过渡。
 
 ## 残差 <a id="residuals"></a>
 
 - `LaserTrail.Type` 保留为原始关键文本：VERA20K 还没有 LaserTrail 目录或路径所有者，因此不会绘制任何路径。
 - `AllowTransfer` 被保留（`Nullable<bool>`、`AllowTransfer.Convert` 并列），但还没有传输站点消耗它。
-- `Duration.ApplyFirepowerMult` 按照读者存储的方式将火力乘数折叠到持续时间中； `ArmorMultiplier` 折叠到目标的装甲上，共享战斗统计数据所有者已经将Ares附件折叠起来。
-- 按目标传递仅在子弹爆炸和`DamageArea`的普通伤害臂中运行；特殊分支上的弹头（伊万炸弹、精神控制、时间、运动……）会跳过其针对每个目标的效果和前缀绘制。
+- `Duration.ApplyFirepowerMult`按照读者存储它的方式将火力乘数折叠到持续时间中； `ArmorMultiplier` 折叠到目标的装甲上，共享战斗统计数据所有者已经折叠了Ares附件。
+- 按目标传递仅在子弹爆炸和`DamageArea`的普通伤害臂中运行；特殊手臂上的弹头（伊万炸弹、精神控制、时间、运动……）会跳过其针对每个目标的效果和前缀绘制。

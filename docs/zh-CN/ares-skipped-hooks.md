@@ -132,7 +132,7 @@ lang: zh-CN
 |钩| Ares.dll |名称 |来源 |
 |---|---|---|---|
 | `0x53CB91` | `10053EF0` | IonBlastClass_DTOR | `Ext/WarheadType/Hooks.Ion.cpp` |
-| `0x53CC0D` | `10054190` | IonBlastClass_Update_DTOR | `Ext/WarheadType/Hooks.Ion.cpp` |
+| `0x53CC0D` | `10054190`| IonBlastClass_Update_DTOR | `Ext/WarheadType/Hooks.Ion.cpp` |
 | `0x4C2951` | `10056130` | EBolt_DTOR | `Ext/WeaponType/Hooks.Bolt.cpp` |
 | `0x4393F2` | `100569F0` | BombClass_SDDTOR | `Ext/WeaponType/Hooks.IvanBomb.cpp` |
 | `0x763226` | `10056F40` | WaveClass_DTOR | `Ext/WeaponType/Hooks.Wave.cpp` |
@@ -150,7 +150,7 @@ lang: zh-CN
 
 ## 保存流和标头（等效） <a id="save-stream-and-header-equivalent"></a>
 
-Ares 在 gamemd 的保存流之后写入自己的数据，将其读回，用 mod 和 Ares 版本标记保存头，并在加载对话框中隐藏来自另一个 mod 或 Ares 版本的保存（`0x559F48` 设置该行的其他版本标志）。 VERA20K 使用游戏的处理规则将 Ares 状态保存在其自己的快照 (serde) 中，并且其负载通过固定 ARTMD 哈希和 Ares 读取方式检查（`app::persistence::resource_load`、`rules::process_owner`）拒绝其他游戏的保存。启动挂钩和日志行仅修复日志。
+Ares 在 gamemd 的保存流之后写入自己的数据，将其读回，用 mod 和 Ares 版本标记保存头，并在加载对话框中隐藏来自另一个 mod 或 Ares 版本的保存（`0x559F48` 设置该行的其他版本标志）。 VERA20K 使用游戏的处理规则将 Ares 状态保存在其自己的快照 (serde) 中，并且其负载通过固定 ARTMD 哈希和 Ares 读取方式检查（`app::persistence::resource_load`、`rules::process_owner`）拒绝另一个游戏的保存。启动挂钩和日志行仅修复日志。
 
 |钩| Ares.dll |名称 |来源 |
 |---|---|---|---|
@@ -193,7 +193,7 @@ Ares 的启动和退出挂钩、其命令行开关（`-LOG`、`-CD`、`-NOLOGO`�
 
 ## 复制保护（同等） <a id="copy-protection-equivalent"></a>
 
-Ares 回答 CD 和启动器检查已通过，并跳过了炸毁玩家基础的复制保护检查 (`0x55CFDF` -> `0x55D059`)。 VERA20K 没有这些检查，因此它的播放方式与 Ares 相同。
+Ares 回答 CD 和启动器检查已通过，并跳过了炸毁玩家基地的复制保护检查（`0x55CFDF` -> `0x55D059`）。 VERA20K 没有这些检查，因此它的播放方式与 Ares 相同。
 
 |钩| Ares.dll |名称 |来源 |
 |---|---|---|---|

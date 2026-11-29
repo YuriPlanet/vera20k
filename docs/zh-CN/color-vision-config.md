@@ -11,19 +11,19 @@ lang: zh-CN
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
 
-> 最终范围，已实施。这是规范和功能文档（链接自`docs/index.md`）。早期的草案记录了替代方案和悬而未决的问题；他们在这里得到解决。请参阅“实施状态”了解已发布的形状，并参阅“残差”了解仍需要验证的内容。
+> 最终范围，已实施。这是规范和功能文档（从 `docs/index.md` 链接）。早期的草案记录了替代方案和悬而未决的问题；他们在这里得到解决。请参阅“实施状态”了解已发布的形状，并参阅“残差”了解仍需要验证的内容。
 
 所有这些都是 VERA 专用的演示扩展。 gamemd 没有等效项，因此没有可引用的本机函数/地址，并且 gamemd 派生的数字内核的本机 Oracle 规则不适用。 `sim/`、网络、保存或回放没有任何内容；如果没有不同步，两个客户端可能会有所不同。
 
 ## 决定 <a id="decision"></a>
 
-**在最终合成帧上发送**选项中的一个下拉菜单和一个全视口道尔顿化过滤器。**该选择将在下一帧上生效。过滤器在帧中最后运行，在绘制游戏世界、侧边栏、UI、菜单和每个覆盖层之后，因此整个屏幕一起重新着色。 `Off` 是默认值，会短路该过程。
+**在最终合成帧上发送**选项中的一个下拉菜单和一个全视口道尔顿化过滤器。**该选择将在下一帧上生效。过滤器在帧中最后运行，在绘制游戏世界、侧边栏、UI、菜单和每个覆盖层之后，因此整个屏幕一起重新着色。 `Off` 是默认值并短路该通道。
 
 没有强度控制，没有 CVD 安全调色板，没有形状冗余，没有共享运行时配置文件，没有 Machado 矩阵。原因如下。
 
 ## 控制 <a id="the-control"></a>
 
-`Display` 页面上的一个`Setting::List`，保留为`[VERA] ColorVisionMode=<int>`。
+`Display` 页面上的一个`Setting::List` 保留为`[VERA] ColorVisionMode=<int>`。
 
 |行| `ini_value` |矩阵|意义|
 |---|---|---|---|
@@ -33,15 +33,15 @@ lang: zh-CN
 | `Red-green, red type` | 3 |红色盲 |红色盲 / 红色弱视 |
 | `Blue-yellow` | 4 |蓝色盲 | Tritan 缺陷 |
 
-`Not sure? (red-green)` 和`Red-green, green type` 是**相同的矩阵**。第一个是为那些无法指出自己缺陷的玩家提供的标签快捷方式，而不是第五个过滤器；它自己的行表明它使用哪种校正。未知或超出范围的 INI 值会回退到 `Off`，因此手动编辑的配置文件永远不会启用构建不知道的过滤器。
+`Not sure? (red-green)` 和`Red-green, green type` 是**相同的矩阵**。第一个是为那些无法指出自己缺陷的玩家提供的标签快捷方式，而不是第五个过滤器；它自己的行表明它使用哪种校正。未知或超出范围的 INI 值会回退到`Off`，因此手动编辑的配置文件永远不会启用构建不知道的过滤器。
 
-状态行帮助必须适合每种发布语言的一行（`shell_text::every_status_help_fits_the_status_line_in_every_language`），因此发布的文本仅包含玩家在打开开关之前需要的内容：它立即应用（与`HouseColorStrength`的“下一场战斗使用它”不同），色调发生变化而不是恢复原始图像，并且`Off`返回零售。 “不确定？（红-绿）”表示`Generic` 的作用；蓝黄色模型的低可靠性和稀有性（< 0.01% 的男性）被记录在这里，并被排除在一行状态文本之外。设置屏幕本身是通过过滤器绘制的，因此它兼作实时预览。
+状态行帮助必须适合每种发布语言（`shell_text::every_status_help_fits_the_status_line_in_every_language`）的一行，因此发布的文本仅包含玩家在打开开关之前需要的内容：它立即应用（与`HouseColorStrength`的“下一场战斗使用它”不同），色调发生变化而不是恢复原始图像，并且`Off`返回零售。 “不确定？（红-绿）”表示`Generic` 的作用；蓝黄色模型的低可靠性和稀有性（< 0.01% 的男性）被记录在这里，并被排除在一行状态文本之外。设置屏幕本身是通过过滤器绘制的，因此它兼作实时预览。
 
 ## 覆盖范围：为什么没有力度控制 <a id="coverage-why-no-strength-control"></a>
 
 之所以考虑严重程度，是因为大约四分之三的红绿色缺陷患者是色*弱*，而不是色*盲*：他们的视锥反应曲线太接近，而不是缺失。全强度二色性矩阵针对二色性进行校准并对其进行过度校正。
 
-**产品决策：已发货的 Team Color Strength（`[VERA]` `HouseColorStrength=`，VERA PR #3453）已经为战斗中的人群提供服务。** 提高八种房屋颜色的饱和度和价值准确地解决了异常三色视者所面临的“差异被压缩”问题，而无需改变任何色调。添加严重性滑块将在已经起作用的温和修正之上进行第二次更严厉的修正；它还需要色盲游戏测试来校准，这是正常视力维护者无法做到的。因此过滤器每种类型都保持二进制。
+**产品决策：已发货的 Team Color Strength（`[VERA]` `HouseColorStrength=`，VERA PR #3453）已经为战斗中的人群提供服务。** 提高八种颜色的饱和度和价值准确地解决了异常三色视者所面临的“差异被压缩”问题，而无需改变任何色调。添加严重性滑块将在已经起作用的温和修正之上进行第二次更严厉的修正；它还需要色盲游戏测试来校准，这是正常视力维护者无法做到的。因此过滤器每种类型都保持二进制。
 
 这两个功能是互补的，而不是冗余的，这就是使这对功能完整的原因：
 
@@ -113,10 +113,10 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 
 检查代码时发现两个不明显的约束：
 
-- 将新密钥附加到 `vera` 数组的**末尾**。测试 `options_profile.rs:1583-1588` 断言前十个 `[VERA]` 行是连续运行的；插入中间会破坏它。
-- 将新的`Setting::List` 添加到`options.rs:2172-2238` (`every_control_is_on_exactly_one_page`) 中的`every` 数组，否则测试失败。没有黄金配置文件；两个 `formatted_sections()` 测试从数组中得出它们的期望。
+- 将新密钥附加到`vera` 数组的**末尾**。测试 `options_profile.rs:1583-1588` 断言前十个 `[VERA]` 行是连续运行的；插入中间会破坏它。
+- 将新的`Setting::List` 添加到`options.rs:2172-2238` (`every_control_is_on_exactly_one_page`) 中的`every` 数组，否则测试将失败。没有黄金配置文件；两个 `formatted_sections()` 测试从数组中得出它们的期望。
 
-将枚举放在 `src/ui/` 中，与 `HealthBarMode` 一起（它拥有其 i18n 标签），并将矩阵常量放在通道旁边的 `src/render/` 中。 `rules/` 是核心，这是一个纯粹的演示问题；不要在那里放桌子。为该模式保留一个所有者：配置文件字段，通过一个访问器读取每一帧。
+将枚举放在 `src/ui/` 与 `HealthBarMode` 一起（它拥有其 i18n 标签），并将矩阵常量放在 `src/render/` 中的 pass 旁边。 `rules/` 是核心，这是纯粹的演示问题；不要在那里放桌子。为该模式保留一个所有者：配置文件字段，通过一个访问器读取每一帧。
 
 ### 最终帧传递 <a id="final-frame-pass"></a>
 
@@ -128,15 +128,15 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 |插入点 | `src/app/frame.rs` `timer.end_frame` 之后，`queue.submit` / `output.present` 之前，加上所有其他直接存在的路径（见下文）|
 |全屏通行证模板| `src/render/chrono_screen.rs`（shader_source + 编码视图）、`src/render/depth_shift.rs`（最小）、`src/render/scaled_copy.rs:404-475`（管道 + 双着色器测试）|
 |同纹理读/写 | `src/render/screen_presentation.rs:12-60` |
-| sRGB 助手 | `src/render/webgl.rs`：`srgb_wgsl()`（与`palette_light.wgsl`共享`srgb_encode`/`srgb_decode`）|
+| sRGB 助手 | `src/render/webgl.rs`：`srgb_wgsl()`（从`palette_light.wgsl`共享`srgb_encode` / `srgb_decode`）|
 
 通行证要求：
 
-- 一个全屏三角形 (`draw(0..3)`)、`texture_2d<f32>` + `textureLoad`、一个容纳 3x3 矩阵的统一体。没有存储缓冲区，没有计算，没有重新解释视图 - WebGL2 后备没有这些 (`src/render/webgl.rs:1-14`)。
-- 首先`copy_texture_to_texture(output.texture -> scratch)`，然后渲染到带有草稿边界的`output.texture`； wgpu 禁止一次性读取和写入相同的纹理。两个表面路径都公开`COPY_SRC`，包括浏览器的屏幕外`WebPresent`纹理(`web_present.rs:30-33`)。
+- 一个全屏三角形 (`draw(0..3)`)、`texture_2d<f32>` + `textureLoad`，一个包含 3x3 矩阵的制服。没有存储缓冲区，没有计算，没有重新解释视图 - WebGL2 后备没有这些 (`src/render/webgl.rs:1-14`)。
+- 首先`copy_texture_to_texture(output.texture -> scratch)`，然后渲染到带有草稿边界的`output.texture`； wgpu 禁止一次性读取和写入相同的纹理。两个表面路径都暴露`COPY_SRC`，包括浏览器的屏幕外`WebPresent`纹理(`web_present.rs:30-33`)。
 - **两个构建都使用一个着色器。** 表面纹理没有 unorm 同级视图（`gpu.rs:424` 设置 `view_formats: vec![]`），因此两条路径都绑定普通 sRGB 视图：加载时硬件解码，着色器调用 `srgb_encode`，应用矩阵、钳位，然后使用 `srgb_decode` 进行存储。存储的字节在本机和 WebGL2 上匹配，不需要 `encoded_format` 或 `fallback_*` 对。
 - 当模式为`Off`时跳过整个pass：不复制，不绘制，不统一写入。这使得零售图像字节相同并且默认成本为零。
-- 按照`scaled_copy.rs:457-475`，通过 naga 验证单个组装的着色器。
+- 按照 `scaled_copy.rs:457-475`，通过 naga 验证单个组装的着色器。
 
 **为什么这个插入点覆盖了UI。** 游戏UI被绘制到`render_game`内的`composition_view`（`src/app/presentation/render/mod.rs`的第4-6阶段），但菜单、得分屏幕、性能覆盖、状态文本、屏幕震动和软件光标直接绘制到`frame.rs:1008-1464`中的`output.texture`上。 `scaled_copy.wgsl` 只是一个在中帧使用的缩放/侧边栏重采样器，并且在 100% 缩放时完全跳过（`src/app/renderer_state.rs:62-95` 使用普通的 `copy_texture_to_texture`）。只有 `frame.rs` 最后的通道才能看到每个像素。
 
@@ -144,16 +144,16 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 
 **屏幕截图和捕获保持未过滤。** 所有回读 (`frame.rs:1471-1576`) 都比过滤器的绘制更早地在同一命令缓冲区中进行编码，因此它们观察到未校正的帧。无需更改屏幕截图代码。
 
-**浏览器构建不需要第二条路径。** 在 wasm 中，`GpuFrame.texture` 已经替换为离屏 sRGB `WebPresent` 纹理 (`src/render/gpu.rs:594-599`)； `WebPresent::present` 通过 unorm 视图读取其编码字节，然后将它们复制到 unorm 画布。过滤器将 sRGB 编码的字节写入同一纹理中，因此呈现效果保持不变。
+**浏览器构建不需要第二条路径。** 在 wasm 中，`GpuFrame.texture` 已经交换为离屏 sRGB `WebPresent` 纹理 (`src/render/gpu.rs:594-599`)； `WebPresent::present` 通过 unorm 视图读取其编码字节，然后将它们复制到 unorm 画布。过滤器将 sRGB 编码的字节写入同一纹理中，因此呈现效果保持不变。
 
 ## 测试和验收 <a id="tests-and-acceptance"></a>
 
 通过生产代码进行集中测试，使用边界而不是扫描：
 
 1. `Off` 不发布矩阵（跳过该过程）；没有丢失信息`correction(I, shift)`保持身份，并且三种模式中的每一种都扩展为上面编译的`CORRECT`常量，行总和等于1。纯VERA-only函数不需要本机oracle或golden。
-2. `[VERA] ColorVisionMode=` 通过 `apply_ini` / `transform_settings` 往返，未知值（`7`、`-1`、非数字）钳位到 `Off`，同时保留无主密钥。
+2. `[VERA] ColorVisionMode=` 通过`apply_ini` / `transform_settings` 往返，未知值（`7`、`-1`、非数字）钳位到`Off`，同时保留无主密钥。
 3. 组装好的WGSL（共享sRGB helpers + pass body）通过naga解析并验证；一个来源涵盖了原生和 WebGL2。
-4. 源代码防护断言每个生产`output.present(`路径都会调用`encode_color_vision`，因此新的同步重绘不能默默地删除过滤器（上面的加载屏幕回归）。
+4. 源代码防护断言每个生产 `output.present(` 路径都会调用 `encode_color_vision`，因此新的同步重绘无法默默地删除过滤器（上面的加载屏幕回归）。
 
 #3453 测量的客观接受目标（Machado 2009 + CIEDE2000，`dE00 < 10` 读取为相同颜色）：将最差的配对 — 绿盲下的 DarkSky/Magenta 2.7，红盲下的 DarkGreen/Orange 1.4，红盲下的 DarkGreen/DarkSky 7.7 — 在匹配模型下提高到 10 以上。正常视力的审核者无法判断色调变化保持舒适的程度，因此**最终签核需要由色觉缺陷的玩家进行一次游戏测试**； dE00 是一个代理，而不是替代品。在将其视为免费之前，还要确认额外的全屏通行证不是 20,000 单位的可测量帧成本回归。
 
@@ -161,10 +161,10 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 
 所有这些都是 VERA-only 演示代码：
 
-- 新功能：`src/render/color_vision.rs`（编译时矩阵、通过、四项测试）和`src/render/color_vision.wgsl`（一个全屏三角形，从`palette_light.wgsl` 提供共享 sRGB 帮助器）。
-- 过滤器位于 `GpuContext` (`src/render/gpu.rs`) 上，每个帧输出路径都共享该过滤器。 `app/frame.rs`在`render_frame`顶部发布模式，并在`submit`之前对其进行编码；四个同步加载/启动呈现路径编码相同的已发布矩阵。
-- 设置：显示页面上的 `ColorVisionMode` 枚举 + `Setting::List`、`[VERA] ColorVisionMode=`、启动器事件链、`app/state.rs` 中的每帧访问器以及所有 10 种语言文件中的 7 个新 `VERA:ColorVision*` 键。 `docs/index.md` 将此文件链接为功能文档。
-- 地图加载重绘绕过帧循环，因此所有五个当前路径现在共享 `GpuContext::encode_color_vision`，由源防护固定。
+- 新功能：`src/render/color_vision.rs`（编译时矩阵，通过，四项测试）和`src/render/color_vision.wgsl`（一个全屏三角形，从`palette_light.wgsl`提供共享的sRGB助手）。
+- 该过滤器位于 `GpuContext` (`src/render/gpu.rs`) 上，它是每个帧输出路径共享的所有者。 `app/frame.rs`在`render_frame`的顶部发布模式，并在`submit`之前对其进行编码；四个同步加载/启动呈现路径编码相同的已发布矩阵。
+- 设置：`ColorVisionMode` 枚举 + 显示页面上的 `Setting::List`、`[VERA] ColorVisionMode=`、启动器事件链、`app/state.rs` 中的每帧访问器以及所有 10 种语言文件中的 7 个新 `VERA:ColorVision*` 键。 `docs/index.md` 将此文件链接为功能文档。
+- 地图加载重绘绕过帧循环，因此所有五个现有路径现在共享 `GpuContext::encode_color_vision`，由源防护固定。
 
 建议验证：`cargo check`；上面列出的四项重点测试； `cargo test -p vera20k --lib` 用于其他地方的回归；用于目视检查的 `--profile fast` 本机构建。游戏屏幕截图和捕获回读在过滤器之前进行编码并且保持不变，因此请比较屏幕本身。
 

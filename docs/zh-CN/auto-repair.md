@@ -13,7 +13,7 @@ lang: zh-CN
 
 VERA 功能；在原版游戏中，玩家的建筑物等待扳手。
 
-在主菜单或比赛期间打开的菜单“选项”的游戏页面上勾选“自动修复”。从那时起，你的每座受损建筑物都会开始自行修复，就像你用扳手点击它一样。默认情况下它是关闭的，立即生效并与您的其他选项一起保存（选项文件中的`[VERA] AutoRepair=`）。
+在主菜单或比赛期间打开的菜单“选项”的游戏页面上勾选“自动修复”。从那时起，你的每座受损建筑物都会开始自行修复，就像你用扳手点击它一样。默认关闭，立即生效并与其他选项一起保存（选项文件中的`[VERA] AutoRepair=`）。
 
 ## 它的作用 <a id="what-it-does"></a>
 
@@ -34,4 +34,4 @@ VERA 功能；在原版游戏中，玩家的建筑物等待扳手。
 
 ## 代码 <a id="code"></a>
 
-`src/app/input/auto_repair.rs`；哪些建筑物想要的顺序是`buildings_wanting_repair` in `src/sim/production/production_repair.rs`；跳过的声音是`src/app/match_audio.rs`中的`QuietSounds`。
+`src/app/input/auto_repair.rs`；哪些建筑物想要的顺序是`src/sim/production/production_repair.rs`中的`buildings_wanting_repair`；跳过的声音是`src/app/match_audio.rs`中的`QuietSounds`。

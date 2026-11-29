@@ -50,9 +50,9 @@ Passengers.BySize=yes            ; the hold counts Size= (abduction only here)
 
 ## Ivan bombardiert in Ares-Spielen <a id="ivan-bombs-in-ares-games"></a>
 
-`PlantBomb` (Ares.dll 10055AE0) merkt sich die Platzierung der Waffe auf seiner Bombe, und jeder Bombenhaken liest die Schlüssel dieser Waffe vor den Regeln. Alle Techno-Pflanzen (0x438E86) und ein Sprengkopf mit `CellSpread` 0,5 oder mehr Pflanzen auf jedem Techno innerhalb von `(int)CellSpread` Ringen der Zelle seines Ziels außer dem Pflanzer (10056AF0). Ares ändert außerdem drei Bestandsregeln für jede Bombe: Ein Gebäude behält seine Bombe, wenn es erbeutet wird (0x448277 wird nach der Entschärfung wieder aufgenommen), ein sich entfaltendes MCV oder ein sich entfaltendes Gebäude übergibt seine Bombe dem, was sie wird (10045A80), und ein Tarnpflanzer behält das Guthaben seiner Bomben (0x725961). Flugzeuge behalten ein illegales Ziel bei der sechzehnten Frame-Überprüfung (0x6FA4C6).
+`PlantBomb` (Ares.dll 10055AE0) merkt sich die Platzierung der Waffe auf seiner Bombe, und jeder Bombenhaken liest die Schlüssel dieser Waffe vor den Regeln. Alle Techno-Pflanzen (0x438E86) und ein Sprengkopf mit `CellSpread` von 0,5 oder mehr Pflanzen auf jedem Techno innerhalb von `(int)CellSpread` Ringen der Zelle seines Ziels, außer dem Pflanzer (10056AF0). Ares ändert außerdem drei Bestandsregeln für jede Bombe: Ein Gebäude behält seine Bombe, wenn es erbeutet wird (0x448277 wird nach der Entschärfung wieder aufgenommen), ein sich entfaltendes MCV oder ein sich entfaltendes Gebäude übergibt seine Bombe dem, was sie wird (10045A80), und ein Tarnpflanzer behält das Guthaben seiner Bomben (0x725961). Flugzeuge behalten ein illegales Ziel bei der sechzehnten Frame-Überprüfung (0x6FA4C6).
 
-Die Detonation des Spielers auf einem einzelnen ausgewählten Träger über sich selbst ist Gamemds ([dormant-stock-rules.md](dormant-stock-rules.md#detonating-a-bomb-on-a-click)); Ares fragt danach am Eingang von What_Action (IvanBombsA 10056D30, Hook 0x6FFEC0), also antwortet auch ein Berserker oder Warped Carrier, überspringt den Stock Sprosse (IvanBombsB 10056D70, Hook 0x6FFF9E) und `TechnoExt::CanDetonateAttachedBomb` (100433A0) liest die `IvanBomb.CanDetonate*` der Landungswaffe über Regelschlüssel. Die rasanten und deaktivierten Ablehnungen des Klicks ließen ihn durch (0x51F1D8, 0x7388EB, 0x4D74EC); Der Klick von VERA sendet das Event direkt.
+Die Detonation des Spielers auf einem einzelnen ausgewählten Träger über sich selbst ist Gamemds ([dormant-stock-rules.md](dormant-stock-rules.md#detonating-a-bomb-on-a-click)); Ares fragt danach am Eingang von What_Action (IvanBombsA 10056D30, Hook 0x6FFEC0), also antwortet auch ein Berserker oder Warped Carrier, überspringt den Stock Sprosse (IvanBombsB 10056D70, Hook 0x6FFF9E) und `TechnoExt::CanDetonateAttachedBomb` (100433A0) liest den `IvanBomb.CanDetonate*` der Pflanzwaffe vor die Regeltasten. Die rasanten und deaktivierten Ablehnungen des Klicks ließen ihn durch (0x51F1D8, 0x7388EB, 0x4D74EC); Der Klick von VERA sendet das Event direkt.
 
 ## Entführer <a id="abductors"></a>
 
@@ -61,10 +61,10 @@ Die Detonation des Spielers auf einem einzelnen ausgewählten Träger über sich
 ## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
 
 - `rules/ares_weapon.rs`: `AresIvanBomb` und `AresAbductor` (Leser 10055520, Konstruktor 100548B0); `rules/weapon_type.rs`: `ApplyDamage` und `ProjectileRange`; `rules/object_type.rs`: die beiden TechnoType-Schlüssel. `IvanBomb.Warhead` und `Abductor.Anim` werden im geordneten Prozessor aufgelöst; Die beiden Hinweise sind mit den anderen Regelklängen verknüpft.
-- `sim/bomb.rs`: die Anlage, der Zünder, die Explosion, die Verkaufsdetonation, der Transfer, der Uhrenrahmen (100568C0) und das Detonate-Prädikat (`bomb_detonate_action`). `sim/combat/fire_error.rs` und den Cursor des Ingenieurs und klicken Sie auf `Simulation::bomb_detachable` lesen.
+- `sim/bomb.rs`: die Anlage, der Zünder, die Explosion, die Verkaufsdetonation, der Transfer, der Uhrenrahmen (100568C0) und das Detonate-Prädikat (`bomb_detonate_action`). `sim/combat/fire_error.rs` und den Cursor des Ingenieurs und klicken Sie auf „Lesen“ `Simulation::bomb_detachable`.
 - `sim/abduction.rs`: ConductAbduction; `sim/passenger.rs`: sein Halteschwanz.
-- `sim/projectile.rs`: die Reichweite, die ein FireAt-Geschoss hat und ausgibt.
-- `render/selection_overlay.rs` und `app/presentation/ui_overlays.rs`: das `IvanBomb.Image`-Bild (0x6F523C).
+- `sim/projectile.rs`: die Reichweite, die ein FireAt-Geschoss trägt und ausgibt.
+- `render/selection_overlay.rs` und `app/presentation/ui_overlays.rs`: die `IvanBomb.Image`-Grafik (0x6F523C).
 
 ## Nicht abgedeckt <a id="not-covered"></a>
 

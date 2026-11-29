@@ -20,17 +20,17 @@ PowerSurplus=50                   ; integer, the original's own key
 PowerSurplus.ScaleToDrainAmount=0 ; integer
 ```
 
-在计算机房建造消耗电力的东西之前，它会检查其输出是否覆盖其消耗加上新建筑的消耗；如果没有，它首先建造一座发电厂。原始版本在该检查中从输出中扣除了备用金额，但将其保留为零，并且从不使用自己的`[AI] PowerSurplus=`（零售集50）。使用`EnablePowerSurplus=yes`，剩余电量为`PowerSurplus`，因此房子可以更快地建造工厂，并且更少出现电力不足的情况。
+在计算机房建造消耗电力的东西之前，它会检查其输出是否覆盖其消耗加上新建筑的消耗；如果没有，它首先建造一座发电厂。原始版本在该检查中从输出中扣除了备用金额，但将其保留为零，并且从不使用自己的 `[AI] PowerSurplus=`（零售集 50）。有了`EnablePowerSurplus=yes`，多余的电量就是`PowerSurplus`，因此房子可以更快地建造工厂，并且更少出现电力不足的情况。
 
-当 `PowerSurplus.ScaleToDrainAmount` 大于零时，备用量是 `PowerSurplus` 乘以房屋排水量超过该量的值，以双精度计算并削减为整数：排水量两倍于该量的房屋保留两倍 `PowerSurplus` 备用量。排水沟是房子最后从其建筑物中计算出来的排水沟，而新房子的排水沟为零。
+当`PowerSurplus.ScaleToDrainAmount`大于零时，备用量是`PowerSurplus`乘以房屋排水量超过该量，以双精度计算并削减为整数：房屋排水量是该量的两倍，则备用量是`PowerSurplus`的两倍。排水沟是房子最后从其建筑物中计算出来的排水沟，而新房子的排水沟为零。
 
-来源：`RulesExt` 读取 `src/Ext/Rules/Body.cpp`（`LoadBeforeTypeData`，钩子 0x679A15）和 `src/Ext/House/Body.cpp` 中的 `HouseExt::CalculatePowerSurplus`，House 构造函数钩子（0x4F6532，同一文件）和`HouseClass_UpdatePower_AfterBuildings`（0x508D8D，`src/Ext/House/Hooks.cpp`）运行。它写入原始`AI_Choose_Building`在0x4FE6FC..0x4FE71D处取出输出的House字段（+0x160B4）。
+来源：`RulesExt` 读取 `src/Ext/Rules/Body.cpp`（`LoadBeforeTypeData`，钩子 0x679A15）和 `src/Ext/House/Body.cpp` 中的 `HouseExt::CalculatePowerSurplus`，House 构造函数钩子（0x4F6532，同一文件）和 `HouseClass_UpdatePower_AfterBuildings`（0x508D8D，`src/Ext/House/Hooks.cpp`）运行。它写入原始`AI_Choose_Building`在0x4FE6FC..0x4FE71D处取下输出的House字段（+0x160B4）。
 
 ## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
 
 - `rules/ruleset.rs` — 三个 `[AI]` 读取及其配置哈希。
 - `rules/phobos_switch.rs` — Phobos是否播放 (`RuleSet::phobos`)。
-- `sim/power_system.rs` — `PowerState::power_surplus` (House+0x160B4) 及其所延伸的排水沟，保存在房屋建筑的每个计数中。
+- `sim/power_system.rs` — `PowerState::power_surplus` (House+0x160B4) 和它的排水沟，保存在房屋建筑的每个计数中。
 - `sim/ai_base_building.rs` — 发电厂检查。
 
 ## 残差 <a id="residuals"></a>

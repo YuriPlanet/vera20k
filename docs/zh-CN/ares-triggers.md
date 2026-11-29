@@ -22,11 +22,11 @@ FEW=1,82,2,2,HTNK            ; the Trigger's House owns at most 2 HTNK
 POWER=1,146,11,0,0,0,0,0,200 ; House 0 (Value) gains 200 power (token 8)
 ```
 
-这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体：TEventExt HasOccured `0x1004F7A0`（挂钩`0x71E949`）、GetFlags `0x1004F6A0`（挂钩`0x71F683`）、TActionExt 执行`0x100396C0`（挂钩`0x6DD8D7`）和 GetFlags `0x10039930`（挂钩`0x6E3EE0`）。未加载 Ares DLL。
+这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体：TEventExt HasOccured `0x1004F7A0`（挂钩 `0x71E949`）、GetFlags `0x1004F6A0`（挂钩 `0x71F683`）、TActionExt 执行 `0x100396C0`（挂钩 `0x6DD8D7`）和 GetFlags `0x10039930`（挂钩 `0x6E3EE0`）。未加载 Ares DLL。
 
 ## 活动 <a id="events"></a>
 
-在股票转换之前，Ares给出了自己的答案。没有人写入持久性标志或锁存器：库存 StateA (`0x71F950`) 在 59 以上为假，因此 Ares 的 Persistable 答案（钩子`0x71F9C0`）永远不会到达锁存器。
+在股票转换之前，Ares给出了自己的答案。没有人写入持久性标志或锁存器：库存 StateA (`0x71F950`) 在 59 以上为假，因此 Ares 的 Persistable 答案（钩子 `0x71F9C0`）永远不会到达锁存器。
 
 |亲切 |相识于何时|提出者 |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ POWER=1,146,11,0,0,0,0,0,200 ; House 0 (Value) gains 200 power (token 8)
 
 House Value 是 House 数组索引； 87/88 解决如下。类型名称匹配，不区分大小写 (TechnoTypeClass::Find `0x10007EA0`)；重要类型通过每个 House 的跟踪计数进行计数，Insignificant 或 DontScore 则通过其拥有的对象进行计数。 KeepAlive 建筑物是 HouseExt `+0x1C`，由房屋跟踪所有者与 KeepAlive 计数一起保存、保存和散列。
 
-在没有攻击者的情况下，伤害也会提高 6 和 44，然后当物体存活时伤害会提高 84 和 83（钩子 `0x5F57B5`）。 RecordKill 与驱逐舰的 House 一起筹集 85：对于 7 之前的单位（钩 `0x744745`），对于通过等级测试的其他类别（钩 `0x702DD6`），以及每个类别 4 之后的 House 来源杀戮（钩 `0x7032B0`）。一旦普通发射完成，新的超级武器类型的发射会提高 77，然后是 75 (SWTypeExt::Activate `0x10032020`)； Deactivate (`0x100325D0`) 在类型自身的 Deactivate 之后引发 76。
+在没有攻击者的情况下，伤害也会提高 6 和 44，然后当物体存活时伤害会提高 84 和 83（钩子 `0x5F57B5`）。 RecordKill 与驱逐舰的 House 一起提高 85：对于 7 之前的单位（钩 `0x744745`），对于通过等级测试的其他类别（钩 `0x702DD6`），以及每个等级 4 之后的 House 源杀戮（钩 `0x7032B0`）。一旦普通发射完成，新的超级武器类型的发射就会提高 77，然后是 75 (SWTypeExt::Activate `0x10032020`)； Deactivate (`0x100325D0`) 在类型自身的 Deactivate 之后引发 76。
 
 GetFlags 使 62..74、79、80、83 和 84 个附加对象事件、75..78、81、82、85、87 和 88 个 House Tag 事件以及 86 个 Logic Tag 事件。
 
@@ -60,7 +60,7 @@ HasOccured 的事件值查找（挂钩 `0x71ED01`、`0x71ED33`、`0x71F06C`、`0
 
 - 146：House Value 名称（股票 House 选择器）获得 Value2（代币 8，参数类型 11）辅助权力。
 - 147：每只脚的标签持有此触发器，活着，放置在 Limbo 之外，具有 CanKillDriver(1.0) 承认的实时发球手，将其发球手丢失给 House Value 名称，否则丢失给 `Special`；当任何脚符合条件时为真。
-- 148：当播音员声​​音低于语音计数（三个库存标签加上`[EVATypes]`）时，其变为Value（至少-1）；客户应用它。
+- 148：当播音员声​​音低于语音计数（三个股票标签加上`[EVATypes]`）时，播音员声音变为Value（至少-1）；客户应用它。
 - 149：触发对象在存活时加入Value组。
 - 92/93（激活/停用火焰风暴）升高或降低触发器房屋的火焰风暴（[ares-firestorm.md](ares-firestorm.md)）。
 - 98（在随机路点播放声音）在每个定义的路点中进行选择，没有 400 上限，并且在没有定义时不绘制任何内容（`0x10039B60`，钩 `0x6E1780`）。

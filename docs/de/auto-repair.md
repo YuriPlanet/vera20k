@@ -34,4 +34,4 @@ Aktivieren Sie **Automatische Reparatur** auf der Gameplay-Seite der Optionen, i
 
 ## Code <a id="code"></a>
 
-`src/app/input/auto_repair.rs`; welche Gebäude der Befehl haben sollen ist `buildings_wanting_repair` in `src/sim/production/production_repair.rs`; Die übersprungenen Töne sind `QuietSounds` in `src/app/match_audio.rs`.
+`src/app/input/auto_repair.rs`; welche Gebäude der Befehl haben wollen ist `buildings_wanting_repair` in `src/sim/production/production_repair.rs`; Die übersprungenen Töne sind `QuietSounds` in `src/app/match_audio.rs`.
