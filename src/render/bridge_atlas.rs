@@ -120,6 +120,8 @@ pub fn build_bridge_atlas(
     overlay_registry: &OverlayTypeRegistry,
     art: &crate::rules::art_data::ArtRegistry,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    rubble_shadows: Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<BridgeAtlas> {
     let any_picture = art.declares_any_picture();
     let mut pictures = crate::render::picture_atlas::PictureSources::default();
@@ -215,12 +217,33 @@ pub fn build_bridge_atlas(
     // the overlay image whose rectangle admits the outer Tactical sweep.
     let mut loaded_rubble = HashSet::new();
     // VERA-only (docs/picture-model-art.md): the declared body pictures,
-    // decoded side by side (in the browser build, a file at a time as the
-    // loop reaches it).
+    // decoded side by side.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let mut rubble_pictures =
         crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
+    // The browser build's: each art's shadow stencil as the overlay atlas
+    // read it beside its rubble frame, or, when that atlas read none (a map
+    // without overlays or terrain objects builds none), read here a file at
+    // a time.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let mut rubble_shadows: Box<
+        dyn Iterator<Item = Option<crate::render::picture_atlas::StoredPictureFrame>> + '_,
+    > = if rubble_shadows.len() == rubble_arts.len() {
+        Box::new(rubble_shadows.into_iter())
+    } else {
+        Box::new(
+            crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager)
+                .zip(rubble_arts)
+                .map(|(picture, art)| {
+                    picture.and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)))
+                }),
+        )
+    };
     for art in rubble_arts {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let picture = rubble_pictures.next().flatten();
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let shadow = rubble_shadows.next().flatten();
         let key = BridgeAtlasKey {
             name: crate::render::overlay_atlas::rubble_image_name(&art.shp),
             frame: art.shadow_frame,
@@ -233,19 +256,18 @@ pub fn build_bridge_atlas(
         // physical shadow frame (0x0045F1D0's count/2 + 3) is the stencil;
         // its SHP is never opened.
         if art.picture.is_some() {
-            rendered.extend(
-                picture
-                    .and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)))
-                    .map(|frame| RenderedBridge {
-                        key,
-                        rgba: shadow_stencil_to_rgba(&frame.sprite.indices),
-                        source_indices: frame.sprite.indices,
-                        width: frame.sprite.size[0],
-                        height: frame.sprite.size[1],
-                        offset_x: frame.offset[0],
-                        offset_y: frame.offset[1],
-                    }),
-            );
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            let shadow =
+                picture.and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)));
+            rendered.extend(shadow.map(|frame| RenderedBridge {
+                key,
+                rgba: shadow_stencil_to_rgba(&frame.sprite.indices),
+                source_indices: frame.sprite.indices,
+                width: frame.sprite.size[0],
+                height: frame.sprite.size[1],
+                offset_x: frame.offset[0],
+                offset_y: frame.offset[1],
+            }));
             continue;
         }
         let Some(shp) = asset_manager
@@ -267,6 +289,7 @@ pub fn build_bridge_atlas(
 
 /// RGBA preview of the stencil. The shared destination-edit renderer consumes
 /// the separately retained source indices and owns native darkening and Z.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn shadow_stencil_to_rgba(stencil: &[u8]) -> Vec<u8> {
     let mut rgba: Vec<u8> = Vec::with_capacity(stencil.len() * 4);
     for &index in stencil {
@@ -274,6 +297,15 @@ fn shadow_stencil_to_rgba(stencil: &[u8]) -> Vec<u8> {
         rgba.extend_from_slice(&[0, 0, 0, alpha]);
     }
     rgba
+}
+
+/// The browser build's: none. [`pack_bridge_sprites`] writes a stencil's
+/// RGBA preview straight onto the atlas from its indices, so the sprites
+/// waiting for the pack hold one byte a texel instead of five (rubble
+/// shadows are whole building shadows), and wasm memory never shrinks.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn shadow_stencil_to_rgba(_stencil: &[u8]) -> Vec<u8> {
+    Vec::new()
 }
 
 fn render_bridge_sprite(
@@ -472,6 +504,20 @@ fn pack_bridge_sprites(
             let src_end: usize = src_start + (w * 4) as usize;
             let dst_start: usize = (((py + y) * atlas_width + px) * 4) as usize;
             let dst_end: usize = dst_start + (w * 4) as usize;
+            // The browser build's stencils carry no RGBA
+            // (`shadow_stencil_to_rgba`): their preview, black with full
+            // alpha where the index is drawn, is written from the indices.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            if spr.rgba.is_empty()
+                && src_end / 4 <= spr.source_indices.len()
+                && dst_end <= rgba.len()
+            {
+                let row = &spr.source_indices[src_start / 4..src_end / 4];
+                for (texel, &index) in rgba[dst_start..dst_end].chunks_exact_mut(4).zip(row) {
+                    texel[3] = if index == 0 { 0 } else { 255 };
+                }
+                source_indices[dst_start / 4..dst_end / 4].copy_from_slice(row);
+            }
             if src_end <= spr.rgba.len() && dst_end <= rgba.len() {
                 rgba[dst_start..dst_end].copy_from_slice(&spr.rgba[src_start..src_end]);
                 source_indices[dst_start / 4..dst_end / 4]
@@ -501,6 +547,14 @@ fn pack_bridge_sprites(
         atlas_height,
         Some(&source_indices),
     );
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        log::info!(
+            "Bridge atlas: {atlas_width}x{atlas_height} px, {} sprites",
+            sprites.len()
+        );
+        crate::util::memory_stage::log("the bridge atlas");
+    }
     let shadow_extent = ArtExtent::of(entries.values().flat_map(|frames| {
         frames
             .iter()

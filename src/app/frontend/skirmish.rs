@@ -138,6 +138,11 @@ pub(crate) fn build_overlay_presentation(
             art_registry,
         );
 
+    // The browser build's rubble shadow stencils, read by the overlay atlas
+    // beside its rubble frames for the bridge atlas, so each rubble picture
+    // is decoded once.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let mut rubble_shadows = Vec::new();
     let atlas: Option<OverlayAtlas> = theater_palette.as_ref().and_then(|theater_pal| {
         // If no unit palette, fall back to theater palette for everything.
         let unit_pal: &Palette = unit_palette.as_ref().unwrap_or(theater_pal);
@@ -158,6 +163,8 @@ pub(crate) fn build_overlay_presentation(
             rules,
             Some(&rules.smudge_types),
             &rubble_arts,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            &mut rubble_shadows,
         )
     });
 
@@ -176,6 +183,8 @@ pub(crate) fn build_overlay_presentation(
             overlay_registry,
             rules.art(),
             &rubble_arts,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            std::mem::take(&mut rubble_shadows),
         )
     });
 

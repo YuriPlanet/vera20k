@@ -536,6 +536,8 @@ pub fn build_overlay_atlas(
     rules: &RuleSet,
     smudge_types: Option<&crate::rules::smudge_type::SmudgeTypeRegistry>,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
     build_overlay_atlas_on_device(
         &gpu.device,
@@ -554,6 +556,8 @@ pub fn build_overlay_atlas(
         rules,
         smudge_types,
         rubble_arts,
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        rubble_shadows,
     )
 }
 
@@ -576,6 +580,8 @@ pub(crate) fn build_overlay_atlas_on_device(
     rules: &RuleSet,
     smudge_types: Option<&crate::rules::smudge_type::SmudgeTypeRegistry>,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
     let tiberium_types = &rules.tiberium_types;
     let crate_rules = &rules.crate_rules;
@@ -903,8 +909,26 @@ pub(crate) fn build_overlay_atlas_on_device(
     // loop reaches it).
     let mut rubble_pictures =
         crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let mut shadow_keys = HashSet::new();
     for art in rubble_arts {
         let picture = rubble_pictures.next().flatten();
+        // The browser build takes each art's rubble shadow stencil for the
+        // bridge atlas from the same decode (`bridge_atlas::build_bridge_atlas`),
+        // which otherwise decodes every rubble picture again: its index plane
+        // only, the stencil's RGBA being drawn from it, and only for the first
+        // art of a file and frame, the only one the bridge atlas draws.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        rubble_shadows.push(
+            picture
+                .as_ref()
+                .filter(|_| shadow_keys.insert((art.shp.as_str(), art.shadow_frame)))
+                .and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)))
+                .map(|mut frame| {
+                    frame.sprite.rgba = Vec::new();
+                    frame
+                }),
+        );
         let key = rubble_key(&art.shp, art.body_frame);
         if rubble_loaded.contains(&key) {
             continue;
