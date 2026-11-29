@@ -149,7 +149,7 @@ fn returning_scene() -> Scene {
 fn admission_owner_uses_actual_sparse_contact_slots() {
     let mut s = returning_scene();
     let refinery = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
-    refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
+    *refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
     refinery.seldom.radio_contacts.insert(99).unwrap();
     let before_rng = s.sim.scenario_rng.logical_state();
     assert_eq!(

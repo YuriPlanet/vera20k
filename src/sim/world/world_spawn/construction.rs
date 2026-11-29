@@ -326,7 +326,7 @@ impl Simulation {
             // NumberOfDocks floored at one. Both authored and runtime objects
             // own their actual slots before any scan or HELLO. Original
             // constructor controls: tools/spatial_oracle/refinery_dock.json.
-            ge.seldom.radio_contacts =
+            *ge.seldom.radio_contacts =
                 crate::sim::radio::Contacts::with_capacity(obj.dock_contact_capacity() as usize);
         }
         // Unit constructor735678 and InitFromType74689B initialize the empty

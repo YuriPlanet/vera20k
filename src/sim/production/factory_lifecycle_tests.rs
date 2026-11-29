@@ -4209,10 +4209,10 @@ fn occupied_barracks_radio_refunds_discards_and_promotes_one_gi() {
     assert!(successor_entity.lifecycle.in_limbo() && !successor_entity.lifecycle.cell_marked());
     assert!(!successor_entity.seldom.in_logic_vector.is_member());
     let first_entity = sim.substrate.entities.get(first).unwrap();
-    assert_eq!(first_entity.seldom.radio_contacts, first_contacts);
+    assert_eq!(*first_entity.seldom.radio_contacts, *first_contacts);
     assert_eq!(first_entity.seldom.tether.partner(), Some(producer));
     let producer_entity = sim.substrate.entities.get(producer).unwrap();
-    assert_eq!(producer_entity.seldom.radio_contacts, producer_contacts);
+    assert_eq!(*producer_entity.seldom.radio_contacts, *producer_contacts);
     assert_eq!(producer_entity.seldom.tether.partner(), Some(first));
     assert!(
         sim.production

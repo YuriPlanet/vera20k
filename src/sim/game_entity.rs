@@ -903,7 +903,7 @@ pub struct Seldom {
     /// being contacted does not globally relax passability for unrelated units.
     /// `sim::radio` owns the slots (`RadioClass+0xE4`/`+0xE8`).
     #[serde(default)]
-    pub radio_contacts: Contacts,
+    pub radio_contacts: Sparse<Contacts>,
     /// The tether latch (`TechnoClass+0x418`), a [`Tether`] that `sim::radio`
     /// owns.
     ///
@@ -2645,7 +2645,7 @@ impl GameEntity {
                 setter_force_reassign: Default::default(),
                 chrono_warp_delay: Default::default(),
                 turret_selection: gunner::TurretSelection::constructed(),
-                radio_contacts: Contacts::default(),
+                radio_contacts: Sparse::default(),
                 tether: crate::sim::radio::Tether::default(),
                 ai_sell_repair: Default::default(),
                 // `TechnoClass` constructor `0x006F2E81..0x006F2E8C`: started

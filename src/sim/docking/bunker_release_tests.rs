@@ -400,7 +400,7 @@ fn break_targets_slot_zero_even_when_it_is_not_the_released_unit() {
     contact.seldom.radio_contacts.insert(2);
     sim.substrate.entities.insert(contact);
     let building = sim.substrate.entities.get_mut(2).unwrap();
-    building.seldom.radio_contacts = Contacts::with_capacity(2);
+    *building.seldom.radio_contacts = Contacts::with_capacity(2);
     building.seldom.radio_contacts.insert(3);
     building.seldom.radio_contacts.insert(1);
     release_sell_destroy(
@@ -454,7 +454,7 @@ fn break_targets_slot_zero_even_when_it_is_not_the_released_unit() {
 fn empty_slot_zero_does_not_scan_later_contacts() {
     let mut sim = release_fixture();
     let building = sim.substrate.entities.get_mut(2).unwrap();
-    building.seldom.radio_contacts = Contacts::with_capacity(2);
+    *building.seldom.radio_contacts = Contacts::with_capacity(2);
     building.seldom.radio_contacts.insert(3);
     building.seldom.radio_contacts.insert(1);
     building.seldom.radio_contacts.remove(3);
