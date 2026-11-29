@@ -31,12 +31,10 @@ Type=LightningStorm
 Residuals: the trigger guard above is not raised to the cap yet; an Ares game's
 trigger storm still attaches to the current Ares storm rather than reserving a
 new instance; a per-type cap is not read. The extra instances are a new saved
-field, so this writer's layout differs from the previous writer's: the changed
-layout needs its own audited migration row (the absent-field entry and the
-migration target pin in `sim::snapshot::migration`) and a frozen fixture
-(`docs/save-compatibility.md`) before the feature can ship. This branch does
-neither, so the ordinary loader refuses an older save; the save still lists and
-deletes, but neither loads nor offers Convert.
+field, so this writer's layout (`0xECCECCCB`) differs from the previous
+writer's; the audited migration row (`sim::snapshot::migration`) and the frozen
+`main-be7ec96b4` fixture convert an older save with one storm, and its rules
+re-read the cap as before. See `docs/save-compatibility.md`.
 
 Code: `sim::superweapon::lightning_storm` (`LightningStorm::more`, `reserve_slot`,
 `process_one`) and the cap read in `rules::ruleset::general`

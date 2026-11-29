@@ -95,6 +95,12 @@ Its saves convert with no NPatch launch setting, which reads as Auto. The
 merged current writer's layout `0xC3475E7D` stores that setting beside the
 warp-out flag; a current save preserves which effect last wrote the flag.
 
+The `0xECCECCCB` writer adds the concurrent Lightning Storms' extra instances
+(`LightningStorm.more`, docs/lightning-storm-concurrency.md). Saves from the
+earlier layouts convert with the one storm those games played; the next ordinary
+save records the extra list, and the concurrency cap is re-read from the
+converted rules exactly as before.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

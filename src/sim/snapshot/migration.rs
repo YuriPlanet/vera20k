@@ -96,6 +96,10 @@ const NPATCH_SETTING: u32 = 0xA4F1_2FAC;
 // The merged writer stores main's shared warp-out flag beside the NPatch
 // launch setting and every field above.
 const NPATCH_SETTING_AND_SHARED_WARP_OUT: u32 = 0xC347_5E7D;
+// The concurrent-storm writer adds `LightningStorm.more` (docs/lightning-storm-
+// concurrency.md). Older worlds ran one storm, which converts with an empty
+// list, exactly as they played.
+const STORM_MORE_LAYOUT: u32 = 0xECCE_CCCB;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -129,10 +133,11 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == NPATCH_SETTING_AND_SHARED_WARP_OUT
+        && snapshot_layout() == STORM_MORE_LAYOUT
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
+    const STORM_MORE: (&str, &[&str]) = ("LightningStorm", &["more"]);
     const IMAGE_FLAGS: (&str, &[&str]) = ("ObjectImageState", &["alternate_theater_art"]);
     const ALPHA_LISTENER: (&str, &[&str]) = ("AlphaShape", &["anim_listener"]);
     const DECK: (&str, &[&str]) = ("BridgeCellFacts", &["fixed_deck_level"]);
@@ -175,6 +180,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const WARP_OUT: (&str, &[&str]) = ("GameEntity", &["being_warped_out"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -204,6 +210,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         ALPHA_SHAPE_LISTENER => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -232,6 +239,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         ALTERNATE_THEATER_ART => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -259,6 +267,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -283,6 +292,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         HOUSE_DEGRADES => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -306,6 +316,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         TS_ICE => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -326,6 +337,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         TERRAIN_DENT => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -345,6 +357,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         TS_LIMPETS => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -362,6 +375,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         TS_ANIM_SOUNDS => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -378,6 +392,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         KRATOS_FLH => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -392,6 +407,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         TS_WEBS => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -402,6 +418,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         WASM_MODULES => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -413,6 +430,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MESSAGES,
         ],
         ART_IMAGE_SWAP => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -422,6 +440,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_KEYS,
         ],
         MODULES_AND_IMAGE_SWAP => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -432,6 +451,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MESSAGES,
         ],
         CONTROL_POINTS => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -441,6 +461,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MESSAGES,
         ],
         NPATCH_INPUTS => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -451,6 +472,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             IMAGE_SWAP,
         ],
         MODULES_SWAP_AND_NPATCH => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -461,6 +483,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MESSAGES,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
+            STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
             POLICY,
@@ -469,6 +492,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MESSAGES,
         ],
         CLIENT_MESSAGES => &[
+            STORM_MORE,
             WARP_OUT,
             POLICY,
             HELD_VISUALS,
@@ -476,6 +500,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_MODIFIER,
         ],
         HELD_ANIMS => &[
+            STORM_MORE,
             WARP_OUT,
             POLICY,
             DOORS_AND_IMAGES,
@@ -483,16 +508,24 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NPATCH_MODIFIER,
         ],
         HELD_DOORS => &[
+            STORM_MORE,
             WARP_OUT,
             POLICY,
             IMAGES,
             NPATCH_SETTING_FIELD,
             NPATCH_MODIFIER,
         ],
-        HELD_IMAGES => &[WARP_OUT, POLICY, NPATCH_SETTING_FIELD, NPATCH_MODIFIER],
-        DRIVER_POLICY => &[WARP_OUT, NPATCH_SETTING_FIELD, NPATCH_MODIFIER],
-        SHARED_WARP_OUT => &[NPATCH_SETTING_FIELD, NPATCH_MODIFIER],
+        HELD_IMAGES => &[
+            STORM_MORE,
+            WARP_OUT,
+            POLICY,
+            NPATCH_SETTING_FIELD,
+            NPATCH_MODIFIER,
+        ],
+        DRIVER_POLICY => &[STORM_MORE, WARP_OUT, NPATCH_SETTING_FIELD, NPATCH_MODIFIER],
+        SHARED_WARP_OUT => &[STORM_MORE, NPATCH_SETTING_FIELD, NPATCH_MODIFIER],
         NPATCH_SETTING => &[
+            STORM_MORE,
             WARP_OUT,
             POLICY,
             HELD_VISUALS,
@@ -500,6 +533,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NATIVE_ROTS,
             MESSAGES,
         ],
+        NPATCH_SETTING_AND_SHARED_WARP_OUT => &[STORM_MORE],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -515,9 +549,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != NPATCH_SETTING_AND_SHARED_WARP_OUT
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != STORM_MORE_LAYOUT {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -639,7 +671,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), NPATCH_SETTING_AND_SHARED_WARP_OUT);
+        assert_eq!(snapshot_layout(), STORM_MORE_LAYOUT);
     }
 
     #[test]
@@ -675,7 +707,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != NPATCH_SETTING_AND_SHARED_WARP_OUT
+            || snapshot_layout() != STORM_MORE_LAYOUT
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
