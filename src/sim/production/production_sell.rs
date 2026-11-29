@@ -543,6 +543,25 @@ pub(crate) fn begin_selling(sim: &mut Simulation, rules: &RuleSet, id: u64, rout
     }
 }
 
+/// VERA checks the sell cursor's static `Unsellable` permission at the SELL
+/// receiver. The native receiver (`EventClass::Execute 0x004C6F12`) accepts
+/// an unsellable building: a SELL event delivered without the cursor (a
+/// replayed native record, a synchronized record, a delegated FullControl
+/// command, a captured object) would otherwise sell one. This shares the
+/// `Unsellable=` type decision with [`can_sell_building`]
+/// (`BuildingClass::CanSell @ 0x004494C0`, type `+0x1579`) while keeping the
+/// native receiver's admission: a live building still takes an event;
+/// `can_sell_building` adds the cursor's Buildup/BState/Selling/Construction,
+/// drain and firestorm tests.
+pub fn player_sell_type_admits(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    sim.substrate.entities.get(id).is_some_and(|entity| {
+        entity.category() == EntityCategory::Structure
+            && sim
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| !object.unsellable)
+    })
+}
+
 /// `BuildingClass::CanSell @ 0x004494C0` (vt+0x98), which the sell cursor
 /// asks of the local player's building (`DisplayClass::DetermineAction
 /// 0x006929F2`): never while drained (`+0x1D0`) or for an `Unsellable=`
@@ -555,6 +574,9 @@ pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return false;
     };
+    if !player_sell_type_admits(sim, rules, id) {
+        return false;
+    }
     let Some(object) = sim.object_type(entity.type_ref(), rules) else {
         return false;
     };
@@ -579,10 +601,7 @@ pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     } else {
         object.firestorm_wall
     };
-    entity.category() == EntityCategory::Structure
-        && entity.drain.draining_me().is_none()
-        && !object.unsellable
-        && (buildup_sale || wall_sale)
+    entity.drain.draining_me().is_none() && (buildup_sale || wall_sale)
 }
 
 /// A building type's `UndeploysInto=` unit type (`Type+0x408`), resolved as

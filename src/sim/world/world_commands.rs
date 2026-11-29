@@ -1008,6 +1008,15 @@ impl Simulation {
             // and current Owner+30 must match the signed event House
             // (4C6F2D..4C6F48). A building takes SellBack(-1) at4C6FA2;
             // CanSell belongs to input admission, not this receiver.
+            // VERA rechecks the sell cursor's static `Unsellable` permission
+            // here so a SELL event that skipped the cursor (a replayed native
+            // record, a synchronized record, a delegated FullControl command,
+            // a captured object) cannot sell an `Unsellable=yes` building.
+            // It shares the flags with the click producer (`BuildingClass::
+            // CanSell @ 0x004494C0`, type +0x1579) but keeps the native
+            // receiver's admission: `player_sell_type_admits` owns the
+            // shared static decision, `can_sell_building` adds the cursor's
+            // Buildup/BState/drain/firestorm tests.
             // Depot Unit/Aircraft sales at4C6F5A..4C6F96 run only when Ares
             // plays (below); otherwise buildings alone are sold.
             Command::SellBuilding { entity_id } => {
@@ -1060,6 +1069,13 @@ impl Simulation {
                                     .with_effects(frame_effects),
                             ),
                     );
+                }
+                // The native SELL receiver never rechecks CanSell; a command
+                // delivered without the cursor must not sell an unsellable
+                // building. `command_house_allowed` above still owns the
+                // native owner/authority admission.
+                if !production::player_sell_type_admits(self, rules, *entity_id) {
+                    return Err(CommandRefusal::Other);
                 }
                 let order =
                     if self.command_delegates_yard_redeploy(granted_source, *entity_id, rules) {

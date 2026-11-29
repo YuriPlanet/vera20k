@@ -1320,6 +1320,61 @@ fn a_repair_order_obeys_click_repairable_at_the_receiver() {
     assert!(!sim.entities().get(4).unwrap().building.repairing.is_on());
 }
 
+/// Source: `BuildingClass::CanSell @ 0x004494C0` reads `Unsellable=`
+/// (`Type+0x1579`); `EventClass::Execute 0x004C6F12` (the SELL receiver) does
+/// not recheck it. The sell cursor's producer does, so a SELL command
+/// delivered without it — a replayed record, a synchronized record, a
+/// delegated FullControl command or a captured object — must be refused by
+/// the receiver too. A sellable building still takes the order.
+#[test]
+fn a_sell_order_obeys_unsellable_at_the_receiver() {
+    let mut rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[BuildingTypes]\n0=NOSELL\n1=CANSELL\n\
+         [NOSELL]\nStrength=1000\nUnsellable=yes\n\
+         [CANSELL]\nStrength=1000\nUnsellable=no\n",
+    ))
+    .unwrap();
+    // Give both a Buildup so `Sell_Back` itself would take the order; the
+    // only difference the receiver sees is `Unsellable=`.
+    rules.set_buildup_control_for_test("NOSELL", [0, 25, 2]);
+    rules.set_buildup_control_for_test("CANSELL", [0, 25, 2]);
+    let name = "Americans";
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern(name);
+    sim.houses
+        .register(HouseState::new(owner, 0, None, true, 0, 10));
+    for (id, kind) in [(1, "NOSELL"), (2, "CANSELL")] {
+        let kind = sim.interner.intern(kind);
+        sim.substrate.entities.insert(
+            crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                id,
+                12,
+                12,
+                0,
+                0,
+                owner,
+                crate::sim::combat::Health::new(1000),
+                kind,
+                EntityCategory::Structure,
+                0,
+                5,
+                false,
+            ),
+        );
+    }
+    let selling = |sim: &Simulation, id| {
+        sim.entities().get(id).is_some_and(|building| {
+            building.mission.effective().known()
+                == Some(crate::sim::mission::MissionType::Selling)
+        })
+    };
+    // The command reaches the receiver directly, with no cursor admission.
+    assert!(!sim.apply_command(name, &Command::SellBuilding { entity_id: 1 }, Some(&rules)));
+    assert!(!selling(&sim, 1));
+    assert!(sim.apply_command(name, &Command::SellBuilding { entity_id: 2 }, Some(&rules)));
+    assert!(selling(&sim, 2));
+}
+
 /// `TechnoClass::IsControllable @ 0x00700C40` (vt+0xA0) is false for an
 /// enslaved object (`SlaveOwner +0x2DC`), which is why the click producers
 /// drop one. A command that reaches the receiver anyway — a replayed native
