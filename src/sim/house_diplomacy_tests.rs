@@ -22,7 +22,11 @@ const RULES: &str = "[MultiplayerDialogSettings]\nAlliesAllowed=yes\n\
      [VehicleTypes]\n0=TANK\n[TANK]\nStrength=1000\n";
 
 fn rules() -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(RULES)).expect("diplomacy rules")
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(RULES)).expect("diplomacy rules");
+    // The original's enemy choice, which these tests pin; this build turns
+    // AINearestEnemy on in a skirmish when no rules set it.
+    rules.general.ai_nearest_enemy = Some(false);
+    rules
 }
 
 /// Houses `(name, country, human)` in that array order, in a skirmish.
@@ -111,7 +115,7 @@ fn computer_paranoid_allies_the_computers_against_the_human() {
 #[test]
 fn ai_nearest_enemy_keeps_the_computers_from_banding_against_the_human() {
     let mut rules = rules();
-    rules.general.ai_nearest_enemy = true;
+    rules.general.ai_nearest_enemy = Some(true);
     let houses = [
         ("Player", "Americans", true),
         ("Computer1", "Russians", false),
@@ -195,7 +199,7 @@ fn cooperative_computers_turn_paranoid_without_allies_allowed() {
     else {
         return;
     };
-    let rules = retail.rules;
+    let mut rules = retail.rules;
     assert!(!rules.general.allies_allowed);
     let mode = ScenarioGameMode::Skirmish;
     let cooperative = MpModeClass::Cooperative;
@@ -210,6 +214,9 @@ fn cooperative_computers_turn_paranoid_without_allies_allowed() {
             true,
         ),
     ] {
+        // Cooperative keeps the original's choice with the key unset; the
+        // free-for-all rows need it off.
+        rules.general.ai_nearest_enemy = (class != cooperative).then_some(false);
         let (mut sim, ids) = sim_with(
             &rules,
             &[
@@ -245,7 +252,9 @@ fn disabling_paranoid_suppresses_human_ally_but_not_skirmish_base_activation() {
     else {
         return;
     };
-    let rules = retail.rules;
+    let mut rules = retail.rules;
+    // The original's Computer_Paranoid, which AINearestEnemy turns off.
+    rules.general.ai_nearest_enemy = Some(false);
     assert!(!rules.general.paranoid);
     assert!(rules.general.allies_allowed);
     let houses = [

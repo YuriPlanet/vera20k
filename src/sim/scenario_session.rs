@@ -1889,6 +1889,16 @@ impl ScenarioSession {
     pub const fn multiplayer_mode_class(&self) -> Option<crate::skirmish_modes::MpModeClass> {
         self.multiplayer_mode_class
     }
+    /// Whether computer houses choose enemies as the original does unless
+    /// `[General] AINearestEnemy=` is set: in the campaign, and in
+    /// Cooperative, where they stand together against the humans.
+    pub(crate) const fn keeps_original_enemy_choice(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Campaign)
+            || matches!(
+                self.multiplayer_mode_class,
+                Some(crate::skirmish_modes::MpModeClass::Cooperative)
+            )
+    }
     /// Whether `house` is an observer's (`[0xAC1198]`).
     pub fn is_observer_house(&self, house: InternedId) -> bool {
         self.observers.contains(&house)

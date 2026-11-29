@@ -426,7 +426,9 @@ pub(super) fn commit_receiver_health(
                 delta,
                 world.session.rule_policy(),
                 rules.ares_form(),
-                rules.general.ai_nearest_enemy,
+                rules
+                    .general
+                    .ai_nearest_enemy_in(world.session.keeps_original_enemy_choice()),
             );
         }
         Some(delta)
