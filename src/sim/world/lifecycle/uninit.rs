@@ -637,6 +637,14 @@ impl Simulation {
         foot: bool,
         infantry: bool,
     ) {
+        self.unregister_techno_tracking(stable_id, game_state);
+        self.run_infantry_aircraft_destructor_limbo(stable_id, context, game_state, infantry);
+        self.delete_building_factory_at_destruction(stable_id, context, game_state);
+        self.run_unit_destructor_class_teardown(stable_id, context, game_state);
+        self.finish_foot_destructor_expiry(stable_id, context, foot, infantry);
+    }
+
+    fn unregister_techno_tracking(&mut self, stable_id: u64, game_state: i32) {
         // The Techno destructors (`0x0041410B`, `0x0043BF34`, `0x00517E2E`,
         // `0x00735816`) call Remove_Tracking under GameState's low-byte gate.
         // The admitted entity store contains constructor-complete concrete
@@ -644,6 +652,15 @@ impl Simulation {
         if (game_state as u8) != 0 {
             HouseTracking::unregister_object(&mut self.substrate, &mut self.houses, stable_id);
         }
+    }
+
+    fn run_infantry_aircraft_destructor_limbo(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        game_state: i32,
+        infantry: bool,
+    ) {
         // Infantry517E33..517E6C resets movement animation/water/prone/Doing,
         // then calls FootLimbo4DB260 even when already hidden in Cargo. The
         // canonical class+Foot owner preserves that repeated-Limbo suffix.
@@ -656,6 +673,14 @@ impl Simulation {
         if (infantry || aircraft) && (game_state as u8) != 0 {
             self.techno_limbo_with_context(stable_id, context.reborrow());
         }
+    }
+
+    fn delete_building_factory_at_destruction(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        game_state: i32,
+    ) {
         // Building43BF40..43BF51 scalar-deletes its Factory (`+0x524`) after
         // Remove_Tracking, outside the GameState gate. Limbo's Detach_All
         // abandoned it for a placed building; one already in limbo kept it.
@@ -673,14 +698,22 @@ impl Simulation {
                 (game_state as u8) != 0,
             );
         }
+    }
+
+    fn run_unit_destructor_class_teardown(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        game_state: i32,
+    ) {
         // Unit73581B..73584D follows its own RemoveTracking735816 with
         // CargoRemoveFirst473430 -> child's scalar+20, before Unit expiry
         //735892 and the delegated Foot destructor. A8E7AC!=0 skips this
-        //loop: PlaceMembers65E5A4's final refusal still holds that scope,
-        //whereas its initial NullCell65E12B disposal does not. Ordinary
-        //UnInit already drained cargo; constructor-complete Full carriers
-        //can reach this scalar owner directly. Do not book a kill/UnInit or
-        //use FootRemoveFirst4DE710's gunner reset on this raw Cargo pop.
+        // loop: PlaceMembers65E5A4's final refusal still holds that scope,
+        // whereas its initial NullCell65E12B disposal does not. Ordinary
+        // UnInit already drained cargo; constructor-complete Full carriers
+        // can reach this scalar owner directly. Do not book a kill/UnInit or
+        // use FootRemoveFirst4DE710's gunner reset on this raw Cargo pop.
         // Source: Steam gamemd, Unit destructor735780 body.
         if (game_state as u8) != 0
             && !self.object_placement_scope_active()
@@ -718,6 +751,15 @@ impl Simulation {
         {
             self.techno_limbo_with_context(stable_id, context.reborrow());
         }
+    }
+
+    fn finish_foot_destructor_expiry(
+        &mut self,
+        stable_id: u64,
+        context: &mut UninitContext<'_>,
+        foot: bool,
+        infantry: bool,
+    ) {
         if foot {
             // Class scalar destructors dispatch removed=true independently of
             // the active-state gate, after class tracking/Limbo and before the
