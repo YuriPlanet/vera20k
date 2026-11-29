@@ -826,6 +826,8 @@ pub(crate) fn prepare_sprite_atlas(
         new_keys.len(),
         needed.len(),
     );
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    crate::util::memory_stage::log("the sprite atlas plan");
 
     // Load anim.pal for world effect SHPs. Anim types (explosions, warp flashes,
     // etc.) are drawn with anim.pal, not unit.pal. Init_Game 0x0052BA60

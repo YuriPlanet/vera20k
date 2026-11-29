@@ -1522,6 +1522,8 @@ impl App {
                     Self::finish_browser_external_launch(state, Some(&error));
                 }
                 log::info!("Initialization complete");
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                crate::util::memory_stage::log("initialization");
             }
             Err(err) => {
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

@@ -45,6 +45,8 @@ pub mod lookup_hash;
 pub mod mod_definition;
 pub mod mod_package;
 pub mod lzo;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub mod memory_stage;
 pub(crate) mod native_ballistics;
 pub mod native_color;
 pub(crate) mod native_coord;

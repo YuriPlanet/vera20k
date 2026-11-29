@@ -291,6 +291,8 @@ pub(crate) fn build_tile_atlas(
 
     let atlas: TileAtlas = tile_atlas::build_atlas(&gpu.device, &gpu.queue, batch, &images);
     log::info!("Atlas built: {} tiles", atlas.tile_count());
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    crate::util::memory_stage::log("the tile atlas");
     Some(atlas)
 }
 

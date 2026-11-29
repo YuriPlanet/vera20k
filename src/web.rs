@@ -627,6 +627,7 @@ pub fn start_spawn(
         )));
     }
     let request = read_spawn(spawn_ini)?;
+    crate::util::memory_stage::log("the launch files' import");
     let mut app = crate::app::App::new(
         crate::app::frontend::startup_options::RetailStartupOptions::default(),
     );

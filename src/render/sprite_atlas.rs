@@ -949,6 +949,8 @@ impl SpriteAtlas {
                 page.page.scale
             );
         }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::util::memory_stage::log("the sprite atlas picture pages");
         // A new frame no page took (too large, or no page left) draws nothing.
         for id in new {
             self.picture_frames.entry(id).or_insert(None);
@@ -3238,6 +3240,8 @@ impl ShpAtlasUpload {
             atlas.page_count(),
             atlas.unrenderable.len(),
         );
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::util::memory_stage::log("the SHP sprite atlas");
     }
 }
 
