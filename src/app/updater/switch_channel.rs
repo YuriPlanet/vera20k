@@ -198,6 +198,57 @@ fn get_text(agent: &ureq::Agent, url: &str) -> Result<String> {
     Ok(text)
 }
 
+/// The manifest the repository keeps for the Switch build
+/// (`switch/latest.json`): the version, the `.nro` to download, its digest
+/// and size, and the change list. Read from the repository's raw file, so the
+/// check costs no API call.
+fn manifest_url() -> String {
+    format!("https://gitee.com/{REPO}/raw/main/switch/latest.json")
+}
+
+/// The manifest's release, if the file is there and says a usable one.
+fn manifest_release(agent: &ureq::Agent) -> Option<Release> {
+    let text = get_text(agent, &manifest_url()).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let version = value
+        .get("version")?
+        .as_str()?
+        .trim_start_matches('v')
+        .to_owned();
+    let url = value.get("url")?.as_str()?.to_owned();
+    let sha256 = value.get("sha256")?.as_str()?.to_ascii_lowercase();
+    let size = value.get("size")?.as_u64()?;
+    // A download the client cannot verify is not offered.
+    if !url.starts_with("https://")
+        || sha256.len() != 64
+        || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !(1..=MAX_BYTES).contains(&size)
+    {
+        log::warn!(target: "switch::update", "manifest rejected: {version}");
+        return None;
+    }
+    let notes = value
+        .get("notes")
+        .and_then(|notes| notes.as_array())
+        .map(|notes| {
+            notes
+                .iter()
+                .filter_map(|note| note.as_str())
+                .map(|note| strip_markdown(note.trim()))
+                .filter(|note| !note.is_empty())
+                .take(200)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Release {
+        version,
+        url,
+        sha256,
+        size,
+        notes,
+    })
+}
+
 /// The newest Gitee release that carries an `.nro`, from the release list.
 ///
 /// `releases/latest` answers with a release the site has already published,
@@ -295,6 +346,15 @@ fn strip_markdown(line: &str) -> String {
 /// `.nro` to install and the SHA-256 that verifies it.
 fn check() -> Result<Option<Release>> {
     let agent = agent(Duration::from_secs(60));
+    // The repository's manifest names the release without Gitee's API, whose
+    // anonymous quota is small and shared by every player behind one address.
+    if let Some(release) = manifest_release(&agent) {
+        if parse_version(&release.version) <= parse_version(&current_version()) {
+            return Ok(None);
+        }
+        log::info!(target: "switch::update", "manifest offers {}", release.version);
+        return Ok(Some(release));
+    }
     let value = newest_release(&agent)?;
     let tag = value
         .get("tag_name")
