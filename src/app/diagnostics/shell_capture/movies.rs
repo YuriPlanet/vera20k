@@ -108,6 +108,8 @@ pub(super) enum MoviesTarget {
         hold_over: Option<(i32, i32)>,
         entry_tick: Option<u32>,
     },
+    /// An imported catalog row selected on the normal campaign page.
+    CatalogFirstLive(usize),
     /// Normal campaign emblem admission, through the movie/loading continuation.
     CampaignStart {
         side: CampaignSide,
@@ -144,6 +146,28 @@ pub(super) enum MoviesTarget {
         hover: Option<(i32, i32)>,
         press: WolPress,
     },
+}
+
+impl MoviesTarget {
+    fn captures_client_catalog(self, process_assets: &ProcessAssets) -> bool {
+        matches!(
+            self,
+            Self::CatalogFirstLive(_)
+                | Self::Campaign0x94 {
+                    press: None,
+                    hold_over: None,
+                    entry_tick: None,
+                }
+        ) && process_assets.client_campaigns().is_some()
+    }
+
+    fn campaign_start(self) -> Option<CampaignStartTarget> {
+        match self {
+            Self::CatalogFirstLive(_) => Some(CampaignStartTarget::FirstLive),
+            Self::CampaignStart { target, .. } => Some(target),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,6 +431,65 @@ impl MoviesCapture {
         Ok(())
     }
 
+    fn press_catalog_row(state: &mut AppState, index: usize) -> Result<()> {
+        use crate::app::frontend::movies_credits_render::family_list_view;
+        use crate::ui::campaign_shell::{CAMPAIGN_DIALOG, catalog};
+        use crate::ui::movies_credits_shell::family_list_selected;
+        let view = |state: &AppState| {
+            family_list_view(&state.frontend.shell_controller, CAMPAIGN_DIALOG)
+                .context("campaign list missing")
+        };
+        let (geometry, list) = view(state)?;
+        if !(list.top..list.top + geometry.visible_rows).contains(&index) {
+            // Three rows per notch. Land on, or just before, the requested row.
+            let notches = if index > list.top {
+                -(((index - list.top) / 3) as f32)
+            } else {
+                (list.top - index).div_ceil(3) as f32
+            };
+            App::campaign_catalog_wheel(&mut state.frontend, notches);
+        }
+        let (geometry, list) = view(state)?;
+        let visible = index
+            .checked_sub(list.top)
+            .filter(|row| *row < geometry.visible_rows)
+            .context("mission is outside the scrolled list")?;
+        let start =
+            crate::app::frontend::shell_layout::campaign_catalog_layout(&state.renderer.gpu)
+                .page
+                .button_rect(catalog::START)
+                .context("campaign Start missing")?;
+        for rect in [geometry.row(visible), start] {
+            state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
+            state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
+            App::handle_campaign_mouse_move(
+                &state.renderer.gpu,
+                &mut state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+            );
+            App::handle_campaign_mouse_down(
+                &state.renderer.gpu,
+                &mut state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+            );
+            App::handle_campaign_mouse_up(state);
+            ensure!(
+                family_list_selected(&state.frontend.shell_controller, CAMPAIGN_DIALOG)
+                    == Some(index),
+                "mission row press selected a different mission"
+            );
+        }
+        ensure!(
+            state.frontend.shell_exit.is_some(),
+            "Start did not leave the campaign list"
+        );
+        Ok(())
+    }
+
     pub(super) fn restore_neutral_pointer(gpu: &GpuContext, input: &mut MatchInputState) {
         let config = &gpu.config;
         // A scaled window (VERA's room's capture) rests it at its centre.
@@ -440,7 +523,7 @@ impl MoviesCapture {
         if self.phase == Phase::SavedGameButtonsChecked {
             return Ok(());
         }
-        if matches!(self.target, MoviesTarget::CampaignStart { .. }) && !self.saves_isolated {
+        if self.target.campaign_start().is_some() && !self.saves_isolated {
             state
                 .persistence
                 .isolate_capture_saves(&self.restart_save_directory)?;
@@ -515,8 +598,8 @@ impl MoviesCapture {
         if self.phase == Phase::CampaignInitialSaved {
             return Ok(());
         }
-        let starting_campaign = matches!(self.target, MoviesTarget::CampaignStart { .. })
-            && self.phase == Phase::CampaignStarting;
+        let starting_campaign =
+            self.target.campaign_start().is_some() && self.phase == Phase::CampaignStarting;
         let aborting_campaign = matches!(
             self.target,
             MoviesTarget::CampaignStart {
@@ -541,6 +624,21 @@ impl MoviesCapture {
             "movies capture encountered the shell fallback"
         );
         if starting_campaign {
+            if let MoviesTarget::CatalogFirstLive(row) = self.target
+                && let Some(notice) = state.frontend.shell_message_box.as_ref()
+            {
+                let mission = state
+                    .process_assets
+                    .client_campaigns()
+                    .and_then(|rows| rows.get(row))
+                    .context("selected catalog mission is missing")?;
+                bail!(
+                    "Campaign row {row} ({} / {}) returned to the shell: {}",
+                    mission.id,
+                    mission.scenario,
+                    notice.shell_box.body
+                );
+            }
             if let Some(startup) =
                 crate::app::loading::pump::loading_campaign_startup(&state.frontend)
             {
@@ -669,7 +767,9 @@ impl MoviesCapture {
                     &state.persistence,
                 )
                 .scaled_as_reference();
-                if steady_main_menu_capture_ready(snapshot)? {
+                let window_cursor = self.target.captures_client_catalog(&state.process_assets)
+                    && state.platform.os_cursor_visible == Some(true);
+                if main_menu_capture_ready(snapshot, false, window_cursor)? {
                     let exit_phase = match self.target {
                         MoviesTarget::ExitConfirm => Some(Phase::Exit),
                         MoviesTarget::SlideOut {
@@ -745,6 +845,7 @@ impl MoviesCapture {
                         self.target,
                         MoviesTarget::Campaign0x94 { .. }
                             | MoviesTarget::CampaignStart { .. }
+                            | MoviesTarget::CatalogFirstLive(_)
                             | MoviesTarget::CampaignBack
                             | MoviesTarget::LoadSavedGame0xB7 { .. }
                     ) {
@@ -825,6 +926,7 @@ impl MoviesCapture {
                         | MoviesTarget::SlideOut { .. }
                         | MoviesTarget::Campaign0x94 { .. }
                         | MoviesTarget::CampaignStart { .. }
+                        | MoviesTarget::CatalogFirstLive(_)
                         | MoviesTarget::CampaignBack
                         | MoviesTarget::LoadSavedGame0xB7 { .. }
                         | MoviesTarget::Options0xD5 { .. }
@@ -1082,6 +1184,28 @@ impl MoviesCapture {
                         self.route.push(json!({"frame": frame,
                             "action": "explicit campaign spawn", "scenario": scenario,
                             "difficulty": 1, "seed": 1}));
+                        self.phase = Phase::CampaignStarting;
+                        return Ok(());
+                    }
+                    if let MoviesTarget::CatalogFirstLive(index) = self.target {
+                        let row = state
+                            .process_assets
+                            .client_campaigns()
+                            .and_then(|rows| rows.get(index))
+                            .context("campaign catalog has no such row")?;
+                        ensure!(row.enabled, "campaign catalog row {index} is disabled");
+                        log::info!(
+                            "Campaign capture selecting row {index}: {} ({})",
+                            row.id,
+                            row.scenario
+                        );
+                        self.route.push(json!({"dialog": 0x94, "frame": frame, "action": "select mission row and press Start",
+                            "row": index, "id": row.id, "title": row.description, "scenario": row.scenario}));
+                        Self::press_catalog_row(state, index)?;
+                        Self::restore_neutral_pointer(
+                            &state.renderer.gpu,
+                            &mut state.match_state.input,
+                        );
                         self.phase = Phase::CampaignStarting;
                         return Ok(());
                     }
@@ -1739,7 +1863,7 @@ impl MoviesCapture {
         if let Some(restart) = self.restart.as_ref() {
             return restart.ready(platform, renderer, frontend, match_state, persistence);
         }
-        if let MoviesTarget::CampaignStart { side, target } = self.target {
+        if let Some(target) = self.target.campaign_start() {
             if target == CampaignStartTarget::InitialSaved
                 && self.phase == Phase::CampaignInitialSaved
             {
@@ -1754,7 +1878,21 @@ impl MoviesCapture {
             if self.phase != Phase::CampaignStarting {
                 return Ok(false);
             }
-            if target.explicit_scenario().is_none()
+            if let MoviesTarget::CatalogFirstLive(row) = self.target
+                && let Some(startup) = crate::app::loading::pump::loading_campaign_startup(frontend)
+            {
+                let expected = process_assets
+                    .client_campaigns()
+                    .and_then(|rows| rows.get(row))
+                    .context("campaign catalog unavailable during loading")?;
+                ensure!(
+                    startup.campaign_index() == row
+                        && startup.scenario().eq_ignore_ascii_case(&expected.scenario),
+                    "loading admitted a different mission than the selected catalog row"
+                );
+            }
+            if let MoviesTarget::CampaignStart { side, .. } = self.target
+                && target.explicit_scenario().is_none()
                 && let Some(startup) = crate::app::loading::pump::loading_campaign_startup(frontend)
             {
                 ensure!(
@@ -1879,6 +2017,7 @@ impl MoviesCapture {
             }
             MoviesTarget::Credits { .. }
             | MoviesTarget::CampaignStart { .. }
+            | MoviesTarget::CatalogFirstLive(_)
             | MoviesTarget::SneakPeek { .. }
             | MoviesTarget::ExitConfirm
             | MoviesTarget::SlideOut { .. }
@@ -1988,7 +2127,9 @@ impl MoviesCapture {
                     })
             }
             MoviesTarget::ListBackFirstFrame => unreachable!("handled above"),
-            MoviesTarget::CampaignStart { .. } => unreachable!("handled above"),
+            MoviesTarget::CampaignStart { .. } | MoviesTarget::CatalogFirstLive(_) => {
+                unreachable!("handled above")
+            }
             MoviesTarget::CampaignBack => {
                 frontend.screen == GameScreen::MainMenu
                     && frontend.shell_route == ShellRoute::SinglePlayer
@@ -2027,6 +2168,26 @@ impl MoviesCapture {
             "frame": {"path": FRAME_FILE_NAME, "byte_length": pixels.len(),
                 "sha256": crate::util::sha256::sha256_hex(pixels)}
         });
+        if self.target.captures_client_catalog(process_assets) {
+            // A window-system arrow is outside the texture readback. The game
+            // can also hide its pointer in a mission's opening sequence.
+            let policy = if platform.os_cursor_visible == Some(true) {
+                "system-cursor-outside-readback"
+            } else if crate::app::state::use_software_cursor(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                persistence,
+            ) && match_state.input.cursor_visibility.is_visible()
+            {
+                "software-composited"
+            } else {
+                "hidden"
+            };
+            let (x, y) = match_state.input.cursor_px();
+            manifest["cursor"] = json!({"x": x, "y": y, "policy": policy});
+        }
         if let MoviesTarget::WolWelcome {
             provider,
             press: WolPress::None,
@@ -2047,7 +2208,7 @@ impl MoviesCapture {
                 "button_ids": button_ids
             });
         }
-        if let MoviesTarget::CampaignStart { target, .. } = self.target {
+        if let Some(target) = self.target.campaign_start() {
             let startup = crate::app::loading::pump::loading_campaign_startup(frontend)
                 .map(campaign_startup_receipt)
                 .or_else(|| self.observed_campaign_startup.clone())
@@ -2263,15 +2424,16 @@ impl MoviesCapture {
 
         matches!(
             self.target,
-            MoviesTarget::CampaignStart {
-                target: CampaignStartTarget::FirstLive
-                    | CampaignStartTarget::InitialSaved
-                    | CampaignStartTarget::ExplicitFirstLive(_)
-                    | CampaignStartTarget::AbortReturn
-                    | CampaignStartTarget::Opening(_)
-                    | CampaignStartTarget::Restart(_),
-                ..
-            }
+            MoviesTarget::CatalogFirstLive(_)
+                | MoviesTarget::CampaignStart {
+                    target: CampaignStartTarget::FirstLive
+                        | CampaignStartTarget::InitialSaved
+                        | CampaignStartTarget::ExplicitFirstLive(_)
+                        | CampaignStartTarget::AbortReturn
+                        | CampaignStartTarget::Opening(_)
+                        | CampaignStartTarget::Restart(_),
+                    ..
+                }
         ) && matches!(
             self.phase,
             Phase::CampaignStarting | Phase::CampaignInitialSaved

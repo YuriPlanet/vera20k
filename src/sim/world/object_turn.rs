@@ -701,17 +701,23 @@ impl Simulation {
     /// Drive4B050B..0557 / Ship69FC1B..FC67 samples the containing cell
     /// slope before any active-track, destination or turn return.
     fn sample_ground_locomotor_slope(&mut self, stable_id: u64) {
-        let slope = self.substrate.entities.get(stable_id).and_then(|entity| {
-            self.resolved_terrain
-                .as_ref()?
-                .cell(entity.position.rx(), entity.position.ry())
-                .map(|cell| cell.slope_type)
-        });
-        if let Some(slope) = slope
-            && let Some(entity) = self.substrate.entities.get_mut_if(stable_id, |entity| {
-                movement::slope_transition::process_entry_changes(entity, slope)
-            })
-        {
+        let Some(entity) = self.substrate.entities.get(stable_id) else {
+            return;
+        };
+        if movement::slope_transition::state_for_entity(entity).is_none() {
+            return;
+        }
+        let Some(slope) = self
+            .resolved_terrain
+            .as_ref()
+            .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
+            .map(|cell| cell.slope_type)
+        else {
+            return;
+        };
+        if let Some(entity) = self.substrate.entities.get_mut_if(stable_id, |entity| {
+            movement::slope_transition::process_entry_changes(entity, slope)
+        }) {
             movement::slope_transition::sample_process_entry(
                 entity,
                 slope,

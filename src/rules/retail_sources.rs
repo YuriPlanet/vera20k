@@ -233,6 +233,10 @@ pub struct RetailRulesSources {
     /// The player's Kratos setting (`AssetManager::kratos_setting`), which
     /// every game this owner loads carries into `RuleSet::kratos`.
     kratos_setting: crate::util::kratos_launch::KratosSetting,
+    /// The player's NPatch setting (`AssetManager::npatch_setting`), which
+    /// every game this owner loads carries into `RuleSet::npatch` and
+    /// `RuleSet::npatch_fixes`.
+    npatch_setting: crate::util::npatch_launch::NpatchSetting,
 }
 
 impl RetailRulesSources {
@@ -271,6 +275,7 @@ impl RetailRulesSources {
             ships_ares,
             ares_keys_off: assets.ares_setting() == crate::util::ares_launch::AresSetting::Off,
             kratos_setting: assets.kratos_setting(),
+            npatch_setting: assets.npatch_setting(),
         })
     }
 
@@ -308,6 +313,7 @@ impl RetailRulesSources {
             self.ships_ares,
             self.ares_keys_off,
             self.kratos_setting,
+            self.npatch_setting,
         )
         .map_err(|error| format!("Native rules cold startup failed: {error}"))?;
         Ok(owner)
@@ -747,7 +753,7 @@ fn same_entries(shipped: &[u8], used: &[u8], dropped: &[&str]) -> bool {
 /// `name` the game reads that only choose what is drawn, which every
 /// agreement on that INI leaves out (`IniFile::multiplayer_digest_without`):
 /// VERA's art keys in the Art root (`art_data::VERA_ART_KEYS`), the tile
-/// pictures' key in a theater INI (`map::theater::VERA_THEATER_KEYS`), none
+/// pictures' key in a theater INI (`theater::VERA_THEATER_KEYS`), none
 /// in any other. So an art pack's INIs that add only those keys are the
 /// original game's to rooms, Quick Match and the rules parts. Retail INIs
 /// hold none of them.
@@ -755,11 +761,11 @@ pub fn vera_drawing_keys(assets: &AssetManager, name: &str) -> &'static [&'stati
     let name = name.trim();
     if name.eq_ignore_ascii_case(assets.ini_roots().art()) {
         crate::rules::art_data::VERA_ART_KEYS
-    } else if crate::map::theater::theater_ini_names(assets)
+    } else if crate::rules::theater::theater_ini_names(assets)
         .iter()
         .any(|theater| theater.eq_ignore_ascii_case(name))
     {
-        crate::map::theater::VERA_THEATER_KEYS
+        crate::rules::theater::VERA_THEATER_KEYS
     } else {
         &[]
     }

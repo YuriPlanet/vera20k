@@ -71,7 +71,7 @@ impl TerrainAssetCatalog {
         theater_ext: &str,
         phase: TerrainAssetLoadPhase,
     ) -> Self {
-        let theater_name = crate::map::theater::theater_names_and_extensions()
+        let theater_name = crate::rules::theater::theater_names_and_extensions()
             .find(|(_, ext)| ext.eq_ignore_ascii_case(theater_ext))
             .map_or("", |(name, _)| name);
         let mut image_colors = BTreeMap::<String, Option<[u8; 3]>>::new();

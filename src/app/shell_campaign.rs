@@ -17,16 +17,25 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
 use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
+use crate::ui::campaign_shell::catalog;
 use crate::ui::campaign_shell::{
     BACK_BUTTON, CAMPAIGN_DIALOG, CampaignShellState, CampaignSide, DIFFICULTY_SLIDER,
 };
+use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::menu_page;
 use crate::ui::shell::page::{PageCue, PageEvent};
+use vera20k_gui::Key;
 
 /// Owner id of the campaign voice handle `0x00A8F300`: a new voice stops the
 /// one before it (`0x00405D40` then `0x00750920`).
 const CAMPAIGN_VOICE_OWNER: u64 = 0xFFFF_FFFF_0000_0094;
+
+#[derive(Clone, Copy)]
+enum Selection {
+    Emblem(CampaignSide),
+    Listed(usize),
+}
 
 impl App {
     /// State 8: create `0x94` after `0x100` is destroyed. Its proc starts the
@@ -92,22 +101,35 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
         down: Option<bool>,
     ) -> Vec<PageEvent> {
-        let layout = shell_layout::campaign_layout(gpu);
         let difficulty = frontend.campaign.as_ref().map(|c| c.difficulty());
         let controller = &mut frontend.shell_controller;
-        controller.ensure_active(CAMPAIGN_DIALOG);
-        controller.set_scale(layout.scale);
-        crate::ui::shell::menu_page::sync_nodes(
-            controller,
-            CAMPAIGN_DIALOG,
-            crate::ui::campaign_shell::nodes,
-            |id| layout.control_rect(id),
-            &[],
-        );
-        if let (Some(root), Some(difficulty)) = (controller.root_in(CAMPAIGN_DIALOG), difficulty) {
-            let pos = vera20k_gui::Value::Int(difficulty);
-            let gui = controller.gui_mut();
-            crate::ui::shell::page::set(gui, root, DIFFICULTY_SLIDER, vera20k_gui::Prop::Pos, pos);
+        if let Some(rows) = process_assets.client_campaigns() {
+            let layout = shell_layout::campaign_catalog_layout(gpu);
+            catalog::sync(controller, &layout, rows, difficulty.unwrap_or(1));
+        } else {
+            let layout = shell_layout::campaign_layout(gpu);
+            controller.ensure_active(CAMPAIGN_DIALOG);
+            controller.set_scale(layout.scale);
+            crate::ui::shell::menu_page::sync_nodes(
+                controller,
+                CAMPAIGN_DIALOG,
+                crate::ui::campaign_shell::nodes,
+                |id| layout.control_rect(id),
+                &[],
+            );
+            if let (Some(root), Some(difficulty)) =
+                (controller.root_in(CAMPAIGN_DIALOG), difficulty)
+            {
+                let pos = vera20k_gui::Value::Int(difficulty);
+                let gui = controller.gui_mut();
+                crate::ui::shell::page::set(
+                    gui,
+                    root,
+                    DIFFICULTY_SLIDER,
+                    vera20k_gui::Prop::Pos,
+                    pos,
+                );
+            }
         }
         let (x, y) = match_state.input.cursor_px();
         controller.on_input(crate::app::input::dialog_page::event_at(x, y, down));
@@ -222,12 +244,16 @@ impl App {
                     });
                     return;
                 }
+                PageEvent::Activated(catalog::START) => {
+                    Self::start_selected_mission(state);
+                    return;
+                }
                 PageEvent::Activated(id) => {
                     if let Some(side) = CampaignSide::from_emblem(id) {
                         if let Some(campaign) = state.frontend.campaign.as_mut() {
                             campaign.select();
                         }
-                        Self::select_campaign(state, side);
+                        Self::select_campaign(state, Selection::Emblem(side));
                         return;
                     }
                 }
@@ -248,6 +274,59 @@ impl App {
         }
     }
 
+    fn start_selected_mission(state: &mut AppState) {
+        let selected = family_list_selected(&state.frontend.shell_controller, CAMPAIGN_DIALOG);
+        if let Some(index) = selected
+            && state
+                .process_assets
+                .client_campaigns()
+                .and_then(|rows| rows.get(index))
+                .is_some_and(|row| row.enabled)
+        {
+            Self::select_campaign(state, Selection::Listed(index));
+        }
+    }
+
+    pub(super) fn campaign_catalog_key(state: &mut AppState, key: Key) {
+        let Some(rows) = state.process_assets.client_campaigns() else {
+            return;
+        };
+        let Some(campaign) = state.frontend.campaign.as_mut() else {
+            return;
+        };
+        let controller = &mut state.frontend.shell_controller;
+        catalog::sync(
+            controller,
+            &shell_layout::campaign_catalog_layout(&state.renderer.gpu),
+            rows,
+            campaign.difficulty(),
+        );
+        match key {
+            Key::Enter => Self::start_selected_mission(state),
+            Key::Left | Key::Right => {
+                if family_list_selected(controller, CAMPAIGN_DIALOG)
+                    .and_then(|i| rows.get(i))
+                    .is_some_and(|row| !row.no_difficulty)
+                {
+                    let step = if key == Key::Left { -1 } else { 1 };
+                    campaign.set_difficulty(campaign.difficulty() + step);
+                }
+            }
+            _ => catalog::navigate(controller, key),
+        }
+    }
+
+    pub(super) fn campaign_catalog_wheel(frontend: &mut FrontendState, lines: f32) {
+        let controller = &mut frontend.shell_controller;
+        if let Some(node) = find_family_list(controller, CAMPAIGN_DIALOG) {
+            let now = controller.now();
+            controller
+                .gui_mut()
+                .wheel_list(node, (lines * 3.0) as i32, now);
+            controller.gui_mut().drain_events();
+        }
+    }
+
     /// A press is no longer held (the window lost the focus): the slider
     /// lets go of the mouse (`0x0061E3AF`).
     pub(crate) fn release_campaign_slider(controller: &mut DialogController) {
@@ -260,7 +339,7 @@ impl App {
     /// OptionsClass `Difficulty` and plays the queued voice at once
     /// (`0x0052F2A5..0x0052F347`). PrepareSession state8 tears the dialog
     /// down and waits for that voice before starting the selected campaign.
-    fn select_campaign(state: &mut AppState, side: CampaignSide) {
+    fn select_campaign(state: &mut AppState, selection: Selection) {
         let Some(campaign) = state.frontend.campaign.as_mut() else {
             return;
         };
@@ -273,29 +352,49 @@ impl App {
             Self::play_campaign_voice(&state.process_assets, &mut state.audio.sfx_player, voice);
         }
         Self::leave_shell_dialog(state, ShellSlideKind::Campaign, move |state| {
-            App::commit_campaign_start(state, side)
+            App::commit_campaign_start(state, selection)
         });
     }
 
-    pub(super) fn commit_campaign_start(state: &mut AppState, side: CampaignSide) {
+    fn commit_campaign_start(state: &mut AppState, selection: Selection) {
         state.process_assets.refresh_empty_campaigns_if_available();
         let mut clock = crate::app::match_bootstrap::OrdinaryMatchSeedClock;
         let startup = state.process_assets.campaigns().and_then(|campaigns| {
-            crate::app::match_bootstrap::prepare_campaign_startup(
-                campaigns,
-                side.campaign_name(),
-                state.persistence.options_profile.difficulty,
-                None,
-                crate::app::match_bootstrap::CampaignLaunchOptions::for_speed_control(
-                    state.frontend.campaign_speed_control,
-                    state.persistence.options_profile.game_speed,
+            use crate::app::match_bootstrap::CampaignLaunchOptions;
+            let profile = &state.persistence.options_profile;
+            let (index, difficulty, options) = match selection {
+                Selection::Emblem(side) => (
+                    campaigns.find_index(side.campaign_name())?,
+                    profile.difficulty,
+                    CampaignLaunchOptions::for_speed_control(
+                        state.frontend.campaign_speed_control,
+                        profile.game_speed,
+                    ),
                 ),
-                &mut clock,
+                Selection::Listed(index) => {
+                    let row = state.process_assets.client_campaigns()?.get(index)?;
+                    (
+                        index,
+                        if row.no_difficulty {
+                            1
+                        } else {
+                            profile.difficulty
+                        },
+                        Some(CampaignLaunchOptions {
+                            game_speed: profile.game_speed.max(1),
+                            build_off_ally: row.build_off_ally,
+                            scenario_directory: None,
+                        }),
+                    )
+                }
+            };
+            crate::app::match_bootstrap::prepare_campaign_startup_at_index(
+                campaigns, index, difficulty, None, options, &mut clock,
             )
         });
         let Some(startup) = startup else {
             // FindIndex46CC90's -1 follows the same result as Back.
-            log::warn!("Campaign {} is unavailable", side.campaign_name());
+            log::warn!("The selected campaign is unavailable");
             Self::commit_campaign_back(&mut state.frontend, &state.persistence.repository);
             return;
         };

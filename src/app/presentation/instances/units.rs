@@ -3510,7 +3510,9 @@ fn harvest_overlay<'a>(
     let rules = rules?;
     let object = sim.interner().object_type(entity.type_ref(), rules)?;
     if !object.harvester
-        || !entity.miner.is_some_and(|miner| miner.harvesting_at_rest)
+        || !entity
+            .miner
+            .is_some_and(|miner| miner.is_harvesting_at_rest())
         || entity.temporal.is_warped()
         || entity.is_warped_out()
         || entity.is_warping_in()
