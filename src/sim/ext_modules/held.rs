@@ -43,6 +43,9 @@ use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::TechnoTypeReference;
 use crate::sim::anim_class::AnimId;
+use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::ext_modules::ExtModules;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -97,7 +100,6 @@ impl ActionHeld {
             && self.anims.is_empty()
     }
 
-
     /// A held animation lives in engine memory across module callbacks. Bound
     /// the total, including attachments waiting for their owner to reappear.
     pub(super) fn can_hold_anim(&self) -> bool {
@@ -132,8 +134,8 @@ impl ActionHeld {
         frames: i64,
         frame: u32,
     ) {
-        let until = (frames >= 0)
-            .then(|| frame.saturating_add(u32::try_from(frames).unwrap_or(u32::MAX)));
+        let until =
+            (frames >= 0).then(|| frame.saturating_add(u32::try_from(frames).unwrap_or(u32::MAX)));
         self.anims.push(HeldAnim {
             object,
             anim_type,
@@ -219,25 +221,49 @@ impl ActionHeld {
 
 pub(super) fn held_anim_hidden(entity: &crate::sim::game_entity::GameEntity) -> bool {
     entity.lifecycle.in_limbo()
-        || entity.cloak.as_ref().is_some_and(|cloak| cloak.is_fully_cloaked())
+        || entity
+            .cloak
+            .as_ref()
+            .is_some_and(|cloak| cloak.is_fully_cloaked())
 }
 
 impl Simulation {
     /// How a module's `DoorOpen` write has object `id`'s door drawn.
     pub fn ext_module_door(&self, id: u64) -> Option<bool> {
-        self.ext_modules.held.doors.get(&id).copied()
+        ext_module_door(&self.ext_modules, id)
     }
+}
 
+/// How a module's `DoorOpen` write has object `id`'s door drawn.
+pub fn ext_module_door(ext_modules: &ExtModules, id: u64) -> Option<bool> {
+    ext_modules.held.doors.get(&id).copied()
+}
+
+impl Simulation {
     /// Every TechnoType a module's `ImageOverride` draws some object as.
     pub fn ext_module_images(&self) -> impl Iterator<Item = &str> {
-        self.ext_modules.held.images.values().map(String::as_str)
+        ext_module_images(&self.ext_modules)
     }
+}
 
+/// Every TechnoType a module's `ImageOverride` draws some object as.
+pub fn ext_module_images(ext_modules: &ExtModules) -> impl Iterator<Item = &str> {
+    ext_modules.held.images.values().map(String::as_str)
+}
+
+impl Simulation {
     /// The TechnoType a module's `ImageOverride` draws object `id` as.
     pub fn ext_module_image(&self, id: u64) -> Option<&str> {
-        self.ext_modules.held.images.get(&id).map(String::as_str)
+        ext_module_image(&self.ext_modules, id)
     }
+}
 
+/// The TechnoType a module's `ImageOverride` draws object `id` as.
+pub fn ext_module_image(ext_modules: &ExtModules, id: u64) -> Option<&str> {
+    ext_modules.held.images.get(&id).map(String::as_str)
+}
+
+impl Simulation {
     /// The module phase's kept animations, in attach order: one whose time
     /// is up or whose object left the game is destroyed and dropped; one
     /// whose object is in limbo or fully cloaked is destroyed and kept; one
@@ -287,10 +313,20 @@ impl Simulation {
         hold: bool,
     ) -> Option<AnimId> {
         let type_name = rules.anim_type_runtime_key_by_index(anim_type)?;
-        let placed = self.substrate.entities.get(object).is_some_and(|entity| {
-            entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo()
-        });
-        let world = placed.then(|| self.anim_owner_coords(object)).flatten()?;
+        let placed =
+            self.substrate.entities.get(object).is_some_and(|entity| {
+                entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo()
+            });
+        let world = placed
+            .then(|| {
+                anim_owner_coords(
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    object,
+                )
+            })
+            .flatten()?;
         let type_id = self.interner.intern(&type_name);
         let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
         let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
@@ -314,28 +350,30 @@ impl Simulation {
             self.destroy_anim_with_context(anim, rules);
         }
     }
+}
 
-    /// Whether a module's `AllowType` forbade `obj` to `owner`.
-    pub(crate) fn ext_module_forbids(
-        &self,
-        rules: &RuleSet,
-        owner: InternedId,
-        obj: &ObjectType,
-    ) -> bool {
-        let forbidden = &self.ext_modules.held.forbidden;
-        if forbidden.is_empty() {
-            return false;
-        }
-        let house = self
-            .houses
-            .index_of(owner)
-            .and_then(|index| u32::try_from(index).ok());
-        match (house, rules.type_handle(&obj.id)) {
-            (Some(house), Some(handle)) => forbidden.contains(&(house, handle.0)),
-            _ => false,
-        }
+/// Whether a module's `AllowType` forbade `obj` to `owner`.
+pub(crate) fn ext_module_forbids(
+    houses: &Houses,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+) -> bool {
+    let forbidden = &ext_modules.held.forbidden;
+    if forbidden.is_empty() {
+        return false;
     }
+    let house = houses
+        .index_of(owner)
+        .and_then(|index| u32::try_from(index).ok());
+    match (house, rules.type_handle(&obj.id)) {
+        (Some(house), Some(handle)) => forbidden.contains(&(house, handle.0)),
+        _ => false,
+    }
+}
 
+impl Simulation {
     /// The module phase's reversions: each timed conversion whose time is
     /// up converts back, in object order. One that no longer converts (the
     /// object changed class meanwhile) is dropped.

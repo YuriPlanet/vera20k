@@ -6,9 +6,14 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::anim_absolute_coord;
+use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
+use crate::sim::world::can_undeploy_building_runtime;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 
 const RULES: &str = "\
 [General]
@@ -279,13 +284,18 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
         let link = entity.seldom.mind_control;
         let ring = link.ring_anim.expect("existing owner attached the ring");
         let runtime = sim.anim(ring).unwrap().runtime().clone();
-        let coord = sim.anim_absolute_coord(ring);
-        let rng = sim.rng_state();
+        let coord = anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            ring,
+        );
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         // Both input values ensure this is a write, not an accidentally
         // correct constructor default. Native used a nonzero poison byte.
         for initial_hidden in [false, true] {
             sim.substrate.set_anim_hidden(ring, initial_hidden);
-            sim.update_disguise_ring_visibility(target);
+            update_disguise_ring_visibility(&mut sim.substrate, &sim.session, &sim.houses, target);
             assert_eq!(
                 u8::from(sim.anim(ring).unwrap().draw_runtime().hidden),
                 row["hidden_after"].as_u64().unwrap() as u8,
@@ -297,7 +307,12 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
                 "{context}: no second animation clock"
             );
             assert_eq!(
-                sim.anim_absolute_coord(ring),
+                anim_absolute_coord(
+                    &sim.substrate.entities,
+                    &sim.substrate.anims,
+                    sim.resolved_terrain.as_ref(),
+                    ring
+                ),
                 coord,
                 "{context}: no relocation"
             );
@@ -311,7 +326,11 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
                 link,
                 "{context}: existing ring ownership"
             );
-            assert_eq!(sim.rng_state(), rng, "{context}: no RNG draws");
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng,
+                "{context}: no RNG draws"
+            );
         }
     }
     assert_eq!(rows.len(), 7);
@@ -340,7 +359,7 @@ fn a_network_disguised_ring_is_hidden_per_viewer_whoever_is_local() {
             .unwrap()
             .acquire(1, Some(tree), None);
         let ring = entity.seldom.mind_control.ring_anim.unwrap();
-        sim.update_disguise_ring_visibility(target);
+        update_disguise_ring_visibility(&mut sim.substrate, &sim.session, &sim.houses, target);
         (sim, ring)
     };
     let (owner_client, ring) = ring_for("Americans");
@@ -396,7 +415,17 @@ fn capture_takes_the_target_and_records_its_house() {
     assert_eq!(sim.interner.resolve(anim.type_id()), "MINDANIM");
     assert_eq!(anim.owner_entity(), Some(gi));
     let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-    assert_eq!(sim.anim_absolute_coord(ring).unwrap().z, location.z + 0x8C);
+    assert_eq!(
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            ring
+        )
+        .unwrap()
+        .z,
+        location.z + 0x8C
+    );
     // Computer house: one RandomRanged(1, 100), and every stock choice hunts.
     assert_eq!(queued_mission(&sim, gi), Some(MissionType::Hunt));
     assert_eq!(sim.scenario_rng.state(), replay.state());
@@ -485,13 +514,25 @@ fn a_captured_buildings_ring_sits_height_levels_above_its_centre() {
     let entity = sim.substrate.entities.get(plant).unwrap();
     let ring = entity.seldom.mind_control.ring_anim.expect("ring anim");
     let north_west = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-    let centre = sim.anim_owner_coords(plant).unwrap();
+    let centre = anim_owner_coords(
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        plant,
+    )
+    .unwrap();
     assert_eq!(
         (centre.x, centre.y),
         (north_west.x + 128, north_west.y + 128),
         "the 2x2 foundation centre"
     );
-    let at = sim.anim_absolute_coord(ring).unwrap();
+    let at = anim_absolute_coord(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        sim.resolved_terrain.as_ref(),
+        ring,
+    )
+    .unwrap();
     assert_eq!((at.x, at.y, at.z), (centre.x, centre.y, centre.z + 3 * 104));
     assert_eq!(sim.anim(ring).unwrap().z_adjust(), -1024);
 }
@@ -963,7 +1004,14 @@ fn native_decide_unit_fate_corpus() {
             continue;
         }
         let health = crate::sim::combat::Health::new(int("health"));
-        let reason = sim.capture_reason(controller_house, health, strength, rules);
+        let reason = capture_reason(
+            &sim.houses,
+            &sim.power_states,
+            controller_house,
+            health,
+            strength,
+            rules,
+        );
         if let Some(table) = events.iter().find_map(|event| event["table"].as_str()) {
             let native = match table {
                 "low_money" => CaptureReason::LowMoney,
@@ -1463,7 +1511,7 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         let count = input["captives"].as_u64().unwrap();
         let through_techno = input["techno_order"].as_bool() == Some(true);
         let mut world = crate::sim::arena_fixture::rival_arena_with_size(&rules, 1, 64);
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let mind = world
             .spawn_object("MIND", "Americans", 8, 8, 128, &rules)
@@ -2038,8 +2086,24 @@ fn a_controlled_mcv_cannot_deploy_and_a_controlled_yard_cannot_repack() {
         &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(owner(&sim, stolen), "Americans");
-    assert!(!sim.can_undeploy_building_runtime(stolen, false, &rules));
-    assert!(sim.can_undeploy_building_runtime(own, false, &rules));
+    assert!(!can_undeploy_building_runtime(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        stolen,
+        false,
+        &rules
+    ));
+    assert!(can_undeploy_building_runtime(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        own,
+        false,
+        &rules
+    ));
 }
 
 /// Selling a Psychic Tower frees its captives first: native Selling ends
@@ -2560,8 +2624,17 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         None,
         &mut FrameEffects::default()
     ));
-    let rng = sim.rng_state();
-    let lines = sim.capture_link_coordinates(controller, &rules);
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+    let lines = capture_link_coordinates(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        controller,
+        &rules,
+    );
     assert_eq!(lines.len(), 2);
     assert_eq!(
         (
@@ -2574,12 +2647,25 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     );
     assert!(lines.iter().all(|line| line.owner == house));
     assert_eq!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng,
         "read-only coordinates do not draw RNG"
     );
     sim.session.set_binary_frame_for_test(119);
-    assert_eq!(sim.capture_link_coordinates(controller, &rules).len(), 2);
+    assert_eq!(
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .len(),
+        2
+    );
     let terrain = crate::map::resolved_terrain::test_grid(
         32,
         32,
@@ -2592,8 +2678,26 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         crate::sim::snapshot::GameSnapshot::save_validated(&file_world, 0, 0, "control links", 0);
     let saved = crate::sim::snapshot::GameSnapshot::load(&bytes).unwrap();
     assert_eq!(
-        saved.sim.capture_link_coordinates(controller, &rules),
-        sim.capture_link_coordinates(controller, &rules)
+        capture_link_coordinates(
+            &saved.sim.substrate.entities,
+            &saved.sim.interner,
+            &saved.sim.terrain_objects,
+            saved.sim.resolved_terrain.as_ref(),
+            &saved.sim.shared_cell_dummy,
+            saved.sim.session.binary_frame(),
+            controller,
+            &rules
+        ),
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
     );
     // An exact checkpoint above preserves the visible line. An ordinary
     // player load restores the node references and expires its display timer.
@@ -2607,9 +2711,17 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         )
         .unwrap();
     assert!(
-        restored
-            .capture_link_coordinates(controller, &rules)
-            .is_empty()
+        capture_link_coordinates(
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.terrain_objects,
+            restored.resolved_terrain.as_ref(),
+            &restored.shared_cell_dummy,
+            restored.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .is_empty()
     );
     assert_eq!(
         restored
@@ -2622,7 +2734,19 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         Some(controller),
     );
     sim.session.set_binary_frame_for_test(120);
-    assert!(sim.capture_link_coordinates(controller, &rules).is_empty());
+    assert!(
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .is_empty()
+    );
     sim.substrate
         .entities
         .get_mut(first)
@@ -2630,7 +2754,16 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         .seldom
         .selection
         .set_selected_for_test(true);
-    let selected = sim.capture_link_coordinates(controller, &rules);
+    let selected = capture_link_coordinates(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        controller,
+        &rules,
+    );
     assert_eq!(selected.len(), 1);
     assert_eq!(
         selected[0].from.z, 20,
@@ -2643,7 +2776,20 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         .seldom
         .selection
         .set_selected_for_test(true);
-    assert_eq!(sim.capture_link_coordinates(controller, &rules).len(), 2);
+    assert_eq!(
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .len(),
+        2
+    );
     sim.free_unit(
         controller,
         first,
@@ -2651,9 +2797,34 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         None,
         &mut FrameEffects::default(),
     );
-    assert_eq!(sim.capture_link_coordinates(controller, &rules).len(), 1);
+    assert_eq!(
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .len(),
+        1
+    );
     sim.uninit_with_context(second, UninitContext::new(&rules));
-    assert!(sim.capture_link_coordinates(controller, &rules).is_empty());
+    assert!(
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .is_empty()
+    );
 }
 
 /// A retail Yuri Prime's Inviso capture changes an existing building's colour.
@@ -2759,11 +2930,17 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
         let second = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
         let gi = spawn(&mut sim, &rules, "E1", "Americans", 13, 10);
         assert!(sim.capture_unit(tower, first, &rules, None, &mut FrameEffects::default()));
-        assert_eq!(sim.capture_effective_count(tower, &rules), Some(2));
+        assert_eq!(
+            capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
+            Some(2)
+        );
         assert!(!sim.can_capture(tower, second, &rules), "2 + 2 > 3");
         assert!(sim.can_capture(tower, gi, &rules), "2 + 1 <= 3");
         assert!(sim.capture_unit(tower, gi, &rules, None, &mut FrameEffects::default()));
-        assert_eq!(sim.capture_effective_count(tower, &rules), Some(3));
+        assert_eq!(
+            capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
+            Some(3)
+        );
         assert!(!sim.can_capture(tower, second, &rules), "full at size 3");
     }
 
@@ -2789,7 +2966,10 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
         vec![second],
         "ReleaseVictim frees the oldest node until the size fits"
     );
-    assert_eq!(sim.capture_effective_count(tower, &release), Some(2));
+    assert_eq!(
+        capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &release),
+        Some(2)
+    );
 }
 
 #[cfg(feature = "phobos")]
@@ -2807,7 +2987,10 @@ fn mind_control_ignore_size_true_keeps_node_count() {
     for &tank in &tanks[..3] {
         assert!(sim.capture_unit(tower, tank, &rules, None, &mut FrameEffects::default()));
     }
-    assert_eq!(sim.capture_effective_count(tower, &rules), Some(3));
+    assert_eq!(
+        capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
+        Some(3)
+    );
     assert!(
         !sim.can_capture(tower, tanks[3], &rules),
         "IgnoreSize defaults to yes: the node count fills at 3"
@@ -2830,7 +3013,13 @@ fn multi_mind_control_release_victim_frees_at_node_capacity() {
     for &tank in &tanks[..3] {
         assert!(sim.capture_unit(tower, tank, &base, None, &mut FrameEffects::default()));
     }
-    assert!(sim.capture_unit(tower, tanks[3], &release, None, &mut FrameEffects::default()));
+    assert!(sim.capture_unit(
+        tower,
+        tanks[3],
+        &release,
+        None,
+        &mut FrameEffects::default()
+    ));
     assert_eq!(
         victims(&sim, tower),
         vec![tanks[1], tanks[2], tanks[3]],
@@ -2858,7 +3047,10 @@ fn mind_control_ignore_size_false_drives_the_overload_count() {
         let second = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
         assert!(sim.capture_unit(mind, first, &rules, None, &mut FrameEffects::default()));
         assert!(sim.capture_unit(mind, second, &rules, None, &mut FrameEffects::default()));
-        assert_eq!(sim.capture_effective_count(mind, &rules), Some(4));
+        assert_eq!(
+            capture_effective_count(&sim.substrate.entities, &sim.interner, mind, &rules),
+            Some(4)
+        );
         let manager = sim
             .substrate
             .entities
@@ -2879,8 +3071,17 @@ fn mind_control_ignore_size_false_drives_the_overload_count() {
     let first = spawn(&mut sim, &nodes_only, "HTNK", "Americans", 11, 10);
     let second = spawn(&mut sim, &nodes_only, "HTNK", "Americans", 12, 10);
     assert!(sim.capture_unit(mind, first, &nodes_only, None, &mut FrameEffects::default()));
-    assert!(sim.capture_unit(mind, second, &nodes_only, None, &mut FrameEffects::default()));
-    assert_eq!(sim.capture_effective_count(mind, &nodes_only), Some(2));
+    assert!(sim.capture_unit(
+        mind,
+        second,
+        &nodes_only,
+        None,
+        &mut FrameEffects::default()
+    ));
+    assert_eq!(
+        capture_effective_count(&sim.substrate.entities, &sim.interner, mind, &nodes_only),
+        Some(2)
+    );
 }
 
 #[cfg(feature = "phobos")]
@@ -2955,7 +3156,16 @@ fn mind_control_link_visibility_uses_type_then_global() {
     let tower = spawn(&mut sim, &rules, "YAPSYT", "YuriCountry", 10, 10);
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 11, 10);
     assert!(sim.capture_unit(tower, tank, &rules, None, &mut FrameEffects::default()));
-    let links = sim.capture_link_coordinates(tower, &rules);
+    let links = capture_link_coordinates(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        tower,
+        &rules,
+    );
     assert_eq!(links.len(), 1);
     assert_eq!(
         links[0].visible_to.bits(),
@@ -2966,7 +3176,16 @@ fn mind_control_link_visibility_uses_type_then_global() {
     let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 14, 10);
     let other = spawn(&mut sim, &rules, "HTNK", "Americans", 15, 10);
     assert!(sim.capture_unit(yuri, other, &rules, None, &mut FrameEffects::default()));
-    let links = sim.capture_link_coordinates(yuri, &rules);
+    let links = capture_link_coordinates(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        yuri,
+        &rules,
+    );
     assert_eq!(
         links[0].visible_to,
         crate::rules::phobos_shields::AffectedHouse::ALL,
@@ -3109,7 +3328,6 @@ fn a_captured_selected_unit_of_the_local_player_is_deselected() {
 /// and must never honor InfiniteMindControl. YR keeps the weapon-derived value.
 #[test]
 fn ra2_mind_control_capacity_is_one_regardless_of_damage() {
-
     let mut rules = rules_from(&RULES.replace("Damage=1\nROF=200", "Damage=10\nROF=200"));
 
     rules.set_ra2_for_test(true);
@@ -3128,7 +3346,6 @@ fn ra2_mind_control_capacity_is_one_regardless_of_damage() {
     let yuri = init_capture_manager(rules.object("YURI").unwrap(), &rules).unwrap();
     assert_eq!(yuri.max_control, 10, "YR reads the edited Damage=10");
 }
-
 
 /// NPatch (NPExt bug-fix changelog item 70, issue #2984): the mind-control
 /// removal sound is audible only to the two involved parties — the

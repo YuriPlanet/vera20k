@@ -8,6 +8,7 @@ use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::superweapon;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::save_codec;
 
@@ -40,7 +41,7 @@ fn bound_rules(processed: &ProcessedRulesLayers) -> RuleSet {
 
 fn world(rules: &RuleSet, credits: i32, human: bool) -> (Simulation, InternedId) {
     let mut sim = Simulation::with_seed(0x4D4F_4E45);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session.set_binary_frame_for_test(100);
     let owner = sim.interner.intern("Americans");
@@ -49,7 +50,15 @@ fn world(rules: &RuleSet, credits: i32, human: bool) -> (Simulation, InternedId)
     sim.session.set_current_house_for_test(Some(owner));
     sim.session.game_options_mut_for_test().super_weapons = true;
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
-    superweapon::construct_house_supers(&mut sim, rules, owner, false);
+    superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        false,
+    );
     (sim, owner)
 }
 
@@ -105,7 +114,8 @@ fn fire(
         rules,
         None,
         &mut FrameEffects::default(),
-    )).is_ok()
+    ))
+    .is_ok()
 }
 
 #[test]

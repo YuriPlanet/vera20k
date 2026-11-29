@@ -7,8 +7,10 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::house_state::HouseState;
+use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::world::rng_state;
 use crate::util::native_x87::NativeF64Bits;
 
 fn request_move(
@@ -34,7 +36,7 @@ fn request_move(
         sim.playfield_bounds(),
     )
     .unwrap();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let result = sim
         .foot_find_path(
             &request,
@@ -44,7 +46,7 @@ fn request_move(
         )
         .unwrap();
     assert_eq!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng,
         "ordinary search and finishing draw no RNG"
     );
@@ -100,7 +102,16 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
             .cached_spatial_threat(),
         Some(100)
     );
-    assert!(sim.house_threat_at_cell(american, (16, 15)).unwrap() > 0);
+    assert!(
+        house_threat_at_cell(
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            american,
+            (16, 15)
+        )
+        .unwrap()
+            > 0
+    );
     assert_eq!(
         sim.substrate
             .entities

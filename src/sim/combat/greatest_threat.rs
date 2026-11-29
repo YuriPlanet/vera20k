@@ -124,6 +124,8 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::{ProjectileCoord, cell_ref_target_coord};
 use crate::sim::rng::SimRng;
 use crate::sim::vision::FogState;
+use crate::sim::world::cost_of;
+use crate::sim::world::map_rect;
 use crate::sim::world::map_size_diamond;
 use crate::util::lepton::{lepton_to_cell, lepton_to_cell_packed};
 use crate::util::native_x87::{
@@ -958,9 +960,15 @@ impl ScanContext<'_> {
             && ratio(self.rules.general.condition_red)
                 .is_some_and(|order| order != MaskedX87Ordering::Greater)
             && candidate.category() == EntityCategory::Structure
-            && obj()
-                .zip(self.fire_world)
-                .is_some_and(|(obj, world)| world.cost_of(candidate.owner(), obj, self.rules) > 0)
+            && obj().zip(self.fire_world).is_some_and(|(obj, world)| {
+                cost_of(
+                    &world.interner,
+                    &world.houses,
+                    candidate.owner(),
+                    obj,
+                    self.rules,
+                ) > 0
+            })
     }
 
     /// G10, `0x006F7EA2..0x006F7FFB`: whether the ally arm refuses
@@ -1632,7 +1640,7 @@ pub(crate) fn greatest_threat(
     // for the native early returns below and visit all in-bounds rings in order.
     let rings = radius.min(
         fire_world
-            .and_then(|world| world.map_rect())
+            .and_then(|world| map_rect(world.playfield_bounds(), world.playfield_size_height()))
             .map_or(i32::from(MAX_CELL_SIDE), |rect| {
                 square_rings_covering_rect((cx, cy), rect)
             }),
@@ -1735,7 +1743,10 @@ fn wall_threat_score(ctx: &ScanContext<'_>, state: &mut ScanState, cell: (i16, i
     }
     let target = super::TargetKind::Cell(cell.0 as u16, cell.1 as u16);
     if !super::can_fire_at_target(
-        world,
+        &world.substrate.entities,
+        &world.terrain_objects,
+        world.overlay_grid.as_ref(),
+        world.session.binary_frame(),
         ctx.rules,
         ctx.interner,
         ctx.scanner.stable_id(),
@@ -3022,7 +3033,15 @@ fn evaluate_candidate(
                 == MaskedX87Ordering::Greater
                 || ctx.fire_world.map_or_else(
                     || ctx.rules.cost_of(candidate_obj, None),
-                    |world| world.cost_of(ctx.scanner.owner(), candidate_obj, ctx.rules),
+                    |world| {
+                        cost_of(
+                            &world.interner,
+                            &world.houses,
+                            ctx.scanner.owner(),
+                            candidate_obj,
+                            ctx.rules,
+                        )
+                    },
                 ) == 0)
         {
             return None;
@@ -3173,7 +3192,10 @@ fn threat_avoidance(
     {
         return score;
     }
-    let Some([left, top, width, height]) = ctx.fire_world.and_then(|world| world.map_rect()) else {
+    let Some([left, top, width, height]) = ctx
+        .fire_world
+        .and_then(|world| map_rect(world.playfield_bounds(), world.playfield_size_height()))
+    else {
         return score;
     };
     let coords = object_get_coords(candidate, ctx.terrain);
@@ -3395,7 +3417,7 @@ mod tests {
         let rules = &retail.rules;
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 320);
         sim.install_playfield_from_map_header(&crate::map::map_file::parse_header(&map).unwrap());
-        sim.intern_rule_type_ids(rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         let scanner = sim
             .spawn_object("HTNK", "Russians", 10, 154, 64, rules)
@@ -3427,7 +3449,7 @@ mod tests {
         };
         let rules = &retail.rules;
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 64);
-        sim.intern_rule_type_ids(rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         let rhino = sim
             .spawn_object("HTNK", "Russians", 18, 16, 64, rules)
@@ -3703,7 +3725,7 @@ mod tests {
         assert!(object.guard_range.is_none());
         for (slot, distance, expected) in [(2, 9, true), (0, 9, false), (2, 13, false)] {
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             let ifv = sim
                 .spawn_object("FV", "Americans", 10, 16, 0, &rules)

@@ -16,6 +16,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::slope_transition::SlopeTransitionState;
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::movement::{self, DriveLocomotionRuntime, ground_pose, locomotor_owner};
@@ -519,7 +520,13 @@ fn replay(row: &Value) {
                     .unwrap();
                 let admitted = gate["return_eax"].as_u64().unwrap() & 0xFF != 0;
                 assert_eq!(
-                    scene.sim.try_end_piggyback(
+                    try_end_piggyback(
+                        &scene.sim.substrate.occupancy,
+                        &mut scene.sim.substrate.entities,
+                        &scene.sim.interner,
+                        &scene.sim.houses,
+                        scene.sim.resolved_terrain.as_ref(),
+                        scene.sim.session.binary_frame(),
                         scene.miner,
                         crate::rules::ruleset::RuleSet::empty_for_test()
                     ),

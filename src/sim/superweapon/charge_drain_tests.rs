@@ -11,6 +11,12 @@ use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::superweapon::chronosphere_tests::{click, step};
 use crate::sim::superweapon::invulnerability::InvulnKind;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::assess_power_for_test;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::retain_process_state_for_load;
 use crate::util::save_codec;
 
 const SHIELD: &str = "DrainShield";
@@ -65,7 +71,7 @@ fn bind_resources(rules: &mut RuleSet, processed: &ProcessedRulesLayers) {
 
 fn world(rules: &RuleSet) -> (Simulation, InternedId, InternedId, InternedId, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 23);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().super_weapons = true;
@@ -83,14 +89,28 @@ fn world(rules: &RuleSet) -> (Simulation, InternedId, InternedId, InternedId, u6
             .get_mut(&owner)
             .unwrap()
             .set_country_for_test(Some(owner));
-        construct_house_supers(&mut sim, rules, owner, false);
+        construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            owner,
+            false,
+        );
     }
     let provider = sim
         .spawn_object("PROVIDER", "Americans", 10, 10, 0, rules)
         .unwrap();
     sim.spawn_object("TARGET", "Russians", 20, 20, 0, rules)
         .unwrap();
-    sim.assess_power_for_test(rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        rules,
+    );
     sim.recheck_house_tech_tree(local, rules, &mut Default::default());
     let id = sim.interner.get(SHIELD).unwrap();
     (sim, local, remote, id, provider)
@@ -348,7 +368,15 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
         GameSnapshot::load_validated(&bytes, 17, rebuilt.simulation_config_hash(), "DRAIN.MAP")
             .unwrap()
             .sim;
-    loaded.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.session,
+        &mut loaded.main_rng,
+        &mut loaded.mapgen_rng,
+        &mut loaded.resolved_terrain,
+        &mut loaded.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     crate::sim::arena_fixture::flat_ground(&mut loaded, &rebuilt);
     loaded.resolve_type_handles(&rebuilt);
     loaded.restore_after_snapshot_load().unwrap();
@@ -483,32 +511,44 @@ fn remote_house_human_selector_and_reset_keep_drain_one_time_and_leaf_ready_guar
             .set_player_control_for_test(false);
         assert_eq!(sim.session.current_house(), Some(local));
         let map = MapFile::from_bytes(b"[Map]\nTheater=TEMPERATE\nSize=0,0,16,16\nLocalSize=0,0,16,16\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Triggers]\nGRANT=Russians,<none>,Grant,0,1,1,1,0\n[Events]\nGRANT=1,8,0,0\n[Actions]\nGRANT=1,33,11,0,0,0,0,0,A\n[Tags]\nGRANTTAG=0,Grant,GRANT\n").unwrap();
-        sim.initialize_trigger_definitions(
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
             &map,
             &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
             None,
             None,
             None,
         );
-        sim.classify_map_triggers(&rules);
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
         sim.advance_triggers(&rules, None, &mut FrameEffects::default());
         let instance = &sim.super_weapons[&remote][&id];
         assert!(instance.is_active() && instance.is_ready() && instance.one_time);
         assert_eq!(instance.charge_drain_state(), 1);
         let original_timer = (instance.charge_start_tick(), instance.charge_duration());
         sim.sound_events.clear_for_test();
-        assert!((sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Russians",
-            &Command::LaunchSuperWeapon {
-                sw_type_id: id,
-                target_rx: 20,
-                target_ry: 20
-            },
-            &rules,
-            None,
-            &mut FrameEffects::default()
-        )).is_ok());
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Russians",
+                &Command::LaunchSuperWeapon {
+                    sw_type_id: id,
+                    target_rx: 20,
+                    target_ry: 20
+                },
+                &rules,
+                None,
+                &mut FrameEffects::default()
+            ))
+            .is_ok()
+        );
         let instance = &sim.super_weapons[&remote][&id];
         assert!(instance.is_active() && instance.is_ready() && instance.one_time);
         if toggles {
@@ -521,18 +561,21 @@ fn remote_house_human_selector_and_reset_keep_drain_one_time_and_leaf_ready_guar
                 (2, 4100, 299)
             );
             sim.session.set_binary_frame_for_test(4200);
-            assert!((sim.apply_command_with_overlays(
-                crate::sim::command::CommandSender::Player(None),
-                "Russians",
-                &Command::LaunchSuperWeapon {
-                    sw_type_id: id,
-                    target_rx: 20,
-                    target_ry: 20
-                },
-                &rules,
-                None,
-                &mut FrameEffects::default()
-            )).is_err());
+            assert!(
+                (sim.apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Russians",
+                    &Command::LaunchSuperWeapon {
+                        sw_type_id: id,
+                        target_rx: 20,
+                        target_ry: 20
+                    },
+                    &rules,
+                    None,
+                    &mut FrameEffects::default()
+                ))
+                .is_err()
+            );
             assert_eq!(sim.super_weapons[&remote][&id].charge_drain_state(), 1);
         } else {
             assert_eq!(instance.charge_drain_state(), 1);

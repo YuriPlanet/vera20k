@@ -3,6 +3,7 @@
 use super::{ResolvedBounceTerrain, fixture, fixture_rules};
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::sim::bounce::{BounceOutcome, BounceState};
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 use serde_json::Value;
 
@@ -168,7 +169,17 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
     // 7493B0. It is not a seed for the preceding paid/death/world prefix.
     let mut sim =
         Simulation::with_seed(native["input"]["constructor_entry_seed"].as_u64().unwrap());
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     assert_eq!(
         sim.scenario_rng.native_state_hex(),
         native["constructor_rng_before"]["scenario"]
@@ -314,7 +325,17 @@ fn retail_hills_harv_death_admits_a_cliff_tyre_and_retires_its_display() {
     // Finite admission search1..128 first reached this east cliff at46.
     // This is a pre-death component seed, independent of native ctor Seed5.
     let mut sim = Simulation::with_seed(46);
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     let miner = sim.substrate.allocate_stable_id();
     sim.substrate
         .entities

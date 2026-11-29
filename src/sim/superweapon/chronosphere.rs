@@ -46,12 +46,15 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimId;
+use crate::sim::anim_class::AnimStore;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::intern::InternedId;
+use crate::sim::production::unit_in_contact_war_factory;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::cell_grid::{live_successor, native_cells_3x3, selected_cell_list};
 use crate::sim::superweapon::deck_coords;
+use crate::sim::superweapon::targeting::ares_house_relation;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -70,17 +73,27 @@ pub const CHRONO_WARP_SELECTION_INDEX: usize = 4;
 impl Simulation {
     /// Every Super's held ChronoPlacement anim with its owner.
     pub fn super_placement_anims(&self) -> Vec<(InternedId, AnimId)> {
-        self.super_weapons
-            .iter()
-            .flat_map(|(owner, weapons)| {
-                weapons
-                    .values()
-                    .filter_map(|instance| instance.placement_anim().map(|anim| (*owner, anim)))
-            })
-            .filter(|(_, anim)| self.substrate.anims.get(*anim).is_some())
-            .collect()
+        super_placement_anims(&self.substrate.anims, &self.super_weapons)
     }
+}
 
+/// Every Super's held ChronoPlacement anim with its owner.
+pub fn super_placement_anims(
+    anims: &AnimStore,
+    super_weapons: &SuperWeapons,
+) -> Vec<(InternedId, AnimId)> {
+    super_weapons
+        .iter()
+        .flat_map(|(owner, weapons)| {
+            weapons
+                .values()
+                .filter_map(|instance| instance.placement_anim().map(|anim| (*owner, anim)))
+        })
+        .filter(|(_, anim)| anims.get(*anim).is_some())
+        .collect()
+}
+
+impl Simulation {
     /// The Super's anim release, as `CreateChronoAnim`
     /// (`0x006CB3A6..0x006CB410`), `StopPreclickAnim` (`0x006CB839..`),
     /// ClickFire (`0x006CBBF6..`) and case 4 (`0x006CC56B..`) each inline
@@ -147,7 +160,7 @@ pub(super) fn launch_source(
         return;
     }
     instance.chrono_cell = cell;
-    let mut coords = deck_coords(sim, cell);
+    let mut coords = deck_coords(sim.resolved_terrain.as_ref(), cell);
     coords[2] = coords[2].wrapping_add(CHRONO_ANIM_Z_LIFT);
     create_chrono_anim(sim, rules, owner, sw_type, coords);
     // This case plays no positional cue: the target cell's centre, with no
@@ -196,8 +209,8 @@ pub(super) fn launch_warp(
             radar: RadarEventRequest::new(RadarEventType::ImpactSilent, rx, ry),
         });
     }
-    let [dx, dy, dz] = deck_coords(sim, target);
-    let [sx, sy, sz] = deck_coords(sim, source);
+    let [dx, dy, dz] = deck_coords(sim.resolved_terrain.as_ref(), target);
+    let [sx, sy, sz] = deck_coords(sim.resolved_terrain.as_ref(), source);
     Simulation::release_super_anim(&mut sim.substrate, &mut sim.super_weapons, owner, sw_type);
     super::spawn_super_anim(
         sim,
@@ -213,7 +226,9 @@ pub(super) fn launch_warp(
     );
     let blocks = native_cells_3x3(source.0, source.1).zip(native_cells_3x3(target.0, target.1));
     for ((x, y), destination_cell) in blocks {
-        let Some(((rx, ry), layer)) = selected_cell_list(sim, x, y) else {
+        let Some(((rx, ry), layer)) =
+            selected_cell_list(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy, x, y)
+        else {
             continue;
         };
         let mut next = sim
@@ -229,7 +244,13 @@ pub(super) fn launch_warp(
                 destination_cell,
             };
             warp_object(sim, rules, &warp, id, overlay_registry, frame_effects);
-            next = live_successor(sim, id, (rx, ry), layer);
+            next = live_successor(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                id,
+                (rx, ry),
+                layer,
+            );
         }
     }
     // This case plays no positional cue: the target cell's centre, with no
@@ -310,7 +331,14 @@ fn warp_object(
             frame_effects,
         );
     }
-    let on_factory = category == EntityCategory::Unit && sim.unit_in_contact_war_factory(id, rules);
+    let on_factory = category == EntityCategory::Unit
+        && unit_in_contact_war_factory(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            id,
+            rules,
+        );
     let Some(object) = sim
         .substrate
         .entities
@@ -394,7 +422,7 @@ fn arm_chrono_warp(
         crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules, frame_effects);
     }
     let (cx, cy) = warp.destination_cell;
-    let [x, y, z] = deck_coords(sim, (cx as u16, cy as u16));
+    let [x, y, z] = deck_coords(sim.resolved_terrain.as_ref(), (cx as u16, cy as u16));
     let mut destination = DriveCoord { x, y, z };
     if category == EntityCategory::Unit {
         sim.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
@@ -447,7 +475,7 @@ fn arm_chrono_warp(
         };
         // `MapClass::GetCellAt(CoordStruct) @ 0x00565730`.
         destination.z = super::cell_grid::bridge_adjusted_z(
-            sim,
+            sim.resolved_terrain.as_ref(),
             (destination.x / 256) as i16,
             (destination.y / 256) as i16,
             destination.z,
@@ -499,7 +527,7 @@ pub(super) fn ares_launch_source(
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     cell: (u16, u16),
 ) {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return;
     }
     if let Some(instance) = sim.super_weapons.instance_mut(&owner, &sw_type) {
@@ -513,13 +541,16 @@ pub(super) fn ares_launch_source(
     let Some(animation) = animation else {
         return;
     };
-    let [x, y, z] = deck_coords(sim, cell);
+    let [x, y, z] = deck_coords(sim.resolved_terrain.as_ref(), cell);
     let coords = [x, y, z.wrapping_add(presentation.height)];
     Simulation::release_super_anim(&mut sim.substrate, &mut sim.super_weapons, owner, sw_type);
     let anim = super::spawn_super_anim(sim, rules, &animation, coords);
     if let Some(anim) = anim {
         super::ares_presentation::hide_from_unaffected_viewers(
-            sim,
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &mut sim.houses,
             anim,
             owner,
             presentation.visibility,
@@ -579,7 +610,8 @@ pub(super) fn ares_launch_warp(
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     use crate::rules::superweapon_type::SuperWeaponKind;
-    let Some((source_name, source_sw)) = super::ares_post_click_source(sim, rules, owner) else {
+    let Some((source_name, source_sw)) = super::ares_post_click_source(&sim.houses, rules, owner)
+    else {
         return false;
     };
     if source_sw.kind != SuperWeaponKind::ChronoSphere {
@@ -627,7 +659,7 @@ pub(super) fn ares_launch_warp(
         let Some(animation) = custom.map_or(Some(fallback.as_str()), Option::as_deref) else {
             continue;
         };
-        let [x, y, z] = deck_coords(sim, cell);
+        let [x, y, z] = deck_coords(sim.resolved_terrain.as_ref(), cell);
         super::spawn_super_anim(sim, rules, animation, [x, y, z.wrapping_add(height)]);
     }
     let range = match launch.range() {
@@ -640,7 +672,14 @@ pub(super) fn ares_launch_warp(
         target,
     };
     let mut buildings = Vec::new();
-    for id in super::protect::area_technos(sim, range, source) {
+    for id in super::protect::area_technos(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        range,
+        source,
+    ) {
         ares_chronoport(
             sim,
             rules,
@@ -713,9 +752,18 @@ fn ares_chronoport(
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
     };
-    let relation = sim.ares_house_relation(warp.owner, entity.owner());
+    let relation = ares_house_relation(
+        &sim.interner,
+        &sim.house_alliances,
+        warp.owner,
+        entity.owner(),
+    );
     if !targeting.affects_house().intersects(relation)
-        || !super::protect::techno_affected(sim, entity, targeting.affects_target())
+        || !super::protect::techno_affected(
+            sim.resolved_terrain.as_ref(),
+            entity,
+            targeting.affects_target(),
+        )
     {
         return;
     }
@@ -780,7 +828,13 @@ fn ares_chronoport(
             .is_some_and(|building| building.naval)
     };
     if category == EntityCategory::Unit
-        && sim.unit_in_contact_war_factory(id, rules)
+        && unit_in_contact_war_factory(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            id,
+            rules,
+        )
         && !naval_factory(sim)
     {
         return;
@@ -1097,7 +1151,10 @@ fn ares_chrono_warp_put_back(
         {
             continue;
         }
-        let [x, y, z] = deck_coords(sim, (cell.0 as u16, cell.1 as u16));
+        let [x, y, z] = deck_coords(
+            sim.resolved_terrain.as_ref(),
+            (cell.0 as u16, cell.1 as u16),
+        );
         if sim
             .reveal_constructed_object_at_coord_with_overlay_context(
                 id,
@@ -1223,7 +1280,8 @@ fn ares_arm_chrono_warp(
         y: here.y.wrapping_add(dy.wrapping_mul(256)),
         z: here.z,
     };
-    destination.z = super::cell_grid::bridge_adjusted_z(sim, cx, cy, destination.z);
+    destination.z =
+        super::cell_grid::bridge_adjusted_z(sim.resolved_terrain.as_ref(), cx, cy, destination.z);
     sim.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
     let _ = sim.force_track(id, -1, here, rules, overlay_registry, frame_effects);
     Simulation::object_raw_receiver_at(

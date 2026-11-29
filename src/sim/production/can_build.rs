@@ -26,11 +26,24 @@ use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
 use crate::rules::rule_policy::DoubleOwnedPolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::debug_flags_for;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ext_module_forbids;
+use crate::sim::ext_modules::module_refuses_production;
 use crate::sim::house_state::HouseState;
 use crate::sim::house_tracking::HouseTracking;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::production::ProductionState;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::determine_house_edge;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 #[cfg(all(test, tests_sim_production))]
@@ -96,10 +109,20 @@ pub fn can_build(
     count_in_production: bool,
 ) -> CanBuild {
     #[cfg(feature = "debug-tools")]
-    let trainer = sim.debug_flags_for(owner);
+    let trainer = debug_flags_for(&sim.session, &sim.debug_tools, &sim.houses, owner);
     #[cfg(feature = "debug-tools")]
     if trainer.tech_all {
-        return build_limit(sim, rules, owner, obj, count_in_production);
+        return build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            rules,
+            owner,
+            obj,
+            count_in_production,
+        );
     }
     // VERA's room bans (`RoomBans`, no gamemd option) refuse a banned type
     // to every house, ahead of the build-limit-only FindFactory route the
@@ -114,12 +137,23 @@ pub fn can_build(
     // refusal kept this is one branch.
     // A Wasm module's `AllowType` forbid (RFC 0001 appendix 5.3, VERA-only)
     // refuses the type to this house the same way, on every route.
-    if sim.module_refuses_production(rules, owner, obj) || sim.ext_module_forbids(rules, owner, obj)
+    if module_refuses_production(&sim.houses, &sim.trigger_runtime, rules, owner, obj)
+        || ext_module_forbids(&sim.houses, &sim.ext_modules, rules, owner, obj)
     {
         return CanBuild::No;
     }
     if skip_tech {
-        return build_limit(sim, rules, owner, obj, count_in_production);
+        return build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            rules,
+            owner,
+            obj,
+            count_in_production,
+        );
     }
     let Some(house) = sim.houses.get(&owner) else {
         return CanBuild::No;
@@ -129,7 +163,17 @@ pub fn can_build(
     let status = requirements_met(sim, rules, owner, house, obj);
     let bypass_prerequisites = status == RequirementStatus::Overridden;
     if !ares && bypass_prerequisites {
-        return build_limit(sim, rules, owner, obj, count_in_production);
+        return build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            rules,
+            owner,
+            obj,
+            count_in_production,
+        );
     }
     // Ares qualification4 skips ordinary requirements/prerequisites, but its
     // outer CanBuild10021BA1 still asks the real factory and build-limit owners.
@@ -141,7 +185,10 @@ pub fn can_build(
     if !rules.ares_form() && !controlled_by_human {
         return CanBuild::Yes;
     }
-    if !bypass_prerequisites && controlled_by_human && !owns_prerequisites(sim, rules, house, obj) {
+    if !bypass_prerequisites
+        && controlled_by_human
+        && !owns_prerequisites(&sim.substrate.entities, &sim.interner, rules, house, obj)
+    {
         return CanBuild::No;
     }
     if ares {
@@ -151,7 +198,17 @@ pub fn can_build(
             FactorySearch::Online(_) | FactorySearch::Primary(_) => {}
         }
     }
-    build_limit(sim, rules, owner, obj, count_in_production)
+    build_limit(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &sim.session,
+        &sim.houses,
+        rules,
+        owner,
+        obj,
+        count_in_production,
+    )
 }
 
 /// VERA, for a Wasm module's house order (RFC 0001 6g): whether `owner`'s
@@ -173,7 +230,9 @@ pub(crate) fn buildable_by_player(
     };
     match requirements_met(sim, rules, owner, house, obj) {
         RequirementStatus::Overridden => true,
-        RequirementStatus::Complete => owns_prerequisites(sim, rules, house, obj),
+        RequirementStatus::Complete => {
+            owns_prerequisites(&sim.substrate.entities, &sim.interner, rules, house, obj)
+        }
         _ => false,
     }
 }
@@ -212,7 +271,7 @@ pub(crate) fn requirements_met(
     obj: &ObjectType,
 ) -> RequirementStatus {
     #[cfg(feature = "debug-tools")]
-    let trainer = sim.debug_flags_for(owner);
+    let trainer = debug_flags_for(&sim.session, &sim.debug_tools, &sim.houses, owner);
     #[cfg(not(feature = "debug-tools"))]
     let _ = owner;
     let controlled_by_human = house.is_controlled_by_human(sim.session.rule_policy());
@@ -220,12 +279,14 @@ pub(crate) fn requirements_met(
         if rules.ares_form() {
             // Ares3.0 qualification10021FF0 calls
             // HouseOwnsAny100081E0 at100220C0, before its human/AI split.
-            prerequisite_on_map(sim, rules, house, entry)
+            prerequisite_on_map(&sim.substrate.entities, &sim.interner, rules, house, entry)
         } else {
             // A negative stock-group code reads before the vanilla counter
             // array: the residual in `crate::rules::prerequisite`.
             match entry {
-                Prerequisite::Building(index) => buildings_on_map(sim, rules, house, index) > 0,
+                Prerequisite::Building(index) => {
+                    buildings_on_map(&sim.interner, rules, house, index) > 0
+                }
                 Prerequisite::Group(_) | Prerequisite::GenericGroup(_) => false,
             }
         }
@@ -244,11 +305,9 @@ pub(crate) fn requirements_met(
         if !prerequisites.admits_theater(sim.session.theater()) {
             return RequirementStatus::Unbuildable;
         }
-        if prerequisites
-            .negatives()
-            .iter()
-            .any(|&entry| prerequisite_on_map(sim, rules, house, entry))
-        {
+        if prerequisites.negatives().iter().any(|&entry| {
+            prerequisite_on_map(&sim.substrate.entities, &sim.interner, rules, house, entry)
+        }) {
             return RequirementStatus::Forbidden;
         }
         if house.has_ares_reverse_engineered(obj.category, &obj.id) {
@@ -285,7 +344,15 @@ pub(crate) fn requirements_met(
     if forbidden != u32::MAX && forbidden & house_bit != 0 {
         return RequirementStatus::Forbidden;
     }
-    if ares && !crate::sim::factory_owners::qualifies(sim, rules, house, obj) {
+    if ares
+        && !crate::sim::factory_owners::qualifies(
+            &sim.substrate.entities,
+            &sim.interner,
+            rules,
+            house,
+            obj,
+        )
+    {
         return RequirementStatus::Incomplete;
     }
     // Ares disabled-shell predicate10021A00..10021A6A bypasses this
@@ -320,14 +387,15 @@ pub(crate) fn requirements_met(
 /// `PrerequisitesMet @ 10021CA0` is CanBuild's human arm under Ares
 /// (PrereqValidate10021B00).
 pub(crate) fn owns_prerequisites(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     house: &HouseState,
     obj: &ObjectType,
 ) -> bool {
     let on_map = |list: &[Prerequisite]| {
         list.iter()
-            .all(|&entry| prerequisite_on_map(sim, rules, house, entry))
+            .all(|&entry| prerequisite_on_map(entities, interner, rules, house, entry))
     };
     if rules.ares_form() {
         obj.ares_prerequisite_lists().any(on_map)
@@ -366,7 +434,8 @@ pub(crate) fn ares_can_be_built_at(
 /// and CountOwnedNow100032F0 for runtime alternates. Saved executable controls:
 /// `tools/rules_oracle/ares_prerequisites.json`.
 fn prerequisite_on_map(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     house: &HouseState,
     entry: Prerequisite,
@@ -377,10 +446,12 @@ fn prerequisite_on_map(
         // Ares3.0 HouseOwnsAll10008110/Any100081E0 call Specific100082B0
         // for each immediate building member; generic codes do not recurse.
         return group.members().iter().any(|member| match *member {
-            Prerequisite::Building(index) => specific_prerequisite_on_map(sim, rules, house, index),
+            Prerequisite::Building(index) => {
+                specific_prerequisite_on_map(entities, interner, rules, house, index)
+            }
             Prerequisite::Group(_) | Prerequisite::GenericGroup(_) => false,
         }) || group.alternates().iter().any(|alternate| {
-            sim.interner.get(alternate.id()).is_some_and(|id| {
+            interner.get(alternate.id()).is_some_and(|id| {
                 // CountOwnedNow100032F0 reads ctor-to-dtor tracking. Limbo
                 // does not remove it;1000819F tests nonzero, not positive.
                 house
@@ -392,7 +463,7 @@ fn prerequisite_on_map(
     }
     let group = match entry {
         Prerequisite::Building(index) => {
-            return specific_prerequisite_on_map(sim, rules, house, index);
+            return specific_prerequisite_on_map(entities, interner, rules, house, index);
         }
         Prerequisite::Group(group) => group,
         Prerequisite::GenericGroup(_) => return false,
@@ -401,7 +472,7 @@ fn prerequisite_on_map(
         .prerequisite_list(group)
         .iter()
         .any(|member| match *member {
-            Prerequisite::Building(index) => buildings_on_map(sim, rules, house, index) > 0,
+            Prerequisite::Building(index) => buildings_on_map(interner, rules, house, index) > 0,
             // A group's code reads before the counter array: the residual in
             // `crate::rules::prerequisite`.
             Prerequisite::Group(_) | Prerequisite::GenericGroup(_) => false,
@@ -412,14 +483,15 @@ fn prerequisite_on_map(
                 .prerequisite_proc_alternate
                 .as_deref()
                 .and_then(|unit| rules.object_in_category(ObjectCategory::Vehicle, unit))
-                .and_then(|unit| sim.interner.get(&unit.id))
+                .and_then(|unit| interner.get(&unit.id))
                 .is_some_and(|unit| house.tracking().active_count(EntityCategory::Unit, unit) > 0))
 }
 
 /// One building reference in gamemd4F7DF8..4F7E5E, or Ares3.0
 /// HouseOwnsSpecific100082B0. Generic members call this same owner.
 fn specific_prerequisite_on_map(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     house: &HouseState,
     index: i32,
@@ -427,7 +499,7 @@ fn specific_prerequisite_on_map(
     let Some(building_type) = rules.building_type_at(index) else {
         return false;
     };
-    let count = buildings_on_map(sim, rules, house, index);
+    let count = buildings_on_map(interner, rules, house, index);
     if rules.ares_form() && count > 0 {
         // Ares HouseOwnsSpecific100082B0 accepts a positive direct/member
         // count before PowersUpBuilding, including a separately on-map upgrade.
@@ -436,7 +508,7 @@ fn specific_prerequisite_on_map(
     if building_type.building_upgrade().host().is_none() {
         return !rules.ares_form() && count != 0;
     }
-    let Some(type_id) = sim.interner.get(&building_type.id) else {
+    let Some(type_id) = interner.get(&building_type.id) else {
         return false;
     };
     if rules.ares_form() {
@@ -448,7 +520,7 @@ fn specific_prerequisite_on_map(
             .host()
             .and_then(|name| rules.ares_find_building(name))
             .and_then(|index| rules.building_type_at(index))
-            .and_then(|host| sim.interner.get(&host.id))
+            .and_then(|host| interner.get(&host.id))
         else {
             return false;
         };
@@ -459,7 +531,7 @@ fn specific_prerequisite_on_map(
         {
             return false;
         }
-        return matching_installed_upgrades(sim, house, host, type_id)
+        return matching_installed_upgrades(entities, house, host, type_id)
             .next()
             .is_some();
     }
@@ -472,7 +544,7 @@ fn specific_prerequisite_on_map(
         .buildings()
         .iter()
         .rev()
-        .filter_map(|&id| sim.substrate.entities.get(id))
+        .filter_map(|&id| entities.get(id))
         .find(|building| {
             !building.lifecycle.in_limbo()
                 && building.building_online()
@@ -488,10 +560,15 @@ fn specific_prerequisite_on_map(
 }
 
 /// The house's on-map count of BuildingType `index` (`HouseClass+0x5550`).
-fn buildings_on_map(sim: &Simulation, rules: &RuleSet, house: &HouseState, index: i32) -> i32 {
+fn buildings_on_map(
+    interner: &StringInterner,
+    rules: &RuleSet,
+    house: &HouseState,
+    index: i32,
+) -> i32 {
     rules
         .building_type_at(index)
-        .and_then(|building| sim.interner.get(&building.id))
+        .and_then(|building| interner.get(&building.id))
         .map_or(0, |type_id| {
             house
                 .tracking()
@@ -502,7 +579,7 @@ fn buildings_on_map(sim: &Simulation, rules: &RuleSet, house: &HouseState, index
 /// The shared installed-slot traversal: Specific100082B0 owns its active-host
 ///gate; CountOwned10020AF0 does not. Neither checks count/limbo/power/Selling.
 fn matching_installed_upgrades<'a>(
-    sim: &'a Simulation,
+    entities: &'a EntityStore,
     house: &'a HouseState,
     host: InternedId,
     upgrade: InternedId,
@@ -511,7 +588,7 @@ fn matching_installed_upgrades<'a>(
         .base_projection()
         .buildings()
         .iter()
-        .filter_map(|&id| sim.substrate.entities.get(id))
+        .filter_map(|&id| entities.get(id))
         .filter(move |building| building.type_ref() == host)
         .flat_map(|building| building.building_upgrades().types().iter())
         .filter(move |&&entry| entry == Some(upgrade))
@@ -520,13 +597,14 @@ fn matching_installed_upgrades<'a>(
 /// Installed Ares CountOwned10020AF0. Counter values remain authoritative in
 ///HouseTracking; conversion partners and installed slots are queried, not cached.
 fn ares_owned_build_limit_count(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     house: &HouseState,
     obj: &ObjectType,
 ) -> i32 {
     let tracked = |category, id: &str| {
-        sim.interner
+        interner
             .get(id)
             .map_or(0, |id| house.tracking().owned_count(category, id))
     };
@@ -536,18 +614,19 @@ fn ares_owned_build_limit_count(
         let Some((host, upgrade)) = rules
             .ares_find_building(host)
             .and_then(|index| rules.building_type_at(index))
-            .and_then(|host| sim.interner.get(&host.id))
-            .zip(sim.interner.get(&obj.id))
+            .and_then(|host| interner.get(&host.id))
+            .zip(interner.get(&obj.id))
         else {
             return 0;
         };
-        return matching_installed_upgrades(sim, house, host, upgrade)
+        return matching_installed_upgrades(entities, house, host, upgrade)
             .fold(0_i32, |count, _| count.wrapping_add(1));
     }
     // Ares CountOwned10020C23..10020C81 keeps the original Infantry
     // VehicleThief census. The existing Unit+338 owner supplies this count.
-    let own = tracked(EntityCategory::from(obj.category), &obj.id)
-        .wrapping_add(captured_vehicle_thief_count(sim, rules, house.name(), obj));
+    let own = tracked(EntityCategory::from(obj.category), &obj.id).wrapping_add(
+        captured_vehicle_thief_count(entities, rules, house.name(), obj),
+    );
     let converted = match obj.category {
         ObjectCategory::Building => obj
             .undeploys_into
@@ -569,7 +648,9 @@ fn ares_owned_build_limit_count(
 /// signed wrapping capacity left under `BuildLimit=`. A negative limit
 /// counts what the house produced, zero or more what it owns now.
 pub(crate) fn ares_build_limit_remaining(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
@@ -578,14 +659,14 @@ pub(crate) fn ares_build_limit_remaining(
     if limit < 0 {
         let produced = rules
             .type_array_index(obj.category, &obj.id)
-            .zip(sim.houses.get(&owner))
+            .zip(houses.get(&owner))
             .map_or(0, |(index, house)| {
                 house.produced_count(obj.category, index)
             });
         limit.wrapping_add(produced).wrapping_neg()
     } else {
-        let owned = sim.houses.get(&owner).map_or(0, |house| {
-            ares_owned_build_limit_count(sim, rules, house, obj)
+        let owned = houses.get(&owner).map_or(0, |house| {
+            ares_owned_build_limit_count(entities, interner, rules, house, obj)
         });
         limit.wrapping_sub(owned)
     }
@@ -598,7 +679,11 @@ pub(crate) fn ares_build_limit_remaining(
 /// (`FactoryClass::Get_Object @ 0x004CA160`), which is Yes. For infantry the
 /// factory scan runs only when the count equals the limit exactly.
 fn build_limit(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
@@ -607,8 +692,8 @@ fn build_limit(
     let limit = obj.build_limit;
     let ares = rules.ares_form();
     if ares
-        && sim.houses.get(&owner).is_some_and(|house| {
-            !house.is_controlled_by_human(sim.session.rule_policy())
+        && houses.get(&owner).is_some_and(|house| {
+            !house.is_controlled_by_human(session.rule_policy())
                 && rules.ares_ai_bypasses_build_limit(house.difficulty().table_index())
         })
     {
@@ -616,10 +701,10 @@ fn build_limit(
         //including limit-only calls. Humans never receive this bypass.
         return CanBuild::Yes;
     }
-    let type_id = sim.interner.get(&obj.id);
+    let type_id = interner.get(&obj.id);
     let held_in_factory = || {
         type_id.is_some_and(|type_id| {
-            sim.production
+            production
                 .factories()
                 .holders_insertion_ordered()
                 .any(|(_, factory)| {
@@ -635,7 +720,7 @@ fn build_limit(
         // remaining capacity for every class. Its held-object exception also
         // admits Infantry above the limit, unlike the original
         // gamemd-specific class branch below.
-        let remaining = ares_build_limit_remaining(sim, rules, owner, obj);
+        let remaining = ares_build_limit_remaining(entities, interner, houses, rules, owner, obj);
         if limit > 0 && remaining <= 0 {
             return if count_in_production && held_in_factory() {
                 CanBuild::Yes
@@ -650,17 +735,17 @@ fn build_limit(
         }
     } else {
         let owned = type_id
-            .zip(sim.houses.get(&owner))
+            .zip(houses.get(&owner))
             .map_or(0, |(type_id, house)| {
                 house
                     .tracking()
                     .owned_count(EntityCategory::from(obj.category), type_id)
             })
-            .wrapping_add(captured_vehicle_thief_count(sim, rules, owner, obj));
+            .wrapping_add(captured_vehicle_thief_count(entities, rules, owner, obj));
         let produced = || {
             rules
                 .type_array_index(obj.category, &obj.id)
-                .zip(sim.houses.get(&owner))
+                .zip(houses.get(&owner))
                 .map_or(0, |(index, house)| {
                     house.produced_count(obj.category, index)
                 })
@@ -702,7 +787,15 @@ pub(crate) fn check_build_limit(
     if rules.ares_form() {
         ares_check_build_limit(sim, rules, owner, obj)
     } else {
-        stock_check_build_limit(sim, rules, owner, obj)
+        stock_check_build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.houses,
+            rules,
+            owner,
+            obj,
+        )
     }
 }
 
@@ -721,42 +814,43 @@ pub(crate) fn check_build_limit(
 /// tracked count (`owned_count`) and the factory's reach it. An infantry
 /// `VehicleThief=` adds the units that hold one (`0x0050B4C4..0x0050B506`).
 fn stock_check_build_limit(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
 ) -> bool {
     let strip = primary_factory_category(obj);
     if obj.category == ObjectCategory::Aircraft && obj.airport_bound {
-        return airport_docks_full(sim, rules, owner, strip);
+        return airport_docks_full(interner, production, houses, rules, owner, strip);
     }
     let limit = obj.build_limit;
-    let type_id = sim.interner.get(&obj.id);
+    let type_id = interner.get(&obj.id);
     let queued = type_id.map_or(0, |type_id| {
-        sim.production
-            .factories()
-            .count_total(owner, strip, type_id)
+        production.factories().count_total(owner, strip, type_id)
     });
     if limit < 1 {
         // 50B405/48B/537/60B use the same retained produced item as
         // CanBuild, add Factory CountTotal with ADD32, then compare signed.
         let produced = rules
             .type_array_index(obj.category, &obj.id)
-            .zip(sim.houses.get(&owner))
+            .zip(houses.get(&owner))
             .map_or(0, |(index, house)| {
                 house.produced_count(obj.category, index)
             });
         return produced.wrapping_add(queued) >= limit.wrapping_abs();
     }
     let owned = type_id
-        .zip(sim.houses.get(&owner))
+        .zip(houses.get(&owner))
         .map_or(0, |(type_id, house)| {
             house
                 .tracking()
                 .owned_count(EntityCategory::from(obj.category), type_id)
         });
     owned
-        .wrapping_add(captured_vehicle_thief_count(sim, rules, owner, obj))
+        .wrapping_add(captured_vehicle_thief_count(entities, rules, owner, obj))
         .wrapping_add(queued)
         >= limit
 }
@@ -782,7 +876,14 @@ fn ares_check_build_limit(
     let strip = primary_factory_category(obj);
     if obj.category == ObjectCategory::Aircraft
         && obj.airport_bound
-        && airport_docks_full(sim, rules, owner, strip)
+        && airport_docks_full(
+            &sim.interner,
+            &sim.production,
+            &sim.houses,
+            rules,
+            owner,
+            strip,
+        )
     {
         return true;
     }
@@ -796,7 +897,16 @@ fn ares_check_build_limit(
                 .is_some_and(|object| object.type_id == type_id);
         if held { total.wrapping_sub(1) } else { total }
     });
-    ares_build_limit_remaining(sim, rules, owner, obj).wrapping_sub(queued) <= 0
+    ares_build_limit_remaining(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        rules,
+        owner,
+        obj,
+    )
+    .wrapping_sub(queued)
+        <= 0
         || !matches!(
             query_factory(sim, rules, owner, obj, true, true, false, true),
             FactorySearch::Online(_) | FactorySearch::Primary(_)
@@ -820,26 +930,26 @@ pub fn primary_factory_category(obj: &ObjectType) -> super::ProductionCategory {
 /// (`+0x558C`) and in the house's factory for `strip` have reached its
 /// AirportDocks ([`HouseTracking::airport_docks`]).
 fn airport_docks_full(
-    sim: &Simulation,
+    interner: &StringInterner,
+    production: &ProductionState,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     strip: super::ProductionCategory,
 ) -> bool {
-    let tracking = sim.houses.get(&owner).map(HouseState::tracking);
+    let tracking = houses.get(&owner).map(HouseState::tracking);
     let pads = rules
         .general
         .pad_aircraft_types
         .iter()
         .filter_map(|name| rules.object_in_category(ObjectCategory::Aircraft, name))
         .map(|pad| {
-            let type_id = sim.interner.get(&pad.id);
+            let type_id = interner.get(&pad.id);
             let on_map = type_id.zip(tracking).map_or(0, |(type_id, tracking)| {
                 tracking.active_count(EntityCategory::Aircraft, type_id)
             });
             let in_factory = type_id.map_or(0, |type_id| {
-                sim.production
-                    .factories()
-                    .count_total(owner, strip, type_id)
+                production.factories().count_total(owner, strip, type_id)
             });
             on_map.wrapping_add(in_factory)
         })
@@ -852,7 +962,7 @@ fn airport_docks_full(
 /// and pending destruction; only owner and retained InfantryType index are
 /// tested. The entity store owns membership; no second counter is needed.
 fn captured_vehicle_thief_count(
-    sim: &Simulation,
+    entities: &EntityStore,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
@@ -861,7 +971,7 @@ fn captured_vehicle_thief_count(
         rules
             .type_array_index(ObjectCategory::Infantry, &obj.id)
             .map_or(0, |index| {
-                sim.entities()
+                entities
                     .values()
                     .filter(|entity| {
                         entity.category() == EntityCategory::Unit
@@ -1002,7 +1112,8 @@ struct FactoryCandidate<'a> {
 /// read the wanted type, in House+6C order: out of limbo, a factory of some
 /// kind, and neither Selling selector.
 fn factory_candidates<'a>(
-    sim: &'a Simulation,
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
     rules: &'a RuleSet,
     house: &'a HouseState,
 ) -> impl Iterator<Item = FactoryCandidate<'a>> + 'a {
@@ -1012,8 +1123,8 @@ fn factory_candidates<'a>(
         .buildings()
         .iter()
         .filter_map(move |&id| {
-            let building = sim.substrate.entities.get(id)?;
-            let building_type = entity_object_type(&sim.interner, building, rules)?;
+            let building = entities.get(id)?;
+            let building_type = entity_object_type(interner, building, rules)?;
             let factory_type = building_type.factory_type()?;
             (!building.lifecycle.in_limbo()
                 && building.mission.effective() != selling
@@ -1037,7 +1148,9 @@ impl<'a> FactoryRoster<'a> {
     /// `None` for an owner without a House: its every search is empty.
     pub(crate) fn of(sim: &'a Simulation, rules: &'a RuleSet, owner: InternedId) -> Option<Self> {
         let house = sim.houses.get(&owner)?;
-        Some(Self(factory_candidates(sim, rules, house).collect()))
+        Some(Self(
+            factory_candidates(&sim.substrate.entities, &sim.interner, rules, house).collect(),
+        ))
     }
 }
 
@@ -1086,7 +1199,7 @@ fn query_factory(
         sim,
         rules,
         owner,
-        factory_candidates(sim, rules, house),
+        factory_candidates(&sim.substrate.entities, &sim.interner, rules, house),
         obj,
         skip_busy_airfield,
         require_online,
@@ -1202,14 +1315,22 @@ fn same_primary_group(a: &ObjectType, b: &ObjectType) -> bool {
 /// take the flag, which Unlimbo clears again (`0x0044119C`), and a
 /// `Factory=BuildingType` one runs DetermineEdge. No stock path is known to
 /// leave a `Factory=BuildingType` building in limbo for Action36 to reach.
-pub(crate) fn initialize_factory_primary(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    let Some(building) = sim.substrate.entities.get(id) else {
+pub(crate) fn initialize_factory_primary(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    houses: &mut Houses,
+    rules: &RuleSet,
+    id: u64,
+) {
+    let Some(building) = entities.get(id) else {
         return;
     };
     if building.category() != EntityCategory::Structure || building.lifecycle.in_limbo() {
         return;
     }
-    let Some(ty) = entity_object_type(&sim.interner, building, rules) else {
+    let Some(ty) = entity_object_type(interner, building, rules) else {
         return;
     };
     if !ty.has_factory() {
@@ -1218,29 +1339,34 @@ pub(crate) fn initialize_factory_primary(sim: &mut Simulation, rules: &RuleSet, 
     let owner = building.owner();
     //4480B8..448114 walks House+6C, rather than choosing one retained ID.
     // A limbo primary does not prevent this admitted building becoming primary.
-    let keep = sim.houses.get(&owner).is_some_and(|house| {
+    let keep = houses.get(&owner).is_some_and(|house| {
         house
             .base_projection()
             .buildings()
             .iter()
             .any(|&candidate_id| {
-                sim.substrate
-                    .entities
-                    .get(candidate_id)
-                    .is_some_and(|candidate| {
-                        !candidate.lifecycle.in_limbo()
-                            && sim.production.is_primary_factory(candidate_id)
-                            && entity_object_type(&sim.interner, candidate, rules).is_some_and(
-                                |candidate_type| same_primary_group(candidate_type, ty),
-                            )
-                    })
+                entities.get(candidate_id).is_some_and(|candidate| {
+                    !candidate.lifecycle.in_limbo()
+                        && production.is_primary_factory(candidate_id)
+                        && entity_object_type(interner, candidate, rules)
+                            .is_some_and(|candidate_type| same_primary_group(candidate_type, ty))
+                })
             })
     });
     if !keep {
-        sim.production.set_primary_factory(id);
+        production.set_primary_factory(id);
     }
     if ty.factory_type() == Some(FactoryType::BuildingType) {
-        sim.determine_house_edge(owner, id, rules);
+        determine_house_edge(
+            playfield_bounds,
+            entities,
+            interner,
+            &*production,
+            houses,
+            owner,
+            id,
+            rules,
+        );
     }
 }
 
@@ -1248,11 +1374,17 @@ pub(crate) fn initialize_factory_primary(sim: &mut Simulation, rules: &RuleSet, 
 /// Techno7000B9..7000E8 owns the separate lone-selected/current-player gate.
 /// A current primary or InvisibleInGame factory answers Action0, not Action4.
 /// Source: original gamemd.exe.
-pub fn can_select_factory_primary(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    sim.substrate.entities.get(id).is_some_and(|building| {
+pub fn can_select_factory_primary(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    entities.get(id).is_some_and(|building| {
         building.category() == EntityCategory::Structure
-            && !sim.production.is_primary_factory(id)
-            && entity_object_type(&sim.interner, building, rules)
+            && !production.is_primary_factory(id)
+            && entity_object_type(interner, building, rules)
                 .is_some_and(|ty| !ty.invisible_in_game && ty.has_factory())
     })
 }
@@ -1265,21 +1397,31 @@ pub fn can_select_factory_primary(sim: &Simulation, rules: &RuleSet, id: u64) ->
 /// the resulting native+3D3 value is the existing owner's per-ID query.
 /// Source: original gamemd.exe;
 /// consumed controls: tools/spatial_oracle/building_manual_primary.json.
-pub(crate) fn toggle_factory_primary(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
+pub(crate) fn toggle_factory_primary(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
     // 0x00448170..0x00448178: a raw Factory of 0 changes nothing.
-    let Some((owner, ty)) = sim.substrate.entities.get(id).and_then(|building| {
+    let Some((owner, ty)) = entities.get(id).and_then(|building| {
         if building.category() != EntityCategory::Structure {
             return None;
         }
-        let ty = entity_object_type(&sim.interner, building, rules)?;
+        let ty = entity_object_type(interner, building, rules)?;
         ty.has_factory().then_some((building.owner(), ty))
     }) else {
         return false;
     };
-    if sim.production.is_primary_factory(id) {
-        sim.production.clear_primary_factory(id);
+    if production.is_primary_factory(id) {
+        production.clear_primary_factory(id);
     } else {
-        let Some(house) = sim.houses.get(&owner) else {
+        let Some(house) = houses.get(&owner) else {
             return false;
         };
         let peers: Vec<_> = house
@@ -1288,19 +1430,19 @@ pub(crate) fn toggle_factory_primary(sim: &mut Simulation, rules: &RuleSet, id: 
             .iter()
             .copied()
             .filter(|&peer| {
-                sim.substrate.entities.get(peer).is_some_and(|candidate| {
+                entities.get(peer).is_some_and(|candidate| {
                     !candidate.lifecycle.in_limbo()
-                        && entity_object_type(&sim.interner, candidate, rules)
+                        && entity_object_type(interner, candidate, rules)
                             .is_some_and(|peer_type| same_primary_group(peer_type, ty))
                 })
             })
             .collect();
         for peer in peers {
-            sim.production.clear_primary_factory(peer);
+            production.clear_primary_factory(peer);
         }
-        sim.production.set_primary_factory(id);
-        if sim.house_is_human_player(owner) {
-            sim.sound_events.emit(SimSoundEvent::HouseEva {
+        production.set_primary_factory(id);
+        if house_is_human_player(session, &*houses, owner) {
+            sounds.emit(SimSoundEvent::HouseEva {
                 owner,
                 event: "EVA_PrimaryBuildingSelected",
             });
@@ -1308,7 +1450,16 @@ pub(crate) fn toggle_factory_primary(sim: &mut Simulation, rules: &RuleSet, id: 
         if ty.factory_type() == Some(FactoryType::BuildingType) {
             //44822B..448241 is setting-only: old-primary clear jumps448246.
             // The ordinary GAWEAP(raw40) chain does not enter this branch.
-            sim.determine_house_edge(owner, id, rules);
+            determine_house_edge(
+                playfield_bounds,
+                entities,
+                interner,
+                &*production,
+                houses,
+                owner,
+                id,
+                rules,
+            );
         }
     }
     //44824C Mark(CHANGE) redraws and propagates palette/cloak presentation,

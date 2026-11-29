@@ -8,6 +8,11 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::bomb_attach_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::bomb_defuse_for_test;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::fixed_math::SimFixed;
 
 const RULES: &str = "\
@@ -549,7 +554,18 @@ fn check_world_case(case: &NativeBombCase, name: &str, section: &str, delay: i32
             let planter = index(&input["planter"]).unwrap_or(u64::MAX);
             let target = index(&input["target"]);
             let carrier_before = target.and_then(|id| bomb(&sim, id)).cloned();
-            sim.bomb_attach_for_test(planter, target, &rules);
+            bomb_attach_for_test(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.bombs,
+                sim.session.binary_frame(),
+                planter,
+                target,
+                &rules,
+            );
             let native = case.bombs.first();
             match native {
                 Some(native) => {
@@ -568,7 +584,7 @@ fn check_world_case(case: &NativeBombCase, name: &str, section: &str, delay: i32
                     );
                     assert!(sim.bombs.carriers.contains(&carrier), "{name}");
                     assert_eq!(
-                        sim.bomb_ticking_sound(carrier),
+                        bomb_ticking_sound(&sim.substrate.entities, carrier),
                         (native["ticking_sound"].as_i64() != Some(-1))
                             .then_some("CrazyIvanBombTick"),
                         "{name}: the ticking cue is captured"
@@ -649,7 +665,12 @@ fn check_world_case(case: &NativeBombCase, name: &str, section: &str, delay: i32
         }
         "defuse" => {
             let carrier = ids[1];
-            sim.bomb_defuse_for_test(carrier);
+            bomb_defuse_for_test(
+                &mut sim.substrate,
+                &mut sim.sound_events,
+                &mut sim.bombs,
+                carrier,
+            );
             assert!(bomb(&sim, carrier).is_none(), "{name}");
             assert!(!sim.bombs.carriers.contains(&carrier), "{name}");
         }
@@ -722,7 +743,7 @@ fn native_update_all_corpus() {
         for (slot, native) in case.technos.iter().enumerate() {
             if bomb(&sim, ids[slot]).is_some() {
                 assert_eq!(
-                    sim.bomb_seen_by(ids[slot], local),
+                    bomb_seen_by(&sim.substrate.entities, &sim.houses, ids[slot], local),
                     native["visible"] == 1,
                     "{name}: techno{slot} BombVisible"
                 );
@@ -745,11 +766,10 @@ fn native_update_all_corpus() {
                     } else {
                         (&event[1], &event[2])
                     };
-                    let at = sim
-                        .bomb_ticking_coord(carrier_of(owner))
+                    let at = bomb_ticking_coord(&sim.substrate.entities, carrier_of(owner))
                         .unwrap_or_else(|| panic!("{name}: the loop plays"));
                     assert_eq!(
-                        sim.bomb_ticking_sound(carrier_of(owner)),
+                        bomb_ticking_sound(&sim.substrate.entities, carrier_of(owner)),
                         Some("CrazyIvanBombTick"),
                         "{name}: the retained cue plays"
                     );
@@ -763,7 +783,10 @@ fn native_update_all_corpus() {
                 }
                 "voc_release" => {
                     let carrier = carrier_of(&event[1]);
-                    assert!(sim.bomb_ticking_coord(carrier).is_none(), "{name}");
+                    assert!(
+                        bomb_ticking_coord(&sim.substrate.entities, carrier).is_none(),
+                        "{name}"
+                    );
                     assert!(
                         sim.sound_events.iter().any(|event| matches!(
                             event,
@@ -781,9 +804,9 @@ fn native_update_all_corpus() {
         if input["bombs"][0]["ticking_sound"].as_i64() == Some(-1) {
             assert!(case.events.is_empty(), "{name}");
             assert!(
-                sim.bomb_carriers()
+                bomb_carriers(&sim.bombs)
                     .iter()
-                    .all(|&carrier| sim.bomb_ticking_sound(carrier).is_none()),
+                    .all(|&carrier| bomb_ticking_sound(&sim.substrate.entities, carrier).is_none()),
                 "{name}"
             );
         }
@@ -855,7 +878,7 @@ fn retail_fire_once_ivan_releases_target_on_attach() {
     };
     let rules = &retail.rules;
     let (mut sim, grid) = arena(21, rules);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let tank = spawn(&mut sim, rules, "HTNK", "Americans", 12, 10);
     let ivan = spawn(&mut sim, rules, "IVAN", "Russians", 11, 10);
@@ -877,7 +900,7 @@ fn retail_fire_once_ivan_releases_target_on_attach() {
     restored.restore_after_snapshot_load().unwrap();
     restored.install_resolved_terrain_for_new_map(terrain);
     assert!(restored.rebuild_dynamic_navigation(rules));
-    restored.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut restored.interner, rules);
     restored.resolve_type_handles(rules);
     // Snapshot loading has its own Scenario reseed policy; compare retained
     // gameplay after aligning that unrelated owner.
@@ -885,7 +908,7 @@ fn retail_fire_once_ivan_releases_target_on_attach() {
     assert_eq!(restored.state_hash(), sim.state_hash());
     assert!(entity(&restored, ivan).attack_target.target().is_none());
     assert_eq!(bomb(&restored, tank), bomb(&sim, tank));
-    assert_eq!(restored.bomb_carriers(), sim.bomb_carriers());
+    assert_eq!(bomb_carriers(&restored.bombs), bomb_carriers(&sim.bombs));
 
     let next = spawn(&mut sim, rules, "HTNK", "Americans", 11, 11);
     attack(&mut sim, ivan, next);
@@ -910,7 +933,18 @@ fn retail_fire_once_defuse_releases_target_and_carrier() {
     let ivan = spawn(&mut sim, rules, "IVAN", "Russians", 30, 10);
     let engineer = spawn(&mut sim, rules, "ENGINEER", "Americans", 11, 10);
     assert!(rules.weapon("DefuseKit").unwrap().fire_once);
-    sim.bomb_attach_for_test(ivan, Some(tank), rules);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        ivan,
+        Some(tank),
+        rules,
+    );
     let health = entity(&sim, tank).health.current();
     // The ordinary DisarmBomb click emits Attack for an allied object
     // (`app/input/context_order.rs::bomb_order`), retaining native Attack
@@ -926,7 +960,7 @@ fn retail_fire_once_defuse_releases_target_and_carrier() {
     run_until(&mut sim, rules, &grid, 100, |sim| bomb(sim, tank).is_none())
         .expect("the stock kit defuses the friendly tank");
     assert_eq!(entity(&sim, tank).health.current(), health);
-    assert!(!sim.bomb_carriers().contains(&tank));
+    assert!(!bomb_carriers(&sim.bombs).contains(&tank));
     assert!(entity(&sim, engineer).attack_target.target().is_none());
 }
 
@@ -963,7 +997,18 @@ fn a_bomb_outlives_its_planter_and_credits_no_one() {
     let tank = spawn(&mut sim, &rules, "LTNK", "Americans", 12, 10);
     let ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 11, 10);
     sim.session.set_binary_frame_for_test(100);
-    sim.bomb_attach_for_test(ivan, Some(tank), &rules);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        ivan,
+        Some(tank),
+        &rules,
+    );
     sim.uninit_with_rules(ivan, &rules);
     sim.flush_pending_delete();
     assert_eq!(bomb(&sim, tank).unwrap().planter, None);
@@ -991,9 +1036,31 @@ fn an_expiry_hands_out_only_the_carriers_of_the_bombs_its_object_planted() {
     let other = spawn(&mut sim, &rules, "HTNK", "Americans", 14, 10);
     let ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 11, 10);
     let second = spawn(&mut sim, &rules, "IVAN", "Russians", 13, 10);
-    sim.bomb_attach_for_test(ivan, Some(tank), &rules);
-    sim.bomb_attach_for_test(second, Some(other), &rules);
-    assert_eq!(sim.bomb_carriers().len(), 2);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        ivan,
+        Some(tank),
+        &rules,
+    );
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        second,
+        Some(other),
+        &rules,
+    );
+    assert_eq!(bomb_carriers(&sim.bombs).len(), 2);
 
     let handed_out = sim.substrate.entities.hand_outs();
     Simulation::bomb_planter_expired(&mut sim.substrate, &sim.bombs, ivan);
@@ -1015,7 +1082,18 @@ fn removal_and_capture_defuse_silently() {
     let garrison = spawn(&mut sim, &rules, "CAGARR", "Americans", 18, 10);
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 22, 10);
     for carrier in [sold, captured, garrison, tank] {
-        sim.bomb_attach_for_test(ivan, Some(carrier), &rules);
+        bomb_attach_for_test(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.bombs,
+            sim.session.binary_frame(),
+            ivan,
+            Some(carrier),
+            &rules,
+        );
     }
     let russians = sim.interner.intern("Russians");
 
@@ -1058,7 +1136,10 @@ fn removal_and_capture_defuse_silently() {
         carriers.insert(0, captured);
     }
     assert_eq!(
-        sim.bomb_carriers().iter().copied().collect::<Vec<_>>(),
+        bomb_carriers(&sim.bombs)
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
         carriers
     );
     assert_eq!(entity(&sim, sold).health.current(), 750, "silently");
@@ -1081,7 +1162,7 @@ fn a_dying_crazy_ivan_explodes() {
     }
     kill(&mut sim, &rules, ivan);
     assert!(
-        sim.bomb_carriers().is_empty(),
+        bomb_carriers(&sim.bombs).is_empty(),
         "planted and gone off at once"
     );
     assert_eq!(entity(&sim, tank).health.current(), 1000 - 450);
@@ -1107,9 +1188,20 @@ fn a_bombed_crazy_ivan_blows_up_once() {
     for id in [tank, carrier, engineer] {
         place(&mut sim, &rules, id, (3000, 3100));
     }
-    sim.bomb_attach_for_test(planter, Some(carrier), &rules);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        planter,
+        Some(carrier),
+        &rules,
+    );
     kill(&mut sim, &rules, carrier);
-    assert!(sim.bomb_carriers().is_empty());
+    assert!(bomb_carriers(&sim.bombs).is_empty());
     assert_eq!(entity(&sim, tank).health.current(), 1000 - 450, "one blast");
     let engineer = entity(&sim, engineer);
     assert_eq!(engineer.health.current(), 0);
@@ -1133,9 +1225,31 @@ fn a_blast_sets_off_the_bombs_it_kills() {
         place(&mut sim, &rules, id, (3000, 3100));
     }
     sim.session.set_binary_frame_for_test(100);
-    sim.bomb_attach_for_test(ivan, Some(first), &rules);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        ivan,
+        Some(first),
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(200);
-    sim.bomb_attach_for_test(ivan, Some(second), &rules);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        ivan,
+        Some(second),
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(100 + 451);
     sim.bomb_fuse_step(
         first,
@@ -1144,7 +1258,7 @@ fn a_blast_sets_off_the_bombs_it_kills() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(entity(&sim, second).health.current(), 0);
-    assert!(sim.bomb_carriers().is_empty(), "both went off");
+    assert!(bomb_carriers(&sim.bombs).is_empty(), "both went off");
     assert_eq!(entity(&sim, first).health.current(), 1000 - 2 * 450);
 }
 
@@ -1159,7 +1273,18 @@ fn an_engineer_defuses_a_bomb() {
     let clean = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 14);
     let engineer = spawn(&mut sim, &rules, "ENGINEER", "Americans", 11, 14);
     let ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 30, 10);
-    sim.bomb_attach_for_test(ivan, Some(tank), &rules);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        ivan,
+        Some(tank),
+        &rules,
+    );
 
     // Against an unbombed tank the kit is illegal: nothing happens.
     attack(&mut sim, engineer, clean);
@@ -1190,8 +1315,30 @@ fn no_engineer_defuses_unordered() {
     let american_tank = spawn(&mut sim, &rules, "HTNK", "Americans", 22, 10);
     let american_ivan = spawn(&mut sim, &rules, "IVAN", "Americans", 30, 30);
     let russian_ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 5, 30);
-    sim.bomb_attach_for_test(american_ivan, Some(russian_tank), &rules);
-    sim.bomb_attach_for_test(russian_ivan, Some(american_tank), &rules);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        american_ivan,
+        Some(russian_tank),
+        &rules,
+    );
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        russian_ivan,
+        Some(american_tank),
+        &rules,
+    );
     spawn(&mut sim, &rules, "ENGINEER", "Americans", 12, 11);
     spawn(&mut sim, &rules, "ENGINEER", "Russians", 22, 11);
     for _ in 0..300 {
@@ -1215,7 +1362,18 @@ fn a_bomb_survives_a_snapshot() {
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
     let ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 11, 10);
     let unbombed = sim.state_hash();
-    sim.bomb_attach_for_test(ivan, Some(tank), &rules);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        ivan,
+        Some(tank),
+        &rules,
+    );
     assert_ne!(sim.state_hash(), unbombed, "the bomb is hashed");
     // Two UpdateAll calls after the attach: the planter's house sees it.
     crate::sim::world::Simulation::bomb_list_update(
@@ -1237,7 +1395,12 @@ fn a_bomb_survives_a_snapshot() {
         &rules,
     );
     let russians = sim.interner.get("Russians").unwrap();
-    assert!(sim.bomb_seen_by(tank, russians));
+    assert!(bomb_seen_by(
+        &sim.substrate.entities,
+        &sim.houses,
+        tank,
+        russians
+    ));
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bomb", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
@@ -1250,7 +1413,7 @@ fn a_bomb_survives_a_snapshot() {
         bomb(&sim, tank),
         "BombVisible is saved"
     );
-    assert_eq!(restored.bomb_carriers(), sim.bomb_carriers());
+    assert_eq!(bomb_carriers(&restored.bombs), bomb_carriers(&sim.bombs));
     assert_eq!(restored.state_hash(), sim.state_hash());
     // `BombListClass::Clear` runs before a load and Save skips the countdown.
     assert_eq!(restored.bombs.visibility_countdown, 45);
@@ -1275,18 +1438,79 @@ fn ticking_cues_survive_rule_changes_and_load_without_changing_gameplay_ids() {
     };
     let (mut world, old, new, ivan) = scene();
     let (mut quiet_world, quiet_old, quiet_new, quiet_ivan) = scene();
-    world.bomb_attach_for_test(ivan, Some(old), &rules);
-    quiet_world.bomb_attach_for_test(quiet_ivan, Some(quiet_old), &silent);
+    bomb_attach_for_test(
+        &mut world.substrate,
+        &world.interner,
+        &world.house_alliances,
+        &mut world.sound_events,
+        world.resolved_terrain.as_ref(),
+        &mut world.bombs,
+        world.session.binary_frame(),
+        ivan,
+        Some(old),
+        &rules,
+    );
+    bomb_attach_for_test(
+        &mut quiet_world.substrate,
+        &quiet_world.interner,
+        &quiet_world.house_alliances,
+        &mut quiet_world.sound_events,
+        quiet_world.resolved_terrain.as_ref(),
+        &mut quiet_world.bombs,
+        quiet_world.session.binary_frame(),
+        quiet_ivan,
+        Some(quiet_old),
+        &silent,
+    );
     assert_eq!(
         world.interner.intern("LaterGameplayType"),
         quiet_world.interner.intern("LaterGameplayType"),
         "sound choice cannot shift a later gameplay ID"
     );
-    world.bomb_attach_for_test(ivan, Some(new), &later);
-    quiet_world.bomb_attach_for_test(quiet_ivan, Some(quiet_new), &silent);
-    world.bomb_attach_for_test(ivan, Some(old), &later);
-    assert_eq!(world.bomb_ticking_sound(old), Some("CrazyIvanBombTick"));
-    assert_eq!(world.bomb_ticking_sound(new), Some("CrazyIvanAttack"));
+    bomb_attach_for_test(
+        &mut world.substrate,
+        &world.interner,
+        &world.house_alliances,
+        &mut world.sound_events,
+        world.resolved_terrain.as_ref(),
+        &mut world.bombs,
+        world.session.binary_frame(),
+        ivan,
+        Some(new),
+        &later,
+    );
+    bomb_attach_for_test(
+        &mut quiet_world.substrate,
+        &quiet_world.interner,
+        &quiet_world.house_alliances,
+        &mut quiet_world.sound_events,
+        quiet_world.resolved_terrain.as_ref(),
+        &mut quiet_world.bombs,
+        quiet_world.session.binary_frame(),
+        quiet_ivan,
+        Some(quiet_new),
+        &silent,
+    );
+    bomb_attach_for_test(
+        &mut world.substrate,
+        &world.interner,
+        &world.house_alliances,
+        &mut world.sound_events,
+        world.resolved_terrain.as_ref(),
+        &mut world.bombs,
+        world.session.binary_frame(),
+        ivan,
+        Some(old),
+        &later,
+    );
+    assert_eq!(
+        bomb_ticking_sound(&world.substrate.entities, old),
+        Some("CrazyIvanBombTick")
+    );
+    assert_eq!(
+        bomb_ticking_sound(&world.substrate.entities, new),
+        Some("CrazyIvanAttack")
+    );
     assert_eq!(quiet_world.bomb_ticking_sound(quiet_old), None);
     assert_eq!(
         world.state_hash(),
@@ -1301,15 +1525,31 @@ fn ticking_cues_survive_rule_changes_and_load_without_changing_gameplay_ids() {
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.bomb_ticking_sound(old), Some("CrazyIvanBombTick"));
     assert_eq!(restored.bomb_ticking_sound(new), Some("CrazyIvanAttack"));
-    assert!(restored.bomb_ticking_coord(old).is_some());
-    assert!(restored.bomb_ticking_coord(new).is_some());
+    assert!(bomb_ticking_coord(&restored.substrate.entities, old).is_some());
+    assert!(bomb_ticking_coord(&restored.substrate.entities, new).is_some());
     // Both silent and audible replacements get a fresh handle in order,
     // even if the app has not drained the previous bomb's detach yet.
     for (replacement, expected) in [(&silent, None), (&later, Some("CrazyIvanAttack"))] {
         restored.sound_events.clear_for_test();
-        restored.bomb_defuse_for_test(old);
-        assert!(restored.bomb_ticking_coord(old).is_none());
-        restored.bomb_attach_for_test(ivan, Some(old), replacement);
+        bomb_defuse_for_test(
+            &mut restored.substrate,
+            &mut restored.sound_events,
+            &mut restored.bombs,
+            old,
+        );
+        assert!(bomb_ticking_coord(&restored.substrate.entities, old).is_none());
+        bomb_attach_for_test(
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.house_alliances,
+            &mut restored.sound_events,
+            restored.resolved_terrain.as_ref(),
+            &mut restored.bombs,
+            restored.session.binary_frame(),
+            ivan,
+            Some(old),
+            replacement,
+        );
         assert_eq!(restored.bomb_ticking_sound(old), expected);
         assert!(matches!(restored.sound_events.as_slice(), [
             SimSoundEvent::ObjectSoundDetached { owner: retired },
@@ -1340,19 +1580,22 @@ fn who_sees_a_bomb_follows_the_native_refresh() {
         bomb(sim, tank).is_some()
     })
     .expect("planted");
-    assert!(!sim.bomb_seen_by(tank, russians), "not in the attach frame");
+    assert!(
+        !bomb_seen_by(&sim.substrate.entities, &sim.houses, tank, russians),
+        "not in the attach frame"
+    );
     step(&mut sim, &rules, &grid);
     assert!(
-        !sim.bomb_seen_by(tank, russians),
+        !bomb_seen_by(&sim.substrate.entities, &sim.houses, tank, russians),
         "the countdown's 1 runs out first"
     );
     step(&mut sim, &rules, &grid);
     assert!(
-        sim.bomb_seen_by(tank, russians),
+        bomb_seen_by(&sim.substrate.entities, &sim.houses, tank, russians),
         "the second UpdateAll refreshes"
     );
     assert!(
-        !sim.bomb_seen_by(tank, americans),
+        !bomb_seen_by(&sim.substrate.entities, &sim.houses, tank, americans),
         "the carrier's owner has no detector"
     );
     assert_eq!(sim.bombs.visibility_countdown, 45);
@@ -1369,13 +1612,21 @@ fn who_sees_a_bomb_follows_the_native_refresh() {
         }
     }
     assert!(bomb(&sim, tank).is_some(), "the fuse outlasts the refresh");
-    assert!(!sim.bomb_seen_by(tank, americans), "not before the refresh");
+    assert!(
+        !bomb_seen_by(&sim.substrate.entities, &sim.houses, tank, americans),
+        "not before the refresh"
+    );
     step(&mut sim, &rules, &grid);
     assert!(
-        sim.bomb_seen_by(tank, americans),
+        bomb_seen_by(&sim.substrate.entities, &sim.houses, tank, americans),
         "the Engineer's player sees it"
     );
-    assert!(sim.bomb_seen_by(tank, russians));
+    assert!(bomb_seen_by(
+        &sim.substrate.entities,
+        &sim.houses,
+        tank,
+        russians
+    ));
 
     // The refresh writes no hashed state.
     let before = sim.state_hash();
@@ -1397,7 +1648,12 @@ fn who_sees_a_bomb_follows_the_native_refresh() {
         &mut sim.sound_events,
         &rules,
     );
-    assert!(sim.bomb_seen_by(tank, americans));
+    assert!(bomb_seen_by(
+        &sim.substrate.entities,
+        &sim.houses,
+        tank,
+        americans
+    ));
     assert_eq!(sim.state_hash(), before, "BombVisible is presentation");
 }
 
@@ -1584,8 +1840,32 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
     let engineer = spawn(&mut sim, &rules, "ENGINEER", "Americans", 11, 11);
     let weapon = sim.interner.intern("DeathBomber");
     sim.session.set_binary_frame_for_test(100);
-    sim.bomb_attach(scout, Some(enemy), Some(weapon), &rules);
-    sim.bomb_attach(scout, Some(ally), Some(weapon), &rules);
+    bomb_attach(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        scout,
+        Some(enemy),
+        Some(weapon),
+        &rules,
+    );
+    bomb_attach(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        scout,
+        Some(ally),
+        Some(weapon),
+        &rules,
+    );
     assert!(bomb(&sim, enemy).unwrap().death_bomb);
     assert!(
         !bomb(&sim, ally).unwrap().death_bomb,
@@ -1601,7 +1881,12 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
     );
     assert!(bomb(&sim, enemy).is_some(), "a death bomb has no fuse");
 
-    assert!(!sim.bomb_detachable(enemy, &rules));
+    assert!(!bomb_detachable(
+        &sim.substrate.entities,
+        &sim.interner,
+        enemy,
+        &rules
+    ));
     let code = crate::sim::combat::fire_error_world::FireSubject {
         world: &sim,
         rules: &rules,
@@ -1615,7 +1900,10 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
     assert_eq!(code, crate::sim::combat::fire_error::FireError::Illegal);
 
     kill(&mut sim, &rules, enemy);
-    assert!(!sim.bomb_carriers().contains(&enemy), "gone off with it");
+    assert!(
+        !bomb_carriers(&sim.bombs).contains(&enemy),
+        "gone off with it"
+    );
     assert_eq!(entity(&sim, engineer).health.current(), 0, "the blast");
 }
 
@@ -1630,11 +1918,22 @@ fn ares_a_sold_buildings_bomb_goes_off() {
     let sold = spawn(&mut sim, &rules, "BOX", "Americans", 10, 10);
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 11, 10);
     let ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 30, 10);
-    sim.bomb_attach_for_test(ivan, Some(sold), &rules);
+    bomb_attach_for_test(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.bombs,
+        sim.session.binary_frame(),
+        ivan,
+        Some(sold),
+        &rules,
+    );
     assert!(crate::sim::production::sell_building_now_for_test(
         &mut sim, &rules, sold
     ));
-    assert!(sim.bomb_carriers().is_empty());
+    assert!(bomb_carriers(&sim.bombs).is_empty());
     assert!(entity(&sim, tank).health.current() < 1000, "the blast");
 }
 

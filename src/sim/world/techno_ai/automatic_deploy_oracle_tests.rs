@@ -7,6 +7,9 @@ use serde_json::Value;
 use super::{dispatch_foot_mission, infantry_automatic_guard_delay};
 use crate::sim::deploy_tests::{assert_native_deploy_state, native_deploy_fixture};
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 pub(super) fn corpus() -> Value {
     serde_json::from_str(crate::test_fixture::text(
@@ -228,10 +231,31 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     let terrain = test_flat_ground_grid(64);
     sim.session.set_map_width_for_test(64);
     sim.session.set_map_height_for_test(64);
-    sim.install_resolved_terrain_for_new_map(terrain.clone());
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain.clone(),
+    );
     *sim.playfield_bounds = Some(crate::sim::arena_fixture::OPEN_PLAYFIELD);
     *sim.playfield_size_height = Some(20);
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     // Funds and a factory keep the computer's Building strategy from selling
     // off and sending every unit to Hunt.
     for (name, human) in [("Americans", false), ("French", true)] {
@@ -259,7 +283,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     let human = sim.spawn_object("E1", "French", 40, 40, 0, &rules).unwrap();
     sim.spawn_object("GAPILE", "Americans", 50, 50, 0, &rules)
         .unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let mut resources = SimResources::empty();
     resources.rules = rules;
     resources.terrain_template = Some(terrain);

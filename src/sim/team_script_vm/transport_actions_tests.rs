@@ -11,7 +11,11 @@ use crate::sim::house_state::HouseState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::team_script_vm::{TeamScriptMember, member_type_identity};
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::ConcealOutcome;
+use crate::sim::world::intern_rule_type_ids;
 
 /// SOV02 discovery enables the stock Battle Fortress teams. Their first
 /// Script34 must finish before Load14 can board their infantry. The arena
@@ -47,7 +51,7 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(0x6E9ACF);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .initialize_campaign_startup(1, 2, None, 0, CampaignCarryOver::CLEARED, None)
@@ -63,8 +67,22 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
         &mut sim.houses,
         &map.ini,
     );
-    sim.install_team_ai_registry(&registry, &rules);
-    sim.initialize_trigger_definitions(&map, &registry, None, None, None);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &registry,
+        None,
+        None,
+        None,
+    );
     let mut placements: Vec<_> = map
         .entities
         .iter()
@@ -80,7 +98,14 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
         entity.cell_y = 10 + (index / 2) as u16;
     }
     assert_eq!(sim.spawn_from_map(&placements, Some(&rules)), 4);
-    sim.classify_map_triggers(&rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     sim.session.publish_started();
     let members: Vec<_> = sim
         .entities()
@@ -272,9 +297,15 @@ impl Fixture {
             &IniFile::from_str(""),
             RulePolicy::stock_multiplayer(),
         );
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         Self {
             sim,
             rules,
@@ -484,9 +515,15 @@ fn retail_team_ai() -> Option<(RuleSet, Simulation)> {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     Some((rules, sim))
 }
 
@@ -778,9 +815,15 @@ impl OracleTeam {
             &IniFile::from_str(""),
             RulePolicy::stock_multiplayer(),
         );
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         let deploy = action == 9;
         let place = |sim: &mut Simulation, name: &str, slot: u16, [x, y, z]: [i32; 3]| {
             let (rx, ry) = if deploy {

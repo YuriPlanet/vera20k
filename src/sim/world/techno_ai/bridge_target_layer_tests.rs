@@ -12,6 +12,9 @@ use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::occupancy::{CellListInsertion, OccupancyGrid};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::bridge_test_evidence::restored_retail;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
@@ -45,7 +48,7 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         input["area_delay"]
     );
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     let cells = (0..25)
         .flat_map(|y| {
             (0..25).map(move |x| {
@@ -63,7 +66,17 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
             .collect::<Vec<_>>(),
     );
     terrain.shared_cell_dummy().stamp_coord(111, -222);
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
         theater: "TEMPERATE".into(),
         fill: "Clear".into(),
@@ -114,7 +127,7 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
             .mission_assign_exact(id, MissionId::from_known(MissionType::Guard), 0)
             .unwrap();
     }
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     sim
 }
 

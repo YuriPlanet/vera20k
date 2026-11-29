@@ -16,6 +16,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::MissionType;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
@@ -124,7 +125,16 @@ fn pop_nav_queue(
     if entity.navigation.nav_com().is_some() || entity.navigation.nav_queue().is_empty() {
         return false;
     }
-    let _ = sim.try_end_piggyback(id, rules);
+    let _ = try_end_piggyback(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        rules,
+    );
     let Some(entity) = sim.substrate.entities.get(id) else {
         return false;
     };

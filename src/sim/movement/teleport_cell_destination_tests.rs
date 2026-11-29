@@ -29,12 +29,16 @@ use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::locomotor_owner::end_admitted_piggyback;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -83,7 +87,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
     let before = &row["before"];
     let input = &row["input"];
     let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session
         .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
@@ -921,7 +925,16 @@ fn stop_does_not_touch_a_stashed_native_cleg_request() {
             .unwrap(),
         retained
     );
-    assert!(sim.end_admitted_piggyback(id, crate::rules::ruleset::RuleSet::empty_for_test()));
+    assert!(end_admitted_piggyback(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        crate::rules::ruleset::RuleSet::empty_for_test()
+    ));
     let entity = sim.substrate.entities.get(id).unwrap();
     assert_eq!(
         entity
@@ -986,7 +999,15 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
         let hash = sim.state_hash();
         let bytes = GameSnapshot::save(&sim, 0, 0, "CLEG supplied command cells", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
             sim.resolved_terrain.as_ref().unwrap().clone(),
@@ -1047,12 +1068,16 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
         assert_eq!(restored.state_hash(), hash, "exact resolver restoration");
         for world in [&mut sim, &mut restored] {
             if stashed {
-                assert!(
-                    world.end_admitted_piggyback(
-                        id,
-                        crate::rules::ruleset::RuleSet::empty_for_test()
-                    )
-                );
+                assert!(end_admitted_piggyback(
+                    &world.substrate.occupancy,
+                    &mut world.substrate.entities,
+                    &world.interner,
+                    &world.houses,
+                    world.resolved_terrain.as_ref(),
+                    world.session.binary_frame(),
+                    id,
+                    crate::rules::ruleset::RuleSet::empty_for_test()
+                ));
             }
             execute(world, id, &boundaries[2]["input"], &rules, None);
         }
@@ -1062,8 +1087,12 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
             "same second request after restore"
         );
         assert_eq!(
-            sim.rng_state(),
-            restored.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng
+            ),
             "full three-stream continuation"
         );
     }
@@ -1246,7 +1275,7 @@ fn overlay_destination_without_registered_inputs_is_atomic() {
         let before = (
             save_codec::serialize(sim.substrate.entities.get(id).unwrap()).unwrap(),
             save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         );
         let target = NavTargetRef::cell(12, 10);
         assert!(
@@ -1280,7 +1309,7 @@ fn overlay_destination_without_registered_inputs_is_atomic() {
             (
                 save_codec::serialize(sim.substrate.entities.get(id).unwrap()).unwrap(),
                 save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),
-                sim.rng_state(),
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             ),
             before,
             "missing or incomplete registry leaves NavCom, timers, reservations and RNG intact"

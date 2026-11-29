@@ -5,12 +5,16 @@
 use super::*;
 use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::components::BuildingUp;
 use crate::sim::house_state::HouseState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::radio::{RadioMessage, RadioPayload, transmit, transmit_to_contact};
 use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::world::PlacementEvidence;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
 fn corpus() -> &'static Value {
@@ -58,7 +62,17 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
     let mut sim = Simulation::new();
     // The joined original fixture stores3 at GameOptionsClass0xA8EB60.
     sim.session.game_options_mut_for_test().game_speed = 3;
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(24));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(24),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, Some(owner), route == "player", 5000, 10);
@@ -79,7 +93,14 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
     let seed = input["seed"].as_u64().unwrap();
     *sim.main_rng = SimRng::new(seed);
     *sim.scenario_rng = SimRng::new(seed);
-    sim.set_logic_order_for_test(vec![id]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![id],
+    );
     assert_eq!(sim.main_rng.native_state_hex(), row["rng_before"]["main"]);
     assert_eq!(
         sim.scenario_rng.native_state_hex(),
@@ -236,7 +257,13 @@ fn assert_joined_frame(sim: &Simulation, id: u64, frame: &Value, context: &str) 
             expected["z_adjust"].as_i64().unwrap(),
             "{context}: Z adjustment"
         );
-        let coord = sim.anim_absolute_coord(anim.stable_id()).unwrap();
+        let coord = anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            anim.stable_id(),
+        )
+        .unwrap();
         assert_eq!(
             json!([coord.x, coord.y, coord.z]),
             expected["location"],
@@ -553,7 +580,17 @@ fn place_selects_the_original_house_order_and_primary_factory() {
         )))
         .unwrap();
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(24));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            test_flat_ground_grid(24),
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -632,7 +669,15 @@ fn place_selects_the_original_house_order_and_primary_factory() {
         // 0x00448142..0x00448150 returns whether this building's own
         // +3D3 changed.
         let before = sim.production.is_primary_factory(ids[index]);
-        initialize_factory_primary(&mut sim, &rules, ids[index]);
+        initialize_factory_primary(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.production,
+            &mut sim.houses,
+            &rules,
+            ids[index],
+        );
         let after = sim.production.is_primary_factory(ids[index]);
         assert_eq!(
             u8::from(before != after),

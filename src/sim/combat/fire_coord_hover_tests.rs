@@ -11,6 +11,7 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::slope_transition::SlopeTransitionState;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 /// `slope01.tem`'s ramp, rising toward +X.
 const RAMP: u8 = 1;
@@ -20,7 +21,11 @@ fn muzzle(sim: &Simulation, rules: &RuleSet, id: u64) -> [ProjectileCoord; 2] {
     let entity = sim.substrate.entities.get(id).unwrap();
     let object = sim.interner.object_type(entity.type_ref(), rules).unwrap();
     let fire = fire_coordinate(
-        sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         rules,
         &FireSource::of_entity(entity),
         object,
@@ -31,7 +36,17 @@ fn muzzle(sim: &Simulation, rules: &RuleSet, id: u64) -> [ProjectileCoord; 2] {
     .coord;
     [
         fire,
-        turret_pivot_coordinate(sim, rules, entity, 0).unwrap(),
+        turret_pivot_coordinate(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            entity,
+            0,
+        )
+        .unwrap(),
     ]
 }
 
@@ -64,7 +79,7 @@ fn a_hover_fires_through_its_draw_matrix() {
     rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
     assert!(rules.object_voxel_half_sizes("ROBO").is_some());
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 1, 32);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.resolved_terrain
         .as_mut()

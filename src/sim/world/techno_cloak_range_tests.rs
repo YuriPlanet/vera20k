@@ -8,6 +8,9 @@
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::vision::FogState;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 
 fn placed_sub_with_attack(
     rules: &crate::rules::ruleset::RuleSet,
@@ -24,8 +27,8 @@ fn placed_sub_with_attack(
     *sim.fog = FogState::new(64, 64);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let sub = sim
         .spawn_object("SUB", "Americans", 24, 24, 64, rules)
         .expect("ordinary SUB Unlimbo on Water");
@@ -81,7 +84,7 @@ fn retail_sub_in_range_attack_blocks_cloak_before_weapon_rearm() {
             .unwrap()
             .can_auto_cloak
     );
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
     assert_eq!(
         sim.substrate
@@ -103,7 +106,7 @@ fn retail_sub_finishes_cloak_with_distant_attack_retained() {
     };
     let rules = &retail.rules;
     let (mut sim, sub, target) = placed_sub_with_attack(rules, 48);
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     // Advance the connected mission/movement/cloak phases. No state, timer,
     // health or position is rewritten to manufacture the completion.
     for _ in 0..30 {

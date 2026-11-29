@@ -133,6 +133,7 @@ use vera20k_wasm_ext::triggers::{
 use super::{ModuleEvent, ModuleSource};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -595,11 +596,13 @@ impl GameEntity {
             (Immunity::MindControl, mind_control),
             (
                 Immunity::Radiation,
-                object.immune_to_radiation || rank.is_some_and(|abilities| abilities.rad_immune(xp)),
+                object.immune_to_radiation
+                    || rank.is_some_and(|abilities| abilities.rad_immune(xp)),
             ),
             (
                 Immunity::Poison,
-                object.immune_to_poison || rank.is_some_and(|abilities| abilities.poison_immune(xp)),
+                object.immune_to_poison
+                    || rank.is_some_and(|abilities| abilities.poison_immune(xp)),
             ),
             (
                 Immunity::Psychic,
@@ -618,7 +621,10 @@ impl GameEntity {
             (
                 Immunity::Berserk,
                 if ares {
-                    object.techno_combat().combat().immune_to_berserk(mind_control)
+                    object
+                        .techno_combat()
+                        .combat()
+                        .immune_to_berserk(mind_control)
                 } else {
                     mind_control
                 },
@@ -937,20 +943,23 @@ impl Modifier {
     }
 }
 
-impl Simulation {
-    /// The engine's type-rate write on an object's body facing after
-    /// construction (`Set_ROT @ 0x004C9680` with a type's `ROT=`): Ares'
-    /// type conversion and a Carryall's drop. A module `ROTMultiplier` on
-    /// the object scales the new native rate; without one this is
-    /// `set_rot` itself. The class constructor's write
-    /// ([`GameEntity::set_body_facing_rot`]) needs no module: a new object
-    /// holds no modifier.
-    pub(crate) fn set_body_rot(&mut self, id: u64, rot: i32) {
-        self.ext_modules
-            .modifiers
-            .set_body_rot(&mut self.substrate.entities, id, rot);
-    }
+/// The engine's type-rate write on an object's body facing after
+/// construction (`Set_ROT @ 0x004C9680` with a type's `ROT=`): Ares'
+/// type conversion and a Carryall's drop. A module `ROTMultiplier` on
+/// the object scales the new native rate; without one this is
+/// `set_rot` itself. The class constructor's write
+/// ([`GameEntity::set_body_facing_rot`]) needs no module: a new object
+/// holds no modifier.
+pub(crate) fn set_body_rot(
+    entities: &mut EntityStore,
+    ext_modules: &mut ExtModules,
+    id: u64,
+    rot: i32,
+) {
+    ext_modules.modifiers.set_body_rot(&mut *entities, id, rot);
+}
 
+impl Simulation {
     /// `ModifierExpire` for each modifier in `removed`, in handle order.
     pub(super) fn raise_modifiers_expired(
         &mut self,

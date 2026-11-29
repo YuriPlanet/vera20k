@@ -5,6 +5,8 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
 use crate::sim::components::NavTargetRef;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::lifecycle::base_reservation_house_index;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{DelayedFire, PendingBuildingFire};
 use crate::util::fixed_math::SimFixed;
 
@@ -127,7 +129,8 @@ fn stock_cloak_producer_weapons_factory_contact_blocks_entry() {
         .entities
         .get_mut(id)
         .unwrap()
-        .seldom.radio_contacts
+        .seldom
+        .radio_contacts
         .insert(yard);
     tick_stock_cloak_producer(
         &mut sim,
@@ -152,7 +155,8 @@ fn stock_cloak_producer_weapons_factory_contact_blocks_entry() {
         .entities
         .get_mut(id)
         .unwrap()
-        .seldom.radio_contacts
+        .seldom
+        .radio_contacts
         .remove(yard);
     tick_stock_cloak_producer(
         &mut sim,
@@ -269,9 +273,8 @@ fn arm_cloak_field_for(sim: &mut Simulation, owner: InternedId, cell: (u16, u16)
             ));
     }
     sim.fog.reset_cloaked_by_houses();
-    let index = sim
-        .base_reservation_house_index(owner)
-        .expect("registered house index") as u8;
+    let index =
+        base_reservation_house_index(&sim.houses, owner).expect("registered house index") as u8;
     assert!(sim.fog.set_cloaked_by_house(index, cell.0, cell.1));
 }
 
@@ -437,7 +440,8 @@ fn already_cloaked_object_is_refused_by_can_auto_cloak_step_two() {
         let entity = sim.substrate.entities.get_mut(targeter).unwrap();
         let attack = TargetKind::Entity(cloaker);
         entity
-            .seldom.rearm_timer
+            .seldom
+            .rearm_timer
             .set_for_test(crate::sim::timer::CdTimer::started(0, 17));
         entity.seldom.weapon_burst.complete_shot(4);
         entity
@@ -456,7 +460,13 @@ fn already_cloaked_object_is_refused_by_can_auto_cloak_step_two() {
     // CanAutoCloak and not from the outer CloakedByHouses gate.
     arm_cloak_field_for(&mut sim, cloaker_owner, cell);
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-    let mission_before = sim.substrate.entities.get(targeter).unwrap().mission.clone();
+    let mission_before = sim
+        .substrate
+        .entities
+        .get(targeter)
+        .unwrap()
+        .mission
+        .clone();
     let hash_before = sim.state_hash();
 
     let outcome = sensor_reevaluate_stock_cloak(&mut sim, cloaker, &rules, None);
@@ -527,7 +537,8 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
         .entities
         .get_mut(id)
         .unwrap()
-        .seldom.rearm_timer
+        .seldom
+        .rearm_timer
         .set_for_test(crate::sim::timer::CdTimer::started(0, 20));
 
     for frame in 0..20 {
@@ -607,11 +618,27 @@ fn a_sensors_neighbour_asks_its_own_house_about_the_mover() {
     };
     sim.install_house_alliances(one_way("Americans", "Soviet"), &rules);
     assert!(!uncloak_on_sensor_neighbour_after_cell_entry(
-        &mut sim, id, &rules
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        &rules
     ));
     sim.install_house_alliances(one_way("Soviet", "Americans"), &rules);
     assert!(uncloak_on_sensor_neighbour_after_cell_entry(
-        &mut sim, id, &rules
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        &rules
     ));
 }
 
@@ -930,7 +957,17 @@ fn the_sensors_neighbour_pick_is_nearest_to_the_cell_origin_not_lowest_id() {
         }
 
         assert_eq!(
-            uncloak_on_sensor_neighbour_after_cell_entry(&mut sim, id, &rules),
+            uncloak_on_sensor_neighbour_after_cell_entry(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                &rules
+            ),
             dest_wins,
             "the single inspected object is the one nearest the cell origin"
         );
@@ -1065,7 +1102,8 @@ fn a_non_player_object_leaves_the_selection_as_it_cloaks_and_while_unsensed() {
             .entities
             .get(id)
             .unwrap()
-            .seldom.selection
+            .seldom
+            .selection
             .is_selected()
     };
     let select = |sim: &mut Simulation, id| {
@@ -1073,7 +1111,8 @@ fn a_non_player_object_leaves_the_selection_as_it_cloaks_and_while_unsensed() {
             .entities
             .get_mut(id)
             .unwrap()
-            .seldom.selection
+            .seldom
+            .selection
             .set_selected_for_test(true);
     };
     select(&mut sim, own);
@@ -1236,9 +1275,17 @@ fn a_cloak_granted_building_fades_out_and_a_sensor_beside_it_brings_it_back() {
     use crate::sim::cloak_disguise::VisualCharacterQuery;
 
     let (mut sim, rules, sub) = spawned_sub();
-    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_retail_clear_grid(
-        64, 64,
-    ));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        crate::map::resolved_terrain::test_retail_clear_grid(64, 64),
+    );
     let (rx, ry) = sim
         .substrate
         .entities
@@ -1321,9 +1368,17 @@ fn a_natural_particle_system_goes_with_the_cloak_and_comes_back_with_it() {
     *sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
         64, 2, 2, 56, 52,
     ));
-    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_retail_clear_grid(
-        64, 64,
-    ));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        crate::map::resolved_terrain::test_retail_clear_grid(64, 64),
+    );
     let bounds = sim.playfield_bounds.unwrap();
     let (rx, ry) = (8u16..56)
         .flat_map(|ry| (8u16..56).map(move |rx| (rx, ry)))

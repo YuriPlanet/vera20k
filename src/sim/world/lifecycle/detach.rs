@@ -10,6 +10,13 @@ use crate::sim::world::{FrameEffects, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{LifecycleOutput, UninitContext};
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
+use crate::sim::world::world_commands::object_deselect;
+use crate::sim::world::world_orders::house_is_human_player;
 
 impl Simulation {
     /// `Detach_All(all)` (vtable `+0xDC`): the class prelude, then
@@ -127,7 +134,7 @@ impl Simulation {
                 // The Foot prelude leaves the object's team first, unless an
                 // object-placement scope is open (`[0x00A8E7AC]`,
                 // `0x004D9736..0x004D9744`).
-                if all && !self.object_placement_scope_active() {
+                if all && !object_placement_scope_active(*self.object_placement_scope_depth) {
                     self.leave_team(stable_id, false, context.rules(), context.effects());
                 }
                 if let Some(contact) = self
@@ -150,7 +157,10 @@ impl Simulation {
             }
         }
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::DestroyRadioBreakCompleted { stable_id });
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::DestroyRadioBreakCompleted { stable_id },
+        );
 
         let keeps_selection = !all
             && self
@@ -158,19 +168,34 @@ impl Simulation {
                 .entities
                 .get(stable_id)
                 .is_some_and(|entity| {
-                    self.house_is_human_player(entity.owner())
-                        || super::techno_ai_cloak::sensor_visible_to_player(self, stable_id)
+                    house_is_human_player(&self.session, &self.houses, entity.owner())
+                        || super::techno_ai_cloak::sensor_visible_to_player(
+                            &self.substrate.entities,
+                            &self.session,
+                            &self.fog,
+                            stable_id,
+                        )
                 });
         if !keeps_selection {
-            self.object_deselect(stable_id);
+            object_deselect(
+                &mut self.substrate.entities,
+                &mut self.lifecycle_outputs,
+                stable_id,
+            );
         }
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::DestroyDeselected { stable_id });
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::DestroyDeselected { stable_id },
+        );
         self.lifecycle_outputs
             .emit(LifecycleOutput::FollowReleased { stable_id });
 
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::DestroyNotifyBoundary { stable_id });
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::DestroyNotifyBoundary { stable_id },
+        );
         if all {
             self.notify_pointer_expired(stable_id, context);
         } else {
@@ -239,10 +264,13 @@ impl Simulation {
             let far = d.iter().map(|v| v * v).sum::<i64>() >= 0x100 * 0x100;
             if far && !helipad {
                 #[cfg(any(test, feature = "test-support"))]
-                self.trace_lifecycle_for_test(LifecycleTestEvent::BuildingNowDeadRunAway {
-                    building_id,
-                    contact_id: contact,
-                });
+                trace_lifecycle_for_test(
+                    &mut self.lifecycle_test_events,
+                    LifecycleTestEvent::BuildingNowDeadRunAway {
+                        building_id,
+                        contact_id: contact,
+                    },
+                );
                 crate::sim::radio::transmit(
                     self,
                     building_id,
@@ -427,7 +455,11 @@ impl Simulation {
             self.detach_all(stable_id, true, context);
         }
         // Deselect (vt+0x150, `0x006FCDA5`).
-        self.object_deselect(stable_id);
+        object_deselect(
+            &mut self.substrate.entities,
+            &mut self.lifecycle_outputs,
+            stable_id,
+        );
     }
 
     pub(crate) fn apply_lifecycle_request(
@@ -445,16 +477,25 @@ impl Simulation {
             }
         }
     }
+}
 
-    pub(super) fn run_represented_uninit_pre_hook(&mut self, stable_id: u64) {
-        // Object UnInit5F6616 expires damage-fire owners before Building's
-        // destructor43BDE0 destroys the remaining slot Anims. Do not run the
-        // recovery path here: it converts coordinates and stops sounds early.
-        // Ordinary21slots have no Anim owner+CC and survive this broadcast;
-        // Building43BDC5 clears them only at deferred scalar destruction.
-        Self::close_kill_record(&mut self.substrate, stable_id);
-        crate::sim::docking::bunker_link::break_links_on_despawn(&mut self.substrate, stable_id);
-        #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::UninitClassPre { stable_id });
-    }
+pub(super) fn run_represented_uninit_pre_hook(
+    substrate: &mut ObjectSubstrate,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    stable_id: u64,
+) {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    // Object UnInit5F6616 expires damage-fire owners before Building's
+    // destructor43BDE0 destroys the remaining slot Anims. Do not run the
+    // recovery path here: it converts coordinates and stops sounds early.
+    // Ordinary21slots have no Anim owner+CC and survive this broadcast;
+    // Building43BDC5 clears them only at deferred scalar destruction.
+    Simulation::close_kill_record(&mut *substrate, stable_id);
+    crate::sim::docking::bunker_link::break_links_on_despawn(&mut *substrate, stable_id);
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        lifecycle_test_events,
+        LifecycleTestEvent::UninitClassPre { stable_id },
+    );
 }

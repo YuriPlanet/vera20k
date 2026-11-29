@@ -63,18 +63,18 @@ use vera20k_wasm_ext::{
     TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name, property_id, property_name,
 };
 
-use vera20k_wasm_ext::Source;
-use crate::map::entities::EntityCategory;
 use super::vars::FIRST_DECLARED_VAR;
 use super::{
     ModuleSource, ReadGate, Reader, Ref, View, decode_ref, house_ref, lookup_name, name_of_id,
     techno_type, type_ref,
 };
+use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::Projectile;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::world::Simulation;
+use vera20k_wasm_ext::Source;
 
 /// Whose view a client module reads with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +86,9 @@ pub struct Viewer {
     pub sees_whole_map: bool,
 }
 
+use crate::sim::cloak_disguise::forced_disguise_type;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::world::object_seen_by;
 /// Name kinds the glue routes elsewhere (appendix 8.1): `Notify` to the
 /// simulation's declared notify table, `Hotkey` to the module's own.
 use vera20k_wasm_ext::{NAME_HOTKEY, NAME_NOTIFY};
@@ -315,7 +318,16 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
             Sight::Unseen
         };
     };
-    if !sim.object_seen_by(rules, entity, viewer) {
+    if !object_seen_by(
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        rules,
+        entity,
+        viewer,
+    ) {
         return Sight::Unseen;
     }
     let disguised = matches!(
@@ -336,7 +348,14 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
     else {
         return Sight::Unseen;
     };
-    match sim.forced_disguise_type(entity.stable_id(), rules) {
+    match forced_disguise_type(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        entity.stable_id(),
+        rules,
+    ) {
         None => Sight::Disguised { worn: None, house },
         Some(worn) => match sim.interner.type_handle(worn, rules) {
             Some(handle) => Sight::Disguised {
@@ -355,17 +374,15 @@ fn object_exists(view: &ClientView<'_>, entity: &GameEntity) -> bool {
 }
 
 /// The house a projectile belongs to: its source object's owner.
-fn projectile_owner(sim: &Simulation, projectile: &Projectile) -> Option<InternedId> {
-    sim.entities()
-        .get(projectile.source_id())
-        .map(GameEntity::owner)
+fn projectile_owner(entities: &EntityStore, projectile: &Projectile) -> Option<InternedId> {
+    entities.get(projectile.source_id()).map(GameEntity::owner)
 }
 
 /// Whether `projectile` exists for this player: its own or an ally's, or
 /// over a cell in sight.
 fn projectile_exists(view: &ClientView<'_>, projectile: &Projectile) -> bool {
     let sim = view.sim();
-    let owner = projectile_owner(sim, projectile);
+    let owner = projectile_owner(&sim.substrate.entities, projectile);
     if let (Some(me), Some(owner)) = (view.me().id, owner)
         && (me == owner || sim.house_alliances.is_allied(&sim.interner, me, owner))
     {
@@ -399,11 +416,7 @@ pub fn sees_object(view: &ClientView<'_>, handle: i64) -> bool {
 }
 
 /// `client_get` for simulation references (kinds 0..4).
-pub fn get(
-    view: &ClientView<'_>,
-    reference: i64,
-    prop: i32,
-) -> Result<(i64, Status), Invalid> {
+pub fn get(view: &ClientView<'_>, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
     read_gated(view, reference, prop, view.own_view())
 }
 
@@ -428,7 +441,8 @@ fn read_gated(
                 return object_read(view, entity, reference, prop, name, at);
             }
             if let Some(projectile) = sim.projectiles.get(id) {
-                let own = me.id.is_some() && projectile_owner(sim, projectile) == me.id;
+                let own = me.id.is_some()
+                    && projectile_owner(&sim.substrate.entities, projectile) == me.id;
                 if !own && !projectile_exists(view, projectile) {
                     return Ok((0, Status::Gone));
                 }
@@ -683,11 +697,7 @@ impl ReadGate for ClientView<'_> {
 /// `client_var_get`: a variable under its declared visibility (RFC 6e;
 /// module docs). A wrong scope or unknown variable is invalid, as in the
 /// simulation.
-pub fn var_get(
-    view: &ClientView<'_>,
-    scope: i64,
-    var: i32,
-) -> Result<(i64, Status), Invalid> {
+pub fn var_get(view: &ClientView<'_>, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
     let answer = view.reader().read_var(scope, var)?;
     let sim = view.sim();
     let visibility = if var < FIRST_DECLARED_VAR {
@@ -732,11 +742,7 @@ pub fn var_get(
 /// `client_lookup` for every name kind but `Notify` and `Hotkey` (the glue
 /// routes those; here they answer `Unsupported`). Variable names are the
 /// match's declared ones, found for this module's source.
-pub fn lookup(
-    view: &ClientView<'_>,
-    kind: i32,
-    name: &str,
-) -> Result<(i32, Status), Invalid> {
+pub fn lookup(view: &ClientView<'_>, kind: i32, name: &str) -> Result<(i32, Status), Invalid> {
     if !(0..NAME_KINDS).contains(&kind) {
         return Err(Invalid(format!("unknown name kind {kind}")));
     }
@@ -756,11 +762,7 @@ pub fn lookup(
 }
 
 /// `client_name_of`, the counterpart of [`lookup`].
-pub fn name_of(
-    view: &ClientView<'_>,
-    kind: i32,
-    id: i32,
-) -> Result<(String, Status), Invalid> {
+pub fn name_of(view: &ClientView<'_>, kind: i32, id: i32) -> Result<(String, Status), Invalid> {
     if !(0..NAME_KINDS).contains(&kind) {
         return Err(Invalid(format!("unknown name kind {kind}")));
     }

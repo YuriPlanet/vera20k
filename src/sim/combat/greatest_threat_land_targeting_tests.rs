@@ -5,6 +5,7 @@
 use super::*;
 use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 /// A Russian Boomer on the western sea of a 48-cell rival arena (columns
 /// below 24 are Water), with the player's Grizzly on the land 14 cells east:
@@ -17,7 +18,7 @@ fn coast_scene(rules: &RuleSet) -> (Simulation, u64, u64) {
         48,
         (0..48).flat_map(|y| (0..24).map(move |x| (x, y))),
     );
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let boomer = sim
         .spawn_object("BSUB", "Russians", 18, 24, 64, rules)

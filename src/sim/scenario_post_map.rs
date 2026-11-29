@@ -13,7 +13,17 @@ use crate::map::houses::HouseRoster;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_make_stuff_up::ares_make_stuff_up_rules;
+use crate::sim::ares_tiberium_storage::tiberium_gift;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::crates::CratePlacement;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::install_bridge_runtime;
+use crate::sim::world::opening_view_on_player_technos;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Immutable inputs for the one-shot post-map scenario command.
@@ -113,7 +123,7 @@ impl Simulation {
         let uses_match_crates = input.construction_rules.uses_match_crates();
         let crates =
             if uses_match_crates && (input.skirmish_session.is_some() || !uses_launch_houses) {
-                let player_count = crate::sim::crates::human_player_count(self);
+                let player_count = crate::sim::crates::human_player_count(&self.houses);
                 #[cfg(any(test, feature = "test-support"))]
                 {
                     skirmish_order[0] = Some(ScenarioPostMapStep::StartupCrates);
@@ -183,7 +193,12 @@ impl Simulation {
             let cells = self.resolved_terrain.as_ref().map(|terrain| {
                 crate::map::resolved_terrain::NativeCellQuery::for_local_input(terrain, network)
             });
-            self.opening_view_on_player_technos(cells.as_ref())
+            opening_view_on_player_technos(
+                &self.substrate.entities,
+                &self.session,
+                &self.houses,
+                cells.as_ref(),
+            )
         } else {
             None
         };
@@ -224,14 +239,24 @@ impl Simulation {
         // draws, only when Ares plays. Restore never enters this fresh-only
         // owner.
         if input.rules.ares() {
-            self.ares_make_stuff_up_rules(input.rules);
+            ares_make_stuff_up_rules(
+                &mut self.ares_made_up_rules,
+                &mut self.scenario_rng,
+                input.rules,
+            );
         }
 
         // ReadScenario684ACE → FillInData684F02..684F7F, before restamp
         // and the particle/OreTwinkle tail. Restore never enters this
         // fresh-only owner or repeats its credits.
         if input.fill_silos {
-            self.fill_silos(input.rules);
+            fill_silos(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &mut self.houses,
+                input.rules,
+            );
         }
 
         // Fill_In_Data684F81..684F89: Map4ADCD0(1,0) visits mobile sources
@@ -310,65 +335,74 @@ impl Simulation {
             skirmish_order,
         })
     }
+}
 
-    /// `[Basic] FillSilos=`, `Fill_In_Data 0x00684F02..0x00684F7C`: each
-    /// House of the House array in order takes its Available_Money once as a
-    /// budget; while that budget exceeds the first Tiberium's `Value=` and
-    /// Available_Storage (`0x004F69D0`, read each pass) is positive, it gets
-    /// one unit of tiberium type 0 through GiveTiberium (`0x00684F58`) and
-    /// the budget loses that Value. The stock GiveTiberium pays cash and
-    /// stores nothing, so the budget ends the loop; when the money takes its
-    /// Ares form, a campaign or human House stores each unit in its silos
-    /// until Available_Storage reaches 0.
-    ///
-    /// VERA reads GiveTiberium's inputs once per House
-    /// ([`Self::tiberium_gift`]) and Available_Storage again only after a
-    /// gift that can store: nothing else in the loop moves them.
-    ///
-    /// gamemd fails on two inputs, where VERA carries on: with no Tiberium
-    /// type it reads `Tiberium[0]` without a count check (`0x00684F36`), and
-    /// VERA fills nothing; and a pass that changes neither the budget (a
-    /// first `Value=0`) nor Available_Storage repeats forever, so VERA ends
-    /// that House's fill after it. A negative Value still runs until the
-    /// budget wraps, as natively.
-    fn fill_silos(&mut self, rules: &RuleSet) {
-        let Some(value) = rules
-            .tiberium_types
-            .types()
-            .first()
-            .map(|tiberium| tiberium.value)
+/// `[Basic] FillSilos=`, `Fill_In_Data 0x00684F02..0x00684F7C`: each
+/// House of the House array in order takes its Available_Money once as a
+/// budget; while that budget exceeds the first Tiberium's `Value=` and
+/// Available_Storage (`0x004F69D0`, read each pass) is positive, it gets
+/// one unit of tiberium type 0 through GiveTiberium (`0x00684F58`) and
+/// the budget loses that Value. The stock GiveTiberium pays cash and
+/// stores nothing, so the budget ends the loop; when the money takes its
+/// Ares form, a campaign or human House stores each unit in its silos
+/// until Available_Storage reaches 0.
+///
+/// VERA reads GiveTiberium's inputs once per House
+/// ([`Self::tiberium_gift`]) and Available_Storage again only after a
+/// gift that can store: nothing else in the loop moves them.
+///
+/// gamemd fails on two inputs, where VERA carries on: with no Tiberium
+/// type it reads `Tiberium[0]` without a count check (`0x00684F36`), and
+/// VERA fills nothing; and a pass that changes neither the budget (a
+/// first `Value=0`) nor Available_Storage repeats forever, so VERA ends
+/// that House's fill after it. A negative Value still runs until the
+/// budget wraps, as natively.
+fn fill_silos(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    rules: &RuleSet,
+) {
+    let Some(value) = rules
+        .tiberium_types
+        .types()
+        .first()
+        .map(|tiberium| tiberium.value)
+    else {
+        log::warn!(
+            "[Basic] FillSilos=yes, but the rules define no Tiberium type to fill the silos with"
+        );
+        return;
+    };
+    for owner in houses.order().to_vec() {
+        let Some(gift) = tiberium_gift(entities, interner, session, &*houses, owner, 0, rules)
         else {
-            log::warn!(
-                "[Basic] FillSilos=yes, but the rules define no Tiberium type to fill the silos with"
-            );
-            return;
+            continue;
         };
-        for owner in self.houses.order().to_vec() {
-            let Some(gift) = self.tiberium_gift(owner, 0, rules) else {
-                continue;
-            };
-            let Some(house) = self.houses.get_mut(&owner) else {
-                continue;
-            };
-            let mut budget = house.economy().available_money();
-            let mut free = house.available_storage();
-            while budget > value && free > 0 {
-                let before = free;
-                gift.give(
-                    house.economy_mut(),
-                    crate::util::native_x87::NativeF32Bits::ONE,
-                );
-                if gift.stores() {
-                    free = house.available_storage();
-                }
-                budget = budget.wrapping_sub(value);
-                if value == 0 && free == before {
-                    break;
-                }
+        let Some(house) = houses.get_mut(&owner) else {
+            continue;
+        };
+        let mut budget = house.economy().available_money();
+        let mut free = house.available_storage();
+        while budget > value && free > 0 {
+            let before = free;
+            gift.give(
+                house.economy_mut(),
+                crate::util::native_x87::NativeF32Bits::ONE,
+            );
+            if gift.stores() {
+                free = house.available_storage();
+            }
+            budget = budget.wrapping_sub(value);
+            if value == 0 && free == before {
+                break;
             }
         }
     }
+}
 
+impl Simulation {
     /// `Post_Map_Init`'s Special-House pass. Before its per-House loop
     /// (`0x006869D2..0x00686ACE`), native resolves the literal at `0x00817318`
     /// ("Special") as a Country through `HouseTypeClass::FindIndexOfName @
@@ -407,7 +441,9 @@ impl Simulation {
         let Some(special) = input
             .rules
             .country_index_of_name("Special")
-            .and_then(|country| self.house_by_country_index(country, input.rules))
+            .and_then(|country| {
+                house_by_country_index(&self.interner, &self.houses, country, input.rules)
+            })
         else {
             return;
         };
@@ -436,38 +472,39 @@ impl Simulation {
             }
         });
     }
+}
 
-    /// Rebuild the derived bridge record vector after a crate `OverlayClass::Mark`
-    /// batch. Native Mark mutates live CellClass state synchronously; Rust builds
-    /// `BridgeRuntimeState` earlier in the load funnel, so both the startup batch
-    /// and the per-tick regeneration rung refresh it from the now-final CellClass
-    /// state.
-    pub(crate) fn refresh_bridge_runtime_after_crate_mark(&mut self) -> bool {
-        let Some((destroyable, bridge_strength)) = self
-            .bridge_state
-            .as_ref()
-            .map(|state| (state.is_destroyable(), state.bridge_strength()))
-        else {
-            return false;
-        };
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return false;
-        };
-        let (Some(bounds), Some(size_height)) =
-            (self.playfield_bounds(), self.playfield_size_height())
-        else {
-            return false;
-        };
-        let bridges =
-            crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
-                terrain,
-                destroyable,
-                bridge_strength,
-                (bounds.base, size_height),
-            );
-        self.install_bridge_runtime(bridges);
-        true
-    }
+/// Rebuild the derived bridge record vector after a crate `OverlayClass::Mark`
+/// batch. Native Mark mutates live CellClass state synchronously; Rust builds
+/// `BridgeRuntimeState` earlier in the load funnel, so both the startup batch
+/// and the per-tick regeneration rung refresh it from the now-final CellClass
+/// state.
+pub(crate) fn refresh_bridge_runtime_after_crate_mark(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    bridge_state_slot: &mut Option<crate::sim::bridge_state::BridgeRuntimeState>,
+) -> bool {
+    let Some((destroyable, bridge_strength)) = bridge_state_slot
+        .as_ref()
+        .map(|state| (state.is_destroyable(), state.bridge_strength()))
+    else {
+        return false;
+    };
+    let Some(terrain) = resolved_terrain else {
+        return false;
+    };
+    let (Some(bounds), Some(size_height)) = (playfield_bounds, playfield_size_height) else {
+        return false;
+    };
+    let bridges = crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        terrain,
+        destroyable,
+        bridge_strength,
+        (bounds.base, size_height),
+    );
+    install_bridge_runtime(bridge_state_slot, bridges);
+    true
 }
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -706,20 +743,21 @@ mod tests {
     /// MultiplayPassive fact from its country rules as the roster
     /// constructor does.
     fn register_special_pass_houses(
-        sim: &mut Simulation,
+        interner: &mut StringInterner,
+        houses_owner: &mut Houses,
         rules: &RuleSet,
         houses: &[(&str, &str, bool)],
     ) {
         for &(name, country, human) in houses {
-            let id = sim.interner.intern(name);
+            let id = interner.intern(name);
             let side = rules.country_side_index(country).expect("country side").0;
-            let country_id = sim.interner.intern(country);
+            let country_id = interner.intern(country);
             let mut house =
                 crate::sim::house_state::HouseState::new(id, side, Some(country_id), human, 0, 10);
             house.set_multiplay_passive_for_test(
                 crate::sim::house_state::resolve_multiplay_passive(rules, Some(country)),
             );
-            sim.houses.register(house);
+            houses_owner.register(house);
         }
     }
 
@@ -779,8 +817,12 @@ mod tests {
                 .collect();
             assert_eq!(labs.len(), 1, "{filename}: placed stock Secret Lab");
             let mut sim = Simulation::with_seed(1);
-            sim.install_session_mode(ScenarioGameMode::Campaign);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::install_session_mode(
+                &mut sim.session,
+                &mut sim.mapgen_rng,
+                ScenarioGameMode::Campaign,
+            );
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             let owner = sim.interner.intern(&labs[0].owner);
             sim.houses
@@ -791,7 +833,8 @@ mod tests {
             let lab = sim
                 .spawn_object("CASLAB", &labs[0].owner, 10, 10, 0, &rules)
                 .unwrap();
-            let before = sim.rng_state();
+            let before =
+                crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             let roster = HouseRoster::default();
             let (_, draws) = trace_draws(|| {
                 sim.finalize_scenario_post_map(generic_post_map_input(&rules, &overlays, &roster))
@@ -801,7 +844,11 @@ mod tests {
                 draws.is_empty(),
                 "{filename}: campaign skips Post_Map_Init's random reward pass"
             );
-            assert_eq!(sim.rng_state(), before, "{filename}: all three RNG streams");
+            assert_eq!(
+                crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                before,
+                "{filename}: all three RNG streams"
+            );
             assert_eq!(
                 sim.substrate
                     .entities
@@ -839,7 +886,11 @@ mod tests {
                 0,
                 incoming,
             );
-            let record = previous.save_campaign_carry_over();
+            let record = crate::sim::campaign_carry_over::save_campaign_carry_over(
+                &previous.session,
+                &previous.houses,
+                &previous.trigger_runtime,
+            );
             let mut sim = Simulation::from_descriptor(&Default::default());
             sim.session
                 .initialize_campaign_startup(1, 7, None, 1, record, None)
@@ -856,7 +907,11 @@ mod tests {
             let mut loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
                 .unwrap()
                 .sim;
-            let before = loaded.rng_state();
+            let before = crate::sim::world::rng_state(
+                &loaded.scenario_rng,
+                &loaded.main_rng,
+                &loaded.mapgen_rng,
+            );
             let mut input = generic_post_map_input(&rules, &overlays, &roster);
             input.campaign_map = Some(&map);
             let output = loaded.finalize_scenario_post_map(input).unwrap();
@@ -869,7 +924,14 @@ mod tests {
                 output.opening_view_coord, None,
                 "campaigns open on HomeCell"
             );
-            assert_eq!(loaded.rng_state(), before);
+            assert_eq!(
+                crate::sim::world::rng_state(
+                    &loaded.scenario_rng,
+                    &loaded.main_rng,
+                    &loaded.mapgen_rng
+                ),
+                before
+            );
         }
     }
 
@@ -915,7 +977,8 @@ mod tests {
                     None,
                 )
                 .unwrap();
-            let before = sim.rng_state();
+            let before =
+                crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             let mut input = generic_post_map_input(&rules, &overlays, &roster);
             input.campaign_map = Some(&map);
             let output = sim.finalize_scenario_post_map(input).unwrap();
@@ -928,7 +991,10 @@ mod tests {
                 "{}",
                 row["filename"]
             );
-            assert_eq!(sim.rng_state(), before);
+            assert_eq!(
+                crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                before
+            );
             compared += 1;
         }
         assert_eq!(
@@ -994,7 +1060,7 @@ mod tests {
             .iter()
             .map(|owner| sim.houses[owner].native_unique_id())
             .collect();
-        let rng = sim.rng_state();
+        let rng = crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let ids = sim.native_unique_ids.as_ref().unwrap().current_raw();
         let absent_late_roster = HouseRoster::default();
         let output = sim
@@ -1013,7 +1079,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             house_ids
         );
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
         // Original68503B constructs GasCloudSys even without OreTwinkle.
         // It spends one ID after the House pass, never another House/Super ID.
         assert_eq!(
@@ -1146,7 +1215,8 @@ mod tests {
         let mut sim = Simulation::with_seed(7);
         sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
         register_special_pass_houses(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             &rules,
             &[
                 ("A", "Americans", false),
@@ -1186,7 +1256,8 @@ mod tests {
         let mut sim = Simulation::with_seed(7);
         sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
         register_special_pass_houses(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             &rules,
             &[
                 ("Special", "Americans", false),
@@ -1222,7 +1293,8 @@ mod tests {
         let mut sim = Simulation::with_seed(7);
         sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
         register_special_pass_houses(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             &rules,
             &[("H", "Americans", false), ("Special", "Special", false)],
         );

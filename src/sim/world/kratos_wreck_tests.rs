@@ -11,6 +11,8 @@ use crate::sim::movement::FacingClass;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::turret::facing_update;
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// The arena's rules: one `WRCK` whose body carries `wreck_ini`, and one
 /// `MTNK` that never does, so a scene's control differs by that body alone.
@@ -34,8 +36,8 @@ fn rules(wreck_ini: &str) -> RuleSet {
 fn scene(wreck_ini: &str) -> (Simulation, RuleSet, u64) {
     let rules = rules(wreck_ini);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let id = sim
         .spawn_object("WRCK", "Americans", 10, 10, 0, &rules)
         .expect("wreck");
@@ -136,7 +138,7 @@ fn a_wreck_does_not_spin_its_turret() {
     for (wreck_ini, expected) in [("Wreck=yes\n", false), ("", true)] {
         let rules = rules(&format!("TurretSpins=yes\n{wreck_ini}"));
         let mut sim = Simulation::with_seed(7);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         let mut entity = GameEntity::test_default(1, "WRCK", "Americans", 10, 10);
         entity.set_owner_for_test(sim.intern("Americans"));
         entity.set_type_ref_for_test(sim.intern("WRCK"));

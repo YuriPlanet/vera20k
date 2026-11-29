@@ -1,6 +1,15 @@
 //! The launch source retained on a HunterSeeker, independently of later capture.
 
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::superweapon::ares_house_relation;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::map_coordinates_legal;
 
 /// A Super as Ares TechnoExt::SuperWeapon (+0xA0) holds it: assigned
 /// before Put by SW_HunterSeeker::Activate's callback (installed Ares
@@ -72,7 +81,12 @@ impl crate::sim::world::Simulation {
             } else {
                 !policy
                     .map_or(HouseMask::ENEMIES, |p| p.affects_house())
-                    .intersects(self.ares_house_relation(source, candidate.owner()))
+                    .intersects(ares_house_relation(
+                        &self.interner,
+                        &self.house_alliances,
+                        source,
+                        candidate.owner(),
+                    ))
             } {
                 continue;
             }
@@ -179,27 +193,27 @@ const DESCEND_MIN_LEVEL: i32 = 10;
 /// 1004DC30's look-ahead: the current cell and up to 10 more steps.
 const LOOK_AHEAD_STEPS: i32 = 10;
 
+fn is_hunter_seeker(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    entities
+        .get(id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .is_some_and(|object| object.hunter_seeker)
+}
+
+/// The hunter's Target when it is a Techno (`generic_cast<TechnoClass*>`).
+fn hunter_seeker_techno_target(entities: &EntityStore, id: u64) -> Option<u64> {
+    match entities.get(id)?.attack_target.target()? {
+        crate::sim::combat::TargetKind::Entity(target) if entities.contains(target) => Some(target),
+        _ => None,
+    }
+}
+
 impl crate::sim::world::Simulation {
-    fn is_hunter_seeker(&self, id: u64, rules: &crate::rules::ruleset::RuleSet) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
-            .is_some_and(|object| object.hunter_seeker)
-    }
-
-    /// The hunter's Target when it is a Techno (`generic_cast<TechnoClass*>`).
-    fn hunter_seeker_techno_target(&self, id: u64) -> Option<u64> {
-        match self.substrate.entities.get(id)?.attack_target.target()? {
-            crate::sim::combat::TargetKind::Entity(target)
-                if self.substrate.entities.contains(target) =>
-            {
-                Some(target)
-            }
-            _ => None,
-        }
-    }
-
     /// Ares 3.0 FlyLocomotionClass_ILocomotion_Process_HunterSeeker
     /// (1004D7A0, hook 0x4CCB84), before Process's queued-mission check: a
     /// `HunterSeeker=` Fly drops a Techno Target that left the playfield
@@ -212,12 +226,11 @@ impl crate::sim::world::Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> bool {
-        if !self.is_hunter_seeker(id, rules) {
+        if !is_hunter_seeker(&self.substrate.entities, &self.interner, id, rules) {
             return false;
         }
         let frame = self.session.binary_frame();
-        let lost = self
-            .hunter_seeker_techno_target(id)
+        let lost = hunter_seeker_techno_target(&self.substrate.entities, id)
             .and_then(|target| self.substrate.entities.get(target))
             .is_some_and(|target| {
                 !target.in_playfield()
@@ -233,216 +246,220 @@ impl crate::sim::world::Simulation {
         self.ares_hunter_seeker_reacquire(id, rules, effects);
         true
     }
+}
 
-    /// Ares 3.0 FlyLocomotionClass_sub_4CD600_HunterSeeker_UpdateTarget
-    /// (1004DA90, hook 0x4CD9C8, in UpdateFlightMotion before its Guard to
-    /// Move queue): a hunter with a Target flies at the Target's GetCoords
-    /// (a Unit or Infantry in a tube at its tube coordinate, which VERA does
-    /// not represent), raised to the cell floor (`0x00578080`), as the Fly's
-    /// destination (`+0x1C`), and snaps its body (`+0x388`) and turret
-    /// (`+0x3A0`) facings toward it.
-    pub(crate) fn ares_hunter_seeker_update_target(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        if !self.is_hunter_seeker(id, rules) {
-            return;
-        }
-        let Some(target) = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.attack_target.target())
-        else {
-            return;
-        };
-        let cells = self
-            .resolved_terrain
-            .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let Some(mut at) = crate::sim::movement::ground_pose::target_get_coords(
-            target,
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            cells.as_ref(),
-        ) else {
-            return;
-        };
-        let floor = crate::sim::projectile::projectile_ground_z(
-            self.resolved_terrain.as_ref(),
-            &self.effective_shared_cell_dummy(),
-            crate::sim::projectile::ProjectileCoord::new(at.x, at.y, at.z),
-        );
-        at.z = at.z.max(floor);
-        let frame = self.session.binary_frame();
-        let terrain = self.resolved_terrain.as_ref();
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        let source = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
-        // Math::arctanfoo(source.Y - Y, X - source.X) into a DirStruct.
-        let facing =
-            crate::util::direction_tables::facing16_between([source.x, source.y], [at.x, at.y]);
-        if let Some(fly) = entity
-            .locomotor
-            .as_mut()
-            .and_then(|locomotor| locomotor.fly_runtime_mut())
-        {
-            fly.hunt_destination(at);
-        }
-        entity.body_facing.snap(facing, frame);
-        entity.ensure_fly_secondary_facing();
-        if let Some(turret) = entity.barrel_facing.as_mut() {
-            turret.snap(facing, frame);
-        }
+/// Ares 3.0 FlyLocomotionClass_sub_4CD600_HunterSeeker_UpdateTarget
+/// (1004DA90, hook 0x4CD9C8, in UpdateFlightMotion before its Guard to
+/// Move queue): a hunter with a Target flies at the Target's GetCoords
+/// (a Unit or Infantry in a tube at its tube coordinate, which VERA does
+/// not represent), raised to the cell floor (`0x00578080`), as the Fly's
+/// destination (`+0x1C`), and snaps its body (`+0x388`) and turret
+/// (`+0x3A0`) facings toward it.
+pub(crate) fn ares_hunter_seeker_update_target(
+    entities: &mut EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    if !is_hunter_seeker(&*entities, interner, id, rules) {
+        return;
     }
+    let Some(target) = entities
+        .get(id)
+        .and_then(|entity| entity.attack_target.target())
+    else {
+        return;
+    };
+    let cells = resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let Some(mut at) = crate::sim::movement::ground_pose::target_get_coords(
+        target,
+        &*entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    ) else {
+        return;
+    };
+    let floor = crate::sim::projectile::projectile_ground_z(
+        resolved_terrain,
+        &effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy),
+        crate::sim::projectile::ProjectileCoord::new(at.x, at.y, at.z),
+    );
+    at.z = at.z.max(floor);
+    let frame = binary_frame;
+    let terrain = resolved_terrain;
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    let source = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    // Math::arctanfoo(source.Y - Y, X - source.X) into a DirStruct.
+    let facing =
+        crate::util::direction_tables::facing16_between([source.x, source.y], [at.x, at.y]);
+    if let Some(fly) = entity
+        .locomotor
+        .as_mut()
+        .and_then(|locomotor| locomotor.fly_runtime_mut())
+    {
+        fly.hunt_destination(at);
+    }
+    entity.body_facing.snap(facing, frame);
+    entity.ensure_fly_secondary_facing();
+    if let Some(turret) = entity.barrel_facing.as_mut() {
+        turret.snap(facing, frame);
+    }
+}
 
-    /// Ares 3.0 FlyLocomotionClass_sub_4CEFB0_HunterSeeker (1004DC30, hook
-    /// 0x4CF3D0), the height block of Horizontal_Step for a hunter with a
-    /// Target. Its XY distance to the destination (CRT sqrt, truncated)
-    /// below `HunterSeeker.DetonateProximity` detonates on a Techno Target;
-    /// below `.DescendProximity` FlightLevel blends from the type's flight
-    /// height above the floor (`ratio = distance / proximity`) down to the
-    /// Target's Z, less the floor, at least 10. Farther, with a positive
-    /// Apparent_Speed it looks along the body facing (the game's sine table
-    /// as YRpp Math::cos/sin call it) one speed per step through the next
-    /// 10 legal cells; a cell higher (with bridge decks) than the current
-    /// one restores the type's FlightLevel.
-    pub(crate) fn ares_hunter_seeker_height(
-        &self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> HunterSeekerHeight {
-        use crate::util::native_x87::X87Chop53 as X;
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return HunterSeekerHeight::Stock;
-        };
-        let Some(object) = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .filter(|object| object.hunter_seeker)
-        else {
-            return HunterSeekerHeight::Stock;
-        };
-        let Some(target) = entity.attack_target.target() else {
-            return HunterSeekerHeight::Stock;
-        };
-        let Some(fly) = entity
-            .locomotor
-            .as_ref()
-            .and_then(|locomotor| locomotor.fly_runtime())
-        else {
-            return HunterSeekerHeight::Stock;
-        };
-        let (detonate, descend) = object
-            .techno_combat()
-            .hunter_seeker_proximities(rules.ares_general());
-        let terrain = self.resolved_terrain.as_ref();
-        let own = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
-        let destination = fly.destination();
-        let (dx, dy) = (
-            f64::from(own.x.wrapping_sub(destination.x)),
-            f64::from(own.y.wrapping_sub(destination.y)),
-        );
-        // CoordStruct::Magnitude's CRT sqrt; its truncation to an integer
-        // is the same under either x87 rounding mode for these sums.
-        let distance = (dx * dx + dy * dy).sqrt() as i32;
-        if distance < detonate {
-            return if self.hunter_seeker_techno_target(id).is_some() {
-                HunterSeekerHeight::Detonate
-            } else {
-                HunterSeekerHeight::Stock
-            };
-        }
-        let flight_level = crate::sim::movement::air_movement::type_flight_level(
-            entity,
-            Some((rules, &self.interner)),
-        );
-        let floor_at = |x: i32, y: i32, z: i32| {
-            crate::sim::projectile::projectile_ground_z(
-                terrain,
-                &self.effective_shared_cell_dummy(),
-                crate::sim::projectile::ProjectileCoord::new(x, y, z),
-            )
-        };
-        if distance < descend {
-            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-            let target_z = crate::sim::movement::ground_pose::target_get_coords(
-                target,
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.terrain_objects,
-                cells.as_ref(),
-            )
-            .map_or(0, |at| at.z);
-            let floor = floor_at(own.x, own.y, own.z);
-            let height = floor.wrapping_add(flight_level);
-            let ratio = X::div(X::load_i32(distance), X::load_i32(descend))
-                .expect("a positive DescendProximity divides");
-            let one = X::load_i32(1);
-            let lerp = X::add(
-                X::mul(X::load_i32(target_z), X::sub(one, ratio)),
-                X::mul(X::load_i32(height), ratio),
-            );
-            let level = (X::ftol_i64(lerp).unwrap_or(0) as i32).wrapping_sub(floor);
-            return HunterSeekerHeight::Level(level.max(DESCEND_MIN_LEVEL));
-        }
-        // Apparent_Speed (`0x004CFE20`).
-        let speed = crate::sim::movement::air_movement::current_fly_speed(
-            crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed),
-            fly.current_speed(),
-        );
-        if speed <= 0 {
-            return HunterSeekerHeight::Stock;
-        }
-        let frame = self.session.binary_frame();
-        let radians =
-            crate::util::direction_tables::radians_from_facing16(entity.body_facing.current(frame));
-        let trig = crate::util::retail_trig::TrigTable::embedded();
-        let radians = X::load_f64(radians).expect("a facing's radians are finite");
-        let step = |value| X::ftol_i64(X::mul(value, X::load_i32(speed))).unwrap_or(0) as i32;
-        let (step_x, step_y) = (
-            step(trig.cos_from_table(radians)),
-            step(trig.sin_from_table(radians)).wrapping_neg(),
-        );
-        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let (mut x, mut y) = (own.x, own.y);
-        let (mut highest, mut current) = (0, 0);
-        for step_index in 0..=LOOK_AHEAD_STEPS {
-            // MapClass::GetCellAt, then CellClass::GetCoordsWithBridge's Z.
-            let (rx, ry) = ((x / 256) as i16, (y / 256) as i16);
-            let mut z = crate::sim::movement::navcom::target_cell_coord(
-                rx as u16,
-                ry as u16,
-                cells.as_ref(),
-            )
-            .z;
-            if let Some(cells) = cells.as_ref() {
-                let cell = cells.lookup((rx, ry));
-                if cells.flags(cell) & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0 {
-                    // Keep GetCoordsWithBridge's legacy lift for unresolved decks.
-                    z = crate::sim::movement::ground_pose::deck_surface_z(cells, cell, z);
-                }
-            }
-            highest = highest.max(z);
-            if step_index == 0 {
-                current = z;
-            }
-            x = x.wrapping_add(step_x);
-            y = y.wrapping_add(step_y);
-            if !self.map_coordinates_legal(x, y) {
-                break;
-            }
-        }
-        if highest > current {
-            HunterSeekerHeight::Level(flight_level)
+/// Ares 3.0 FlyLocomotionClass_sub_4CEFB0_HunterSeeker (1004DC30, hook
+/// 0x4CF3D0), the height block of Horizontal_Step for a hunter with a
+/// Target. Its XY distance to the destination (CRT sqrt, truncated)
+/// below `HunterSeeker.DetonateProximity` detonates on a Techno Target;
+/// below `.DescendProximity` FlightLevel blends from the type's flight
+/// height above the floor (`ratio = distance / proximity`) down to the
+/// Target's Z, less the floor, at least 10. Farther, with a positive
+/// Apparent_Speed it looks along the body facing (the game's sine table
+/// as YRpp Math::cos/sin call it) one speed per step through the next
+/// 10 legal cells; a cell higher (with bridge decks) than the current
+/// one restores the type's FlightLevel.
+pub(crate) fn ares_hunter_seeker_height(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> HunterSeekerHeight {
+    use crate::util::native_x87::X87Chop53 as X;
+    let Some(entity) = entities.get(id) else {
+        return HunterSeekerHeight::Stock;
+    };
+    let Some(object) = interner
+        .object_type(entity.type_ref(), rules)
+        .filter(|object| object.hunter_seeker)
+    else {
+        return HunterSeekerHeight::Stock;
+    };
+    let Some(target) = entity.attack_target.target() else {
+        return HunterSeekerHeight::Stock;
+    };
+    let Some(fly) = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.fly_runtime())
+    else {
+        return HunterSeekerHeight::Stock;
+    };
+    let (detonate, descend) = object
+        .techno_combat()
+        .hunter_seeker_proximities(rules.ares_general());
+    let terrain = resolved_terrain;
+    let own = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let destination = fly.destination();
+    let (dx, dy) = (
+        f64::from(own.x.wrapping_sub(destination.x)),
+        f64::from(own.y.wrapping_sub(destination.y)),
+    );
+    // CoordStruct::Magnitude's CRT sqrt; its truncation to an integer
+    // is the same under either x87 rounding mode for these sums.
+    let distance = (dx * dx + dy * dy).sqrt() as i32;
+    if distance < detonate {
+        return if hunter_seeker_techno_target(entities, id).is_some() {
+            HunterSeekerHeight::Detonate
         } else {
             HunterSeekerHeight::Stock
+        };
+    }
+    let flight_level =
+        crate::sim::movement::air_movement::type_flight_level(entity, Some((rules, interner)));
+    let floor_at = |x: i32, y: i32, z: i32| {
+        crate::sim::projectile::projectile_ground_z(
+            terrain,
+            &effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy),
+            crate::sim::projectile::ProjectileCoord::new(x, y, z),
+        )
+    };
+    if distance < descend {
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let target_z = crate::sim::movement::ground_pose::target_get_coords(
+            target,
+            entities,
+            voxel_anims,
+            terrain_objects,
+            cells.as_ref(),
+        )
+        .map_or(0, |at| at.z);
+        let floor = floor_at(own.x, own.y, own.z);
+        let height = floor.wrapping_add(flight_level);
+        let ratio = X::div(X::load_i32(distance), X::load_i32(descend))
+            .expect("a positive DescendProximity divides");
+        let one = X::load_i32(1);
+        let lerp = X::add(
+            X::mul(X::load_i32(target_z), X::sub(one, ratio)),
+            X::mul(X::load_i32(height), ratio),
+        );
+        let level = (X::ftol_i64(lerp).unwrap_or(0) as i32).wrapping_sub(floor);
+        return HunterSeekerHeight::Level(level.max(DESCEND_MIN_LEVEL));
+    }
+    // Apparent_Speed (`0x004CFE20`).
+    let speed = crate::sim::movement::air_movement::current_fly_speed(
+        crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed),
+        fly.current_speed(),
+    );
+    if speed <= 0 {
+        return HunterSeekerHeight::Stock;
+    }
+    let frame = binary_frame;
+    let radians =
+        crate::util::direction_tables::radians_from_facing16(entity.body_facing.current(frame));
+    let trig = crate::util::retail_trig::TrigTable::embedded();
+    let radians = X::load_f64(radians).expect("a facing's radians are finite");
+    let step = |value| X::ftol_i64(X::mul(value, X::load_i32(speed))).unwrap_or(0) as i32;
+    let (step_x, step_y) = (
+        step(trig.cos_from_table(radians)),
+        step(trig.sin_from_table(radians)).wrapping_neg(),
+    );
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let (mut x, mut y) = (own.x, own.y);
+    let (mut highest, mut current) = (0, 0);
+    for step_index in 0..=LOOK_AHEAD_STEPS {
+        // MapClass::GetCellAt, then CellClass::GetCoordsWithBridge's Z.
+        let (rx, ry) = ((x / 256) as i16, (y / 256) as i16);
+        let mut z =
+            crate::sim::movement::navcom::target_cell_coord(rx as u16, ry as u16, cells.as_ref()).z;
+        if let Some(cells) = cells.as_ref() {
+            let cell = cells.lookup((rx, ry));
+            if cells.flags(cell) & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0 {
+                // Keep GetCoordsWithBridge's legacy lift for unresolved decks.
+                z = crate::sim::movement::ground_pose::deck_surface_z(cells, cell, z);
+            }
+        }
+        highest = highest.max(z);
+        if step_index == 0 {
+            current = z;
+        }
+        x = x.wrapping_add(step_x);
+        y = y.wrapping_add(step_y);
+        if !map_coordinates_legal(playfield_bounds, playfield_size_height, x, y) {
+            break;
         }
     }
+    if highest > current {
+        HunterSeekerHeight::Level(flight_level)
+    } else {
+        HunterSeekerHeight::Stock
+    }
+}
 
+impl crate::sim::world::Simulation {
     /// 1004DC30's detonation arm: the Techno Target and then the hunter take
     /// its weapon 0's Damage with its Warhead through ReceiveDamage (vt+0x16C,
     /// distance 0, IgnoreDefenses, the hunter as the Target's attacker and
@@ -455,7 +472,9 @@ impl crate::sim::world::Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
-        let Some((damage, warhead)) = self.hunter_seeker_weapon(id, rules) else {
+        let Some((damage, warhead)) =
+            hunter_seeker_weapon(&self.substrate.entities, &self.interner, id, rules)
+        else {
             return;
         };
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -465,7 +484,7 @@ impl crate::sim::world::Simulation {
             entity,
             self.resolved_terrain.as_ref(),
         );
-        if let Some(target) = self.hunter_seeker_techno_target(id) {
+        if let Some(target) = hunter_seeker_techno_target(&self.substrate.entities, id) {
             self.hunter_seeker_strike(target, id, damage, warhead, rules, registry, effects);
         }
         self.hunter_seeker_strike(
@@ -516,32 +535,37 @@ impl crate::sim::world::Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
-        if !self.is_hunter_seeker(id, rules) {
+        if !is_hunter_seeker(&self.substrate.entities, &self.interner, id, rules) {
             return;
         }
-        let Some(target) = self.hunter_seeker_techno_target(id) else {
+        let Some(target) = hunter_seeker_techno_target(&self.substrate.entities, id) else {
             return;
         };
-        if let Some((damage, warhead)) = self.hunter_seeker_weapon(id, rules) {
+        if let Some((damage, warhead)) =
+            hunter_seeker_weapon(&self.substrate.entities, &self.interner, id, rules)
+        {
             self.hunter_seeker_strike(target, id, damage, warhead, rules, registry, effects);
         }
     }
+}
 
-    /// GetWeapon(0) (vt+0x3F8) at the hunter's veterancy: Damage and Warhead.
-    fn hunter_seeker_weapon(
-        &self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<(i32, InternedId)> {
-        let entity = self.substrate.entities.get(id)?;
-        let object = self.interner.object_type(entity.type_ref(), rules)?;
-        let weapon =
-            crate::sim::combat::combat_weapon::primary_for_tier(object, entity.veterancy.rank())
-                .and_then(|weapon| rules.weapon(weapon))?;
-        let warhead = self.interner.get(weapon.warhead.as_deref()?)?;
-        Some((weapon.damage, warhead))
-    }
+/// GetWeapon(0) (vt+0x3F8) at the hunter's veterancy: Damage and Warhead.
+fn hunter_seeker_weapon(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<(i32, InternedId)> {
+    let entity = entities.get(id)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let weapon =
+        crate::sim::combat::combat_weapon::primary_for_tier(object, entity.veterancy.rank())
+            .and_then(|weapon| rules.weapon(weapon))?;
+    let warhead = interner.get(weapon.warhead.as_deref()?)?;
+    Some((weapon.damage, warhead))
+}
 
+impl crate::sim::world::Simulation {
     /// `ReceiveDamage(&damage, 0, warhead, attacker, true, true, NULL)`.
     fn hunter_seeker_strike(
         &mut self,
@@ -615,7 +639,19 @@ mod tests {
                     y: at.y,
                     z: 0,
                 });
-            sim.ares_hunter_seeker_height(hunter, &rules)
+            crate::sim::hunter_seeker::ares_hunter_seeker_height(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.session.binary_frame(),
+                hunter,
+                &rules,
+            )
         };
         let prey_target = Some(TargetKind::Entity(prey));
         assert_eq!(
@@ -697,14 +733,38 @@ mod tests {
         };
         sim.install_resolved_terrain_for_new_map(terrain_with_deck(true));
         assert_eq!(
-            sim.ares_hunter_seeker_height(hunter, &rules),
+            crate::sim::hunter_seeker::ares_hunter_seeker_height(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.session.binary_frame(),
+                hunter,
+                &rules
+            ),
             HunterSeekerHeight::Stock,
             "rising ground beneath a level deck does not reset FlightLevel"
         );
 
         sim.install_resolved_terrain_for_new_map(terrain_with_deck(false));
         assert!(matches!(
-            sim.ares_hunter_seeker_height(hunter, &rules),
+            crate::sim::hunter_seeker::ares_hunter_seeker_height(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.session.binary_frame(),
+                hunter,
+                &rules
+            ),
             HunterSeekerHeight::Level(_)
         ));
     }

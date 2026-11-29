@@ -13,8 +13,10 @@ use vera20k_wasm_ext::triggers::{
 use super::trigger_tests::{hit, memory, received, scenario, sturdy_object};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::ext_modules::write_module_var;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::intern_rule_type_ids;
 
 /// The module action's dispatch key.
 const KEY: i32 = 7;
@@ -204,9 +206,7 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
             );
             scene.runtime.resources_mut().rules = retail.rules;
             let runtime = &mut scene.runtime;
-            runtime
-                .simulation
-                .intern_rule_type_ids(&runtime.resources.rules);
+            intern_rule_type_ids(&mut runtime.simulation.interner, &runtime.resources.rules);
             runtime
                 .simulation
                 .resolve_type_handles(&runtime.resources.rules);
@@ -436,7 +436,17 @@ fn a_variable_change_restarts_its_variable_poll() {
     let mut scene = installed(scene, &module(&def(0, 2, &[poll], &[]), 0, VARS));
     ticks(&mut scene, 10);
     assert_eq!(
-        scene.runtime.simulation.write_module_var(0, WAVE, 1),
+        write_module_var(
+            &scene.runtime.simulation.substrate.entities,
+            &scene.runtime.simulation.session,
+            &mut scene.runtime.simulation.scenario_rng,
+            &scene.runtime.simulation.houses,
+            &mut scene.runtime.simulation.trigger_runtime,
+            &mut scene.runtime.simulation.ext_modules,
+            0,
+            WAVE,
+            1
+        ),
         Ok(vera20k_wasm_ext::Status::Ok)
     );
     ticks(&mut scene, 10);

@@ -35,6 +35,11 @@ use super::{
     CrateMarkCellRef, ForcedPostPrecheckFailure, OneCrateResult, place_one_random_crate,
     resolve_crate_mark_cell,
 };
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::map_cell_in_bounds;
 
 /// Outcome of one `MapClass__UpdateCrateRegenTimers` pass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -62,18 +67,28 @@ pub(crate) struct CrateRegeneration {
 /// effect is exactly `CellClass+0x44 = -1` and `CellClass+0x11E = 0`, published
 /// through the OverlayGrid dirty receipt.
 fn remove_crate_overlay_from_cell(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
     cell: (i16, i16),
 ) -> bool {
-    if !sim.map_cell_in_bounds(cell) {
+    if !map_cell_in_bounds(playfield_bounds, playfield_size_height, cell) {
         return false;
     }
-    let cell_ref = resolve_crate_mark_cell(sim, cell);
+    let cell_ref = resolve_crate_mark_cell(
+        playfield_bounds,
+        playfield_size_height,
+        terrain,
+        shared_cell_dummy,
+        overlay_grid.as_ref(),
+        cell,
+    );
     let overlay_id = match &cell_ref {
-        CrateMarkCellRef::Real(rx, ry) => sim
-            .overlay_grid
+        CrateMarkCellRef::Real(rx, ry) => overlay_grid
             .as_ref()
             .and_then(|grid| grid.cell(*rx, *ry).overlay_id),
         CrateMarkCellRef::Dummy(dummy) => dummy.overlay_fields().0,
@@ -84,13 +99,15 @@ fn remove_crate_overlay_from_cell(
     if !is_live_crate_image(&rules.crate_rules, registry, overlay_id) {
         return false;
     }
-    clear_crate_overlay_fields(sim, cell_ref)
+    clear_crate_overlay_fields(overlay_grid, cell_ref)
 }
 
-fn clear_crate_overlay_fields(sim: &mut Simulation, cell_ref: CrateMarkCellRef) -> bool {
+fn clear_crate_overlay_fields(
+    overlay_grid: &mut Option<OverlayGrid>,
+    cell_ref: CrateMarkCellRef,
+) -> bool {
     match cell_ref {
-        CrateMarkCellRef::Real(rx, ry) => sim
-            .overlay_grid
+        CrateMarkCellRef::Real(rx, ry) => overlay_grid
             .as_mut()
             .is_some_and(|grid| grid.clear_crate_mark_fields(rx, ry)),
         CrateMarkCellRef::Dummy(dummy) => {
@@ -135,7 +152,14 @@ pub(super) fn remove_pickup_crate(
             return false;
         }
     }
-    let cell_ref = resolve_crate_mark_cell(sim, cell);
+    let cell_ref = resolve_crate_mark_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        cell,
+    );
     let overlay_id = match &cell_ref {
         CrateMarkCellRef::Real(rx, ry) => sim
             .overlay_grid
@@ -149,7 +173,7 @@ pub(super) fn remove_pickup_crate(
     {
         return false;
     }
-    clear_crate_overlay_fields(sim, cell_ref)
+    clear_crate_overlay_fields(&mut sim.overlay_grid, cell_ref)
 }
 
 /// Exact `Rules+0xF8`/`+0xFC`/`+0x100` pointer identity, expressed over the
@@ -188,7 +212,16 @@ fn clear_crate_slot(
     if slot.is_empty() {
         return false;
     }
-    let _ = remove_crate_overlay_from_cell(sim, rules, registry, (slot.cell_x, slot.cell_y));
+    let _ = remove_crate_overlay_from_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        rules,
+        registry,
+        (slot.cell_x, slot.cell_y),
+    );
     sim.crate_slot_updates()
         .clear_and_preserve_timer(slot_index, current_frame);
     true
@@ -323,7 +356,11 @@ mod tests {
         ));
 
         assert!(remove_crate_overlay_from_cell(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
             &rules,
             &registry,
             (15, 15)
@@ -706,7 +743,16 @@ mod tests {
         }
 
         assert!(
-            !remove_crate_overlay_from_cell(&mut sim, &rules, registry, (16, 15)),
+            !remove_crate_overlay_from_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &rules,
+                registry,
+                (16, 15)
+            ),
             "a non-crate identity is never removed"
         );
         assert_eq!(
@@ -715,7 +761,11 @@ mod tests {
         );
 
         assert!(remove_crate_overlay_from_cell(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
             &rules,
             registry,
             (15, 15)
@@ -753,7 +803,11 @@ mod tests {
         }
 
         assert!(!remove_crate_overlay_from_cell(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
             &rules,
             registry,
             (5, 5)
@@ -899,7 +953,7 @@ mod tests {
             "the expired crate's overlay identity was erased"
         );
         assert_eq!(
-            crate_cells(&sim, registry),
+            crate_cells(sim.overlay_grid.as_ref(), registry),
             vec![(now.cell_x as u16, now.cell_y as u16)],
             "the expired crate overlay is gone and only the replacement remains"
         );
@@ -927,7 +981,16 @@ mod tests {
                     .expect("grid")
                     .place_overlay(15, 15, id, 0xFF);
                 assert!(
-                    remove_crate_overlay_from_cell(&mut sim, &rules, registry, (15, 15)),
+                    remove_crate_overlay_from_cell(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.resolved_terrain.as_ref(),
+                        &sim.shared_cell_dummy,
+                        &mut sim.overlay_grid,
+                        &rules,
+                        registry,
+                        (15, 15)
+                    ),
                     "identity {name} is one of the three live Rules crate images"
                 );
                 assert_eq!(
@@ -957,7 +1020,11 @@ mod tests {
         }
 
         assert!(remove_crate_overlay_from_cell(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
             &rules,
             registry,
             (15, 15)

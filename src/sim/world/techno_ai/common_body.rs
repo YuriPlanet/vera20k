@@ -15,16 +15,28 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::foot_is_in_same_zone_as;
+use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::radar_jammer::update_ares_radar_jammer;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::lifecycle::shared_owned_by_current_house;
+use crate::sim::world::lifecycle::update_techno_discovery_from_shroud;
+use crate::sim::world::sim_frame_upkeep::record_unit_voice_visit;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::world_orders::house_is_human_player;
 
 /// The promotion detector of `TechnoClass::AI_Update @ 0x006FA054..0x006FA145`,
 /// run once per live-object visit for every category (the common body is
@@ -577,7 +589,16 @@ pub(super) fn techno_common_steps(
         // Ares1004B320 then stops a deactivated Unit's driving and unjams a
         // deactivated jammer or updates an active one.
         sim.stop_ares_deactivated_unit_driving(id, rules, overlay_registry, effects);
-        sim.update_ares_radar_jammer(id, rules);
+        update_ares_radar_jammer(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.power_states,
+            sim.session.binary_frame(),
+            id,
+            rules,
+        );
         sim.update_ares_driver_killed_mission(id, rules, effects);
         // Ares1004B64B..1004B658 follows the extension updates and precedes
         // the original common head, consuming a ready displayed bounty sum.
@@ -602,7 +623,7 @@ pub(super) fn techno_common_steps(
     // Techno6F9EBB follows the tint head and precedes veterancy/drain work.
     // A queued voice probes its handle only when this actor really reaches
     // this slot; recording final Logic membership would lose early exits.
-    sim.record_unit_voice_visit(id);
+    record_unit_voice_visit(&sim.unit_voice_visit_interest, &mut sim.sound_events, id);
     berserk_step(sim, id, rules, effects);
     // A quiet unit holds its rank, drains nothing and is not drained, does
     // not rock, recoil or open a door (`world::quiet_units`).
@@ -874,7 +895,18 @@ pub(super) fn illegal_target_drop_step(sim: &mut Simulation, id: u64, rules: &Ru
     if matches!(entity.mission.current().raw(), 8 | 0x11) {
         return;
     }
-    let weapon = target_scan::select_weapon(sim, rules, id, Some(target));
+    let weapon = target_scan::select_weapon(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        rules,
+        id,
+        Some(target),
+    );
     // Ares TechnoClass_Update_ZeroOutTarget (10056D80, hook 0x6FA4C6) skips
     // the clear for an Aircraft, resuming at 0x6FA4D1.
     if rules.ares()
@@ -954,7 +986,7 @@ pub(super) fn target_reach_step(
     let Some(target) = entity.attack_target.target() else {
         return;
     };
-    if !target_reach_asks(sim, id, entity) {
+    if !target_reach_asks(&sim.team_script_vm, id, entity) {
         return;
     }
     // A target that no longer resolves is cleared natively (`PointerExpired`)
@@ -1009,7 +1041,18 @@ pub(super) fn target_reach_step(
     let Some(target) = entity.attack_target.target() else {
         return;
     };
-    let weapon = target_scan::select_weapon(sim, rules, id, Some(target));
+    let weapon = target_scan::select_weapon(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        rules,
+        id,
+        Some(target),
+    );
     if target_scan::can_fire_at(sim, rules, id, target, weapon) {
         return;
     }
@@ -1020,14 +1063,14 @@ pub(super) fn target_reach_step(
 /// holds: a Unit or Infantry outside a team with no NavCom. A steady
 /// object's visit asks it too (`world::steady_ai`).
 pub(in crate::sim::world) fn target_reach_asks(
-    sim: &Simulation,
+    teams: &TeamScriptVm,
     id: u64,
     entity: &GameEntity,
 ) -> bool {
     matches!(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry
-    ) && sim.team_script_vm.team_of(id).is_none()
+    ) && teams.team_of(id).is_none()
         && entity.navigation.nav_com().is_none()
 }
 
@@ -1139,7 +1182,7 @@ pub(in crate::sim::world) fn allied_target_drops(
         });
     let engineer = infantry && obj.engineer;
     let overpowers = target_building.is_some_and(|(_, target_obj)| target_obj.overpowerable)
-        && target_scan::weapon_at_index(sim, rules, id, 1)
+        && target_scan::weapon_at_index(&sim.substrate.entities, &sim.interner, rules, id, 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
     !(engineer || overpowers || occupiable || entity.berserk.is_active())
@@ -1260,7 +1303,10 @@ pub(super) fn techno_after_acquisition(
 /// Aircraft, or while no Cell hides anything. A steady object's mark asks
 /// it too (`world::steady_ai`).
 pub(in crate::sim::world) fn behind_indicator_coord(
-    sim: &Simulation,
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     entity: &GameEntity,
     object: &crate::rules::object_type::ObjectType,
@@ -1269,11 +1315,11 @@ pub(in crate::sim::world) fn behind_indicator_coord(
     // per-object coordinate and Cell lookups (VERA-only, result unchanged).
     if !object.can_be_hidden
         || entity.category() == EntityCategory::Aircraft
-        || sim.substrate.hidden_occupation.entry_count() == 0
+        || hidden_occupation.entry_count() == 0
     {
         return None;
     }
-    sim.anim_owner_coords(id)
+    anim_owner_coords(entities, terrain_objects, terrain, id)
 }
 
 /// The Cell holding `coord`, which [`behind_indicator_step`] asks whether it
@@ -1324,7 +1370,15 @@ pub(super) fn behind_indicator_step(sim: &mut Simulation, id: u64, rules: &RuleS
     let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    let coord = behind_indicator_coord(sim, id, entity, object);
+    let coord = behind_indicator_coord(
+        &sim.substrate.hidden_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        id,
+        entity,
+        object,
+    );
     let hidden = coord
         .and_then(behind_indicator_cell)
         .is_some_and(|(rx, ry)| sim.substrate.cell_hides_objects(rx, ry));
@@ -1341,7 +1395,16 @@ pub(super) fn behind_indicator_step(sim: &mut Simulation, id: u64, rules: &RuleS
         }
         return;
     }
-    if screen_visual_character(sim, entity, rules) != 0 || entity.behind_anim().is_some() {
+    if screen_visual_character(
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        entity,
+        rules,
+    ) != 0
+        || entity.behind_anim().is_some()
+    {
         return;
     }
     let (Some(name), Some(coord)) = (rules.general.behind.as_deref(), coord) else {
@@ -1366,23 +1429,32 @@ pub(super) fn behind_indicator_step(sim: &mut Simulation, id: u64, rules: &RuleS
 /// `session.current_house`), its sensor on the object's Cell and both
 /// alliance directions.
 fn screen_visual_character(
-    sim: &Simulation,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
     entity: &crate::sim::game_entity::GameEntity,
     rules: &RuleSet,
 ) -> u8 {
     screen_visual_character_for(
-        sim,
+        interner,
+        session,
+        fog,
+        alliances,
         entity,
         rules,
-        sim.session.current_house(),
-        sim.shared_owned_by_current_house(entity),
+        session.current_house(),
+        shared_owned_by_current_house(session, entity),
     )
 }
 
 /// [`screen_visual_character`] for `viewer`, with `owned_by_viewer` as the
 /// `+0x41A` byte that house would hold.
 fn screen_visual_character_for(
-    sim: &Simulation,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
     entity: &crate::sim::game_entity::GameEntity,
     rules: &RuleSet,
     viewer: Option<crate::sim::intern::InternedId>,
@@ -1390,8 +1462,8 @@ fn screen_visual_character_for(
 ) -> u8 {
     use crate::sim::combat::combat_weapon::is_ally_by_object;
     let owner = entity.owner();
-    let allied = |a, b| is_ally_by_object(Some(&sim.house_alliances), &sim.interner, a, b);
-    let object = sim.interner.object_type(entity.type_ref(), rules);
+    let allied = |a, b| is_ally_by_object(Some(alliances), interner, a, b);
+    let object = interner.object_type(entity.type_ref(), rules);
     let invisible = object.is_some_and(|object| {
         object.invisible
             || entity.category() == EntityCategory::Structure && object.invisible_in_game
@@ -1405,48 +1477,58 @@ fn screen_visual_character_for(
         crate::sim::cloak_disguise::VisualCharacterQuery::screen(
             true,
             viewer.is_some(),
-            viewer.is_some_and(|viewer| sim.fog.senses_object_for_house(viewer, entity)),
+            viewer.is_some_and(|viewer| fog.senses_object_for_house(viewer, entity)),
             viewer.is_some_and(|viewer| allied(viewer, owner) && allied(owner, viewer)),
-            !sim.session.game_mode_nonzero(),
+            !session.game_mode_nonzero(),
             false,
         ),
     )
 }
 
-impl Simulation {
-    /// Whether `viewer` sees the object at this moment as that house's
-    /// screen would show it (RFC 0001 `Visible`): alive and out of limbo;
-    /// the viewer's own or an ally's, or on a cell the viewer's fog shows
-    /// objects on ([`FogState::shows_objects_to`], current sight under
-    /// FogOfWar, as the translucent fog draws); and not Hidden (5) to the
-    /// screen GetVisualState (`0x00703860`) asked for the viewer, which
-    /// covers cloaking, sensors, `Invisible=` and the tunnel ripple.
-    ///
-    /// [`FogState::shows_objects_to`]: crate::sim::vision::FogState::shows_objects_to
-    pub(crate) fn object_seen_by(
-        &self,
-        rules: &RuleSet,
-        entity: &crate::sim::game_entity::GameEntity,
-        viewer: crate::sim::intern::InternedId,
-    ) -> bool {
-        if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
-            return false;
-        }
-        let owner = entity.owner();
-        let own = owner == viewer;
-        let shown = own
-            || self
-                .house_alliances
-                .is_allied(&self.interner, viewer, owner)
-            || self.fog.shows_objects_to(
-                viewer,
-                entity.position.rx(),
-                entity.position.ry(),
-                self.session.game_options().fog_of_war,
-                self.resolved_terrain(),
-            );
-        shown && screen_visual_character_for(self, entity, rules, Some(viewer), own) != 5
+/// Whether `viewer` sees the object at this moment as that house's
+/// screen would show it (RFC 0001 `Visible`): alive and out of limbo;
+/// the viewer's own or an ally's, or on a cell the viewer's fog shows
+/// objects on ([`FogState::shows_objects_to`], current sight under
+/// FogOfWar, as the translucent fog draws); and not Hidden (5) to the
+/// screen GetVisualState (`0x00703860`) asked for the viewer, which
+/// covers cloaking, sensors, `Invisible=` and the tunnel ripple.
+///
+/// [`FogState::shows_objects_to`]: crate::sim::vision::FogState::shows_objects_to
+pub(crate) fn object_seen_by(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    entity: &crate::sim::game_entity::GameEntity,
+    viewer: crate::sim::intern::InternedId,
+) -> bool {
+    if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+        return false;
     }
+    let owner = entity.owner();
+    let own = owner == viewer;
+    let shown = own
+        || alliances.is_allied(interner, viewer, owner)
+        || fog.shows_objects_to(
+            viewer,
+            entity.position.rx(),
+            entity.position.ry(),
+            session.game_options().fog_of_war,
+            terrain,
+        );
+    shown
+        && screen_visual_character_for(
+            interner,
+            session,
+            fog,
+            alliances,
+            entity,
+            rules,
+            Some(viewer),
+            own,
+        ) != 5
 }
 
 /// `TechnoClass::AI_Update @ 0x006FA9D8..0x006FAAEF`, after the spawn manager
@@ -1471,7 +1553,9 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
         sim.substrate.entities.get(id).is_some_and(|entity| {
             sim.interner
                 .object_type(entity.type_ref(), rules)
-                .is_some_and(|kind| combat_damage_heals(sim, entity, kind, rules))
+                .is_some_and(|kind| {
+                    combat_damage_heals(&sim.substrate.entities, &sim.interner, entity, kind, rules)
+                })
         })
     };
     let target = |sim: &Simulation| {
@@ -1503,7 +1587,7 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
         return;
     };
     if !sim.session.game_mode_nonzero()
-        && !sim.house_is_human_player(owner)
+        && !house_is_human_player(&sim.session, &sim.houses, owner)
         && let Some(current) = target(sim)
         && !allied(sim, current)
         && healer(sim)
@@ -1560,17 +1644,14 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
 /// (`0x006F3970(-1)`) is negative. A Unit's or Infantry's weapon is its own,
 /// so a steady object's mark asks it (`world::steady_ai`).
 pub(in crate::sim::world) fn combat_damage_heals(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     entity: &GameEntity,
     object: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
 ) -> bool {
     crate::sim::combat::combat_weapon::weapon_damage_value(
-        entity,
-        object,
-        &sim.substrate.entities,
-        rules,
-        &sim.interner,
+        entity, object, entities, rules, interner,
     ) < 0
 }
 
@@ -1585,14 +1666,20 @@ pub(super) fn techno_common_post(
     // Native6FABBC..C2 skips ONLY the generic Stage block to6FAC31; the
     //shared flash/particle/EMP tail still precedes Building's Gattling code.
     //Do not reset Stage.changed or flash twice when migrating this caller.
-    stage_step(sim, id);
+    stage_step(&mut sim.substrate.entities, sim.session.binary_frame(), id);
     flash_step(&mut sim.substrate, id, sim.session.binary_frame());
 
     sim.update_damage_spark_after_ai(id, rules);
     // Techno6FAF01..6FAF07 invokes virtual+4A0(0), after damage sparks and
     // before EMP. Its simulation discovery prelude is independent of radar
     // presentation, viewport admission and rendering cadence.
-    sim.update_techno_discovery_from_shroud(id);
+    update_techno_discovery_from_shroud(
+        &mut sim.substrate.entities,
+        &sim.session,
+        &sim.fog,
+        sim.resolved_terrain.as_ref(),
+        id,
+    );
     // Installed Ares6FAF0D ->10053DF0, after the ordinary Techno tail.
     // No global frame sweep: limbo/skipped/dead visits never reach this slot.
     if rules.ares() {
@@ -1605,10 +1692,10 @@ pub(super) fn techno_common_post(
 /// UpdateAnimation owner. A quiet unit's clock stands still
 /// (`world::quiet_units`); a steady object's counted visit runs this step
 /// alone (`world::steady_ai`).
-pub(in crate::sim::world) fn stage_step(sim: &mut Simulation, id: u64) {
-    let now = sim.session.binary_frame() as i32;
-    if !sim.quiet(id)
-        && let Some(entity) = sim.substrate.entities.get_mut_if(id, |entity| {
+pub(in crate::sim::world) fn stage_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
+    let now = binary_frame as i32;
+    if !entities.is_quiet(id)
+        && let Some(entity) = entities.get_mut_if(id, |entity| {
             entity.category() != EntityCategory::Structure && entity.native_stage().advances(now)
         })
     {

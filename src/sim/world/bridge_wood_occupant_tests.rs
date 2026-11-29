@@ -18,6 +18,8 @@ use crate::sim::world::bridge_test_evidence::{load_shrapnel, repair_shrapnel_woo
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::cell_content::next_cell_object;
 use crate::sim::world::lifecycle::LifecycleTestEvent;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -514,7 +516,7 @@ fn retail_wood_occupants_match_native_list_lifetime_detach_and_rng() {
             effects.assert_matches(scene.sim(), &actors, stage, "before", &context);
             let runtime = &mut scene.runtime;
             let sim = &mut runtime.simulation;
-            sim.clear_lifecycle_test_events_for_test();
+            clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
             let mut live = LivePublication {
                 frame_effects: crate::sim::world::FrameEffects::default(),
                 sim,

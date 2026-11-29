@@ -52,6 +52,8 @@ mod team_ai;
 mod team_array;
 
 pub(crate) use actions::member_team_is_moving_outside_playfield;
+pub(crate) use membership::team_has_entered_map;
+pub(crate) use membership::team_type_can_recruit;
 pub(crate) use team_ai::team_stray;
 use team_array::TeamArray;
 
@@ -1814,18 +1816,20 @@ fn script_action_at(
 /// TeamType has `Suicide=suicide` and `Aggressive=aggressive`, and returns it.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn join_team_for_test(
-    sim: &mut crate::sim::world::Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &mut crate::sim::intern::StringInterner,
+    team_script_vm: &mut crate::sim::team_script_vm::TeamScriptVm,
     members: &[u64],
     suicide: bool,
     aggressive: bool,
 ) -> u64 {
-    let first = sim.substrate.entities.get(members[0]).unwrap();
+    let first = entities.get(members[0]).unwrap();
     let owner = first.owner();
     let member_type = member_type_identity(first);
-    let script_id = sim.interner.intern("TEST_SCRIPT");
-    let task_force_id = sim.interner.intern("TEST_TASK_FORCE");
-    let team_type_id = sim.interner.intern("TEST_TEAM");
-    let teams = &mut sim.team_script_vm;
+    let script_id = interner.intern("TEST_SCRIPT");
+    let task_force_id = interner.intern("TEST_TASK_FORCE");
+    let team_type_id = interner.intern("TEST_TEAM");
+    let teams = &mut *team_script_vm;
     teams.register_script(TeamScriptDefinition {
         id: script_id,
         source: TeamAiDefinitionSource::FixedAimd,

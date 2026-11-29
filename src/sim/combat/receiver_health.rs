@@ -210,7 +210,7 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
             }
             HealthCallback::Tag { kind, with_source } => {
                 if self.execute_world_callbacks
-                    && super::world_receiver::callbacks_enabled(self.world)
+                    && super::world_receiver::callbacks_enabled(&self.world.receiver_fixture)
                 {
                     self.world.dispatch_object_tag_event(
                         id,
@@ -268,7 +268,7 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
                     // here, before Techno's PostMortem branch. It books no
                     // loss: the Kill above already called RecordKill.
                     Simulation::close_kill_record(&mut self.world.substrate, id);
-                    if super::world_receiver::callbacks_enabled(self.world) {
+                    if super::world_receiver::callbacks_enabled(&self.world.receiver_fixture) {
                         self.world.detach_all(id, true, context);
                     }
                 }

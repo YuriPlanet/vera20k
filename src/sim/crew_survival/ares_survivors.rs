@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::DriveCoord;
 use crate::sim::movement::{ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head};
+use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::world::entity_object_type;
 use crate::sim::world::owner_is_human;
@@ -253,7 +254,7 @@ impl Simulation {
         let original_owner = unit.owner();
         let origin = ground_pose::position_world_coord(&unit.position);
         if unit.category() == EntityCategory::Unit && open_topped {
-            self.clear_all_in_open_transport(unit_id);
+            clear_all_in_open_transport(&mut self.substrate.entities, unit_id);
         }
         let release_crew = self
             .substrate

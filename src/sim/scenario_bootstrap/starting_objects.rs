@@ -7,7 +7,10 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::{PlacementEvidence, Simulation};
 use crate::skirmish_launch::LaunchCountry;
 use crate::util::direction::DIRECTION_DELTAS;
@@ -502,7 +505,15 @@ fn unlimbo_starting_object_at(
     resolved_terrain: &ResolvedTerrainGrid,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
-    if !starting_object_cell_placeable(sim, resolved_terrain, rx, ry, category) {
+    if !starting_object_cell_placeable(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        resolved_terrain,
+        rx,
+        ry,
+        category,
+    ) {
         return false;
     }
     let z = resolved_terrain.cell(rx, ry).map_or(0, |cell| cell.level);
@@ -974,7 +985,9 @@ fn starting_unit_infantry_allowed(
 }
 
 fn starting_object_cell_placeable(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy_grid: &OccupancyGrid,
+    entities: &EntityStore,
     resolved_terrain: &ResolvedTerrainGrid,
     rx: u16,
     ry: u16,
@@ -988,17 +1001,17 @@ fn starting_object_cell_placeable(
     // acceptance test.
     if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
         (i32::from(rx), i32::from(ry)),
-        sim.playfield_bounds(),
+        playfield_bounds,
         Some(resolved_terrain),
     ) {
         return false;
     }
-    if let Some(occupancy) = sim.occupancy().get(rx, ry) {
+    if let Some(occupancy) = occupancy_grid.get(rx, ry) {
         let compatible_infantry = category == crate::rules::object_type::ObjectCategory::Infantry
             && occupancy
                 .occupants
                 .first()
-                .and_then(|occupant| sim.entities().get(occupant.entity_id))
+                .and_then(|occupant| entities.get(occupant.entity_id))
                 .is_some_and(|entity| entity.category() == EntityCategory::Infantry)
             && occupancy
                 .occupants

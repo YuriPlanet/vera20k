@@ -7,15 +7,23 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::{AnimClassSpawnDescriptor, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
-pub(crate) fn is_simple_deployer(sim: &Simulation, entity: &GameEntity, rules: &RuleSet) -> bool {
+pub(crate) fn is_simple_deployer(
+    interner: &StringInterner,
+    entity: &GameEntity,
+    rules: &RuleSet,
+) -> bool {
     entity.category() == EntityCategory::Unit
-        && sim
+        && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
                 object.is_simple_deployer
@@ -196,9 +204,24 @@ impl Simulation {
                     //739D4F..739D62: animated completion passes even Empty
                     //through a fresh Map lookup and the concrete Unit setter.
                     if deploy_to_land {
-                        let (rx, ry) = self
-                            .techno_nearby_location(id, Some(id), rules)
-                            .unwrap_or((0, 0));
+                        let (rx, ry) = techno_nearby_location(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            &self.substrate.occupancy,
+                            &self.substrate.raw_cell_occupation,
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.terrain_objects,
+                            self.zone_grid.as_ref(),
+                            self.path_grid.as_deref(),
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            self.session.binary_frame(),
+                            id,
+                            Some(id),
+                            rules,
+                        )
+                        .unwrap_or((0, 0));
                         if let Some(terrain) = self.resolved_terrain.as_ref() {
                             terrain.native_cell_identity((rx, ry));
                         }
@@ -221,7 +244,15 @@ impl Simulation {
                 .landing_for_deploy()
         {
             if let Some(name) = configured_anim
-                && !(deploying && self.ares_simple_deploy_turning(id, rules))
+                && !(deploying
+                    && ares_simple_deploy_turning(
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.session.binary_frame(),
+                        id,
+                        rules,
+                    ))
             {
                 let anim_id = if let Some(anim_id) = retained {
                     anim_id
@@ -276,43 +307,52 @@ impl Simulation {
             rules,
         )
     }
+}
 
-    /// Ares 3.0 UnitClass_SimpleDeploy_Facing (1004C2D0, hook 0x739B8A): a
-    /// deployer with a `DeployingAnim=` first faces its type's `DeployDir`,
-    /// else `[AudioVisual] DeployDir`, in eighth turns; until it does, it
-    /// turns (Do_Turn, while its locomotor is not moving) and starts no
-    /// animation (0x739C70, the shared sound tail). True while it turns.
-    fn ares_simple_deploy_turning(&mut self, id: u64, rules: &RuleSet) -> bool {
-        if rules.ares_form() {
-            let frame = self.session.binary_frame();
-            let Some(entity) = self.substrate.entities.get(id) else {
-                return false;
-            };
-            let Some(object) = self.object_type(entity.type_ref(), rules) else {
-                return false;
-            };
-            let dir = object.techno_combat().movement().deploy_dir().map_or_else(
-                || ((((rules.general.deploy_dir as u16) >> 4) + 1) >> 1) & 7,
-                u16::from,
-            );
-            let current = entity.body_facing_current(frame);
-            if (((current >> 12) + 1) >> 1) & 7 == dir {
-                return false;
-            }
-            let moving = crate::sim::movement::motion_query::is_moving_now(
-                entity,
-                crate::sim::movement::SpeedRules::new(rules, &self.interner, &self.houses),
-                frame,
-            );
-            if !moving && let Some(entity) = self.substrate.entities.get_mut(id) {
-                crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
-            }
-            true
-        } else {
-            false
+/// Ares 3.0 UnitClass_SimpleDeploy_Facing (1004C2D0, hook 0x739B8A): a
+/// deployer with a `DeployingAnim=` first faces its type's `DeployDir`,
+/// else `[AudioVisual] DeployDir`, in eighth turns; until it does, it
+/// turns (Do_Turn, while its locomotor is not moving) and starts no
+/// animation (0x739C70, the shared sound tail). True while it turns.
+fn ares_simple_deploy_turning(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if rules.ares_form() {
+        let frame = binary_frame;
+        let Some(entity) = entities.get(id) else {
+            return false;
+        };
+        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+            return false;
+        };
+        let dir = object.techno_combat().movement().deploy_dir().map_or_else(
+            || ((((rules.general.deploy_dir as u16) >> 4) + 1) >> 1) & 7,
+            u16::from,
+        );
+        let current = entity.body_facing_current(frame);
+        if (((current >> 12) + 1) >> 1) & 7 == dir {
+            return false;
         }
+        let moving = crate::sim::movement::motion_query::is_moving_now(
+            entity,
+            crate::sim::movement::SpeedRules::new(rules, interner, houses),
+            frame,
+        );
+        if !moving && let Some(entity) = entities.get_mut(id) {
+            crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
+        }
+        true
+    } else {
+        false
     }
+}
 
+impl Simulation {
     fn start_unit_deploy_anim(
         &mut self,
         id: u64,

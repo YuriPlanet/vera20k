@@ -21,6 +21,15 @@ use super::tests::{
     arm_build_via, basic_infantry_rules, basic_multi_queue_rules, build_catalog_rules,
     production_modifier_rules, spawn_structure, water_terrain,
 };
+use crate::sim::world::cost_of;
+use crate::sim::world::encode_place_mobile_record;
+use crate::sim::world::encode_place_record;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::owned_object_counts;
+use crate::sim::world::rng_state;
 
 fn factory_constructor_rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(
@@ -47,7 +56,7 @@ fn factory_constructor_rules() -> RuleSet {
 fn busy_factory_exit_world() -> Option<(Simulation, RuleSet, InternedId)> {
     let rules = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()?;
     let mut sim = Simulation::with_seed(0x4444_B300);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.intern("Americans");
     sim.houses
@@ -119,11 +128,22 @@ fn busy_factory_exit_product(
                 .factories_mut()
                 .test_arm_ready(owner, ProductionCategory::Vehicle)
         );
-        return super::factory_lifecycle::active_entity_id(sim, owner, ProductionCategory::Vehicle)
-            .unwrap();
+        return super::factory_lifecycle::active_entity_id(
+            &sim.substrate.entities,
+            &sim.production,
+            owner,
+            ProductionCategory::Vehicle,
+        )
+        .unwrap();
     }
     let type_id = sim.intern("MTNK");
-    let cost = sim.cost_of(owner, rules.object("MTNK").unwrap(), rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("MTNK").unwrap(),
+        rules,
+    );
     sim.production
         .factories_mut_for_test()
         .create_building_factory_for_test(1, owner, ProductionCategory::Vehicle, type_id, 70, cost);
@@ -294,7 +314,7 @@ fn sentinel_place_success_keeps_the_indexed_empty_factory() {
     let mut selection =
         super::ProductionSelection::for_type(&rules, rules.object("MTNK").unwrap()).unwrap();
     selection.rtti = 1;
-    let record = sim.encode_place_record(owner, selection, (0, 0)).unwrap();
+    let record = encode_place_record(&sim.session, &sim.houses, owner, selection, (0, 0)).unwrap();
     assert!(sim.apply_command(
         "Americans",
         &crate::sim::command::Command::SynchronizedRecord { record },
@@ -325,7 +345,7 @@ fn sentinel_place_failed_exit_keeps_a_mismatched_paid_head() {
     let credits = sim.houses[&owner].economy().credits();
     let selection =
         super::ProductionSelection::for_type(&rules, rules.object("HTNK").unwrap()).unwrap();
-    let record = sim.encode_place_record(owner, selection, (0, 0)).unwrap();
+    let record = encode_place_record(&sim.session, &sim.houses, owner, selection, (0, 0)).unwrap();
     assert!(!sim.apply_command(
         "Americans",
         &crate::sim::command::Command::SynchronizedRecord { record },
@@ -376,7 +396,13 @@ fn busy_factory_exit_attachment_owner_preserves_identity_and_rejects_occupied_ta
     };
     let product = busy_factory_exit_product(&mut sim, &rules, owner, true);
     let mtnk = sim.intern("MTNK");
-    let cost = sim.cost_of(owner, rules.object("MTNK").unwrap(), &rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("MTNK").unwrap(),
+        &rules,
+    );
     sim.production
         .factories_mut_for_test()
         .create_building_factory_for_test(3, owner, ProductionCategory::Vehicle, mtnk, 91, cost);
@@ -487,7 +513,13 @@ fn busy_factory_exit_without_an_alternate_refunds_player_product_and_promotes_qu
         71,
     );
     let credits = sim.houses[&owner].economy().credits();
-    let refund = sim.cost_of(owner, rules.object("MTNK").unwrap(), &rules);
+    let refund = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("MTNK").unwrap(),
+        &rules,
+    );
     assert!(!dispatch_production_changes_for_tests(&mut sim, &rules));
     // ExitObject4444B3's busy return1 still copies Archive; the direct native
     // rows below preserve that boundary. Human HousePlace4FB57F then sees
@@ -613,7 +645,7 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
             row["after"]["factory_bytes"]
         );
         let mut sim = Simulation::with_seed(0);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         // Preserve the packet's real XYZ. The surrounding Road/level4 cells
         // are allocated fixture storage; the native placement cells below
@@ -744,7 +776,13 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
         assert_eq!(source_attached, input["source_attachment"] == "Building");
         let product = busy_factory_exit_product(&mut sim, &rules, owner, source_attached);
         let type_id = sim.intern("MTNK");
-        let cost = sim.cost_of(owner, rules.object("MTNK").unwrap(), &rules);
+        let cost = cost_of(
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules.object("MTNK").unwrap(),
+            &rules,
+        );
         for (label, _) in &producer_types {
             if *label != "source" && before["producers"][label]["attachment"] != "0x0" {
                 sim.production
@@ -938,7 +976,7 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
 fn human_mobile_completion_retains_identity_until_next_frame_place() {
     let rules = factory_constructor_rules();
     let mut sim = Simulation::with_seed(0xFAC7_0002);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAPILE", 14, 14);
     let owner = sim.interner.get("Americans").unwrap();
@@ -980,7 +1018,12 @@ fn human_mobile_completion_retains_identity_until_next_frame_place() {
             sim.session.set_binary_frame_for_test(frame);
             sim.session.set_tick_for_test(u64::from(frame));
             super::publish_production_changes_for_tests(&mut sim, &rules, owner);
-            super::step_factories(&mut sim);
+            super::step_factories(
+                &mut sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.houses,
+            );
 
             sim.production
                 .factories()
@@ -1020,7 +1063,7 @@ fn ready_infantry_prefix_world(
 ) -> (Simulation, InternedId, crate::sim::command::CommandEnvelope) {
     let mut sim = Simulation::with_seed(0xFAC7_0003);
     sim.hash_state_every(std::num::NonZeroU64::MIN);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAPILE", 14, 14);
@@ -1090,9 +1133,16 @@ fn completion_prefix_records_one_place_and_playback_consumes_its_copy() {
         },
     );
     let visits = live.production.factories().strip_visits_for_test(owner);
-    let expected_place = live
-        .encode_place_mobile_record(owner, ProductionCategory::Infantry, &rules)
-        .unwrap();
+    let expected_place = encode_place_mobile_record(
+        &live.interner,
+        &live.production,
+        &live.session,
+        &live.houses,
+        owner,
+        ProductionCategory::Infantry,
+        &rules,
+    )
+    .unwrap();
     let mut output = live
         .advance_app_frame(
             std::slice::from_ref(&rally),
@@ -1314,7 +1364,7 @@ fn factory_constructor_start_cancel_and_promotion_own_scenario_words() {
     let seed = 0xFAC7_0001;
     let rules = factory_constructor_rules();
     let mut sim = Simulation::with_seed(seed);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -1644,7 +1694,7 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
 fn a_house_builds_only_up_to_its_own_tech_level() {
     let mut sim = Simulation::new();
     let rules = build_catalog_rules();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let americans = sim.interner.intern("Americans");
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAPILE", 10, 10);
@@ -1672,7 +1722,7 @@ fn build_catalog_exposes_sidebar_categories_and_required_houses() {
     let mut sim = Simulation::new();
     let rules = build_catalog_rules();
     // Pre-intern all rule type IDs so build_options_for_owner can resolve them.
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
 
     for (side, name) in [(0, "Americans"), (0, "Alliance")] {
@@ -1753,7 +1803,7 @@ fn build_catalog_exposes_sidebar_categories_and_required_houses() {
 fn named_skirmish_owner_uses_country_for_build_permissions() {
     let mut sim = Simulation::new();
     let rules = build_catalog_rules();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
 
     let owner_id = sim.interner.intern("Commander");
@@ -1807,7 +1857,16 @@ fn build_time_inputs_read_owner_power_and_matching_factories() {
     let soviet = sim.interner.intern("Soviet");
     let e1 = rules.object("E1").expect("E1");
     let mtnk = rules.object("MTNK").expect("MTNK");
-    let inputs = |owner, obj| super::factory::time_to_build_inputs(&sim, &rules, owner, obj);
+    let inputs = |owner, obj| {
+        super::factory::time_to_build_inputs(
+            &sim.interner,
+            &sim.houses,
+            &sim.power_states,
+            &rules,
+            owner,
+            obj,
+        )
+    };
 
     let americans_infantry = inputs(americans, e1);
     assert_eq!(
@@ -1868,7 +1927,14 @@ fn wall_build_time_inputs_carry_the_wall_coefficient() {
 
     let americans = sim.interner.intern("Americans");
     let wall = rules.object("GAWALL").expect("wall should exist");
-    let inputs = super::factory::time_to_build_inputs(&sim, &rules, americans, wall);
+    let inputs = super::factory::time_to_build_inputs(
+        &sim.interner,
+        &sim.houses,
+        &sim.power_states,
+        &rules,
+        americans,
+        wall,
+    );
     assert!(inputs.wall);
     assert_eq!(inputs.factory_count, 2);
     assert_eq!(
@@ -1876,7 +1942,17 @@ fn wall_build_time_inputs_carry_the_wall_coefficient() {
         crate::util::native_x87::NativeF64Bits::HALF
     );
     let tower = rules.object("GACNST").expect("GACNST");
-    assert!(!super::factory::time_to_build_inputs(&sim, &rules, americans, tower).wall);
+    assert!(
+        !super::factory::time_to_build_inputs(
+            &sim.interner,
+            &sim.houses,
+            &sim.power_states,
+            &rules,
+            americans,
+            tower
+        )
+        .wall
+    );
 }
 
 /// Retail `[GAAIRC] ForbiddenHouses=Americans` and `[AMRADR]
@@ -1924,7 +2000,7 @@ fn forbidden_houses_leave_americans_one_airforce_command() {
          BuildCat=Tech\n",
     );
     let rules = RuleSet::from_ini(&ini).expect("rules should parse");
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
 
     let americans_id = sim.interner.intern("Americans");
@@ -2061,12 +2137,12 @@ fn blocked_vehicle_delivery_refunds_disposes_and_promotes_next_item() {
     let rules = super::lifecycle_tests::manager_rules();
     let terrain = water_terrain(32, 32);
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    sim.install_fixture_path_grid(Some(&grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
     install_exit_map_size(&mut sim);
     *sim.resolved_terrain = Some(terrain);
 
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(1000);
 
@@ -2100,7 +2176,7 @@ fn blocked_vehicle_delivery_refunds_disposes_and_promotes_next_item() {
     let held = super::lifecycle_tests::held_id(&sim, americans_id, ProductionCategory::Vehicle);
     let children = super::lifecycle_tests::children(&sim, held);
     assert_eq!(children.len(), 3);
-    let owned = sim.owned_object_counts(americans_id).1;
+    let owned = owned_object_counts(&sim.substrate.entities, americans_id).1;
     let mut expected = sim.scenario_rng.clone();
     let main = sim.main_rng.logical_state();
     let mapgen = sim.mapgen_rng.logical_state();
@@ -2127,7 +2203,10 @@ fn blocked_vehicle_delivery_refunds_disposes_and_promotes_next_item() {
     super::lifecycle_tests::assert_constructor_words(&sim, successor, &mut expected);
     assert_eq!(sim.main_rng.logical_state(), main);
     assert_eq!(sim.mapgen_rng.logical_state(), mapgen);
-    assert_eq!(sim.owned_object_counts(americans_id).1, owned);
+    assert_eq!(
+        owned_object_counts(&sim.substrate.entities, americans_id).1,
+        owned
+    );
     let projected = queue_view_for_owner(&sim, &rules, "Americans");
     assert_eq!(projected.len(), 1);
     assert_eq!(projected[0].state, BuildQueueState::Building);
@@ -2151,14 +2230,14 @@ fn failed_vehicle_exit_promotes_a_fresh_identity_that_can_deliver_after_cells_cl
     let rules = super::lifecycle_tests::manager_rules();
     let mut terrain = water_terrain(32, 32);
     let blocked_grid = PathGrid::from_resolved_terrain(&terrain);
-    sim.install_fixture_path_grid(Some(&blocked_grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&blocked_grid));
     install_exit_map_size(&mut sim);
     *sim.resolved_terrain = Some(terrain.clone());
 
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
 
     let americans_id = sim.interner.intern("Americans");
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(50_000);
     // P5d: arm the front MTNK (active) then a second MTNK at a higher stamp (FIFO tail).
@@ -2188,7 +2267,7 @@ fn failed_vehicle_exit_promotes_a_fresh_identity_that_can_deliver_after_cells_cl
     let refused = super::lifecycle_tests::held_id(&sim, americans_id, ProductionCategory::Vehicle);
     let children = super::lifecycle_tests::children(&sim, refused);
     assert_eq!(children.len(), 3);
-    let owned = sim.owned_object_counts(americans_id).1;
+    let owned = owned_object_counts(&sim.substrate.entities, americans_id).1;
     let mut expected = sim.scenario_rng.clone();
     assert!(!dispatch_production_changes_for_tests(&mut sim, &rules));
     for id in std::iter::once(refused).chain(children) {
@@ -2198,7 +2277,10 @@ fn failed_vehicle_exit_promotes_a_fresh_identity_that_can_deliver_after_cells_cl
         super::lifecycle_tests::held_id(&sim, americans_id, ProductionCategory::Vehicle);
     assert!(successor > refused);
     super::lifecycle_tests::assert_constructor_words(&sim, successor, &mut expected);
-    assert_eq!(sim.owned_object_counts(americans_id).1, owned);
+    assert_eq!(
+        owned_object_counts(&sim.substrate.entities, americans_id).1,
+        owned
+    );
     let factory = sim
         .production
         .factories()
@@ -2228,7 +2310,10 @@ fn failed_vehicle_exit_promotes_a_fresh_identity_that_can_deliver_after_cells_cl
     assert!(!delivered.lifecycle.in_limbo() && delivered.lifecycle.cell_marked());
     assert_eq!(super::lifecycle_tests::children(&sim, successor).len(), 3);
     assert!(!sim.substrate.entities.contains(refused));
-    assert_eq!(sim.owned_object_counts(americans_id).1, owned);
+    assert_eq!(
+        owned_object_counts(&sim.substrate.entities, americans_id).1,
+        owned
+    );
     assert!(
         sim.production
             .factories()
@@ -2247,7 +2332,7 @@ fn paused_category_projection_and_factory_charge_remain_independent() {
     spawn_structure(&mut sim, &rules, 2, "Americans", "GAWEAP", 14, 10);
 
     let americans_id = sim.interner.intern("Americans");
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(50_000);
     // P5d: arm both category factories directly in the registry.
@@ -2321,7 +2406,7 @@ fn cancel_by_type_removes_ready_building_and_refunds() {
 
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
     // The refund goes to an existing house; a cancel never creates one.
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(5000);
 
@@ -2342,7 +2427,7 @@ fn cancel_by_type_removes_ready_building_and_refunds() {
     );
     assert!(!dispatch_production_changes_for_tests(&mut sim, &rules));
     assert_eq!(
-        ready_buildings_for_owner(&sim, &rules, "Americans").len(),
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").len(),
         1
     );
 
@@ -2362,7 +2447,7 @@ fn cancel_by_type_removes_ready_building_and_refunds() {
     assert!(cancelled, "should cancel ready building");
 
     assert!(
-        ready_buildings_for_owner(&sim, &rules, "Americans").is_empty(),
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty(),
         "no building waits for placement after the cancel"
     );
     assert!(
@@ -2398,7 +2483,7 @@ fn hold_world() -> (Simulation, RuleSet, InternedId) {
     let rules = hold_rules();
     let mut sim = Simulation::new();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(50_000);
     let owner = sim.interner.intern("Americans");
@@ -2424,7 +2509,7 @@ fn only_a_busy_airfield_refuses_its_type() {
     let mut sim = Simulation::new();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
     spawn_structure(&mut sim, &rules, 2, "Americans", "GAAIRC", 20, 20);
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(50_000);
     for (building, contact) in [(1, 901), (2, 902)] {
@@ -2497,7 +2582,7 @@ fn completed_same_type_produce_preserves_the_factory_at_build_limit() {
         .clone();
     let next_order = sim.production.next_enqueue_order();
     let wallet = sim.houses[&owner].economy().clone();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.session.set_binary_frame_for_test(300);
     assert!(
         enqueue_by_type(
@@ -2519,7 +2604,10 @@ fn completed_same_type_produce_preserves_the_factory_at_build_limit() {
     );
     assert_eq!(sim.production.next_enqueue_order(), next_order);
     assert_eq!(*sim.houses[&owner].economy(), wallet);
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     assert_eq!(
         queue_view_for_owner(&sim, &rules, "Americans")[0].state,
         BuildQueueState::Done
@@ -2694,7 +2782,7 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
     let (width, height) = gaweap.foundation.dimensions();
     for human in [true, false] {
         let mut sim = Simulation::with_seed(0x4446_3800);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.intern("Americans");
         let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, human, 50_000, 10);
@@ -2720,9 +2808,13 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
                 .factories_mut()
                 .test_arm_ready(owner, ProductionCategory::Vehicle)
         );
-        let product =
-            super::factory_lifecycle::active_entity_id(&sim, owner, ProductionCategory::Vehicle)
-                .unwrap();
+        let product = super::factory_lifecycle::active_entity_id(
+            &sim.substrate.entities,
+            &sim.production,
+            owner,
+            ProductionCategory::Vehicle,
+        )
+        .unwrap();
         let dock = crate::sim::docking::building_dock::building_dock_cell(
             &sim,
             1,
@@ -2731,7 +2823,7 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
             &rules,
         )
         .expect("a free dock Cell");
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(
             super::production_queue::exit_produced_object(
                 &mut sim,
@@ -2761,7 +2853,10 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
         if human {
             assert_eq!(unit.mission.queued().known(), Some(MissionType::Move));
             assert_eq!(unit.archive_target(), None);
-            assert_eq!(sim.rng_state(), rng);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng
+            );
         } else {
             assert_eq!(unit.mission.queued().known(), Some(MissionType::AreaGuard));
             assert!(
@@ -2774,7 +2869,11 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
                 Some(TargetKind::Cell(24, 24)),
                 "the post, not the producer's rally"
             );
-            assert_ne!(sim.rng_state(), rng, "House500200 draws its post");
+            assert_ne!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng,
+                "House500200 draws its post"
+            );
         }
     }
 }
@@ -2811,7 +2910,7 @@ fn a_computer_barracks_sends_its_infantry_to_a_listed_post() {
     for (human, iq) in [(true, 0), (false, low_iq), (false, skirmish_iq)] {
         let context = format!("human {human}, IQ {iq}");
         let mut sim = Simulation::with_seed(0x4444_D110);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.intern("Americans");
         let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, human, 50_000, 10);
@@ -2833,9 +2932,13 @@ fn a_computer_barracks_sends_its_infantry_to_a_listed_post() {
                 .factories_mut()
                 .test_arm_ready(owner, ProductionCategory::Infantry)
         );
-        let product =
-            super::factory_lifecycle::active_entity_id(&sim, owner, ProductionCategory::Infantry)
-                .unwrap();
+        let product = super::factory_lifecycle::active_entity_id(
+            &sim.substrate.entities,
+            &sim.production,
+            owner,
+            ProductionCategory::Infantry,
+        )
+        .unwrap();
         assert_eq!(
             super::production_queue::exit_produced_object(
                 &mut sim,
@@ -2849,7 +2952,7 @@ fn a_computer_barracks_sends_its_infantry_to_a_listed_post() {
             crate::sim::ai_base_building::BuildingExit::Placed,
             "{context}"
         );
-        final_rng.push(sim.rng_state());
+        final_rng.push(rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng));
         let e1 = sim.substrate.entities.get(product).unwrap();
         if human {
             assert_eq!(e1.navigation.nav_list(), [], "{context}");

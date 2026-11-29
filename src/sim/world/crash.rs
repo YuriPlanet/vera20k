@@ -47,6 +47,9 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::sim_map_services::map_cell_in_bounds;
+use crate::sim::world::sim_object_admission::construct_projectile;
 
 /// `0x007E9280`, the spread of the sideways spin rate.
 const SIDEWAYS_SPREAD: NativeF64Bits = NativeF64Bits::from_bits(0x3fc3_3333_3333_3333);
@@ -237,7 +240,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.category() != EntityCategory::Infantry)
             && crash_spin
-            && !self.object_placement_scope_active()
+            && !object_placement_scope_active(*self.object_placement_scope_depth)
         {
             let sideways = self.scenario_rng.next_range_i32_inclusive(0, 0x7FFF_FFFE);
             let sign = self.scenario_rng.next_range_i32_inclusive(0, 1);
@@ -300,7 +303,8 @@ impl Simulation {
         // `0x004CD70C..0x004CD736`: the cell of the unchanged XY, divided
         // toward zero.
         let cell = ((location.x / 256) as i16, (location.y / 256) as i16);
-        let placed = self.map_cell_in_bounds(cell);
+        let placed =
+            map_cell_in_bounds(self.playfield_bounds(), self.playfield_size_height(), cell);
         let Some(runtime) = self
             .substrate
             .entities
@@ -572,7 +576,14 @@ impl Simulation {
                 // 74628A/746355 ->466380 ->410230 spends each ID here,
                 // interleaved with nested first-impact construction. No Fire:
                 // Object.Location stays zero and the Bullet never joins Logic.
-                let bullet_id = self.construct_projectile(
+                let bullet_id = construct_projectile(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &self.houses,
+                    self.session.binary_frame(),
                     attacker,
                     crate::sim::projectile::ProjectileTarget::Entity(id),
                     payload,

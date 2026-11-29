@@ -9,9 +9,12 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::world_commands::area_guard_key_command;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 /// GAPOWR's 2x2 foundation, from its north corner.
@@ -259,7 +262,7 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         .ammo_mut()
         .unwrap()
         .set_current_for_test(0);
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..30 {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
         if sim
@@ -279,7 +282,16 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
     assert_eq!(entity.mission.current().known(), Some(MissionType::Sleep));
     assert_eq!(entity.ammo().unwrap().current(), 0);
     assert_eq!(entity.seldom.radio_contacts.slot(0), Some(dock));
-    assert!(sim.mission_ready_to_commence(aircraft, &rules));
+    assert!(mission_ready_to_commence(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        aircraft,
+        &rules
+    ));
     assert!(sim.apply_command(
         "Americans",
         &Command::Move {
@@ -319,7 +331,22 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
     let entity = sim.substrate.entities.get(aircraft).unwrap();
     assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
     assert!((1..1500).contains(&current_fly_height(entity, sim.resolved_terrain.as_ref())));
-    let guard = sim.area_guard_key_command(aircraft, &rules).unwrap();
+    let guard = area_guard_key_command(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        aircraft,
+        &rules,
+    )
+    .unwrap();
     assert!(sim.apply_command("Americans", &guard, Some(&rules)));
     let mut saw_area_guard = false;
     for _ in 0..20 {

@@ -7,6 +7,8 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::house_added_to_game;
+use crate::sim::world::install_session_admission;
 
 /// Riparius worth 25; a 10-unit `UseStorage` refinery, a 10-unit cash
 /// refinery and a 20-unit silo.
@@ -37,11 +39,20 @@ fn scene(rules: &RuleSet, credits: i32) -> (Simulation, InternedId, u64, u64) {
 }
 
 fn deposit(sim: &mut Simulation, rules: &RuleSet, refinery: u64, bales: i32) {
-    crate::sim::miner::pay_refinery_owner(sim, rules, refinery, TiberiumTypeId(0), bales);
+    crate::sim::miner::pay_refinery_owner(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &mut sim.houses,
+        rules,
+        refinery,
+        TiberiumTypeId(0),
+        bales,
+    );
 }
 
 fn stored(sim: &Simulation, id: u64) -> i32 {
-    sim.ares_ledger_store(id)
+    ares_ledger_store(&sim.substrate.entities, &sim.houses, id)
         .map_or(0, |store| store.total_amount())
 }
 
@@ -108,7 +119,7 @@ fn ai_refinery_payment_uses_the_admitted_economy_policy() {
             .get_mut(&owner)
             .unwrap()
             .set_is_human_for_test(false);
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
 
         deposit(&mut sim, &rules, refinery, 4);
         assert_eq!(
@@ -161,7 +172,14 @@ fn selling_destroying_or_capturing_a_storage_building_moves_its_share() {
     // Mission_Selling's last stage: Limbo, then the store payout.
     sim.house_removed_from_game(silo, &rules, &mut FrameEffects::default());
     assert_eq!(house_stored(&sim, owner), 10);
-    sim.ares_sale_storage_payout(silo, &rules);
+    ares_sale_storage_payout(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &mut sim.houses,
+        silo,
+        &rules,
+    );
     assert_eq!(stored(&sim, spare), 20);
     assert_eq!(house_stored(&sim, owner), 30);
 
@@ -184,7 +202,14 @@ fn selling_destroying_or_capturing_a_storage_building_moves_its_share() {
         .get_mut(spare)
         .unwrap()
         .set_owner_for_test(rival);
-    sim.house_added_to_game(spare, &rules);
+    house_added_to_game(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.houses,
+        &mut sim.power_states,
+        spare,
+        &rules,
+    );
     assert_eq!(house_stored(&sim, owner), 0);
     assert_eq!(house_stored(&sim, rival), 20);
     assert_eq!(stored(&sim, spare), 20);

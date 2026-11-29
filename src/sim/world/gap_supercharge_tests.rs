@@ -8,6 +8,10 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::gap_generator::gap_generator_self_action;
+use crate::sim::world::gap_generator::toggle_gap_supercharge;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid, InternedId) {
     let mut sim = Simulation::with_seed(0x44E2BE);
@@ -21,8 +25,8 @@ fn arena(rules: &RuleSet) -> (Simulation, PathGrid, InternedId) {
             .register(HouseState::new(id, 0, None, human, 0, 10));
     }
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let owner = sim.interner.get("Americans").unwrap();
     // Bind the actual human viewer and map before Unlimbo.
     sim.session.set_current_house_for_test(Some(owner));
@@ -69,7 +73,7 @@ fn run_until_charged(
         if sim.substrate.entities.get(gap).unwrap().gap_supercharged() == charged {
             return;
         }
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         run(sim, rules, grid, &commands);
     }
     panic!("the super-charge never became {charged}");
@@ -104,14 +108,32 @@ fn a_retail_gap_generator_supercharges_and_discharges_through_its_unload() {
         run(&mut sim, rules, &grid, &[]);
     }
     assert_eq!(totals(&sim, owner), (8000, 100));
-    assert_eq!(sim.gap_generator_self_action(gap, rules), Some(false));
+    assert_eq!(
+        gap_generator_self_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            gap,
+            rules
+        ),
+        Some(false)
+    );
 
     spawn(&mut sim, rules, "NANRCT", 21, 2);
     for _ in 0..4 {
         run(&mut sim, rules, &grid, &[]);
     }
     assert_eq!(totals(&sim, owner), (10000, 100));
-    assert_eq!(sim.gap_generator_self_action(gap, rules), Some(true));
+    assert_eq!(
+        gap_generator_self_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            gap,
+            rules
+        ),
+        Some(true)
+    );
     assert!(
         sim.substrate
             .entities
@@ -139,7 +161,16 @@ fn a_retail_gap_generator_supercharges_and_discharges_through_its_unload() {
     assert!(deposit.active());
     assert_eq!(deposit.radius(), 10, "SuperGapRadiusInCells");
     // Still offered while charged (`0x004472AA`), whatever the surplus.
-    assert_eq!(sim.gap_generator_self_action(gap, rules), Some(true));
+    assert_eq!(
+        gap_generator_self_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            gap,
+            rules
+        ),
+        Some(true)
+    );
 
     click(&mut sim, rules, &grid, owner, gap);
     run_until_charged(&mut sim, rules, &grid, gap, false);
@@ -263,10 +294,32 @@ fn an_unpowered_gap_generator_unload_keeps_the_normal_radius_and_no_charge() {
     for _ in 0..4 {
         run(&mut sim, rules, &grid, &[]);
     }
-    assert_eq!(sim.building_operational_state(gap, rules), Some(false));
+    assert_eq!(
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            gap,
+            rules
+        ),
+        Some(false)
+    );
     assert!(!sim.power_states[&owner].power_recheck_for_test());
 
-    sim.toggle_gap_supercharge(gap, rules);
+    toggle_gap_supercharge(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.reveal_viewers,
+        &sim.resolved_terrain,
+        &mut sim.power_states,
+        gap,
+        rules,
+    );
     let entity = sim.substrate.entities.get(gap).unwrap();
     let deposit = entity.building.gap_generator.viewers()[&owner];
     assert_eq!((deposit.active(), deposit.radius()), (false, 10));
@@ -279,8 +332,30 @@ fn an_unpowered_gap_generator_unload_keeps_the_normal_radius_and_no_charge() {
     for _ in 0..4 {
         run(&mut sim, rules, &grid, &[]);
     }
-    assert_eq!(sim.building_operational_state(gap, rules), Some(true));
-    sim.toggle_gap_supercharge(gap, rules);
+    assert_eq!(
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            gap,
+            rules
+        ),
+        Some(true)
+    );
+    toggle_gap_supercharge(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.reveal_viewers,
+        &sim.resolved_terrain,
+        &mut sim.power_states,
+        gap,
+        rules,
+    );
     let entity = sim.substrate.entities.get(gap).unwrap();
     let deposit = entity.building.gap_generator.viewers()[&owner];
     assert_eq!((deposit.active(), deposit.radius()), (true, 15));
@@ -317,8 +392,8 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
     let player = sim.interner.get("Americans").unwrap();
     sim.session.set_current_house_for_test(Some(player));
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let spawn = |sim: &mut Simulation, kind: &str, rx: u16, ry: u16| {
         sim.spawn_object_at_height(kind, "Russians", rx, ry, 0, 0, rules)
             .unwrap_or_else(|| panic!("{kind} spawns"))
@@ -332,14 +407,17 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
     }
     // The charge is a supplied initial AI posture, not a player click from
     // this computer House. Use the existing class receiver to order it.
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Russians",
-        &Command::UnloadPassengers { transport_id: gap },
-        rules,
-        None,
-        &mut FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Russians",
+            &Command::UnloadPassengers { transport_id: gap },
+            rules,
+            None,
+            &mut FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     run_until_charged(&mut sim, rules, &grid, gap, true);
     run(&mut sim, rules, &grid, &[]);
     assert_eq!(totals(&sim, owner), (10000, 9100));

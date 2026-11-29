@@ -4,6 +4,9 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::rng_state;
+use crate::sim::world::techno_original_owner;
 
 fn scene() -> (Simulation, RuleSet, OverlayTypeRegistry, [InternedId; 3]) {
     let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
@@ -107,7 +110,7 @@ fn house_directive_target_kind_signed_reader_null_house_and_snapshot_keep_cell_i
             .unwrap()
             .set_preferred_super_weapon_target((19, 20));
         let before = sim.state_hash();
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert!(run(
             &mut sim,
             &rules,
@@ -141,14 +144,17 @@ fn house_directive_target_kind_signed_reader_null_house_and_snapshot_keep_cell_i
         let hash = sim.state_hash();
         assert!(run(&mut sim, &rules, &registry, None, 35, "99", false));
         assert_eq!(sim.state_hash(), hash);
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
     }
 }
 
 #[test]
 fn house_directive_make_ally_runs_both_directions_and_preserves_native_receipt() {
     let (mut sim, rules, registry, houses) = scene();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(!run(
         &mut sim,
         &rules,
@@ -226,7 +232,10 @@ fn house_directive_make_ally_runs_both_directions_and_preserves_native_receipt()
         "H0",
         "H2"
     ));
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 #[test]
@@ -236,7 +245,7 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
         sim.can_capture(ids[3], ids[1], &rules),
         "the custom building is capturable before transfer"
     );
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(run(
         &mut sim,
         &rules,
@@ -271,7 +280,10 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
             !entity.seldom.mind_control.is_mind_controlled(),
             "House control is a separate native gate"
         );
-        assert_eq!(sim.techno_original_owner(id), Some(houses[1]));
+        assert_eq!(
+            techno_original_owner(&sim.substrate.entities, id),
+            Some(houses[1])
+        );
         assert!(!sim.can_capture(ids[3], id, &rules));
     }
     assert_eq!(
@@ -283,13 +295,22 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
         sim.substrate.entities.get(ids[3]).unwrap().owner(),
         houses[2]
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "Controlled base", 0);
     let mut loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
         .unwrap()
         .sim;
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    loaded.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.substrate.base_reservations,
+        loaded.resolved_terrain.as_ref(),
+        &loaded.shared_cell_dummy,
+        &mut loaded.trigger_runtime,
+    );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         sim.resolved_terrain.as_ref().unwrap().clone(),
@@ -304,7 +325,10 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
         loaded.houses[&houses[0]].base_projection().buildings(),
         &[ids[0], ids[2], ids[1]]
     );
-    assert_eq!(loaded.techno_original_owner(ids[1]), Some(houses[1]));
+    assert_eq!(
+        techno_original_owner(&loaded.substrate.entities, ids[1]),
+        Some(houses[1])
+    );
     assert!(!loaded.can_capture(ids[3], ids[1], &rules));
     assert!(run(
         &mut loaded,
@@ -328,7 +352,10 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
         assert_eq!(e.owner(), houses[1]);
         assert_eq!(e.seldom.mind_control.house_controller(), None);
         assert_eq!(e.seldom.mind_control.house_original_owner(), None);
-        assert_eq!(loaded.techno_original_owner(id), Some(houses[1]));
+        assert_eq!(
+            techno_original_owner(&loaded.substrate.entities, id),
+            Some(houses[1])
+        );
     }
     assert!(loaded.can_capture(ids[3], ids[1], &rules));
 }
@@ -359,7 +386,7 @@ fn house_directive_ordinary_capture_keeps_controller_but_clears_original_and_res
         Some(houses[0])
     );
     assert_eq!(entity.seldom.mind_control.house_original_owner(), None);
-    assert_eq!(sim.techno_original_owner(ids[1]), None);
+    assert_eq!(techno_original_owner(&sim.substrate.entities, ids[1]), None);
     assert_ne!(sim.state_hash(), hash);
     assert!(run(
         &mut sim,
@@ -388,7 +415,10 @@ fn house_directive_ordinary_capture_keeps_controller_but_clears_original_and_res
         "2",
         true
     ));
-    assert_eq!(sim.techno_original_owner(ids[1]), Some(houses[2]));
+    assert_eq!(
+        techno_original_owner(&sim.substrate.entities, ids[1]),
+        Some(houses[2])
+    );
     assert!(run(
         &mut sim,
         &rules,
@@ -428,7 +458,10 @@ fn house_directive_transferred_base_dies_with_original_house() {
         "1",
         true
     ));
-    assert_eq!(sim.techno_original_owner(ids[1]), Some(houses[1]));
+    assert_eq!(
+        techno_original_owner(&sim.substrate.entities, ids[1]),
+        Some(houses[1])
+    );
     assert_eq!(
         sim.substrate.entities.get(ids[1]).unwrap().owner(),
         houses[0]
@@ -442,7 +475,7 @@ fn house_directive_transferred_base_dies_with_original_house() {
         Some(&registry),
         &mut FrameEffects::default(),
     );
-    assert_eq!(sim.techno_original_owner(ids[2]), None);
+    assert_eq!(techno_original_owner(&sim.substrate.entities, ids[2]), None);
     assert!(run(
         &mut sim,
         &rules,
@@ -468,7 +501,7 @@ fn house_directive_transferred_base_dies_with_original_house() {
 fn house_directive_self_control_and_retained_selector_keep_native_state_writes() {
     let (mut sim, rules, registry, houses, ids) = building_scene();
     let hash = sim.state_hash();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(run(
         &mut sim,
         &rules,
@@ -548,7 +581,10 @@ fn house_directive_self_control_and_retained_selector_keep_native_state_writes()
         "-1",
         true
     ));
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 #[test]
@@ -627,7 +663,7 @@ fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super
     sim.destroy_team(team, &rules, &mut FrameEffects::default());
     sim.sound_events.clear_for_test();
     crate::sim::superweapon::chronosphere_tests::charge_super(&mut sim, houses[0], "REVEAL");
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     crate::sim::superweapon::ai_fire::try_fire(
         &mut sim,
         &rules,
@@ -644,5 +680,8 @@ fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super
         e,
         crate::sim::world::SimSoundEvent::SuperWeaponLaunched { .. }
     )));
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }

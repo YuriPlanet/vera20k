@@ -4,12 +4,19 @@
 
 use super::object::{AnimViewerHidden, anim_owner_world_coords};
 use super::{AnimId, AnimObject, AnimWorldCoord, anim_world_coords, is_local_anim_id};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_fire::terrain_finish_fire_death;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::conceal_anim;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 impl Simulation {
@@ -25,7 +32,12 @@ impl Simulation {
         }
         // `AnimClass::GetCoords @ 0x00422BE0` — the sound plays at the anim's
         // resolved world position, not its owner-relative stored delta.
-        let Some(world) = self.anim_absolute_coord(id) else {
+        let Some(world) = anim_absolute_coord(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            self.resolved_terrain.as_ref(),
+            id,
+        ) else {
             return;
         };
         let Some(stop_sound) = self
@@ -37,7 +49,14 @@ impl Simulation {
         // UnInit4255C3 calls owner+60 before SetOwner(NULL)4255CA. Keep
         // the shared attachment flag and every matching owner link in that
         // operation, including the ordinary non-Building path.
-        self.detach_anim_from_owner(id, rules);
+        detach_anim_from_owner(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
         if let Some(anim) = self.substrate.anims.get_mut(id) {
             anim.start_sound_active = false;
         }
@@ -74,7 +93,14 @@ impl Simulation {
         // notifications precede Display5F4D79 and Logic5F4DD3 removal.
         self.notify_anim_pointer_expired(id);
         self.building_anim_pointer_expired(id, rules);
-        self.conceal_anim(id);
+        conceal_anim(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            id,
+        );
         // VERA-only: a local anim waits for the drain outside the shared,
         // hashed queue gamemd puts it in.
         if is_local_anim_id(id) {
@@ -101,7 +127,14 @@ impl Simulation {
             self.sound_events
                 .emit(SimSoundEvent::ObjectSoundReleased { owner: id });
         }
-        self.conceal_anim(id);
+        conceal_anim(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            id,
+        );
         self.substrate.pending_delete.remove_object(id);
         // Scalar slot deletion451A2C ends its inherited FoggedOut199 flag;
         // the immutable FoggedObject record does not retain this Anim pointer.
@@ -109,133 +142,170 @@ impl Simulation {
         self.delete_anim_alpha_shape(id);
         self.substrate.anims.remove(id);
     }
+}
 
-    /// AnimClass::SetOwnerObject424B50. Normal detach preserves absolute
-    /// coordinates and gates Remove/Submit on the entry Object+74 mark. Attach
-    /// always removes, stores owner-relative coordinates, then submits Ground.
-    /// The owner+17C callback is a bare RET5F43C0 for supported Techno owners.
-    /// Last detach clears Object+84; every attach sets it before publishing CC.
-    pub(crate) fn set_anim_owner_object(
-        &mut self,
-        id: AnimId,
-        new_owner: Option<u64>,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(anim) = self.anim(id) else {
-            return false;
-        };
-        let marked = anim.display.marked_on_map;
-        // A terrain owner (Ares terrain fire): the same detach, whose
-        // last-anim callback is TerrainClass vt+0x17C, Finish_Fire_Death
-        // (`0x00424BB0`). Its stored coordinate is already absolute.
-        let owner_terrain = anim.owner_terrain;
-        if let Some(terrain) = owner_terrain {
-            if marked {
-                self.substrate.display.remove(id);
-            }
-            let last = !self.substrate.anims.another_owned_by_terrain(id, terrain);
-            if last {
-                self.terrain_finish_fire_death(terrain);
-            }
-            self.substrate.anims.set_owner_terrain(id, None);
-            if marked {
-                self.submit_anim_display(id, rules);
-            }
+/// AnimClass::SetOwnerObject424B50. Normal detach preserves absolute
+/// coordinates and gates Remove/Submit on the entry Object+74 mark. Attach
+/// always removes, stores owner-relative coordinates, then submits Ground.
+/// The owner+17C callback is a bare RET5F43C0 for supported Techno owners.
+/// Last detach clears Object+84; every attach sets it before publishing CC.
+pub(crate) fn set_anim_owner_object(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: AnimId,
+    new_owner: Option<u64>,
+    rules: &RuleSet,
+) -> bool {
+    let Some(anim) = substrate.anims.get(id) else {
+        return false;
+    };
+    let marked = anim.display.marked_on_map;
+    // A terrain owner (Ares terrain fire): the same detach, whose
+    // last-anim callback is TerrainClass vt+0x17C, Finish_Fire_Death
+    // (`0x00424BB0`). Its stored coordinate is already absolute.
+    let owner_terrain = anim.owner_terrain;
+    if let Some(terrain) = owner_terrain {
+        if marked {
+            substrate.display.remove(id);
         }
-        let Some(anim) = self.anim(id) else {
-            return false;
-        };
-        if anim.owner_entity.is_some() {
-            if marked {
-                self.substrate.display.remove(id);
-            }
-            self.substrate.release_last_anim_owner_flag(id);
-            let absolute = self.anim_absolute_coord(id).expect("live Anim");
-            self.substrate.anims.set_owner_entity(id, None);
-            let anim = self.substrate.anims.get_mut(id).expect("live Anim");
-            anim.world_coord = absolute;
-            if marked {
-                self.submit_anim_display(id, rules);
-            }
+        let last = !substrate.anims.another_owned_by_terrain(id, terrain);
+        if last {
+            terrain_finish_fire_death(terrain_objects, terrain);
         }
-        if let Some(owner_id) = new_owner {
-            let Some(owner_coord) = self.anim_owner_coords(owner_id) else {
-                return false;
-            };
-            if !self.substrate.entities.contains(owner_id) {
-                // A terrain owner: attach without the coordinate conversion
-                // (see `AnimObject::owner_terrain`) or the Object+84 flag,
-                // which no terrain reader asks.
-                self.substrate.display.remove(id);
-                self.substrate.anims.set_owner_terrain(id, Some(owner_id));
-                self.submit_anim_display(id, rules);
-                return true;
-            }
-            self.substrate.display.remove(id);
-            // A presentation anim leaves the owner's flag alone
-            // (`AnimConstructorInput::Presentation`).
-            if !self.anim(id).is_some_and(AnimObject::is_presentation) {
-                self.substrate
-                    .entities
-                    .get_mut(owner_id)
-                    .expect("the resolved Anim owner remains stored")
-                    .set_attached_anim_flag(true);
-            }
-            let anim = self.substrate.anims.get_mut(id).expect("live Anim");
-            anim.world_coord = AnimWorldCoord {
-                x: anim.world_coord.x.wrapping_sub(owner_coord.x),
-                y: anim.world_coord.y.wrapping_sub(owner_coord.y),
-                z: anim.world_coord.z.wrapping_sub(owner_coord.z),
-            };
-            self.substrate.anims.set_owner_entity(id, Some(owner_id));
-            self.submit_anim_display(id, rules);
-        }
-        true
-    }
-
-    /// Anim GetLayer424CB0: attached -> Ground; missing type -> Air; otherwise
-    /// the current type's layer.
-    pub(crate) fn submit_anim_display(&mut self, id: AnimId, rules: &RuleSet) {
-        // A presentation anim keeps the layer it draws in instead of a slot.
-        if self.anim(id).is_some_and(AnimObject::is_presentation) {
-            let layer = self.anim_display_layer(id, rules);
-            let order = self.substrate.display.unshared_order();
-            if let Some(anim) = self.substrate.anims.get_mut(id) {
-                anim.presentation = Some(layer);
-                anim.presentation_order = order;
-            }
-            return;
-        }
-        if let Some(layer) = self.anim_display_layer(id, rules) {
-            Self::submit_object_display(&mut self.substrate, id, layer);
-        } else {
-            self.substrate.display.remove(id);
+        substrate.anims.set_owner_terrain(id, None);
+        if marked {
+            submit_anim_display(substrate, interner, id, rules);
         }
     }
+    let Some(anim) = substrate.anims.get(id) else {
+        return false;
+    };
+    if anim.owner_entity.is_some() {
+        if marked {
+            substrate.display.remove(id);
+        }
+        substrate.release_last_anim_owner_flag(id);
+        let absolute =
+            anim_absolute_coord(&substrate.entities, &substrate.anims, resolved_terrain, id)
+                .expect("live Anim");
+        substrate.anims.set_owner_entity(id, None);
+        let anim = substrate.anims.get_mut(id).expect("live Anim");
+        anim.world_coord = absolute;
+        if marked {
+            submit_anim_display(substrate, interner, id, rules);
+        }
+    }
+    if let Some(owner_id) = new_owner {
+        let Some(owner_coord) = anim_owner_coords(
+            &substrate.entities,
+            &*terrain_objects,
+            resolved_terrain,
+            owner_id,
+        ) else {
+            return false;
+        };
+        if !substrate.entities.contains(owner_id) {
+            // A terrain owner: attach without the coordinate conversion
+            // (see `AnimObject::owner_terrain`) or the Object+84 flag,
+            // which no terrain reader asks.
+            substrate.display.remove(id);
+            substrate.anims.set_owner_terrain(id, Some(owner_id));
+            submit_anim_display(substrate, interner, id, rules);
+            return true;
+        }
+        substrate.display.remove(id);
+        // A presentation anim leaves the owner's flag alone
+        // (`AnimConstructorInput::Presentation`).
+        if !substrate
+            .anims
+            .get(id)
+            .is_some_and(AnimObject::is_presentation)
+        {
+            substrate
+                .entities
+                .get_mut(owner_id)
+                .expect("the resolved Anim owner remains stored")
+                .set_attached_anim_flag(true);
+        }
+        let anim = substrate.anims.get_mut(id).expect("live Anim");
+        anim.world_coord = AnimWorldCoord {
+            x: anim.world_coord.x.wrapping_sub(owner_coord.x),
+            y: anim.world_coord.y.wrapping_sub(owner_coord.y),
+            z: anim.world_coord.z.wrapping_sub(owner_coord.z),
+        };
+        substrate.anims.set_owner_entity(id, Some(owner_id));
+        submit_anim_display(substrate, interner, id, rules);
+    }
+    true
+}
 
+/// Anim GetLayer424CB0: attached -> Ground; missing type -> Air; otherwise
+/// the current type's layer.
+pub(crate) fn submit_anim_display(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    id: AnimId,
+    rules: &RuleSet,
+) {
+    // A presentation anim keeps the layer it draws in instead of a slot.
+    if substrate
+        .anims
+        .get(id)
+        .is_some_and(AnimObject::is_presentation)
+    {
+        let layer = anim_display_layer(&substrate.anims, interner, id, rules);
+        let order = substrate.display.unshared_order();
+        if let Some(anim) = substrate.anims.get_mut(id) {
+            anim.presentation = Some(layer);
+            anim.presentation_order = order;
+        }
+        return;
+    }
+    if let Some(layer) = anim_display_layer(&substrate.anims, interner, id, rules) {
+        Simulation::submit_object_display(&mut *substrate, id, layer);
+    } else {
+        substrate.display.remove(id);
+    }
+}
+
+impl Simulation {
+    #[cfg(test)]
     pub(crate) fn anim_display_layer(
         &self,
         id: AnimId,
         rules: &RuleSet,
     ) -> Option<crate::sim::world::display_layers::DisplayLayer> {
-        use crate::rules::art_data::AnimLayer;
-        use crate::sim::world::display_layers::DisplayLayer;
-        let anim = self.substrate.anims.get(id)?;
-        let attached = anim.owner_entity.is_some() || anim.owner_terrain.is_some();
-        if attached {
-            return Some(DisplayLayer::GROUND);
-        }
-        let config = self.interner.anim_type_config(anim.type_id, rules);
-        match config.map(|config| config.layer) {
-            None => Some(DisplayLayer::AIR),
-            Some(AnimLayer::Ground) => Some(DisplayLayer::GROUND),
-            Some(AnimLayer::Top) => Some(DisplayLayer::TOP),
-            Some(AnimLayer::Other(index)) => {
-                u8::try_from(index).ok().and_then(DisplayLayer::from_index)
-            }
+        anim_display_layer(&self.substrate.anims, &self.interner, id, rules)
+    }
+}
+
+pub(crate) fn anim_display_layer(
+    anims: &AnimStore,
+    interner: &StringInterner,
+    id: AnimId,
+    rules: &RuleSet,
+) -> Option<crate::sim::world::display_layers::DisplayLayer> {
+    use crate::rules::art_data::AnimLayer;
+    use crate::sim::world::display_layers::DisplayLayer;
+    let anim = anims.get(id)?;
+    let attached = anim.owner_entity.is_some() || anim.owner_terrain.is_some();
+    if attached {
+        return Some(DisplayLayer::GROUND);
+    }
+    let config = interner.anim_type_config(anim.type_id, rules);
+    match config.map(|config| config.layer) {
+        None => Some(DisplayLayer::AIR),
+        Some(AnimLayer::Ground) => Some(DisplayLayer::GROUND),
+        Some(AnimLayer::Top) => Some(DisplayLayer::TOP),
+        Some(AnimLayer::Other(index)) => {
+            u8::try_from(index).ok().and_then(DisplayLayer::from_index)
         }
     }
+}
 
+impl Simulation {
     /// gamemd-derived: `AnimClass::GetCoords @ 0x00422BE0` — with an owner at
     /// `Anim+0xCC` it returns `stored + owner->GetCoords()`, otherwise the
     /// stored coordinate unchanged. This is the only correct way to read an
@@ -255,67 +325,101 @@ impl Simulation {
     /// owner is also the only reading under which the stored coordinate means
     /// anything.
     pub fn anim_absolute_coord(&self, id: AnimId) -> Option<AnimWorldCoord> {
-        Some(anim_world_coords(
-            self.anim(id)?,
+        anim_absolute_coord(
             &self.substrate.entities,
+            &self.substrate.anims,
             self.resolved_terrain.as_ref(),
-        ))
+            id,
+        )
     }
+}
 
-    /// Intern now every name a presentation anim of type `config` may intern
-    /// on a later visit: the types it can become or make (`Next=`,
-    /// `TrailerAnim=`, `ExpireAnim=`, `BounceAnim=`) and their StopSounds.
-    /// A game loaded or rejoined while the anim lives lacks the anim, so the
-    /// interner must not wait for its visits to learn them.
-    pub(super) fn intern_presentation_chain<'r>(
-        &mut self,
-        rules: &'r RuleSet,
-        config: &'r AnimTypeRuntimeConfig,
-    ) {
-        // The names are borrowed from the rules, which the interning leaves
-        // alone.
-        let children = |config: &'r AnimTypeRuntimeConfig| {
-            [
-                config.next.as_deref(),
-                config.trailer_anim.as_deref(),
-                config.expire_anim.as_deref(),
-                config.bounce_anim.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-        };
-        // Most effect anims name none of these, and for them neither list
-        // allocates; only a type with a chain pays for walking it.
-        let mut pending: Vec<&str> = children(config).collect();
-        let mut seen: Vec<&str> = Vec::new();
-        while let Some(name) = pending.pop() {
-            if seen.contains(&name) {
-                continue;
-            }
-            self.interner.intern(name);
-            if let Some(child) = rules.art().anim_runtime_config(name) {
-                if let Some(sound) = child.stop_sound.as_deref() {
-                    self.interner.intern(sound);
-                }
-                pending.extend(children(child));
-            }
-            seen.push(name);
+/// gamemd-derived: `AnimClass::GetCoords @ 0x00422BE0` — with an owner at
+/// `Anim+0xCC` it returns `stored + owner->GetCoords()`, otherwise the
+/// stored coordinate unchanged. This is the only correct way to read an
+/// anim's world position: [`AnimObject::world_coord`] is owner-relative
+/// whenever `owner_entity` is set, exactly as native stores it.
+///
+/// Returns `None` only when the anim does not exist.
+///
+/// VERA-internal, gamemd equivalent UNREACHABLE: an anim naming an owner
+/// the store no longer holds is treated as unattached, so the stored
+/// coordinate is returned as-is. Native cannot produce that state —
+/// `AnimClass::Detach @ 0x00425150` runs from the owner's own uninit, via
+/// `ObjectClass::Detach_From_All_Lists`, before the pointer can dangle, and
+/// this engine mirrors it in `anim_pointer_expired`. The fallback
+/// exists so every caller agrees on one behaviour instead of one panicking
+/// and another silently dropping the anim; treating a dangling owner as no
+/// owner is also the only reading under which the stored coordinate means
+/// anything.
+pub fn anim_absolute_coord(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: AnimId,
+) -> Option<AnimWorldCoord> {
+    Some(anim_world_coords(anims.get(id)?, entities, terrain))
+}
+
+/// Intern now every name a presentation anim of type `config` may intern
+/// on a later visit: the types it can become or make (`Next=`,
+/// `TrailerAnim=`, `ExpireAnim=`, `BounceAnim=`) and their StopSounds.
+/// A game loaded or rejoined while the anim lives lacks the anim, so the
+/// interner must not wait for its visits to learn them.
+pub(super) fn intern_presentation_chain<'r>(
+    interner: &mut StringInterner,
+    rules: &'r RuleSet,
+    config: &'r AnimTypeRuntimeConfig,
+) {
+    // The names are borrowed from the rules, which the interning leaves
+    // alone.
+    let children = |config: &'r AnimTypeRuntimeConfig| {
+        [
+            config.next.as_deref(),
+            config.trailer_anim.as_deref(),
+            config.expire_anim.as_deref(),
+            config.bounce_anim.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+    };
+    // Most effect anims name none of these, and for them neither list
+    // allocates; only a type with a chain pays for walking it.
+    let mut pending: Vec<&str> = children(config).collect();
+    let mut seen: Vec<&str> = Vec::new();
+    while let Some(name) = pending.pop() {
+        if seen.contains(&name) {
+            continue;
         }
+        interner.intern(name);
+        if let Some(child) = rules.art().anim_runtime_config(name) {
+            if let Some(sound) = child.stop_sound.as_deref() {
+                interner.intern(sound);
+            }
+            pending.extend(children(child));
+        }
+        seen.push(name);
     }
+}
 
-    /// Whether presentation anim `id` rides an owner its UnInit has ended.
-    pub(crate) fn presentation_anim_orphaned(&self, id: AnimId) -> bool {
-        self.anim(id)
-            .filter(|anim| anim.is_presentation())
-            .and_then(|anim| anim.owner_entity)
-            .is_some_and(|owner| {
-                self.substrate
-                    .entities
-                    .get(owner)
-                    .is_none_or(|entity| !entity.lifecycle.object_alive())
-            })
-    }
+/// Whether presentation anim `id` rides an owner its UnInit has ended.
+pub(crate) fn presentation_anim_orphaned(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    id: AnimId,
+) -> bool {
+    anims
+        .get(id)
+        .filter(|anim| anim.is_presentation())
+        .and_then(|anim| anim.owner_entity)
+        .is_some_and(|owner| {
+            entities
+                .get(owner)
+                .is_none_or(|entity| !entity.lifecycle.object_alive())
+        })
+}
 
+impl Simulation {
     /// The presentation anims ([`AnimConstructorInput::Presentation`]) that
     /// draw this frame, each with its layer, in the order they were made. The
     /// picture draws each where Display would hold it as an ordinary anim
@@ -323,63 +427,110 @@ impl Simulation {
     pub fn presentation_anims(
         &self,
     ) -> impl Iterator<Item = (AnimId, crate::sim::world::display_layers::DisplayLayer)> + '_ {
-        self.substrate
-            .anims
-            .presentation_iter()
-            .filter(|(id, _)| !self.substrate.anims.local_delete_queued(**id))
-            .filter_map(|(&id, anim)| Some((id, anim.presentation_layer()?)))
+        presentation_anims(&self.substrate.anims)
     }
+}
 
+/// The presentation anims ([`AnimConstructorInput::Presentation`]) that
+/// draw this frame, each with its layer, in the order they were made. The
+/// picture draws each where Display would hold it as an ordinary anim
+/// (`Simulation::picture_draw_order`).
+pub fn presentation_anims(
+    anims: &AnimStore,
+) -> impl Iterator<Item = (AnimId, crate::sim::world::display_layers::DisplayLayer)> + '_ {
+    anims
+        .presentation_iter()
+        .filter(|(id, _)| !anims.local_delete_queued(**id))
+        .filter_map(|(&id, anim)| Some((id, anim.presentation_layer()?)))
+}
+
+impl Simulation {
     /// Every Anim's [`Self::anim_absolute_coord`], in one walk of the store,
     /// the local anims last: the presentation places what it draws by these.
     pub fn anim_absolute_coords(&self) -> impl Iterator<Item = (AnimId, AnimWorldCoord)> + '_ {
-        let terrain = self.resolved_terrain.as_ref();
-        let anims = &self.substrate.anims;
-        anims
-            .iter()
-            .chain(anims.local_iter())
-            .map(move |(&id, anim)| {
-                (
-                    id,
-                    anim_world_coords(anim, &self.substrate.entities, terrain),
-                )
-            })
-    }
-
-    pub(crate) fn anim_owner_coords(&self, owner_id: u64) -> Option<AnimWorldCoord> {
-        // A terrain owner's centre is its GetCoords (Terrain VT+48 ->
-        // Object5F65A0), for the Ares terrain fire.
-        if !self.substrate.entities.contains(owner_id) {
-            let centre = self.terrain_objects.get(owner_id)?.world_coord();
-            return Some(AnimWorldCoord {
-                x: centre.x,
-                y: centre.y,
-                z: centre.z,
-            });
-        }
-        Some(anim_owner_world_coords(
-            self.substrate.entities.get(owner_id)?,
+        anim_absolute_coords(
+            &self.substrate.entities,
+            &self.substrate.anims,
             self.resolved_terrain.as_ref(),
-        ))
+        )
     }
+}
 
-    /// Anim Destroy's owner callback (Techno710410 -> Object5F6DA0) clears
-    /// other owner references, not Building damage-fire slots. Those clear
-    /// only when this Anim broadcasts its own pointer expiry (44EA45).
-    pub(crate) fn detach_anim_from_owner(&mut self, id: AnimId, rules: &RuleSet) -> Option<u64> {
-        // A terrain owner's +60 is the Object base, which keeps no anim.
-        if let Some(terrain) = self.substrate.anims.owner_terrain(id) {
-            self.set_anim_owner_object(id, None, rules);
-            return Some(terrain);
-        }
-        let owner = self.anim(id)?.owner_entity?;
-        if let Some(entity) = self.substrate.entities.get_mut(owner) {
-            entity.attached_anim_expired(id);
-        }
-        self.set_anim_owner_object(id, None, rules);
-        Some(owner)
+/// Every Anim's [`Self::anim_absolute_coord`], in one walk of the store,
+/// the local anims last: the presentation places what it draws by these.
+pub fn anim_absolute_coords<'w>(
+    entities: &'w EntityStore,
+    anim_store: &'w AnimStore,
+    resolved_terrain: Option<&'w ResolvedTerrainGrid>,
+) -> impl Iterator<Item = (AnimId, AnimWorldCoord)> + 'w {
+    let terrain = resolved_terrain;
+    let anims = anim_store;
+    anims
+        .iter()
+        .chain(anims.local_iter())
+        .map(move |(&id, anim)| (id, anim_world_coords(anim, entities, terrain)))
+}
+
+pub(crate) fn anim_owner_coords(
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    owner_id: u64,
+) -> Option<AnimWorldCoord> {
+    // A terrain owner's centre is its GetCoords (Terrain VT+48 ->
+    // Object5F65A0), for the Ares terrain fire.
+    if !entities.contains(owner_id) {
+        let centre = terrain_objects.get(owner_id)?.world_coord();
+        return Some(AnimWorldCoord {
+            x: centre.x,
+            y: centre.y,
+            z: centre.z,
+        });
     }
+    Some(anim_owner_world_coords(entities.get(owner_id)?, terrain))
+}
 
+/// Anim Destroy's owner callback (Techno710410 -> Object5F6DA0) clears
+/// other owner references, not Building damage-fire slots. Those clear
+/// only when this Anim broadcasts its own pointer expiry (44EA45).
+pub(crate) fn detach_anim_from_owner(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: AnimId,
+    rules: &RuleSet,
+) -> Option<u64> {
+    // A terrain owner's +60 is the Object base, which keeps no anim.
+    if let Some(terrain) = substrate.anims.owner_terrain(id) {
+        set_anim_owner_object(
+            substrate,
+            interner,
+            terrain_objects,
+            resolved_terrain,
+            id,
+            None,
+            rules,
+        );
+        return Some(terrain);
+    }
+    let owner = substrate.anims.get(id)?.owner_entity?;
+    if let Some(entity) = substrate.entities.get_mut(owner) {
+        entity.attached_anim_expired(id);
+    }
+    set_anim_owner_object(
+        substrate,
+        interner,
+        terrain_objects,
+        resolved_terrain,
+        id,
+        None,
+        rules,
+    );
+    Some(owner)
+}
+
+impl Simulation {
     /// Anim PointerExpired425150 removes Display, calls owner+60, clears +CC,
     /// sets +19B and Mark(REMOVE). Stored relative coordinates remain unchanged.
     /// Normal SetOwner(NULL) would instead convert and potentially resubmit.

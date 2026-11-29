@@ -21,8 +21,11 @@ use super::refinery_dock_oracle_tests::{Scene, cell};
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
+use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionTimer};
+use crate::sim::world::sim_state_access::rng_views;
 use serde_json::{Value, json};
 
 fn corpus() -> &'static Value {
@@ -294,7 +297,7 @@ impl Replay {
             "{context}: full Scenario RNG"
         );
         if let Some(other_rng) = native.get("other_rng") {
-            let views = s.sim.rng_views();
+            let views = rng_views(&s.sim.scenario_rng, &s.sim.main_rng, &s.sim.mapgen_rng);
             let main = views.main;
             let mapgen = views.mapgen;
             assert_eq!(
@@ -389,13 +392,33 @@ impl Replay {
                         &s.rules,
                         Some(registry()),
                         &mut crate::sim::world::FrameEffects::default()
-                    )).is_ok(),
+                    ))
+                    .is_ok(),
                     "{context}: command admission"
                 );
             }
-            "promote" => s.sim.mission_host_promote(s.miner, now, &s.rules),
+            "promote" => mission_host_promote(
+                &s.sim.substrate.occupancy,
+                &mut s.sim.substrate.entities,
+                &s.sim.interner,
+                &s.sim.houses,
+                s.sim.resolved_terrain.as_ref(),
+                s.sim.session.binary_frame(),
+                s.miner,
+                now,
+                &s.rules,
+            ),
             "ready" => assert_eq!(
-                u8::from(s.sim.mission_ready_to_commence(s.miner, &s.rules)),
+                u8::from(mission_ready_to_commence(
+                    &s.sim.substrate.occupancy,
+                    &s.sim.substrate.entities,
+                    &s.sim.interner,
+                    &s.sim.houses,
+                    s.sim.resolved_terrain.as_ref(),
+                    s.sim.session.binary_frame(),
+                    s.miner,
+                    &s.rules
+                )),
                 int(&step["returned"]["ready_al"]) as u8,
                 "{context}: ReadyToCommence"
             ),

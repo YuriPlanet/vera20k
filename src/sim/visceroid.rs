@@ -26,8 +26,14 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::store_techno_type;
+use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::first_ground_cell_object;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
 
@@ -101,7 +107,13 @@ impl Simulation {
         );
         if small {
             for (dx, dy) in DIRECTION_DELTAS {
-                let Some(other) = self.first_ground_unit(cell.0 + dx, cell.1 + dy) else {
+                let Some(other) = first_ground_unit(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    cell.0 + dx,
+                    cell.1 + dy,
+                ) else {
                     continue;
                 };
                 let Some(other_entity) = self.substrate.entities.get(other) else {
@@ -124,7 +136,7 @@ impl Simulation {
                     rules,
                     effects,
                 );
-                self.set_idle_wander(id, -1);
+                set_idle_wander(&mut self.substrate.entities, id, -1);
                 return;
             }
         }
@@ -137,7 +149,7 @@ impl Simulation {
         let kept = entity.seldom.idle_wander.direction;
         let direction = if kept == -1 || self.scenario_rng.next_range_i32_inclusive(0, 2) == 0 {
             let direction = self.scenario_rng.next_range_i32_inclusive(0, 7);
-            self.set_idle_wander(id, direction);
+            set_idle_wander(&mut self.substrate.entities, id, direction);
             direction
         } else {
             kept
@@ -155,24 +167,30 @@ impl Simulation {
             );
             return;
         }
-        self.set_idle_wander(id, -1);
+        set_idle_wander(&mut self.substrate.entities, id, -1);
     }
+}
 
-    /// The first ground object of a cell (`CellClass+0xE4`), when it is a
-    /// Unit (What_Am_I 1).
-    fn first_ground_unit(&self, x: i32, y: i32) -> Option<u64> {
-        let cell = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
-        match self.first_ground_cell_object(cell)? {
-            CellObjectMember::Entity(id) => self
-                .substrate
-                .entities
-                .get(id)
-                .filter(|entity| entity.category() == EntityCategory::Unit)
-                .map(|_| id),
-            _ => None,
-        }
+/// The first ground object of a cell (`CellClass+0xE4`), when it is a
+/// Unit (What_Am_I 1).
+fn first_ground_unit(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    x: i32,
+    y: i32,
+) -> Option<u64> {
+    let cell = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
+    match first_ground_cell_object(occupancy, terrain_objects, cell)? {
+        CellObjectMember::Entity(id) => entities
+            .get(id)
+            .filter(|entity| entity.category() == EntityCategory::Unit)
+            .map(|_| id),
+        _ => None,
     }
+}
 
+impl Simulation {
     /// The wander's Can_Enter_Cell (vt+0x1AC) for `target` in `direction`,
     /// at the visceroid's effective cell level (`0x005F5F00`) from its own
     /// cell: code 0 admits.
@@ -258,23 +276,38 @@ impl Simulation {
         if cell(id) != cell(other) {
             return false;
         }
-        self.store_techno_type(other, large, rules);
+        store_techno_type(
+            &mut self.substrate.entities,
+            &mut self.interner,
+            other,
+            large,
+            rules,
+        );
         // Health at the new type's Strength (`+0x6C`).
         if let Some(entity) = self.substrate.entities.get_mut(other) {
             entity.health.set(large.strength);
         }
-        self.refresh_spatial_threat(other, rules, None);
+        refresh_spatial_threat(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &mut self.houses,
+            self.resolved_terrain.as_ref(),
+            other,
+            rules,
+            None,
+        );
         self.uninit_with_context(
             id,
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
         );
         true
     }
+}
 
-    fn set_idle_wander(&mut self, id: u64, direction: i32) {
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.seldom.idle_wander.direction = direction;
-        }
+fn set_idle_wander(entities: &mut EntityStore, id: u64, direction: i32) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.seldom.idle_wander.direction = direction;
     }
 }
 

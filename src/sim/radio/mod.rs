@@ -24,6 +24,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::{FrameEffects, Simulation};
 
+use crate::sim::entity_store::EntityStore;
 #[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
 
@@ -191,7 +192,7 @@ pub fn transmit(
         });
         log.len() - 1
     });
-    let filtered = as_techno(sim, sender_sid);
+    let filtered = as_techno(&sim.substrate.entities, sender_sid);
     let reply = match msg {
         RadioMessage::Hello => {
             transmit_hello(sim, sender_sid, target_sid, filtered, rules, effects)
@@ -241,8 +242,8 @@ pub(crate) fn transmit_to_contact(
 ///As_Techno40DD70, shared by radio sender filtering and UnitPerCell's
 ///destination RTTI gate. Unit/Aircraft/Building/Infantry are the four accepted
 ///native identities; a Cell or another non-entity registry is not a Techno.
-pub(crate) fn as_techno(sim: &Simulation, id: u64) -> Option<u64> {
-    match sim.substrate.entities.get(id)?.category() {
+pub(crate) fn as_techno(entities: &EntityStore, id: u64) -> Option<u64> {
+    match entities.get(id)?.category() {
         EntityCategory::Unit
         | EntityCategory::Infantry
         | EntityCategory::Structure

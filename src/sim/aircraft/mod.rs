@@ -45,11 +45,19 @@ mod team_strike_tests;
 mod trailer_tests;
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::carryall::is_carryall;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::{MISSION_STUB_FRAMES, MissionId, MissionType};
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::aircraft_begin_attack;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
+pub(crate) use airfield::aircraft_nearest_friendly_airfield_cell;
+pub(crate) use leave_map::aircraft_may_leave_map;
 
 /// Techno `+0x3D4` (VERA name; the native name is unconfirmed): the object
 /// was placed for a mission rather than for its owner to command. The
@@ -243,7 +251,7 @@ pub(crate) fn dispatch_mission(
             let state = handler_state(entity);
             // The Move slot `0x004166C0`: a `Carryall=` type (Type+0xDFC)
             // tail-jumps to Mission_Move_Carryall `0x00416D50`.
-            let (next, delay) = if sim.is_carryall(id, rules) {
+            let (next, delay) = if is_carryall(&sim.substrate.entities, &sim.interner, id, rules) {
                 sim.aircraft_move_carryall(id, state, rules, &mut ctx.effects)
             } else {
                 sim.aircraft_move(id, state, rules, &mut ctx.effects)
@@ -293,7 +301,13 @@ pub(crate) fn dispatch_mission(
             // `FootClass::Mission_Capture @ 0x004D4B20`, which Infantry,
             // Unit and Aircraft share (the retail table at `0x007E22A4`
             // holds it at `vt+0x214`).
-            crate::sim::mission::capture::mission_capture(sim, rules, registry, id, &mut ctx.effects)
+            crate::sim::mission::capture::mission_capture(
+                sim,
+                rules,
+                registry,
+                id,
+                &mut ctx.effects,
+            )
         }
         Some(MissionType::Eaten) => {
             // `FootClass::Mission_Eaten @ 0x004D4CB0` (`vt+0x218`).
@@ -315,23 +329,32 @@ pub(crate) fn dispatch_mission(
 /// `ObjectClass::Distance_To @ 0x005F6440` from the aircraft; a NULL target
 /// answers 0 (`0x005F644B..0x005F6456`).
 fn target_distance(
-    sim: &Simulation,
+    entity_store: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     target: Option<crate::sim::combat::TargetKind>,
 ) -> i32 {
-    let entities = &sim.substrate.entities;
+    let entities = entity_store;
     target
         .zip(entities.get(id))
         .and_then(|(target, plane)| {
-            crate::sim::combat::object_distance_to(plane.stable_id(), &target, sim)
+            crate::sim::combat::object_distance_to(
+                plane.stable_id(),
+                &target,
+                entity_store,
+                terrain_objects,
+                projectiles,
+                terrain,
+            )
         })
         .unwrap_or(0)
 }
 
 /// Whether the aircraft has no NavCom (`+0x5A4`).
-fn nav_com_absent(sim: &Simulation, id: u64) -> bool {
-    sim.substrate
-        .entities
+fn nav_com_absent(entities: &EntityStore, id: u64) -> bool {
+    entities
         .get(id)
         .is_some_and(|plane| plane.navigation.nav_com().is_none())
 }
@@ -379,7 +402,7 @@ fn attack_visit(
         attack_mission::enter_attack_state(entity, state);
     }
     Some(match state {
-        0 => sim.aircraft_begin_attack(id),
+        0 => aircraft_begin_attack(&sim.substrate.entities, &sim.terrain_objects, id),
         1 => sim.aircraft_reengage(id, rules, frame_effects),
         3 => sim.aircraft_approach(id, rules, frame_effects),
         // Each strike state opens with its own Target and Ammo test

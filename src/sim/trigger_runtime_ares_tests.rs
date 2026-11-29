@@ -9,6 +9,8 @@ use super::tests::{
 use super::*;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::world::UninitContext;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::assess_power_for_test;
 
 /// One repeating Tag `TAG` holding the Triggers `ids` (owned by `owner`) in
 /// that order; `events[i]` is the i-th Trigger's event and it sets local `i`.
@@ -31,7 +33,7 @@ fn chained_tag(owner: &str, events: &[&str]) -> String {
 
 fn locals(sim: &Simulation, count: u32) -> Vec<bool> {
     (0..count)
-        .map(|index| sim.trigger_local_is_set_for_test(index))
+        .map(|index| trigger_local_is_set_for_test(&sim.trigger_runtime, index))
         .collect()
 }
 
@@ -52,7 +54,13 @@ fn damage_and_kill_events_compare_the_attacking_house() {
             &["83,0,0", "84,0,1", "84,0,2", "85,0,1", "85,0,2"],
         ),
     );
-    sim.attach_object_trigger_tag(victim, Some("TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        victim,
+        Some("TAG"),
+    );
     event_ingress_damage(
         &mut sim,
         &rules,
@@ -199,7 +207,15 @@ fn superweapon_launch_and_deactivation_spring_the_owner_house_tags() {
     let owner = houses[0];
     let cell = sim.interner.get("Cell").unwrap();
     for house in houses {
-        crate::sim::superweapon::construct_house_supers(&mut sim, &rules, house, false);
+        crate::sim::superweapon::construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            &rules,
+            house,
+            false,
+        );
     }
     sim.session
         .install_waypoints(&std::collections::HashMap::from([
@@ -290,7 +306,15 @@ fn battery_expiry_places_the_same_house_tag_crate_as_manual_deactivation() {
         );
         sim.session.install_waypoints(&map.waypoints);
         for house in houses {
-            superweapon::construct_house_supers(&mut sim, &rules, house, false);
+            superweapon::construct_house_supers(
+                &mut sim.interner,
+                &mut sim.native_unique_ids,
+                &mut sim.super_weapons,
+                sim.session.binary_frame(),
+                &rules,
+                house,
+                false,
+            );
         }
         superweapon::grant_provided_supers(&mut sim, &rules, owner);
         let command = Command::LaunchSuperWeapon {
@@ -397,7 +421,13 @@ fn an_abduction_raises_its_events_on_both_objects() {
             &["71,0,0", "72,0,1", "72,0,0", "73,0,0", "74,0,0", "74,0,2"],
         ),
     );
-    sim.attach_object_trigger_tag(target, Some("TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        target,
+        Some("TAG"),
+    );
     assert!(sim.ares_conduct_abduction(
         catcher,
         target,
@@ -411,7 +441,13 @@ fn an_abduction_raises_its_events_on_both_objects() {
         [true, true, false, false, false, false],
         "the abductor has no Tag"
     );
-    sim.attach_object_trigger_tag(catcher, Some("TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        catcher,
+        Some("TAG"),
+    );
     let other = spawn_event_ingress_unit(&mut sim, &rules, houses[2], (17, 16));
     assert!(sim.ares_conduct_abduction(
         catcher,
@@ -448,11 +484,23 @@ fn ares_actions_write_power_group_voice_and_drivers() {
          147,0,7,0,0,0,0,A\n",
     );
     for id in [actor, other] {
-        sim.attach_object_trigger_tag(id, Some("TAG"));
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            id,
+            Some("TAG"),
+        );
     }
     sim.drain_trigger_effects();
     sim.dispatch_object_tag_event(actor, 83, Some(actor), None, UninitContext::new(&rules));
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     assert_eq!(sim.power_states[&houses[0]].total_output(), 25);
     assert_eq!(sim.entities().get(actor).unwrap().object_group(), 4);
     assert_eq!(

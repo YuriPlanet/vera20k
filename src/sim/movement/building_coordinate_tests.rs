@@ -3,6 +3,8 @@ use crate::map::entities::EntityCategory;
 use crate::rules::{
     art_data::ArtRegistry, foundation::FOUNDATION_TABLE, ini_parser::IniFile, ruleset::RuleSet,
 };
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::sim::{
     components::NavTargetRef, game_entity::GameEntity, intern::test_interner,
     snapshot::GameSnapshot, world::Simulation,
@@ -267,7 +269,7 @@ fn building_navcom_reads_live_type_requester_and_radio_slots_after_restore() {
             }
         }
         *sim.interner = test_interner();
-        sim.set_next_stable_object_id_for_test(200);
+        set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 200);
         let before = super::super::nav_target_coordinate(
             NavTargetRef::object(2),
             requester.map(|_| 1),

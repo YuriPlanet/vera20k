@@ -154,7 +154,7 @@ mod tests {
         let grid = PathGrid::new(32, 32);
         for order in 0..4 {
             let mut sim = Simulation::with_seed(0);
-            sim.install_fixture_path_grid(Some(&grid));
+            crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
             let id = sim
                 .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
                 .unwrap();
@@ -232,7 +232,7 @@ mod tests {
         assert!(rules.npatch(), "VehicleParachute turns NPatch on");
         let grid = PathGrid::new(32, 32);
         let mut sim = Simulation::with_seed(0);
-        sim.install_fixture_path_grid(Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
         let id = sim
             .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
             .unwrap();
@@ -247,18 +247,20 @@ mod tests {
         assert_eq!(entity.seldom.weapon_burst.index(), 1, "mid-burst");
         assert!(sim.apply_command("Americans", &Command::Stop { entity_id: id }, Some(&rules)));
         assert_eq!(
-            sim.substrate.entities.get(id).unwrap().seldom.weapon_burst.index(),
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .seldom
+                .weapon_burst
+                .index(),
             1,
             "the interruption keeps the burst slot"
         );
         // The resumed burst completes: the next shot wraps back to 0.
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.seldom.weapon_burst.complete_shot(2);
-        assert_eq!(
-            entity.seldom.weapon_burst.index(),
-            0,
-            "the burst wrapped"
-        );
+        assert_eq!(entity.seldom.weapon_burst.index(), 0, "the burst wrapped");
     }
 
     #[test]

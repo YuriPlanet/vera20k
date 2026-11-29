@@ -3,6 +3,11 @@
 //! dying structure performs.
 
 use super::*;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 #[test]
 fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
@@ -28,17 +33,23 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
         let input = &row["input"];
         let typ = input["type"].as_str().unwrap();
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_grid(
-            128,
-            128,
-            |x, y| {
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            crate::map::resolved_terrain::test_grid(128, 128, |x, y| {
                 let mut cell = crate::map::resolved_terrain::test_flat_cell(x, y);
                 cell.level = 4;
                 cell
-            },
-        ));
+            }),
+        );
         sim.session.set_binary_frame_for_test(1);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
@@ -57,7 +68,13 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
             &IniFile::from_str(""),
             RulePolicy::stock_multiplayer(),
         );
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         let team_type = sim.interner.get("TT").unwrap();
         let team = sim
             .with_object_placement_scope(|sim| sim.create_team(team_type, Some(owner), &rules))
@@ -408,9 +425,17 @@ fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
             "[SmudgeTypes]\n0=EMPTY\n1=TWO\n2=ONE\n3=DISTANT\n[TWO]\nWidth=2\nHeight=2\n",
         ))
         .unwrap();
-    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
-        16,
-    ));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        crate::map::resolved_terrain::test_flat_ground_grid(16),
+    );
     let stable_id = 41;
     insert_reservation_building(
         &mut sim,
@@ -532,7 +557,17 @@ fn wrapped_smudge_data_survives_load_and_controls_building_clear() {
     assert_eq!(grid.cell(256, 10).frame_offset, 255);
     let _ = grid.drain_dirty();
     let mut live = Simulation::with_seed(17);
-    live.install_resolved_terrain_for_new_map(terrain.clone());
+    install_resolved_terrain_for_new_map(
+        &mut live.terrain_objects,
+        &mut live.houses,
+        &mut live.movement_pass_cache,
+        &mut live.resolved_terrain,
+        &mut live.shared_cell_dummy,
+        &mut live.real_cell_bridge_flags_0x1180,
+        &mut live.dynamic_terrain_cells,
+        &mut live.ice_cracks,
+        terrain.clone(),
+    );
     *live.overlay_grid = Some(overlay);
     *live.smudge_grid = Some(grid);
     let bytes = GameSnapshot::save(&live, 0, rules.simulation_config_hash(), "wide-smudge", 0);
@@ -542,7 +577,18 @@ fn wrapped_smudge_data_survives_load_and_controls_building_clear() {
     let definition = rules.smudge_types.get(wide).unwrap();
     assert_eq!((definition.width, definition.height), (257, 2));
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(terrain, Default::default(), &rules);
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
+        terrain,
+        Default::default(),
+        &rules,
+    );
     restored
         .restore_map_authority_after_snapshot_load(&rules, &rules.overlay_registry(), None)
         .unwrap();

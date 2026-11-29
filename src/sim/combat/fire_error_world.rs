@@ -21,6 +21,9 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+#[cfg(feature = "phobos")]
+use crate::sim::attach_effect::weapon_attach_effects_allow;
+use crate::sim::bomb::bomb_detachable;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::ground_pose::{
     object_center_xy, position_world_coord, query_object_cell,
@@ -29,6 +32,9 @@ use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::touch_log::live_read_check_enabled;
 use crate::sim::vision::FireFog;
 use crate::sim::world::Simulation;
+use crate::sim::world::ares_prism_breaks_support;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::shared_owned_by_current_house;
 
 /// One firer, target and weapon slot, as GetFireError sees them.
 pub(crate) struct FireSubject<'a> {
@@ -420,9 +426,12 @@ impl<'a> FireSubject<'a> {
                     .building_upgrades()
                     .has_turret(obj, self.rules, &self.world.interner),
             prism_breaks_support: self.rules.ares()
-                && self
-                    .world
-                    .ares_prism_breaks_support(firer.stable_id(), self.rules),
+                && ares_prism_breaks_support(
+                    &self.world.substrate.entities,
+                    &self.world.interner,
+                    firer.stable_id(),
+                    self.rules,
+                ),
             ..FirerFacts::default()
         };
         let firer_type = FirerTypeFacts {
@@ -502,7 +511,12 @@ impl<'a> FireSubject<'a> {
                         bomb: entity.bomb.is_some(),
                         bomb_fixed: self.rules.ares()
                             && entity.bomb.is_some()
-                            && !self.world.bomb_detachable(entity.stable_id(), self.rules),
+                            && !bomb_detachable(
+                                &self.world.substrate.entities,
+                                &self.world.interner,
+                                entity.stable_id(),
+                                self.rules,
+                            ),
                         in_limbo: entity.lifecycle.in_limbo(),
                         sinking: entity.sinking.is_active(),
                         on_bridge: entity.on_bridge(),
@@ -693,7 +707,10 @@ impl FireQuery for WorldQuery<'_, '_> {
             }
             let firer = Some(subject.firer);
             if weapon.attach_effect_check_on_firer
-                && !subject.world.weapon_attach_effects_allow(
+                && !weapon_attach_effects_allow(
+                    &subject.world.interner,
+                    &subject.world.house_alliances,
+                    &subject.world.houses,
                     weapon,
                     Some(subject.firer),
                     firer,
@@ -703,7 +720,10 @@ impl FireQuery for WorldQuery<'_, '_> {
                 return false;
             }
             if let Some(target) = self.target.entity
-                && !subject.world.weapon_attach_effects_allow(
+                && !weapon_attach_effects_allow(
+                    &subject.world.interner,
+                    &subject.world.house_alliances,
+                    &subject.world.houses,
                     weapon,
                     Some(target),
                     firer,
@@ -762,7 +782,8 @@ impl FireQuery for WorldQuery<'_, '_> {
                 firer,
                 &target,
                 weapon,
-                subject.world,
+                &subject.world.substrate.entities,
+                &subject.world.terrain_objects,
                 terrain,
                 (subject.rules, &subject.world.interner),
             )
@@ -774,7 +795,8 @@ impl FireQuery for WorldQuery<'_, '_> {
                     weapon,
                     subject.rules,
                     &subject.world.interner,
-                    subject.world,
+                    &subject.world.substrate.entities,
+                    &subject.world.terrain_objects,
                     terrain,
                     &line_of_fire::LineOfFireInputs {
                         overlay_grid: subject.world.overlay_grid.as_ref(),
@@ -854,7 +876,7 @@ impl FireQuery for WorldQuery<'_, '_> {
         i32::from(target.visual_character(
             obj.cloaking_stages(subject.rules.general.cloaking_stages),
             invisible,
-            subject.world.shared_owned_by_current_house(target),
+            shared_owned_by_current_house(&subject.world.session, target),
             crate::sim::cloak_disguise::VisualCharacterQuery::sensor(true, sensed, false),
         ))
     }
@@ -1094,10 +1116,15 @@ impl FireQuery for WorldQuery<'_, '_> {
     }
 
     fn operational(&mut self) -> bool {
-        self.subject
-            .world
-            .building_operational_state(self.subject.firer.stable_id(), self.subject.rules)
-            .unwrap_or(true)
+        building_operational_state(
+            &self.subject.world.substrate.entities,
+            &self.subject.world.interner,
+            &self.subject.world.power_states,
+            self.subject.world.session.binary_frame(),
+            self.subject.firer.stable_id(),
+            self.subject.rules,
+        )
+        .unwrap_or(true)
     }
 }
 
@@ -1125,7 +1152,10 @@ impl WorldQuery<'_, '_> {
         if firer.category() == EntityCategory::Structure {
             return subject.target.map_or(0, |target| {
                 super::fire_coord::building_direction_to(
-                    subject.world,
+                    &subject.world.substrate.entities,
+                    &subject.world.interner,
+                    &subject.world.terrain_objects,
+                    subject.world.resolved_terrain.as_ref(),
                     subject.rules,
                     firer,
                     target,
@@ -1184,7 +1214,8 @@ mod terrain_target_tests {
         let target = TargetKind::Entity(tree_id);
         let firer = world.substrate.entities.get(firer_id).unwrap();
         let obj = world.interner.object_type(firer.type_ref(), rules).unwrap();
-        let before_rng = world.rng_state();
+        let before_rng =
+            crate::sim::world::rng_state(&world.scenario_rng, &world.main_rng, &world.mapgen_rng);
         let (index, weapon) = combat_weapon::select_weapon_against(
             rules,
             firer,
@@ -1227,6 +1258,9 @@ mod terrain_target_tests {
             "the original Object coordinate reaches the shared cannon range gate"
         );
         assert_ne!(subject.fire_error(false), FireError::Illegal);
-        assert_eq!(world.rng_state(), before_rng);
+        assert_eq!(
+            crate::sim::world::rng_state(&world.scenario_rng, &world.main_rng, &world.mapgen_rng),
+            before_rng
+        );
     }
 }

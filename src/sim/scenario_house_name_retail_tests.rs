@@ -6,6 +6,9 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::snapshot::{GameSnapshot, SnapshotRestoreError};
 use crate::sim::world::Simulation;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 use crate::skirmish_launch::{LaunchCountry, LaunchStartPosition, LaunchTeam};
 use serde_json::Value;
 
@@ -80,7 +83,7 @@ fn generated_names_and_first_array_ordinal_match_original_controls() {
             sim.houses
                 .register(generated[slot.as_u64().unwrap() as usize].clone());
         }
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let found = Simulation::scenario_house_named(&sim.houses, row["token"].as_str().unwrap());
         let expected = row["resolved_house"]
             .as_u64()
@@ -93,7 +96,7 @@ fn generated_names_and_first_array_ordinal_match_original_controls() {
             row["result_index"].as_i64().unwrap()
         );
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             rng,
             "the compared lookup leaves every RNG stream unchanged"
         );
@@ -142,7 +145,7 @@ fn rejected_authored_buildings_match_original_without_constructing() {
         );
         assert_eq!(entities.len(), 1);
         let before = sim.state_hash();
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(
             sim.spawn_from_map(&entities, Some(&retail.rules)),
             0,
@@ -157,7 +160,7 @@ fn rejected_authored_buildings_match_original_without_constructing() {
             row["name"]
         );
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             rng,
             "all native-compared RNG buffers stay unchanged: {}",
             row["name"]
@@ -177,7 +180,7 @@ fn mobile_readers_admit_current_house_and_resolve_first_computer() {
     sim.session.set_current_house_for_test(Some(human));
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    sim.intern_rule_type_ids(&retail.rules);
+    intern_rule_type_ids(&mut sim.interner, &retail.rules);
     sim.resolve_type_handles(&retail.rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &retail.rules);
     let ini = IniFile::from_str(
@@ -228,8 +231,8 @@ fn authored_buildings_follow_the_owner_exclusion_policy_and_topology() {
         let mut sim = generated_houses(&retail.rules, &corpus());
         let human = sim.houses.order()[0];
         sim.session.set_current_house_for_test(Some(human));
-        sim.install_session_admission(mode, None, policy);
-        sim.intern_rule_type_ids(&retail.rules);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
+        intern_rule_type_ids(&mut sim.interner, &retail.rules);
         sim.resolve_type_handles(&retail.rules);
         crate::sim::arena_fixture::flat_ground(&mut sim, &retail.rules);
         let ini = IniFile::from_str(

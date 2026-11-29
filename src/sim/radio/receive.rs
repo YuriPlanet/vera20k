@@ -25,19 +25,32 @@
 //!   render/, ui/, audio/, net/.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::aircraft_nearest_friendly_airfield_cell;
+use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::ares_tunnel::ares_tunnel_has_room;
+use crate::sim::ares_tunnel::ares_tunnel_type;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::is_evacuation_civilian;
+use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The hull facing a Unit turns to on PREPARE_TO_DOCK (`0x007376E6`): east.
@@ -236,27 +249,27 @@ pub(crate) enum CanLoad {
 /// gates precede UnitRepair43C61B and DockUnload43C64F. The wide scan's
 /// A8E7AC context skips contact/passenger capacity, not the other gates.
 pub(crate) fn can_load(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    ares_tunnels: &AresTunnels,
     building_id: u64,
     from: u64,
     payload: RadioPayload,
     rules: &RuleSet,
 ) -> CanLoad {
-    let (Some(building), Some(unit)) = (
-        sim.substrate.entities.get(building_id),
-        sim.substrate.entities.get(from),
-    ) else {
+    let (Some(building), Some(unit)) = (entities.get(building_id), entities.get(from)) else {
         return CanLoad::Answer(RadioResponse::None);
     };
     let (Some(building_type), Some(unit_type)) = (
-        sim.object_type(building.type_ref(), rules),
-        sim.object_type(unit.type_ref(), rules),
+        interner.object_type(building.type_ref(), rules),
+        interner.object_type(unit.type_ref(), rules),
     ) else {
         return CanLoad::Answer(RadioResponse::None);
     };
     if !crate::sim::combat::combat_weapon::is_ally_by_object(
-        Some(&sim.house_alliances),
-        &sim.interner,
+        Some(alliances),
+        interner,
         building.owner(),
         unit.owner(),
     ) {
@@ -267,7 +280,7 @@ pub(crate) fn can_load(
     // Ares 3.0 100174E0 (hook 0x43C326) skips the contact-capacity gate for
     // a `Tunnel=` building as for an absorber.
     let tunnel: Option<usize> = if ares {
-        sim.ares_tunnel_type(building_id, rules)
+        ares_tunnel_type(entities, interner, building_id, rules)
     } else {
         None
     };
@@ -317,7 +330,7 @@ pub(crate) fn can_load(
         {
             return CanLoad::Answer(RadioResponse::Negatory);
         }
-        if sim.ares_tunnel_has_room(building.owner(), tunnel, rules)
+        if ares_tunnel_has_room(ares_tunnels, building.owner(), tunnel, rules)
             && crate::sim::passenger::PassengerCargo::size_within_limit(
                 unit_type.size,
                 building_type.size_limit,
@@ -368,7 +381,8 @@ pub(crate) fn can_load(
     // (0x0070FB50) on the sender, then IS_OCCUPIED (0x23) to it, whose ROGER
     // refuses. The common contact-capacity gate above owns reservation.
     if building_type.bunker {
-        if !crate::sim::docking::bunker_link::can_auto_deploy_here(sim, from, rules) {
+        if !crate::sim::docking::bunker_link::can_auto_deploy_here(entities, interner, from, rules)
+        {
             return CanLoad::Answer(RadioResponse::Negatory);
         }
         return CanLoad::AskOccupied;
@@ -448,7 +462,16 @@ fn building_can_load(
     let Some(from) = sender else {
         return RadioResponse::None;
     };
-    match can_load(sim, building_id, from, payload, rules) {
+    match can_load(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.ares_tunnels,
+        building_id,
+        from,
+        payload,
+        rules,
+    ) {
         CanLoad::Answer(reply) => reply,
         CanLoad::AskOccupied => match transmit(
             sim,
@@ -473,31 +496,55 @@ fn building_can_load(
 /// a Unit through [`unit_can_enter_radio`] and an Aircraft through
 /// [`aircraft_can_enter_radio`]. No Infantry receiver handles it.
 pub(crate) fn can_load_query(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    ares_tunnels: &AresTunnels,
     carrier_id: u64,
     from: u64,
     rules: &RuleSet,
 ) -> RadioResponse {
-    match sim
-        .substrate
-        .entities
-        .get(carrier_id)
-        .map(|carrier| carrier.category())
-    {
+    match entities.get(carrier_id).map(|carrier| carrier.category()) {
         Some(EntityCategory::Structure) => {}
         Some(EntityCategory::Unit) => {
-            return unit_can_enter_radio(sim, carrier_id, Some(from), rules);
+            return unit_can_enter_radio(
+                occupancy,
+                entities,
+                interner,
+                alliances,
+                carrier_id,
+                Some(from),
+                rules,
+            );
         }
         Some(EntityCategory::Aircraft) => {
-            return aircraft_can_enter_radio(sim, carrier_id, Some(from), rules);
+            return aircraft_can_enter_radio(
+                entities,
+                interner,
+                alliances,
+                carrier_id,
+                Some(from),
+                rules,
+            );
         }
         Some(EntityCategory::Infantry) | None => {
             return RadioResponse::None;
         }
     }
-    match can_load(sim, carrier_id, from, RadioPayload::default(), rules) {
+    match can_load(
+        entities,
+        interner,
+        alliances,
+        ares_tunnels,
+        carrier_id,
+        from,
+        RadioPayload::default(),
+        rules,
+    ) {
         CanLoad::Answer(reply) => reply,
-        CanLoad::AskOccupied => match foot_is_occupied(sim, from, Some(carrier_id)) {
+        CanLoad::AskOccupied => match foot_is_occupied(occupancy, entities, from, Some(carrier_id))
+        {
             RadioResponse::Roger => RadioResponse::Negatory,
             _ => RadioResponse::Roger,
         },
@@ -507,8 +554,13 @@ pub(crate) fn can_load_query(
 /// IsOccupied (0x23), `FootClass::Receive_Radio @ 0x004D8FB0`: ROGER when
 /// the first building in the cell of the foot's coordinate is the sender,
 /// else NEGATORY.
-fn foot_is_occupied(sim: &Simulation, foot: u64, sender: Option<u64>) -> RadioResponse {
-    let Some(entity) = sim.substrate.entities.get(foot) else {
+fn foot_is_occupied(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    foot: u64,
+    sender: Option<u64>,
+) -> RadioResponse {
+    let Some(entity) = entities.get(foot) else {
         return RadioResponse::None;
     };
     let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entity);
@@ -516,7 +568,7 @@ fn foot_is_occupied(sim: &Simulation, foot: u64, sender: Option<u64>) -> RadioRe
         .ok()
         .zip(u16::try_from(y / 256).ok())
         .and_then(|(rx, ry)| {
-            sim.substrate.occupancy.first_building_on_layer(
+            occupancy.first_building_on_layer(
                 rx,
                 ry,
                 crate::sim::movement::locomotor::MovementLayer::Ground,
@@ -595,7 +647,12 @@ fn building_docking(
             .entities
             .get(building_id)
             .is_some_and(|building| building.seldom.radio_contacts.contains(from))
-        && !crate::sim::docking::bunker_link::can_auto_deploy_here(sim, from, rules)
+        && !crate::sim::docking::bunker_link::can_auto_deploy_here(
+            &sim.substrate.entities,
+            &sim.interner,
+            from,
+            rules,
+        )
     {
         return RadioResponse::Negatory;
     }
@@ -849,7 +906,8 @@ fn building_dock_now(
     };
     // 0x0043C710..0x0043C72C: UnitAbsorb/InfantryAbsorb answer ROGER, and
     // with Ares 3.0 a `Tunnel=` building too (100176B0, hook 0x43C716).
-    let tunnel = rules.ares_form() && sim.ares_tunnel_type(building_id, rules).is_some();
+    let tunnel = rules.ares_form()
+        && ares_tunnel_type(&sim.substrate.entities, &sim.interner, building_id, rules).is_some();
     if object.absorbs_passengers() || tunnel {
         return RadioResponse::Roger;
     }
@@ -865,14 +923,26 @@ fn building_dock_now(
             building.mission_leaf.set_building_ready_latch(1);
         }
         let now = sim.session.binary_frame();
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             building_id,
             MissionId::from_known(MissionType::Repair),
             0,
             now,
             &LiveReadyInputProvider { rules },
         );
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             from,
             MissionId::from_known(MissionType::Sleep),
             0,
@@ -954,13 +1024,29 @@ fn unit_receive(
             unit_run_away(sim, unit, rules, effects);
             foot_receive(sim, unit, sender, msg, payload, rules, effects)
         }
-        RadioMessage::CanEnter => unit_can_enter_radio(sim, unit, sender, rules),
+        RadioMessage::CanEnter => unit_can_enter_radio(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            unit,
+            sender,
+            rules,
+        ),
         RadioMessage::CanDock => match sender {
             Some(from) => unit_docking(sim, unit, from, payload, rules, effects),
             None => RadioResponse::None,
         },
         RadioMessage::HoldStill => unit_hold_still(sim, unit, sender, payload, rules, effects),
-        RadioMessage::WantRide => unit_want_ride(sim, unit, rules),
+        RadioMessage::WantRide => unit_want_ride(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            unit,
+            rules,
+        ),
         // 0x15: the service arm has no represented sender.
         RadioMessage::DockNow => RadioResponse::None,
         _ => foot_receive(sim, unit, sender, msg, payload, rules, effects),
@@ -1026,21 +1112,29 @@ fn unit_hold_still(
 /// `+0x140 & 0x100`, and ShouldBeOnBridge vt+0xBC(0) is false), on Unload
 /// (Get_Mission 0x10), tethered (`+0x418`) or in a tube (`+0x684` not -1);
 /// otherwise ROGER.
-fn unit_want_ride(sim: &Simulation, unit: u64, rules: &RuleSet) -> RadioResponse {
-    let Some(entity) = sim.substrate.entities.get(unit) else {
+fn unit_want_ride(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    unit: u64,
+    rules: &RuleSet,
+) -> RadioResponse {
+    let Some(entity) = entities.get(unit) else {
         return RadioResponse::None;
     };
     if entity.is_warped_out() {
         return RadioResponse::None;
     }
     let in_tube = entity.low_bridge_tube_state.is_some();
-    if let Some(terrain) = sim.resolved_terrain.as_ref()
+    if let Some(terrain) = resolved_terrain
         && let Ok(coord) = navigation_target_coordinate(
-            &sim.substrate.entities,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            resolved_terrain,
             NavTargetRef::object(unit),
             None,
             rules,
@@ -1257,22 +1351,22 @@ fn unit_docking(
 /// not the passenger count. Native controls cover integer and fractional
 /// Size/SizeLimit inputs through the shared masked-x87 admission owner.
 pub(crate) fn unit_can_enter_radio(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
     unit: u64,
     sender: Option<u64>,
     rules: &RuleSet,
 ) -> RadioResponse {
-    let Some((transport, passenger)) = sender.and_then(|sender| {
-        sim.substrate
-            .entities
-            .get(unit)
-            .zip(sim.substrate.entities.get(sender))
-    }) else {
+    let Some((transport, passenger)) =
+        sender.and_then(|sender| entities.get(unit).zip(entities.get(sender)))
+    else {
         return RadioResponse::None;
     };
-    let Some((transport_type, passenger_type)) = sim
+    let Some((transport_type, passenger_type)) = interner
         .object_type(transport.type_ref(), rules)
-        .zip(sim.object_type(passenger.type_ref(), rules))
+        .zip(interner.object_type(passenger.type_ref(), rules))
     else {
         return RadioResponse::None;
     };
@@ -1284,8 +1378,8 @@ pub(crate) fn unit_can_enter_radio(
     }
     if transport_type.passengers == 0
         || !crate::sim::combat::combat_weapon::is_ally_by_object(
-            Some(&sim.house_alliances),
-            &sim.interner,
+            Some(alliances),
+            interner,
             transport.owner(),
             passenger.owner(),
         )
@@ -1299,7 +1393,7 @@ pub(crate) fn unit_can_enter_radio(
         .ok()
         .zip(u16::try_from(y / 256).ok())
         .and_then(|(rx, ry)| {
-            sim.substrate.occupancy.first_building_on_layer(
+            occupancy.first_building_on_layer(
                 rx,
                 ry,
                 crate::sim::movement::locomotor::MovementLayer::Ground,
@@ -1376,16 +1470,19 @@ fn transport_has_room(
 /// read the Ares way `TechnoExt::GetDockUnloadFacing @ 10044C00`: the art
 /// `DockUnloadFacing` of the building in its first radio contact slot
 /// (`HasAnyLink`, `GetNthLink(0)`), else east.
-pub(crate) fn dock_unload_facing(sim: &Simulation, unit: u64, rules: &RuleSet) -> u16 {
+pub(crate) fn dock_unload_facing(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    unit: u64,
+    rules: &RuleSet,
+) -> u16 {
     if rules.ares_form()
-        && let Some(dock) = sim
-            .substrate
-            .entities
+        && let Some(dock) = entities
             .get(unit)
             .and_then(|entity| entity.seldom.radio_contacts.slot(0))
-            .and_then(|dock| sim.substrate.entities.get(dock))
+            .and_then(|dock| entities.get(dock))
             .filter(|dock| dock.category() == EntityCategory::Structure)
-        && let Some(object) = sim.object_type(dock.type_ref(), rules)
+        && let Some(object) = interner.object_type(dock.type_ref(), rules)
     {
         return object.building_type_ext().dock_unload_direction();
     }
@@ -1415,7 +1512,7 @@ fn unit_prepare_to_dock(
         effects,
     );
     let frame = sim.session.binary_frame();
-    let facing = dock_unload_facing(sim, unit, rules);
+    let facing = dock_unload_facing(&sim.substrate.entities, &sim.interner, unit, rules);
     let Some(entity) = sim.substrate.entities.get_mut(unit) else {
         return RadioResponse::Roger;
     };
@@ -1483,14 +1580,30 @@ fn unit_run_away(sim: &mut Simulation, unit: u64, rules: &RuleSet, effects: &mut
         log::debug!("RUN_AWAY unit {unit} did not scatter: {cause}");
     }
     let now = sim.session.binary_frame();
-    let _ = sim.mission_queue_exact(
+    let _ = mission_queue_exact(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         unit,
         MissionId::from_known(MissionType::Harvest),
         0,
         now,
         &LiveReadyInputProvider { rules },
     );
-    sim.mission_host_promote(unit, now, rules);
+    mission_host_promote(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        unit,
+        now,
+        rules,
+    );
 }
 
 /// What the aircraft receiver's transport gates read: `Carryall=`
@@ -1572,7 +1685,7 @@ fn aircraft_receive(
         RadioMessage::NeedToMove => {
             // 0x00419274: Foot first, its answer dropped.
             let _ = foot_receive(sim, aircraft, sender, msg, payload, rules, effects);
-            aircraft_need_to_move(sim, aircraft, rules)
+            aircraft_need_to_move(&sim.substrate.entities, &sim.interner, aircraft, rules)
         }
         RadioMessage::RunAway => {
             // 0x004191AF: Queue(Move), off to the nearest friendly airfield,
@@ -1584,7 +1697,23 @@ fn aircraft_receive(
                 sim.session.binary_frame(),
                 &LiveReadyInputProvider { rules },
             );
-            let airfield = sim.aircraft_nearest_friendly_airfield_cell(aircraft, rules);
+            let airfield = aircraft_nearest_friendly_airfield_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                aircraft,
+                rules,
+            );
             sim.assign_aircraft_destination(aircraft, Some(airfield), rules, effects);
             crate::sim::radio::transmit_to_contact(
                 sim,
@@ -1602,7 +1731,14 @@ fn aircraft_receive(
         RadioMessage::CanDock if transport.passengers > 0 => {
             aircraft_docking(sim, aircraft, sender, payload, rules, effects)
         }
-        RadioMessage::CanEnter => aircraft_can_enter_radio(sim, aircraft, sender, rules),
+        RadioMessage::CanEnter => aircraft_can_enter_radio(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            aircraft,
+            sender,
+            rules,
+        ),
         RadioMessage::DockNow => aircraft_dock_now(sim, aircraft, sender, rules, effects),
         RadioMessage::CanDock => RadioResponse::None,
         _ => foot_receive(sim, aircraft, sender, msg, payload, rules, effects),
@@ -1636,20 +1772,19 @@ fn aircraft_refuses_radio(entity: &crate::sim::game_entity::GameEntity) -> bool 
 /// (AircraftClass_ReceivedRadioCommand_SpecificPassengers 10048D10, hook
 /// 0x41949F; IsPassengerAllowed 1003DD60).
 fn aircraft_can_enter_radio(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
     aircraft: u64,
     sender: Option<u64>,
     rules: &RuleSet,
 ) -> RadioResponse {
-    let Some((transport, passenger)) = sender.and_then(|sender| {
-        sim.substrate
-            .entities
-            .get(aircraft)
-            .zip(sim.substrate.entities.get(sender))
-    }) else {
+    let Some((transport, passenger)) =
+        sender.and_then(|sender| entities.get(aircraft).zip(entities.get(sender)))
+    else {
         return RadioResponse::None;
     };
-    let Some(object) = entity_object_type(&sim.interner, transport, rules) else {
+    let Some(object) = entity_object_type(interner, transport, rules) else {
         return RadioResponse::None;
     };
     let ares = rules.ares_form();
@@ -1659,8 +1794,8 @@ fn aircraft_can_enter_radio(
     if aircraft_refuses_radio(transport)
         || object.passengers == 0
         || !crate::sim::combat::combat_weapon::is_ally_by_object(
-            Some(&sim.house_alliances),
-            &sim.interner,
+            Some(alliances),
+            interner,
             transport.owner(),
             passenger.owner(),
         )
@@ -1675,7 +1810,7 @@ fn aircraft_can_enter_radio(
         return RadioResponse::Negatory;
     }
     if ares
-        && let Some(from_type) = entity_object_type(&sim.interner, passenger, rules)
+        && let Some(from_type) = entity_object_type(interner, passenger, rules)
         && !object
             .techno_combat()
             .movement()
@@ -1712,7 +1847,9 @@ fn aircraft_dock_now(
             .unwrap()
             .close_door(ticks, now);
     }
-    if sender.is_some_and(|sender| sim.is_evacuation_civilian(sender, rules)) {
+    if sender.is_some_and(|sender| {
+        is_evacuation_civilian(&sim.substrate.entities, &sim.interner, sender, rules)
+    }) {
         sim.assign_target_represented(aircraft, None, rules, effects)
             .expect("civilian evacuation aircraft target");
         sim.assign_aircraft_destination(aircraft, None, rules, effects);
@@ -1805,7 +1942,11 @@ fn aircraft_docking(
         .get(aircraft)
         .and_then(|entity| entity.seldom.radio_contacts.slot(0))
     {
-        sim.object_deselect(contact);
+        object_deselect(
+            &mut sim.substrate.entities,
+            &mut sim.lifecycle_outputs,
+            contact,
+        );
     }
     RadioResponse::Roger
 }
@@ -1860,7 +2001,13 @@ fn aircraft_move_here(
         None => MissionType::Move,
     };
     let now = sim.session.binary_frame();
-    let _ = sim.mission_queue_exact(
+    let _ = mission_queue_exact(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         aircraft,
         MissionId::from_known(mission),
         0,
@@ -1876,8 +2023,13 @@ fn aircraft_move_here(
 /// Fly that is not moving (`Is_Moving`), or one with no NavCom, answers
 /// ROGER; one moving toward a NavCom answers NEGATORY unless it is
 /// AirportBound and that NavCom is the cell it is in.
-fn aircraft_need_to_move(sim: &Simulation, aircraft: u64, rules: &RuleSet) -> RadioResponse {
-    let Some(entity) = sim.substrate.entities.get(aircraft) else {
+fn aircraft_need_to_move(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    aircraft: u64,
+    rules: &RuleSet,
+) -> RadioResponse {
+    let Some(entity) = entities.get(aircraft) else {
         return RadioResponse::None;
     };
     if !crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false) {
@@ -1886,7 +2038,7 @@ fn aircraft_need_to_move(sim: &Simulation, aircraft: u64, rules: &RuleSet) -> Ra
     let Some(nav_com) = entity.navigation.nav_com() else {
         return RadioResponse::Roger;
     };
-    let airport_bound = sim
+    let airport_bound = interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.airport_bound);
     let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
@@ -1913,12 +2065,17 @@ fn foot_receive(
 ) -> RadioResponse {
     match msg {
         RadioMessage::MoveToCell => foot_move_here(sim, foot, payload, rules, effects),
-        RadioMessage::NeedToMove => foot_need_to_move(sim, foot),
+        RadioMessage::NeedToMove => foot_need_to_move(&sim.substrate.entities, foot),
         RadioMessage::RunAway => {
             foot_run_away(sim, foot, rules, effects);
             techno_receive(sim, foot, sender, msg, payload, rules, effects)
         }
-        RadioMessage::IsOccupied => foot_is_occupied(sim, foot, sender),
+        RadioMessage::IsOccupied => foot_is_occupied(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            foot,
+            sender,
+        ),
         // Foot4D900E..4D9028: a live NavCom blocks the repair request before
         // the shared Techno cost/heal/payment receiver is reached.
         RadioMessage::RepairTick => {
@@ -1976,7 +2133,13 @@ fn foot_move_here(
     if entity.mission.effective() == MissionId::from_known(MissionType::Guard)
         && entity.mission.queued() == MissionId::NONE
     {
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             foot,
             MissionId::from_known(MissionType::Move),
             0,
@@ -1991,7 +2154,17 @@ fn foot_move_here(
         .get(foot)
         .is_some_and(|e| e.mission.queued() == MissionId::from_known(MissionType::Enter))
     {
-        sim.mission_host_promote(foot, now, rules);
+        mission_host_promote(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            foot,
+            now,
+            rules,
+        );
     }
     // 0x004D91E1..0x004D91EB: the class setter vt+0x480(*P, 1).
     let _ = sim.assign_destination_represented(foot, payload.target, rules, effects);
@@ -2030,18 +2203,40 @@ fn foot_run_away(sim: &mut Simulation, foot: u64, rules: &RuleSet, effects: &mut
     };
     // 0x004D9055..0x004D9082: Sleep → Queue(Guard), Ready → Commence.
     if mission(sim) == MissionId::from_known(MissionType::Sleep) {
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             foot,
             MissionId::from_known(MissionType::Guard),
             0,
             now,
             &LiveReadyInputProvider { rules },
         );
-        sim.mission_host_promote(foot, now, rules);
+        mission_host_promote(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            foot,
+            now,
+            rules,
+        );
     }
     // 0x004D9088..0x004D909F: Enter → Queue(Guard).
     if mission(sim) == MissionId::from_known(MissionType::Enter) {
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             foot,
             MissionId::from_known(MissionType::Guard),
             0,
@@ -2067,8 +2262,8 @@ fn foot_run_away(sim: &mut Simulation, foot: u64, rules: &RuleSet, effects: &mut
 /// NEED_TO_MOVE, Foot case 0x13 (`0x004D90E8`): ROGER with no NavCom or a
 /// stopped locomotor, NEGATORY while moving to one. The `*P = NavCom` write
 /// has no represented reader (the DOCKING caller overwrites it).
-fn foot_need_to_move(sim: &Simulation, foot: u64) -> RadioResponse {
-    let Some(entity) = sim.substrate.entities.get(foot) else {
+fn foot_need_to_move(entities: &EntityStore, foot: u64) -> RadioResponse {
+    let Some(entity) = entities.get(foot) else {
         return RadioResponse::None;
     };
     if entity.navigation.nav_com().is_some()
@@ -2527,9 +2722,15 @@ mod tests {
     };
     use crate::sim::world::Simulation;
 
-    fn spawn_refinery(sim: &mut Simulation, sid: u64, owner: &str, capacity: usize) {
-        let owner_id = sim.interner.intern(owner);
-        let type_id = sim.interner.intern("GAREFN");
+    fn spawn_refinery(
+        entities: &mut crate::sim::entity_store::EntityStore,
+        interner: &mut crate::sim::intern::StringInterner,
+        sid: u64,
+        owner: &str,
+        capacity: usize,
+    ) {
+        let owner_id = interner.intern(owner);
+        let type_id = interner.intern("GAREFN");
         let mut ge = GameEntity::new_at_frame_zero_for_test(
             sid,
             10,
@@ -2545,12 +2746,17 @@ mod tests {
             false,
         );
         ge.seldom.radio_contacts.set_capacity(capacity);
-        sim.substrate.entities.insert(ge);
+        entities.insert(ge);
     }
 
-    fn spawn_miner(sim: &mut Simulation, sid: u64, owner: &str) {
-        let owner_id = sim.interner.intern(owner);
-        let type_id = sim.interner.intern("HARV");
+    fn spawn_miner(
+        entities: &mut crate::sim::entity_store::EntityStore,
+        interner: &mut crate::sim::intern::StringInterner,
+        sid: u64,
+        owner: &str,
+    ) {
+        let owner_id = interner.intern(owner);
+        let type_id = interner.intern("HARV");
         let ge = GameEntity::new_at_frame_zero_for_test(
             sid,
             12,
@@ -2565,13 +2771,18 @@ mod tests {
             5,
             true,
         );
-        sim.substrate.entities.insert(ge);
+        entities.insert(ge);
     }
 
-    fn spawn_bunker(sim: &mut Simulation, sid: u64, owner: &str) {
+    fn spawn_bunker(
+        entities: &mut crate::sim::entity_store::EntityStore,
+        interner: &mut crate::sim::intern::StringInterner,
+        sid: u64,
+        owner: &str,
+    ) {
         use crate::sim::docking::bunker_install::BunkerRuntime;
-        let owner_id = sim.interner.intern(owner);
-        let type_id = sim.interner.intern("NATBNK");
+        let owner_id = interner.intern(owner);
+        let type_id = interner.intern("NATBNK");
         let mut ge = GameEntity::new_at_frame_zero_for_test(
             sid,
             10,
@@ -2587,7 +2798,7 @@ mod tests {
             false,
         );
         ge.building.bunker_runtime = Some(BunkerRuntime::idle());
-        sim.substrate.entities.insert(ge);
+        entities.insert(ge);
     }
 
     /// Ares UnitClass_ReceivedRadioCommand_BySize1 (1004C150, hook
@@ -2673,14 +2884,16 @@ mod tests {
         .expect("rules parse")
     }
 
-    fn spawn_tank(sim: &mut Simulation, sid: u64, owner: &str, type_name: &str) {
-        spawn_miner(sim, sid, owner);
-        let tank = sim.interner.intern(type_name);
-        sim.substrate
-            .entities
-            .get_mut(sid)
-            .unwrap()
-            .set_type_ref_for_test(tank);
+    fn spawn_tank(
+        entities: &mut crate::sim::entity_store::EntityStore,
+        interner: &mut crate::sim::intern::StringInterner,
+        sid: u64,
+        owner: &str,
+        type_name: &str,
+    ) {
+        spawn_miner(entities, interner, sid, owner);
+        let tank = interner.intern(type_name);
+        entities.get_mut(sid).unwrap().set_type_ref_for_test(tank);
     }
 
     fn infantry_output_link(weapons_factory: bool) -> (Simulation, crate::rules::ruleset::RuleSet) {
@@ -2692,7 +2905,13 @@ mod tests {
         )))
         .unwrap();
         let mut sim = Simulation::with_seed(31);
-        spawn_refinery(&mut sim, 2, "Americans", 3);
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            3,
+        );
         let type_ref = sim.intern("GAPILE");
         let building = sim.substrate.entities.get_mut(2).unwrap();
         building.set_type_ref_for_test(type_ref);
@@ -2767,7 +2986,7 @@ mod tests {
         }
         crate::sim::radio::take_transmit_log();
         clear_test_trace();
-        let rng = sim.rng_state();
+        let rng = crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(
             transmit(
                 &mut sim,
@@ -2812,7 +3031,10 @@ mod tests {
             assert!(entity.has_live_contact_with(peer));
             assert_eq!(entity.seldom.tether.partner(), Some(peer));
         }
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
     }
 
     /// Original P2 human GAPILE output:51A80C→43CDDD→6F4C29; all three
@@ -2833,7 +3055,8 @@ mod tests {
                 .radio_contacts
                 .set_slot(2, 99);
         }
-        let rng_before = sim.rng_state();
+        let rng_before =
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
         assert_eq!(
             transmit(
@@ -2870,7 +3093,10 @@ mod tests {
             assert_eq!(entity.seldom.radio_contacts.slot(1), None);
             assert_eq!(entity.seldom.radio_contacts.slot(2), Some(99));
         }
-        assert_eq!(sim.rng_state(), rng_before);
+        assert_eq!(
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng_before
+        );
     }
 
     /// Building43CDE2 re-reads its type after the common release. Native
@@ -2907,7 +3133,8 @@ mod tests {
     fn dirty_gapile_mark_refresh_acknowledges_without_a_second_presence_transaction() {
         let (mut sim, rules) = infantry_output_link(false);
         let before = serde_json::to_value(sim.substrate.entities.get(2).unwrap()).unwrap();
-        let rng_before = sim.rng_state();
+        let rng_before =
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let lifecycle_before = sim.lifecycle_test_events_for_test().to_vec();
         assert!(!Simulation::mark_entity_refresh(&sim.substrate, 2));
         assert_eq!(
@@ -2926,7 +3153,10 @@ mod tests {
             serde_json::to_value(sim.substrate.entities.get(2).unwrap()).unwrap(),
             before
         );
-        assert_eq!(sim.rng_state(), rng_before);
+        assert_eq!(
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng_before
+        );
         assert_eq!(sim.lifecycle_test_events_for_test(), lifecycle_before);
         assert_eq!(
             take_test_trace(),
@@ -2971,11 +3201,40 @@ mod tests {
         use crate::sim::mission::{MissionId, MissionType};
         let rules = bunker_rules();
         let mut sim = Simulation::new();
-        spawn_bunker(&mut sim, 2, "Americans");
-        spawn_tank(&mut sim, 1, "Americans", "TANK");
-        spawn_tank(&mut sim, 3, "Soviets", "TANK");
-        spawn_tank(&mut sim, 4, "Americans", "NOGUN");
-        spawn_tank(&mut sim, 5, "Americans", "TANK");
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+        spawn_tank(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+            "TANK",
+        );
+        spawn_tank(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            3,
+            "Soviets",
+            "TANK",
+        );
+        spawn_tank(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            4,
+            "Americans",
+            "NOGUN",
+        );
+        spawn_tank(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            5,
+            "Americans",
+            "TANK",
+        );
 
         assert_eq!(can_enter(&mut sim, 1, 2, &rules), RadioResponse::Roger);
         // 0x0043C311..0x0043C323: a sender of a house it is not allied with.
@@ -3027,8 +3286,19 @@ mod tests {
     fn bunker_docking_rechecks_eligibility_only_for_an_existing_contact() {
         let rules = bunker_rules();
         let mut sim = Simulation::new();
-        spawn_bunker(&mut sim, 2, "Americans");
-        spawn_tank(&mut sim, 1, "Americans", "NOGUN");
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+        spawn_tank(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+            "NOGUN",
+        );
         let docking = |sim: &mut Simulation| {
             transmit(
                 sim,
@@ -3093,8 +3363,19 @@ mod tests {
                 .unwrap()
         };
         let mut sim = Simulation::new();
-        spawn_bunker(&mut sim, 2, "Americans");
-        spawn_tank(&mut sim, 1, "Americans", "TANK");
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+        spawn_tank(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+            "TANK",
+        );
 
         sim.substrate
             .entities
@@ -3129,9 +3410,25 @@ mod tests {
     #[test]
     fn refinery_full_second_hello_is_negatory_no_evict() {
         let mut sim = Simulation::new();
-        spawn_refinery(&mut sim, 2, "Americans", 1);
-        spawn_miner(&mut sim, 1, "Americans");
-        spawn_miner(&mut sim, 3, "Americans");
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            1,
+        );
+        spawn_miner(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+        );
+        spawn_miner(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            3,
+            "Americans",
+        );
 
         assert_eq!(hello(&mut sim, 1, 2), RadioResponse::Roger);
         // Capacity-1 receiver denies the second HELLO without evicting Contacts[0].
@@ -3156,9 +3453,23 @@ mod tests {
         )
         .unwrap();
         let mut sim = Simulation::new();
-        spawn_refinery(&mut sim, 2, "Americans", 1);
-        spawn_miner(&mut sim, 1, "Americans");
-        assert_eq!(super::dock_unload_facing(&sim, 1, &rules), 0x4000);
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            1,
+        );
+        spawn_miner(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+        );
+        assert_eq!(
+            super::dock_unload_facing(&sim.substrate.entities, &sim.interner, 1, &rules),
+            0x4000
+        );
         sim.substrate
             .entities
             .get_mut(1)
@@ -3166,14 +3477,23 @@ mod tests {
             .seldom
             .radio_contacts
             .insert(2);
-        assert_eq!(super::dock_unload_facing(&sim, 1, &rules), 0x8000);
+        assert_eq!(
+            super::dock_unload_facing(&sim.substrate.entities, &sim.interner, 1, &rules),
+            0x8000
+        );
     }
 
     #[test]
     fn enemy_hello_is_negatory() {
         let mut sim = Simulation::new();
-        spawn_refinery(&mut sim, 2, "Americans", 1);
-        spawn_miner(&mut sim, 1, "Soviets");
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            1,
+        );
+        spawn_miner(&mut sim.substrate.entities, &mut sim.interner, 1, "Soviets");
 
         // Owner-mismatch ally gate denies the cross-owner HELLO.
         assert_eq!(hello(&mut sim, 1, 2), RadioResponse::Negatory);
@@ -3201,13 +3521,24 @@ mod tests {
         ))
         .unwrap();
         let mut sim = Simulation::new();
-        spawn_refinery(&mut sim, 2, "Americans", 1);
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            1,
+        );
         sim.substrate
             .entities
             .get_mut(2)
             .unwrap()
             .set_type_ref_for_test(sim.interner.intern("GAAIRC"));
-        spawn_miner(&mut sim, 1, "Americans");
+        spawn_miner(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+        );
         {
             let plane = sim.substrate.entities.get_mut(1).unwrap();
             plane.set_category_for_test(EntityCategory::Aircraft);
@@ -3266,14 +3597,25 @@ mod tests {
         ))
         .unwrap();
         let mut sim = Simulation::new();
-        spawn_refinery(&mut sim, 2, "Americans", 1);
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            1,
+        );
         {
             let dock = sim.substrate.entities.get_mut(2).unwrap();
             dock.set_type_ref_for_test(sim.interner.intern("GAAIRC"));
             dock.position.set_rx_for_test(10);
             dock.position.set_ry_for_test(10);
         }
-        spawn_miner(&mut sim, 1, "Americans");
+        spawn_miner(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+        );
         {
             let plane = sim.substrate.entities.get_mut(1).unwrap();
             plane.set_category_for_test(EntityCategory::Aircraft);
@@ -3349,10 +3691,33 @@ mod tests {
     #[test]
     fn lifecycle_authority_limbo_break_uses_sparse_slot_order() {
         let mut sim = Simulation::new();
-        spawn_miner(&mut sim, 1, "Americans");
-        spawn_refinery(&mut sim, 2, "Americans", 1);
-        spawn_refinery(&mut sim, 3, "Americans", 1);
-        spawn_refinery(&mut sim, 4, "Americans", 1);
+        spawn_miner(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+        );
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            1,
+        );
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            3,
+            "Americans",
+            1,
+        );
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            4,
+            "Americans",
+            1,
+        );
 
         let sender = sim.substrate.entities.get_mut(1).unwrap();
         sender.seldom.radio_contacts.set_capacity(4);
@@ -3420,8 +3785,19 @@ mod tests {
     #[test]
     fn lifecycle_authority_break_sender_is_clear_before_receiver_effect() {
         let mut sim = Simulation::new();
-        spawn_refinery(&mut sim, 2, "Americans", 1);
-        spawn_miner(&mut sim, 1, "Americans");
+        spawn_refinery(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            1,
+        );
+        spawn_miner(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+        );
         assert_eq!(hello(&mut sim, 1, 2), RadioResponse::Roger);
         transmit(
             &mut sim,
@@ -3490,8 +3866,18 @@ mod tests {
             EntityCategory::Aircraft,
         ] {
             let mut sim = Simulation::new();
-            spawn_miner(&mut sim, 1, "Americans");
-            spawn_miner(&mut sim, 2, "Americans");
+            spawn_miner(
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                1,
+                "Americans",
+            );
+            spawn_miner(
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                2,
+                "Americans",
+            );
             sim.substrate
                 .entities
                 .get_mut(2)
@@ -3546,8 +3932,18 @@ mod tests {
     #[test]
     fn lifecycle_authority_stale_break_contact_is_idempotent() {
         let mut sim = Simulation::new();
-        spawn_miner(&mut sim, 1, "Americans");
-        spawn_miner(&mut sim, 2, "Americans");
+        spawn_miner(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+        );
+        spawn_miner(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
         sim.substrate
             .entities
             .get_mut(1)
@@ -3703,7 +4099,8 @@ mod tests {
                     crate::sim::occupancy::CellListInsertion::AppendBuilding,
                 );
             }
-            let before = sim.rng_state();
+            let before =
+                crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             let sender = (!input["no_sender"].as_bool().unwrap_or(false)).then_some(2);
             let response = super::receive_radio(
                 &mut sim,
@@ -3720,7 +4117,12 @@ mod tests {
                 "{}",
                 input["name"]
             );
-            assert_eq!(sim.rng_state(), before, "{}", input["name"]);
+            assert_eq!(
+                crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                before,
+                "{}",
+                input["name"]
+            );
         }
     }
 
@@ -3774,7 +4176,16 @@ mod tests {
             ));
 
         assert_eq!(
-            super::can_load_query(&sim, 1, 2, &rules),
+            super::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                1,
+                2,
+                &rules
+            ),
             RadioResponse::Roger
         );
         assert!(crate::sim::passenger::can_enter_transport(
@@ -3799,7 +4210,16 @@ mod tests {
             .unwrap()
             .set_owner_for_test(foreign);
         assert_eq!(
-            super::can_load_query(&sim, 1, 2, &rules),
+            super::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                1,
+                2,
+                &rules
+            ),
             RadioResponse::None
         );
         sim.substrate
@@ -3813,13 +4233,31 @@ mod tests {
         ini.merge(&IniFile::from_str("[SHAD]\nPassengers=-1\n"));
         let negative = RuleSet::from_ini(&ini).unwrap();
         assert_eq!(
-            super::can_load_query(&sim, 1, 2, &negative),
+            super::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                1,
+                2,
+                &negative
+            ),
             RadioResponse::Negatory
         );
         ini.merge(&IniFile::from_str("[SHAD]\nPassengers=0\n"));
         let zero = RuleSet::from_ini(&ini).unwrap();
         assert_eq!(
-            super::can_load_query(&sim, 1, 2, &zero),
+            super::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                1,
+                2,
+                &zero
+            ),
             RadioResponse::None
         );
     }
@@ -3893,14 +4331,32 @@ mod tests {
         }
 
         assert_eq!(
-            super::can_load_query(&sim, 1, 2, &rules),
+            super::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                1,
+                2,
+                &rules
+            ),
             RadioResponse::Roger
         );
         assert!(crate::sim::passenger::can_enter_transport(
             &sim, &rules, 2, 1
         ));
         assert_eq!(
-            super::can_load_query(&sim, 1, 3, &rules),
+            super::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                1,
+                3,
+                &rules
+            ),
             RadioResponse::None
         );
         sim.substrate
@@ -3912,7 +4368,16 @@ mod tests {
             .unwrap()
             .set_passengers_for_test(vec![90, 91]);
         assert_eq!(
-            super::can_load_query(&sim, 1, 2, &rules),
+            super::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                1,
+                2,
+                &rules
+            ),
             RadioResponse::Negatory
         );
     }
@@ -3969,11 +4434,29 @@ mod tests {
                 ));
         }
         assert_eq!(
-            super::can_load_query(&sim, 1, 2, &rules),
+            super::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                1,
+                2,
+                &rules
+            ),
             RadioResponse::Roger
         );
         assert_eq!(
-            super::can_load_query(&sim, 1, 3, &rules),
+            super::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                1,
+                3,
+                &rules
+            ),
             RadioResponse::Negatory
         );
     }

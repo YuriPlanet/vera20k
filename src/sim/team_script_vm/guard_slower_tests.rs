@@ -7,6 +7,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
+use crate::sim::trigger_runtime::install_team_ai_registry;
 
 #[test]
 fn retail_guard_slower_center_keeps_yuri_within_stray() {
@@ -141,7 +142,13 @@ impl Fixture {
         let owner = sim.interner.intern("YuriCountry");
         sim.houses
             .register(HouseState::new(owner, 0, None, false, 0, 10));
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         let team_type = sim.interner.get("05FBBBEC-G").unwrap();
         assert_eq!(
             sim.team_script_vm.team_type_ini[&team_type].guard_slower,

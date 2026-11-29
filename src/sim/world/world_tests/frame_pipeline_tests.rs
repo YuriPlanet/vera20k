@@ -3,10 +3,19 @@
 //! completion, app frame output delivery and the runtime frame call order.
 
 use super::*;
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_departed_senders;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::lifecycle::reveal_particle_system;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::master_frame::take_frame_step_trace;
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_frame_upkeep::next_frame_hashes_state;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 
 fn game_speed_command_sim() -> (Simulation, crate::sim::intern::InternedId) {
     let mut sim = Simulation::with_seed(0x5EED_0001);
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
     let owner = sim.interner.intern("Local");
     sim.houses
         .register(crate::sim::house_state::HouseState::new(
@@ -151,7 +160,7 @@ fn game_speed_transition_applies_at_ingress_before_triggers_and_hash() {
         FrameStep::LightningStorm,
         FrameStep::LogicVector,
     ];
-    let trace = sim.take_frame_step_trace();
+    let trace = take_frame_step_trace(&mut sim.frame_step_trace);
     let visited: Vec<_> = trace
         .into_iter()
         .filter(|step| order.contains(step))
@@ -175,9 +184,14 @@ fn live_game_speed_event_decodes_and_applies_within_its_frame() {
     }
     .encode()
     .expect("encode 0x0D notice");
-    let decoded = sim
-        .decode_native_command_record(&record, 1)
-        .expect("a 0x0D record decodes");
+    let decoded = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        1,
+    )
+    .expect("a 0x0D record decodes");
     assert_eq!(decoded.owner, owner);
     assert_eq!(decoded.payload, Command::LiveGameSpeed { speed: 5 });
 
@@ -242,12 +256,12 @@ fn building_on_off_line_opcodes_decode_direction_and_target() {
     .encode()
     .expect("encode 0x02 Off Line");
 
-    let decoded_on = sim
-        .decode_native_command_record(&on, 1)
-        .expect("0x01 decodes");
-    let decoded_off = sim
-        .decode_native_command_record(&off, 1)
-        .expect("0x02 decodes");
+    let decoded_on =
+        decode_native_command_record(&sim.substrate.entities, &sim.session, &sim.houses, &on, 1)
+            .expect("0x01 decodes");
+    let decoded_off =
+        decode_native_command_record(&sim.substrate.entities, &sim.session, &sim.houses, &off, 1)
+            .expect("0x02 decodes");
     assert_eq!(decoded_on.owner, owner);
     assert_eq!(
         decoded_on.payload,
@@ -354,9 +368,12 @@ fn a_state_hash_interval_selects_frames_by_tick() {
     let first = sim.advance_tick(&[], None, None, None, 67);
     assert!(first.frame_committed);
     assert_eq!(first.state_hash, None);
-    sim.hash_state_every(std::num::NonZeroU64::new(3).unwrap());
+    hash_state_every(
+        &mut sim.state_hash_interval,
+        std::num::NonZeroU64::new(3).unwrap(),
+    );
     for step in 1..=6 {
-        let foretold = sim.next_frame_hashes_state();
+        let foretold = next_frame_hashes_state(&sim.state_hash_interval, sim.session.tick());
         let result = sim.advance_tick(&[], None, None, None, 67);
         assert_eq!(
             result.tick,
@@ -384,7 +401,7 @@ fn a_state_hash_interval_selects_frames_by_tick() {
 fn a_match_ending_frame_hashes_between_intervals() {
     let (mut sim, owner) = game_speed_command_sim();
     let interval = crate::sim::replay::PLAY_HASH_INTERVAL;
-    sim.hash_state_every(interval);
+    hash_state_every(&mut sim.state_hash_interval, interval);
     let committed = sim.advance_tick(&[], None, None, None, 67);
     assert!(committed.frame_committed);
     assert_eq!(committed.state_hash, None, "tick {}", committed.tick);
@@ -476,7 +493,7 @@ fn a_tournament_players_exit_flags_their_house_on_the_remaining_peers() {
         ));
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
-    sim.install_wol_start(1, Default::default());
+    install_wol_start(&mut sim.session, 1, Default::default());
     sim.session.set_current_house_for_test(Some(local));
 
     let exit = CommandEnvelope::new(leaver, 1, Command::ExitMatch);
@@ -486,7 +503,7 @@ fn a_tournament_players_exit_flags_their_house_on_the_remaining_peers() {
     let house = sim.houses.get(&leaver).unwrap();
     assert!(house.is_to_die() || house.has_lost());
     assert_eq!(
-        sim.take_departed_senders(),
+        take_departed_senders(&mut sim.departed_senders),
         [sim.houses.index_of(leaver).unwrap() as i8]
     );
 }
@@ -515,7 +532,7 @@ fn network_modal_does_not_execute_game_speed_ingress() {
 
 fn animation_boundary_fixture() -> (Simulation, RuleSet) {
     let mut sim = Simulation::with_seed(0xA11A_7100);
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
     let ini = IniFile::from_str("[InfantryTypes]\n0=E1\n\n[E1]\nStrength=100\n");
     let art = IniFile::from_str(
         "[E1]\nSequence=TestSequence\n\
@@ -563,7 +580,7 @@ fn particle_frame_boundary_fixture(frame_count: u16) -> (Simulation, RuleSet) {
     rules.set_effect_frame_count_for_test("SMOKEIMG", frame_count, frame_count);
 
     let mut sim = Simulation::with_seed(0xEFFE_C705);
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
     let stable_id = sim.substrate.allocate_stable_id();
     let particle = Particle::new(
         ParticleTypeId(0),
@@ -581,7 +598,15 @@ fn particle_frame_boundary_fixture(frame_count: u16) -> (Simulation, RuleSet) {
         system.set_done_spawning_for_test(true);
         system
     });
-    assert!(sim.reveal_particle_system(stable_id));
+    assert!(reveal_particle_system(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        stable_id
+    ));
     (sim, rules)
 }
 
@@ -645,7 +670,7 @@ fn advance_tick_finishes_dying_infantry_from_rules_catalog() {
         RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).expect("dying infantry rules");
     rules.install_art_data(ArtRegistry::from_ini(&art_ini));
     let mut sim = Simulation::new();
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
     let id = sim
         .spawn_object("E1", "Americans", 4, 4, 0, &rules)
         .expect("spawn infantry");
@@ -752,7 +777,7 @@ fn terminal_master_frame_visits_class_sequence_before_exit_without_frame_commit(
 #[test]
 fn app_frame_output_transfers_pre_tick_sound_exactly_once_without_hash_change() {
     let mut sim = Simulation::new();
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
     sim.sound_events.emit(SimSoundEvent::AnimationStarted {
         anim_id: 9,
         sound_id: crate::rules::ruleset::SoundName::Unlisted("WaterfallLoop".into()),
@@ -795,10 +820,21 @@ fn app_frame_output_transfers_pre_tick_sound_exactly_once_without_hash_change() 
 fn app_frame_output_finalizes_overlay_navigation_and_delivers_updates_once() {
     let (rules, _) = gsi_04_07_wall_sell_rules(false, false);
     let mut sim = Simulation::new();
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
     *sim.resolved_terrain = Some(gsi_04_10_clear_terrain(4, 4));
     *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(4, 4));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     let owner = sim.interner.intern("WallOwner");
     sim.overlay_grid
         .as_mut()
@@ -872,7 +908,18 @@ fn terminal_app_frame_finalizes_overlay_updates_before_hash() {
     let mut sim = Simulation::new();
     *sim.resolved_terrain = Some(terrain);
     *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(2, 1));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     {
         let grid = sim.overlay_grid.as_mut().expect("overlay grid");
         grid.place_overlay(0, 0, 0, 3);
@@ -998,7 +1045,14 @@ fn mission_host_counter_changes_state_hash() {
         .entities
         .insert(GameEntity::test_default(1, "E1", "Americans", 3, 3));
     *sim.interner = crate::sim::intern::test_interner();
-    sim.set_logic_order_for_test(vec![1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1],
+    );
     let before = sim.state_hash();
     sim.object_ai_stage(None);
     let after = sim.state_hash();
@@ -1035,9 +1089,23 @@ fn runtime_frame_call_order_matches_the_app_seam() {
     );
     let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);
     runtime.resources_mut().rules = rules;
-    runtime.simulation.queue_command(select);
+    queue_command(
+        &runtime.simulation.session,
+        &mut runtime.simulation.pending_commands,
+        &runtime.simulation.local_commands,
+        &runtime.simulation.dispatch_reserved_slots,
+        &mut runtime.simulation.frame_command_admissions,
+        *runtime.simulation.replaying_recorded_commands,
+        select,
+    );
 
-    assert!(runtime.simulation.take_due_commands().is_empty());
+    assert!(
+        take_due_commands(
+            &runtime.simulation.session,
+            &mut runtime.simulation.pending_commands
+        )
+        .is_empty()
+    );
     let _ = runtime
         .advance_frame(
             &[],
@@ -1047,7 +1115,10 @@ fn runtime_frame_call_order_matches_the_app_seam() {
         )
         .expect("fixture frame must complete");
 
-    let due = runtime.simulation.take_due_commands();
+    let due = take_due_commands(
+        &runtime.simulation.session,
+        &mut runtime.simulation.pending_commands,
+    );
     assert_eq!(due.len(), 1);
     let output = runtime
         .advance_frame(
@@ -1067,7 +1138,13 @@ fn runtime_frame_call_order_matches_the_app_seam() {
             .is_some_and(|e| e.seldom.selection.is_selected()),
         "a due command executes in the runtime frame that drained it"
     );
-    assert!(runtime.simulation.take_due_commands().is_empty());
+    assert!(
+        take_due_commands(
+            &runtime.simulation.session,
+            &mut runtime.simulation.pending_commands
+        )
+        .is_empty()
+    );
 }
 
 /// A frame is one native logic frame however fast the host paced it, so the

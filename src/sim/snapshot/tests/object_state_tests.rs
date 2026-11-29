@@ -3,6 +3,8 @@
 //! each checked against the restored state hash.
 
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 
 #[test]
 fn signed_actual_and_estimated_health_survive_save_restore_independently() {
@@ -1316,7 +1318,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         system.set_target_coords_for_test(glam::IVec3::ZERO);
         system
     });
-    sim.set_next_stable_object_id_for_test(5);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 5);
     let owner = sim.interner.intern("ComputerIQ");
     let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, false, 0, 51);
     house.set_current_iq_for_test(2);

@@ -5,6 +5,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::process_owner::NativeScenarioRulesPrefix;
 use crate::sim::campaign_carry_over::CampaignCarryOver;
 use crate::sim::world::TickLane;
+use crate::sim::world::intern_rule_type_ids;
 
 fn campaign_perimeter(
     expansions: usize,
@@ -32,7 +33,7 @@ fn campaign_perimeter(
     let mut sim = Simulation::with_seed(0x5082C0);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .initialize_campaign_startup(1, 1, None, 0, CampaignCarryOver::CLEARED, None)

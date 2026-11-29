@@ -29,12 +29,17 @@ use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::components::NavTargetRef;
 use crate::sim::miner::{CargoBale, MinerState, ResourceType};
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::FacingClass;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::sim_state_access::install_session_admission;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -246,12 +251,22 @@ fn virtual_purifiers_use_admitted_rules_and_the_raw_human_byte() {
         (campaign, custom_rules, true, 0),
     ] {
         let mut sim = Simulation::new();
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
         let owner = sim.intern("Americans");
         let mut house = HouseState::new(owner, 0, None, human, 0, 10);
         house.set_player_control_for_test(true);
         sim.houses.register(house);
-        assert_eq!(effective_purifier_count(&sim, &rules, owner), expected);
+        assert_eq!(
+            effective_purifier_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner
+            ),
+            expected
+        );
     }
 }
 
@@ -274,7 +289,10 @@ fn virtual_purifier_wrap_and_saved_payment_use_native_inputs() {
     scene.rules.general.ai_virtual_purifiers = [i32::MAX; 3];
     assert_eq!(
         crate::sim::miner::miner_system::effective_purifier_count(
-            &scene.sim,
+            &scene.sim.substrate.entities,
+            &scene.sim.interner,
+            &scene.sim.session,
+            &scene.sim.houses,
             &scene.rules,
             scene.sim.interner.get("Americans").unwrap()
         ),
@@ -289,7 +307,16 @@ fn virtual_purifier_wrap_and_saved_payment_use_native_inputs() {
         crate::rules::tiberium_type::TiberiumTypeId(row["input"]["slot"].as_u64().unwrap() as u8);
     let bales = row["input"]["bales"].as_i64().unwrap() as i32;
     for sim in [&mut scene.sim, &mut restored] {
-        crate::sim::miner::pay_refinery_owner(sim, &scene.rules, scene.refinery, slot, bales);
+        crate::sim::miner::pay_refinery_owner(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            &scene.rules,
+            scene.refinery,
+            slot,
+            bales,
+        );
         let owner = sim.interner.get("Americans").unwrap();
         assert_eq!(
             (
@@ -399,8 +426,8 @@ pub(super) fn world_with(
     );
     assert!(zones.hierarchy_for(MovementZone::Normal).is_some());
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     *sim.playfield_bounds = Some(bounds);
     *sim.playfield_size_height = Some(32);
     sim.session.set_map_width_for_test(33);
@@ -409,7 +436,17 @@ pub(super) fn world_with(
     *sim.bridge_state = Some(bridges);
     *sim.zone_grid = Some(zones.into());
     *sim.path_grid = Some(Arc::new(path));
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     sim
 }
 
@@ -572,17 +609,22 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         .mission_assign_exact(miner, MissionId::from_known(current), frame)
         .unwrap();
     if let Some(queued) = input["queued"].as_str() {
-        s.sim
-            .mission_queue_exact(
-                miner,
-                MissionId::from_known(mission(queued)),
-                0,
-                frame,
-                &LiveReadyInputProvider {
-                    rules: crate::rules::ruleset::RuleSet::empty_for_test(),
-                },
-            )
-            .unwrap();
+        mission_queue_exact(
+            &s.sim.substrate.occupancy,
+            &mut s.sim.substrate.entities,
+            &s.sim.interner,
+            &s.sim.houses,
+            s.sim.resolved_terrain.as_ref(),
+            s.sim.session.binary_frame(),
+            miner,
+            MissionId::from_known(mission(queued)),
+            0,
+            frame,
+            &LiveReadyInputProvider {
+                rules: crate::rules::ruleset::RuleSet::empty_for_test(),
+            },
+        )
+        .unwrap();
     }
     let status = input["status"].as_u64().unwrap_or(0) as u32;
     let building_mission = mission(input["refinery_mission"].as_str().unwrap_or("guard"));

@@ -12,6 +12,9 @@ use crate::sim::combat::TargetKind;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::rng::SimRng;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 use crate::sim::world::{Simulation, UninitContext};
 use glam::IVec3;
 use serde_json::{Value, json};
@@ -89,7 +92,7 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
         let name = case["name"].as_str().unwrap();
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 64);
         sim.session.set_binary_frame_for_test(first_frame);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
 
         // Real objects at the stubs' Locations, in the same cells.
@@ -125,7 +128,14 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
             }
             names.insert(id, object["name"].as_str().unwrap());
         }
-        sim.set_logic_order_for_test(Vec::new());
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            Vec::new(),
+        );
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
         *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(case["initial_scenario_rng"].as_str().unwrap());

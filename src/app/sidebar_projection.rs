@@ -184,7 +184,12 @@ impl SidebarSimInputs {
         Self {
             build_options: production::build_options_for_types(sim, rules, owner, types.iter()),
             queue_items: production::queue_view_for_owner(sim, rules, owner),
-            ready_buildings: production::ready_buildings_for_owner(sim, rules, owner),
+            ready_buildings: production::ready_buildings_for_owner(
+                sim.interner(),
+                sim.production(),
+                rules,
+                owner,
+            ),
             credits: crate::app::presentation::sidebar_render::counter_credits(sim, owner),
             power_produced,
             power_drained,
@@ -406,7 +411,8 @@ impl SidebarProjectionState {
             return;
         };
         self.view_basis = None;
-        self.model.apply_cameo_draw_state(&mut view, sim, frame, rules, owner, armed_building);
+        self.model
+            .apply_cameo_draw_state(&mut view, sim, frame, rules, owner, armed_building);
         self.current_view = Some(view);
         // Committed frames only; the world revision moves with them anyway.
         self.view_revision = self.view_revision.wrapping_add(1);
@@ -1817,7 +1823,9 @@ mod tests {
             })
             .collect();
         let mut projection = SidebarProjectionState::default();
-        projection.model.reconcile_fixture(owner, &candidates, 1, false);
+        projection
+            .model
+            .reconcile_fixture(owner, &candidates, 1, false);
         (sim, rules, owner, projection)
     }
 
@@ -1841,18 +1849,30 @@ mod tests {
                 construction_order,
             };
             let mut absent = SidebarProjectionState::default();
-            absent.model.apply_lifecycle_output(&link, Some(owner), ares_way);
+            absent
+                .model
+                .apply_lifecycle_output(&link, Some(owner), ares_way);
             assert!(
                 absent.model.factory_links.is_empty(),
                 "LinkFactory requires a retained entry"
             );
             projection.model.reconcile_factory_links(&sim, owner);
             assert!(
-                projection.model.cameo_factory(&sim, owner, type_id).is_none(),
+                projection
+                    .model
+                    .cameo_factory(&sim, owner, type_id)
+                    .is_none(),
                 "a later draw/reconciliation cannot retry a failed link from the queue head"
             );
-            projection.model.apply_lifecycle_output(&link, Some(owner), ares_way);
-            assert!(projection.model.cameo_factory(&sim, owner, type_id).is_some());
+            projection
+                .model
+                .apply_lifecycle_output(&link, Some(owner), ares_way);
+            assert!(
+                projection
+                    .model
+                    .cameo_factory(&sim, owner, type_id)
+                    .is_some()
+            );
         }
     }
 
@@ -1896,7 +1916,8 @@ mod tests {
             );
             let e1 = visits[0].type_id;
             projection
-                .model.cameos
+                .model
+                .cameos
                 .as_mut()
                 .unwrap()
                 .1
@@ -1961,24 +1982,30 @@ mod tests {
                 name: "E2".into(),
             },
         };
-        projection.model.reconcile_cameos(owner, &[cameo.clone()], 3, &[e2], false);
+        projection
+            .model
+            .reconcile_cameos(owner, &[cameo.clone()], 3, &[e2], false);
         let produce = CameoClick {
             order: Some(CameoOrder::Produce),
             ..CameoClick::default()
         };
-        projection.model.record_cameo_click(&sim, &rules, owner, e2, produce);
+        projection
+            .model
+            .record_cameo_click(&sim, &rules, owner, e2, produce);
         assert_eq!(
             projection.model.cameo_request(e2),
             Some(CameoRequestState::Started)
         );
         assert!(
             projection
-                .model.prediction_categories
+                .model
+                .prediction_categories
                 .contains(&ProductionCategory::Infantry)
         );
         assert!(
             projection
-                .model.prediction_categories
+                .model
+                .prediction_categories
                 .contains(&ProductionCategory::Vehicle),
             "original Infantry mark falls through to its nonnaval Vehicle slot"
         );
@@ -2000,7 +2027,9 @@ mod tests {
                 ..CameoClick::default()
             },
         );
-        projection.model.record_cameo_click(&sim, &rules, owner, e2, produce);
+        projection
+            .model
+            .record_cameo_click(&sim, &rules, owner, e2, produce);
         assert_eq!(
             projection.model.cameo_request(e2),
             Some(CameoRequestState::Held),
@@ -2017,7 +2046,8 @@ mod tests {
         );
         assert!(
             projection
-                .model.prediction_categories
+                .model
+                .prediction_categories
                 .contains(&ProductionCategory::Infantry)
         );
         projection.model.apply_lifecycle_output(
@@ -2035,13 +2065,19 @@ mod tests {
             Some(CameoRequestState::Held),
             "Begin clears its category gate before even a refused builder lookup"
         );
-        projection.model.record_cameo_click(&sim, &rules, owner, e2, produce);
+        projection
+            .model
+            .record_cameo_click(&sim, &rules, owner, e2, produce);
         assert_eq!(
             projection.model.cameo_request(e2),
             Some(CameoRequestState::Started),
             "a retained failed request must not stand in for the cleared first-request gate"
         );
-        let clock = projection.model.cameo_strips().request_clock(cameo.id).unwrap();
+        let clock = projection
+            .model
+            .cameo_strips()
+            .request_clock(cameo.id)
+            .unwrap();
         let mut repriced = cameo.clone();
         repriced.key = CameoKey::Techno {
             own_side: true,
@@ -2051,7 +2087,9 @@ mod tests {
             cost: 300,
             name: "changed comparison key".into(),
         };
-        projection.model.reconcile_cameos(owner, &[repriced], 3, &[], false);
+        projection
+            .model
+            .reconcile_cameos(owner, &[repriced], 3, &[], false);
         assert_eq!(
             projection.model.cameo_strips().request_clock(cameo.id),
             Some(clock),
@@ -2064,20 +2102,32 @@ mod tests {
             Some(owner),
             false,
         );
-        projection.model.reconcile_cameos(owner, &[unavailable], 3, &[], false);
+        projection
+            .model
+            .reconcile_cameos(owner, &[unavailable], 3, &[], false);
         assert!(
             projection.model.cameo_request(e2).is_none(),
             "actual membership removal discards the request"
         );
         for reset in 0..3 {
             projection.model.reset_cameo_seed();
-            projection.model.reconcile_cameos(owner, &[cameo.clone()], 3, &[e2], false);
-            projection.model.record_cameo_click(&sim, &rules, owner, e2, produce);
+            projection
+                .model
+                .reconcile_cameos(owner, &[cameo.clone()], 3, &[e2], false);
+            projection
+                .model
+                .record_cameo_click(&sim, &rules, owner, e2, produce);
             match reset {
                 0 => projection.model.reset_cameo_seed(),
                 1 => projection.clear(),
                 _ => {
-                    projection.model.reconcile_cameos(other_owner, &[cameo.clone()], 3, &[e2], false);
+                    projection.model.reconcile_cameos(
+                        other_owner,
+                        &[cameo.clone()],
+                        3,
+                        &[e2],
+                        false,
+                    );
                 }
             }
             assert!(projection.model.cameo_request(e2).is_none());
@@ -2127,12 +2177,16 @@ mod tests {
                 name: "E2".into(),
             },
         };
-        projection.model.reconcile_cameos(owner, &[cameo], 3, &[e2], false);
+        projection
+            .model
+            .reconcile_cameos(owner, &[cameo], 3, &[e2], false);
         let produce = CameoClick {
             order: Some(CameoOrder::Produce),
             ..CameoClick::default()
         };
-        projection.model.record_cameo_click(&sim, &rules, owner, e2, produce);
+        projection
+            .model
+            .record_cameo_click(&sim, &rules, owner, e2, produce);
         assert_eq!(
             projection.model.cameo_request(e2),
             Some(CameoRequestState::Started)
@@ -2245,7 +2299,8 @@ mod tests {
                 for entry in entries.as_array().unwrap() {
                     let type_id = crate::sim::intern::test_intern(entry["type"].as_str().unwrap());
                     let actual = projection
-                        .model.factory_links
+                        .model
+                        .factory_links
                         .get(&type_id)
                         .map(|link| &registry[link.construction_order as usize]["id"]);
                     assert_eq!(
@@ -2286,13 +2341,17 @@ mod tests {
                 })
             };
             let mut projection = SidebarProjectionState::default();
-            projection.model.reconcile_fixture(owner, &candidates(true), 3, false);
+            projection
+                .model
+                .reconcile_fixture(owner, &candidates(true), 3, false);
             let before = projection.model.cameo_strips().saved_identities();
 
             // FindFactory rejects a Selling producer immediately, but the local
             // House +1FC pass has not run. Strip AI/Draw retain their entries.
             // Native caller/Draw evidence: House 4F927C/4F92E2, Strip 6A8B30/6A9540.
-            let refreshed = projection.model.reconcile_fixture(owner, &candidates(false), 3, false);
+            let refreshed = projection
+                .model
+                .reconcile_fixture(owner, &candidates(false), 3, false);
             assert_eq!(projection.model.cameo_strips().saved_identities(), before);
             assert_eq!(refreshed.transitions(), Default::default());
 
@@ -2303,7 +2362,9 @@ mod tests {
                 Some(owner),
                 ares_way,
             );
-            projection.model.reconcile_fixture(owner, &candidates(false), 3, false);
+            projection
+                .model
+                .reconcile_fixture(owner, &candidates(false), 3, false);
             assert_eq!(projection.model.cameo_strips().saved_identities(), before);
 
             projection.model.apply_lifecycle_output(
@@ -2311,10 +2372,14 @@ mod tests {
                 Some(owner),
                 ares_way,
             );
-            let recalculated = projection.model.reconcile_fixture(owner, &candidates(false), 3, false);
+            let recalculated =
+                projection
+                    .model
+                    .reconcile_fixture(owner, &candidates(false), 3, false);
             assert!(
                 projection
-                    .model.cameo_strips()
+                    .model
+                    .cameo_strips()
                     .items(SidebarTab::Infantry)
                     .is_empty()
             );
@@ -2351,12 +2416,14 @@ mod tests {
             // Sim A: the first projection seeds silently, growth speaks.
             assert!(
                 !projection
-                    .model.reconcile_fixture(owner, &[candidate(a)], 3, false)
+                    .model
+                    .reconcile_fixture(owner, &[candidate(a)], 3, false)
                     .build_inserted()
             );
             assert!(
                 !projection
-                    .model.reconcile_fixture(owner, &[candidate(a)], 3, false)
+                    .model
+                    .reconcile_fixture(owner, &[candidate(a)], 3, false)
                     .build_inserted()
             );
             projection.model.apply_lifecycle_output(
@@ -2366,7 +2433,8 @@ mod tests {
             );
             assert!(
                 projection
-                    .model.reconcile_fixture(owner, &[candidate(a), candidate(b)], 3, false)
+                    .model
+                    .reconcile_fixture(owner, &[candidate(a), candidate(b)], 3, false)
                     .build_inserted()
             );
             projection.model.apply_lifecycle_output(
@@ -2376,7 +2444,8 @@ mod tests {
             );
             assert!(
                 !projection
-                    .model.reconcile_fixture(owner, &[candidate(a)], 3, false)
+                    .model
+                    .reconcile_fixture(owner, &[candidate(a)], 3, false)
                     .build_inserted()
             );
             projection.model.apply_lifecycle_output(
@@ -2386,7 +2455,8 @@ mod tests {
             );
             assert!(
                 projection
-                    .model.reconcile_fixture(owner, &[candidate(a), candidate(b)], 3, false)
+                    .model
+                    .reconcile_fixture(owner, &[candidate(a), candidate(b)], 3, false)
                     .build_inserted()
             );
             // Sim B with a different pre-placed base: without the reset its
@@ -2394,7 +2464,8 @@ mod tests {
             projection.model.reset_cameo_seed();
             assert!(
                 !projection
-                    .model.reconcile_fixture(owner, &[candidate(b)], 3, false)
+                    .model
+                    .reconcile_fixture(owner, &[candidate(b)], 3, false)
                     .build_inserted(),
                 "the first refresh after a sim install is the init window"
             );
@@ -2405,19 +2476,22 @@ mod tests {
             );
             assert!(
                 projection
-                    .model.reconcile_fixture(owner, &[candidate(a), candidate(b)], 3, false)
+                    .model
+                    .reconcile_fixture(owner, &[candidate(a), candidate(b)], 3, false)
                     .build_inserted()
             );
             assert!(
                 !projection
-                    .model.reconcile_fixture(InternedId::from_index(4), &[candidate(a)], 3, false)
+                    .model
+                    .reconcile_fixture(InternedId::from_index(4), &[candidate(a)], 3, false)
                     .build_inserted()
             );
             // Leaving the match still clears the seed.
             projection.replace_view(None);
             assert!(
                 !projection
-                    .model.reconcile_fixture(owner, &[candidate(a)], 3, false)
+                    .model
+                    .reconcile_fixture(owner, &[candidate(a)], 3, false)
                     .build_inserted()
             );
         }
@@ -2429,9 +2503,18 @@ mod tests {
     #[test]
     fn fresh_scenario_counter_rolls_up_from_zero() {
         let mut projection = SidebarProjectionState::default();
-        projection.model.displayed_credits_or_seed("Americans", 10_000);
-        projection.model.start_scenario_credits_counter(Some("Americans"));
-        assert_eq!(projection.model.displayed_credits_or_seed("Americans", 10_000), 0);
+        projection
+            .model
+            .displayed_credits_or_seed("Americans", 10_000);
+        projection
+            .model
+            .start_scenario_credits_counter(Some("Americans"));
+        assert_eq!(
+            projection
+                .model
+                .displayed_credits_or_seed("Americans", 10_000),
+            0
+        );
         assert_eq!(
             projection.model.advance_credits("Americans", 10_000),
             Some(CreditTick { counting_up: true })

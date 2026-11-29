@@ -17,6 +17,8 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::movement::foot_path_zone_precheck;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
 
 fn gsi_04_12_terrain(width: u16, height: u16) -> ResolvedTerrainGrid {
     let speed_costs = SpeedCostProfile {
@@ -360,7 +362,7 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     sim.spawn_object("BLOCK", "Russians", 0, 2, 0, &rules)
         .expect("dynamic blocker should spawn");
 
-    sim.install_fixture_path_grid(Some(&path_grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&path_grid));
     assert!(sim.apply_command(
         "Americans",
         &crate::sim::command::Command::CaptureBuilding {

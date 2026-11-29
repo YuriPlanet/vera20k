@@ -10,6 +10,7 @@ use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::object_type::ObjectCategory;
 use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
 
 const OWNER: &str = "Americans";
 const OTHER: &str = "Russians";
@@ -36,13 +37,21 @@ fn rules_with(extra: &str) -> RuleSet {
 
 fn world(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::with_seed(23);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     for (index, name) in [OWNER, OTHER].into_iter().enumerate() {
         let owner = sim.interner.intern(name);
         sim.houses
             .register(HouseState::new(owner, index as u8, None, true, 2000, 10));
-        construct_house_supers(&mut sim, rules, owner, false);
+        construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            owner,
+            false,
+        );
     }
     sim.session.game_options_mut_for_test().super_weapons = true;
     *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {

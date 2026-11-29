@@ -3,9 +3,13 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
+use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 fn mirage(destination: Option<DriveCoord>) -> (Simulation, RuleSet) {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
@@ -53,7 +57,18 @@ fn an_idle_retail_mirage_retains_its_disguise_without_another_scenario_draw() {
     assert!(retail.rules.general.default_mirage_disguises.len() > 1);
     let (mut sim, _) = mirage(None);
     sim.session.set_binary_frame_for_test(100);
-    sim.update_unit_disguise(1, &retail.rules).unwrap();
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &retail.rules,
+    )
+    .unwrap();
     assert!(disguised(&sim));
     let initial = sim
         .substrate
@@ -65,7 +80,18 @@ fn an_idle_retail_mirage_retains_its_disguise_without_another_scenario_draw() {
         .clone();
     let scenario = sim.scenario_rng.logical_state();
     sim.session.set_binary_frame_for_test(101);
-    sim.update_unit_disguise(1, &retail.rules).unwrap();
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &retail.rules,
+    )
+    .unwrap();
     assert_eq!(
         sim.scenario_rng.logical_state(),
         scenario,
@@ -86,7 +112,18 @@ fn an_idle_retail_mirage_hides_from_an_ordinary_enemy_observer() {
     };
     let (mut sim, _) = mirage(None);
     let enemy = sim.interner.intern("Russians");
-    sim.update_unit_disguise(1, &retail.rules).unwrap();
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &retail.rules,
+    )
+    .unwrap();
     let entity = sim.substrate.entities.get(1).unwrap();
     assert!(entity.is_disguised_to(enemy, None, None, &sim.interner,));
 }
@@ -105,7 +142,18 @@ fn a_disguised_mirage_whose_drive_has_a_destination_drops_its_disguise() {
         .get_or_insert_with(Default::default)
         .acquire(0, Some(tree), None);
     assert!(disguised(&sim));
-    sim.update_unit_disguise(1, &rules).unwrap();
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &rules,
+    )
+    .unwrap();
     assert!(!disguised(&sim));
 }
 
@@ -216,7 +264,17 @@ fn whole_unit_fixture(
     *terrain.cell_mut_for_test(rx, ry).unwrap() = represented;
     let identity = terrain.native_cell_identity((rx as i16, ry as i16));
     terrain.write_native_cell_flags(identity, cell["flags"].as_u64().unwrap() as u32);
-    fixture.sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut fixture.sim.terrain_objects,
+        &mut fixture.sim.houses,
+        &mut fixture.sim.movement_pass_cache,
+        &mut fixture.sim.resolved_terrain,
+        &mut fixture.sim.shared_cell_dummy,
+        &mut fixture.sim.real_cell_bridge_flags_0x1180,
+        &mut fixture.sim.dynamic_terrain_cells,
+        &mut fixture.sim.ice_cracks,
+        terrain,
+    );
 
     let frame = initial["constructor_prior"]["frame"].as_u64().unwrap() as u32;
     for (role, category) in [
@@ -363,7 +421,14 @@ fn whole_unit_fixture(
         sorted(native_order("ground_display")),
         "independent Display membership"
     );
-    fixture.sim.set_logic_order_for_test(native_order("logic"));
+    set_logic_order_for_test(
+        &mut fixture.sim.substrate,
+        &mut fixture.sim.terrain_objects,
+        &mut fixture.sim.projectiles,
+        &mut fixture.sim.waves,
+        fixture.sim.smudge_grid.as_ref(),
+        native_order("logic"),
+    );
     for (role, before) in actors.as_object().unwrap() {
         let id = pointers[roles[role].as_str().unwrap()];
         let entity = fixture.sim.substrate.entities.get(id).unwrap();

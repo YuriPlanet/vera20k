@@ -108,6 +108,7 @@ use std::collections::BTreeSet;
 
 use super::target_scan::{TargetingSlot, passive_acquire_gate};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -120,11 +121,15 @@ use crate::sim::combat::fire_error_world::{FireSubject, FirerPart};
 use crate::sim::combat::greatest_threat::{RetargetAfterStop, ThreatScanOutcome};
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::mission::mega_mission::ArrivalStep;
 use crate::sim::movement::FacingClass;
+use crate::sim::world::LogicVector;
 use crate::sim::world::Simulation;
+use crate::sim::world::techno_ai::target_scan::direct_scan_coord;
 use crate::sim::world::world_spawn::entity_object_type;
 use crate::util::fixed_math::SimFixed;
 
@@ -332,7 +337,17 @@ impl PassScans<'_> {
             let pick_house = outcome
                 .object()
                 .and_then(|pick| world.substrate.entities.get(pick))
-                .map(|pick| (pick.owner(), world.scanner_allies(entity, pick.owner())));
+                .map(|pick| {
+                    (
+                        pick.owner(),
+                        scanner_allies(
+                            &world.interner,
+                            &world.house_alliances,
+                            entity,
+                            pick.owner(),
+                        ),
+                    )
+                });
             Some(BatchedScan {
                 call,
                 mask,
@@ -361,48 +376,65 @@ impl Simulation {
     /// (`Simulation::patrol_scan_due`) and update each team on its own turns
     /// (`Simulation::run_team_ai_pass`).
     pub fn batch_target_scans(&mut self) {
-        self.scan_batch.get_or_insert_with(ScanBatch::default);
+        batch_target_scans(&mut self.scan_batch)
     }
+}
 
+/// From now on, answer the targeting slots', Area Guard and Hunt
+/// handlers' and patrolling teams' leaders' scans side by side (see the
+/// module docs), spread the patrol scans over their period
+/// (`Simulation::patrol_scan_due`) and update each team on its own turns
+/// (`Simulation::run_team_ai_pass`).
+pub fn batch_target_scans(scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>) {
+    scan_batch_slot.get_or_insert_with(ScanBatch::default);
+}
+
+impl Simulation {
     /// Whether target scans are batched ([`Self::batch_target_scans`]).
     pub(crate) fn target_scans_batched(&self) -> bool {
         self.scan_batch.is_some()
     }
+}
 
-    /// What this pass's or step's scan answers share ([`PassScans::answer`]);
-    /// `None` while scans are not batched.
-    pub(in crate::sim::world) fn batched_scans<'a>(
-        &self,
-        rules: &'a RuleSet,
-        overlay_registry: Option<&'a OverlayTypeRegistry>,
-    ) -> Option<PassScans<'a>> {
-        let (Some(terrain), Some(_)) = (self.resolved_terrain.as_ref(), self.scan_batch.as_ref())
-        else {
-            return None;
-        };
-        Some(PassScans {
-            rules,
-            overlay_registry,
-            dummy: terrain.shared_cell_dummy(),
-            now: self.session.binary_frame(),
-        })
+/// What this pass's or step's scan answers share ([`PassScans::answer`]);
+/// `None` while scans are not batched.
+pub(in crate::sim::world) fn batched_scans<'a>(
+    scan_batch: Option<&crate::sim::world::techno_ai::ScanBatch>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &'a RuleSet,
+    overlay_registry: Option<&'a OverlayTypeRegistry>,
+) -> Option<PassScans<'a>> {
+    let (Some(terrain), Some(_)) = (resolved_terrain, scan_batch) else {
+        return None;
+    };
+    Some(PassScans {
+        rules,
+        overlay_registry,
+        dummy: terrain.shared_cell_dummy(),
+        now: binary_frame,
+    })
+}
+
+/// How many objects take a turn this pass: [`PassScans::answer`] takes
+/// an index below it.
+pub(in crate::sim::world) fn batched_scan_objects(logic: &LogicVector) -> usize {
+    logic.as_slice().len()
+}
+
+/// Keep the pass's or step's `answers` ([`PassScans::answer`]) for its
+/// scans.
+pub(in crate::sim::world) fn install_scan_answers(
+    scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>,
+    mut answers: Vec<ScanAnswer>,
+) {
+    answers.sort_unstable_by_key(|&(id, _)| id);
+    if let Some(batch) = scan_batch_slot.as_mut() {
+        batch.answers = answers;
     }
+}
 
-    /// How many objects take a turn this pass: [`PassScans::answer`] takes
-    /// an index below it.
-    pub(in crate::sim::world) fn batched_scan_objects(&self) -> usize {
-        self.substrate.logic.as_slice().len()
-    }
-
-    /// Keep the pass's or step's `answers` ([`PassScans::answer`]) for its
-    /// scans.
-    pub(in crate::sim::world) fn install_scan_answers(&mut self, mut answers: Vec<ScanAnswer>) {
-        answers.sort_unstable_by_key(|&(id, _)| id);
-        if let Some(batch) = self.scan_batch.as_mut() {
-            batch.answers = answers;
-        }
-    }
-
+impl Simulation {
     /// Answer the direct Greatest_Threat calls with `mask` that `scanners`
     /// are due to make in the step about to run (`direct_greatest_threat`:
     /// around each one's Location) side by side, as the team step does for
@@ -415,7 +447,13 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
     ) {
-        let Some(scans) = self.batched_scans(rules, overlay_registry) else {
+        let Some(scans) = batched_scans(
+            self.scan_batch.as_ref(),
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            rules,
+            overlay_registry,
+        ) else {
             return;
         };
         let world = &*self;
@@ -423,43 +461,55 @@ impl Simulation {
             let id = scanners[index];
             let entity = world.substrate.entities.get(id)?;
             scans.scan(world, id, entity, ScanCall::Direct, || {
-                Some((mask, Some(world.direct_scan_coord(entity))))
+                Some((
+                    mask,
+                    Some(direct_scan_coord(world.resolved_terrain.as_ref(), entity)),
+                ))
             })
         });
-        self.install_scan_answers(answers);
+        install_scan_answers(&mut self.scan_batch, answers);
     }
+}
 
-    /// The pass or step is over: drop the answers no scan took.
-    pub(crate) fn finish_batched_scans(&mut self) {
-        if let Some(batch) = self.scan_batch.as_mut() {
-            batch.answers.clear();
-            batch.released.clear();
-            batch.blink_started = false;
-        }
+/// The pass or step is over: drop the answers no scan took.
+pub(crate) fn finish_batched_scans(
+    scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>,
+) {
+    if let Some(batch) = scan_batch_slot.as_mut() {
+        batch.answers.clear();
+        batch.released.clear();
+        batch.blink_started = false;
     }
+}
 
-    /// A shot started a disguise blink (`UnitClass::Fire_At @ 0x0074143E`):
-    /// no answer that refused a disguised candidate only for want of a blink
-    /// is taken this pass or step, so its scan runs live and rolls as native
-    /// does.
-    pub(crate) fn note_disguise_blink_started(&mut self) {
-        if let Some(batch) = self.scan_batch.as_mut()
-            && !batch.answers.is_empty()
-        {
-            batch.blink_started = true;
-        }
+/// A shot started a disguise blink (`UnitClass::Fire_At @ 0x0074143E`):
+/// no answer that refused a disguised candidate only for want of a blink
+/// is taken this pass or step, so its scan runs live and rolls as native
+/// does.
+pub(crate) fn note_disguise_blink_started(
+    scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>,
+) {
+    if let Some(batch) = scan_batch_slot.as_mut()
+        && !batch.answers.is_empty()
+    {
+        batch.blink_started = true;
     }
+}
 
-    /// A release reached `pick` (see the module docs): no answer that picked
-    /// it is taken this pass or step.
-    pub(in crate::sim::world) fn release_batched_scan_pick(&mut self, pick: u64) {
-        if let Some(batch) = self.scan_batch.as_mut()
-            && !batch.answers.is_empty()
-        {
-            batch.released.insert(pick);
-        }
+/// A release reached `pick` (see the module docs): no answer that picked
+/// it is taken this pass or step.
+pub(in crate::sim::world) fn release_batched_scan_pick(
+    scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>,
+    pick: u64,
+) {
+    if let Some(batch) = scan_batch_slot.as_mut()
+        && !batch.answers.is_empty()
+    {
+        batch.released.insert(pick);
     }
+}
 
+impl Simulation {
     /// The first Greatest_Threat `id`'s turn reaches this frame as the world
     /// stands, as its mask and coordinate (`None`: its own): the Area Guard
     /// or Hunt handler's (`mission_handlers::foot_area_guard_scan_ahead`,
@@ -490,10 +540,27 @@ impl Simulation {
         {
             return None;
         }
-        if let Some(post) = super::mission_handlers::foot_area_guard_scan_ahead(self, id, rules) {
+        if let Some(post) = super::mission_handlers::foot_area_guard_scan_ahead(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            id,
+            rules,
+        ) {
             return Some((ScanMission::AreaGuard, Some(post)));
         }
-        if super::mission_handlers::foot_hunt_scans_ahead(self, id, rules) {
+        if super::mission_handlers::foot_hunt_scans_ahead(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            id,
+            rules,
+        ) {
             return Some((ScanMission::Hunt, None));
         }
         let unheld = entity.attack_target.target().is_none();
@@ -509,18 +576,20 @@ impl Simulation {
         };
         scans.then_some((ScanMission::Guard, None))
     }
+}
 
-    /// Whether `scanner`'s house allies `owner`, as the scan asks it
-    /// (`HouseClass::Is_Ally_ByObject @ 0x004F9A90`).
-    fn scanner_allies(&self, scanner: &GameEntity, owner: InternedId) -> bool {
-        is_ally_by_object(
-            Some(&self.house_alliances),
-            &self.interner,
-            scanner.owner(),
-            owner,
-        )
-    }
+/// Whether `scanner`'s house allies `owner`, as the scan asks it
+/// (`HouseClass::Is_Ally_ByObject @ 0x004F9A90`).
+fn scanner_allies(
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    scanner: &GameEntity,
+    owner: InternedId,
+) -> bool {
+    is_ally_by_object(Some(alliances), interner, scanner.owner(), owner)
+}
 
+impl Simulation {
     /// The answer to `id`'s Greatest_Threat by `call` with `mask` around
     /// `scan_coord` (`None`: its own coordinate) through the `+0x3C4`
     /// override, when this pass or step made one for that scan, the object
@@ -564,11 +633,12 @@ impl Simulation {
             return None;
         }
         if let Some(pick) = answer.outcome.object() {
-            let pick_house = self
-                .substrate
-                .entities
-                .get(pick)
-                .map(|pick| (pick.owner(), self.scanner_allies(scanner, pick.owner())));
+            let pick_house = self.substrate.entities.get(pick).map(|pick| {
+                (
+                    pick.owner(),
+                    scanner_allies(&self.interner, &self.house_alliances, scanner, pick.owner()),
+                )
+            });
             if pick_house != answer.pick_house {
                 return None;
             }
@@ -593,12 +663,14 @@ impl Simulation {
         }
         Some(answer.outcome)
     }
+}
 
-    /// Answers scans took.
-    #[cfg(test)]
-    pub(crate) fn batched_scans_used(&self) -> usize {
-        self.scan_batch.as_ref().map_or(0, |batch| batch.used)
-    }
+/// Answers scans took.
+#[cfg(test)]
+pub(crate) fn batched_scans_used(
+    scan_batch: Option<&crate::sim::world::techno_ai::ScanBatch>,
+) -> usize {
+    scan_batch.map_or(0, |batch| batch.used)
 }
 
 /// Whether `entity`'s turn can reach Greatest_Threat at `now` at all, from its

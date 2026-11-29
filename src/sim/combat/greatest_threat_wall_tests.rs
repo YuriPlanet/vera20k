@@ -6,6 +6,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::intern_rule_type_ids;
 
 /// What a computer MTNK on Guard picks with one GAWALL of `wall_owner`'s
 /// three cells east and no object in reach, on retail rules under `patch`.
@@ -30,7 +31,7 @@ fn guard_pick(patch: &str, wall_owner: &str) -> Option<Option<TargetKind>> {
     );
     // The arena's computer house, Russians, plays Normal (`+0x184` = 1).
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
     let tank = sim

@@ -45,7 +45,7 @@ pub(super) fn commit_web_burst(
     use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS};
     let radius = web.radius;
     let reach = radius.wrapping_mul(radius);
-    let center = bullet_location(world, detonation).0;
+    let center = bullet_location(&world.projectiles, detonation).0;
     let (cx, cy) = (center.x / 256, center.y / 256);
     // `0x00446693`: three times the level height.
     let z_band = 3 * GROUND_LEVEL_HEIGHT_LEPTONS;

@@ -2,6 +2,8 @@
 //! wall damage and crushers.
 
 use super::*;
+use crate::sim::world::apply_wall_damage;
+use crate::sim::world::initialize_random_number_system;
 
 #[test]
 fn gsi_04_11_tiberium_prelude_gates_and_signed_large_quotient() {
@@ -201,7 +203,19 @@ fn wall_warhead_damages_and_destroys_wall_overlay() {
     assert_eq!(initial_wall_entities, 0, "wall state is cell-owned");
 
     // Forced destruction (literal -1 bypasses the probabilistic gate).
-    sim.apply_wall_damage(WallPointerTarget::Real(5, 5), -1, &registry);
+    apply_wall_damage(
+        sim.playfield_bounds(),
+        &mut sim.scenario_rng,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.dirty_cells,
+        WallPointerTarget::Real(5, 5),
+        -1,
+        &registry,
+    );
     // Overlay cleared.
     let grid = sim
         .overlay_grid
@@ -512,7 +526,12 @@ fn build_minimal_sim_with_gawall_seeded(
     seed: u64,
 ) -> (Simulation, RuleSet, OverlayTypeRegistry) {
     let (mut sim, rules, registry) = build_minimal_sim_with_gawall(rx, ry);
-    sim.initialize_random_number_system(seed as u32);
+    initialize_random_number_system(
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.main_rng,
+        seed as u32,
+    );
     (sim, rules, registry)
 }
 
@@ -522,7 +541,19 @@ fn wall_damage_deterministic_across_replays() {
     let snapshot_a: (Option<u8>, u8) = {
         let (mut sim, _rules, registry) = build_minimal_sim_with_gawall_seeded(5, 5, seed);
         for _ in 0..5 {
-            sim.apply_wall_damage(WallPointerTarget::Real(5, 5), 100, &registry);
+            apply_wall_damage(
+                sim.playfield_bounds(),
+                &mut sim.scenario_rng,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &mut sim.resolved_terrain,
+                sim.bridge_state.as_ref(),
+                &mut sim.overlay_grid,
+                &mut sim.dirty_cells,
+                WallPointerTarget::Real(5, 5),
+                100,
+                &registry,
+            );
         }
         let cell = sim.overlay_grid.as_ref().unwrap().cell(5, 5);
         (cell.overlay_id, cell.overlay_data)
@@ -530,7 +561,19 @@ fn wall_damage_deterministic_across_replays() {
     let snapshot_b: (Option<u8>, u8) = {
         let (mut sim, _rules, registry) = build_minimal_sim_with_gawall_seeded(5, 5, seed);
         for _ in 0..5 {
-            sim.apply_wall_damage(WallPointerTarget::Real(5, 5), 100, &registry);
+            apply_wall_damage(
+                sim.playfield_bounds(),
+                &mut sim.scenario_rng,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &mut sim.resolved_terrain,
+                sim.bridge_state.as_ref(),
+                &mut sim.overlay_grid,
+                &mut sim.dirty_cells,
+                WallPointerTarget::Real(5, 5),
+                100,
+                &registry,
+            );
         }
         let cell = sim.overlay_grid.as_ref().unwrap().cell(5, 5);
         (cell.overlay_id, cell.overlay_data)

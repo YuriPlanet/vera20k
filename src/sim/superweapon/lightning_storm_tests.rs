@@ -32,6 +32,7 @@ use crate::sim::power_system::PowerState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioLightingProfile;
 use crate::sim::superweapon::cell_receiver_tests::test_terrain_cell;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::Value;
 
@@ -163,7 +164,7 @@ fn fixture_world(
     player: Option<usize>,
 ) -> (Simulation, Vec<InternedId>) {
     let mut sim = Simulation::with_seed(17);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.resolve_rule_animation_lists(rules);
     *sim.scenario_rng = SimRng::new(seed as u64);
@@ -1502,12 +1503,15 @@ fn retail_storm_strikes_through_production_frames() {
     click(&mut sim, &rules, americans, STORM, target);
     assert!(!sim.super_weapons[&americans][&sw_type].is_ready);
     assert!(sim.sound_events.iter().any(launched));
-    assert!(lightning_storm::has_deferment(&sim) && !lightning_storm::raging(&sim));
+    assert!(
+        lightning_storm::has_deferment(&sim.lightning_storm)
+            && !lightning_storm::raging(&sim.lightning_storm)
+    );
 
     // The app drains each frame's events; so does this loop.
     let mut warnings = Vec::new();
     let mut frames = 0;
-    while !lightning_storm::raging(&sim) {
+    while !lightning_storm::raging(&sim.lightning_storm) {
         sim.sound_events.clear_for_test();
         step(&mut sim, &rules);
         frames += 1;
@@ -1534,7 +1538,7 @@ fn retail_storm_strikes_through_production_frames() {
     assert!(outage(americans).is_none_or(|(_, duration)| duration == 0));
 
     let mut strikes = 0;
-    while lightning_storm::raging(&sim) {
+    while lightning_storm::raging(&sim.lightning_storm) {
         sim.sound_events.clear_for_test();
         step(&mut sim, &rules);
         frames += 1;
@@ -1791,7 +1795,7 @@ fn ares_storm_starts_with_its_type_keys() {
     sim.lightning_storm
         .set_clouds_for_test(Vec::new(), Vec::new());
     process(&mut sim, 1032);
-    assert!(!lightning_storm::raging(&sim));
+    assert!(!lightning_storm::raging(&sim.lightning_storm));
     assert_eq!(sim.lightning_storm.ares_light(), None);
     assert_eq!(
         sim.session.lighting().selected_profile(),

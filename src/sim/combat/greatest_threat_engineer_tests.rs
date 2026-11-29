@@ -6,6 +6,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::Simulation;
+use crate::sim::world::cost_of;
+use crate::sim::world::intern_rule_type_ids;
 
 fn scene() -> Option<(
     Simulation,
@@ -39,7 +41,7 @@ fn scene_with(
     rules.bind_scheduler_anim_assets(&roots, &assets, theater.extension, "TEMPERATE");
     let roots = crate::rules::effect_asset_catalog::tolerant_anim_class_roots(&rules);
     rules.bind_anim_class_assets(&roots, &assets, theater.extension, "TEMPERATE");
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     for name in ["Americans", building_owner] {
         let owner = sim.intern(name);
@@ -167,7 +169,13 @@ fn engineer_allied_cost_gate_is_nonzero_not_positive() {
         };
         let candidate = sim.entities().get(building).unwrap();
         assert_eq!(
-            sim.cost_of(candidate.owner(), rules.object("GAPOWR").unwrap(), &rules),
+            cost_of(
+                &sim.interner,
+                &sim.houses,
+                candidate.owner(),
+                rules.object("GAPOWR").unwrap(),
+                &rules
+            ),
             cost
         );
         assert_eq!(

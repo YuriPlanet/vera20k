@@ -6,6 +6,8 @@ use crate::map::houses::HouseAllianceMap;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use std::collections::BTreeMap;
 
 thread_local! {
@@ -288,7 +290,10 @@ fn with_world<R>(
         .last()
         .map_or(1, |&id| id + 1)
         .max(world.next_stable_object_id());
-    world.set_next_stable_object_id_for_test(next_stable_object_id);
+    set_next_stable_object_id_for_test(
+        &mut world.substrate.next_stable_object_id,
+        next_stable_object_id,
+    );
     *world.interner = std::mem::take(interner);
     if let Some(houses) = houses.as_deref_mut() {
         *world.houses = std::mem::take(houses);

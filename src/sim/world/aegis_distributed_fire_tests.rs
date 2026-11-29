@@ -6,6 +6,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::line_of_fire::LineOfFireInputs;
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::util::save_codec;
 
 fn eligible_air_target(sim: &Simulation, rules: &RuleSet, aegis: u64) -> Option<u64> {
@@ -126,7 +128,7 @@ impl GuardScene {
     }
 
     fn advance(&mut self) -> super::SimFrameOutput {
-        let commands = self.sim.take_due_commands();
+        let commands = take_due_commands(&self.sim.session, &mut self.sim.pending_commands);
         let output = self
             .sim
             .advance_app_frame(
@@ -210,7 +212,11 @@ fn distributed_guard_normal_and_elite_cycle_live_targets_and_reset_only_burst() 
                 .map(|(_, bullet)| bullet)
                 .find(|bullet| {
                     bullet.source_id() == scene.aegis
-                        && bullet.target() == shot.target.projectile_target(&scene.sim)
+                        && bullet.target()
+                            == shot.target.projectile_target(
+                                &scene.sim.terrain_objects,
+                                scene.sim.resolved_terrain.as_ref(),
+                            )
                 })
                 .expect("real returned Medusa remains targeted independently of shooter TarCom");
             assert_eq!(bullet.payload().installed_weapon(), Some(shot.weapon_id));
@@ -693,7 +699,7 @@ fn distributed_building_attack_takes_the_common_history_tail() {
     let target = sim
         .spawn_object("E1", "Russians", 12, 20, 0, &rules)
         .unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.substrate
         .mission_assign_exact(pillbox, MissionId::from_known(MissionType::Attack), 0)
         .unwrap();

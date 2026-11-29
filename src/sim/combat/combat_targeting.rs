@@ -41,6 +41,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -229,27 +230,26 @@ pub(crate) fn calculate_ai_threat_score(
 /// answers the occupant's weapon for every slot (`0x004526F0`). The index is
 /// the ladder's; GetFireError judges it.
 pub(crate) fn retaliation_weapon_index(
-    world: &crate::sim::world::Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     victim: &GameEntity,
     victim_type: &ObjectType,
     source: &GameEntity,
     source_type: &ObjectType,
 ) -> i32 {
-    let allied = is_ally_by_object(
-        Some(&world.house_alliances),
-        &world.interner,
-        victim.owner(),
-        source.owner(),
-    );
+    let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
     let source_as_target = techno_target_facts(
         source,
         source_type,
-        world.resolved_terrain.as_ref(),
+        terrain,
         allied,
-        world.session.binary_frame() as i32,
+        binary_frame as i32,
         rules,
-        &world.interner,
+        interner,
     );
     what_weapon_should_i_use(
         rules,
@@ -257,14 +257,7 @@ pub(crate) fn retaliation_weapon_index(
         &attacker_facts(victim, victim_type),
         Some(&source_as_target),
         |index| {
-            super::combat_weapon::get_weapon(
-                victim,
-                victim_type,
-                index,
-                &world.substrate.entities,
-                rules,
-                &world.interner,
-            )
+            super::combat_weapon::get_weapon(victim, victim_type, index, entities, rules, interner)
         },
     )
 }
@@ -324,8 +317,12 @@ pub(crate) fn should_retaliate(
     // `0x0070882F` a full CaptureManager (being controlled is no gate);
     // `0x0070883C` a SpawnManager; `0x0070884A` a human's object that already
     // has a Target; `0x00708867` the mission's `Retaliate=`.
-    if world.capture_manager_is_full(victim.stable_id(), rules)
-        || victim.spawn_manager.is_some()
+    if capture_manager_is_full(
+        &world.substrate.entities,
+        &world.interner,
+        victim.stable_id(),
+        rules,
+    ) || victim.spawn_manager.is_some()
         || ((human || rules.npatch_fixes()) && victim.attack_target.target().is_some())
         || crate::sim::mission::control::current_control(rules, &victim.mission)
             .is_some_and(|entry| !entry.retaliate)
@@ -378,8 +375,18 @@ pub(crate) fn should_retaliate(
     }
     // `0x007088CA..0x007088FF`: SelectWeapon(source), then GetFireError
     // without the range test (vt+0x3BC); Illegal or Cant refuses.
-    subject.weapon_index =
-        retaliation_weapon_index(world, rules, victim, victim_type, source, source_type);
+    subject.weapon_index = retaliation_weapon_index(
+        &world.substrate.entities,
+        &world.interner,
+        &world.house_alliances,
+        world.resolved_terrain.as_ref(),
+        world.session.binary_frame(),
+        rules,
+        victim,
+        victim_type,
+        source,
+        source_type,
+    );
     if matches!(
         subject.fire_error(false),
         super::fire_error::FireError::Illegal | super::fire_error::FireError::Cant

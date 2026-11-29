@@ -5,6 +5,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::vision;
+use crate::sim::world::gap_generator::gap_operational_state;
 use crate::sim::{combat::Health, game_entity::GameEntity, house_state::HouseState};
 
 fn fixture() -> (Simulation, RuleSet, InternedId, InternedId, InternedId) {
@@ -86,7 +87,7 @@ fn insert(
     sim.substrate.entities.insert(entity);
     // Building Unlimbo's House+0x68 append, which the SpySat scan walks.
     if kind == EntityCategory::Structure {
-        sim.append_house_base_building_for_test(id);
+        append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     }
     // Occupancy can discover a Building immediately on a revealed cell, so
     // bind the same Rules that its Type registry lookup requires.
@@ -389,7 +390,7 @@ fn explicit_power_off_removes_gap_before_the_operational_visit_and_on_defers_add
     power(&mut sim, &rules);
     sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
     assert!(sim.fog.is_cell_gap_covered(b, 12, 12));
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(sim.go_building_offline(1, &rules, &mut FrameEffects::default()));
     assert!(
         !sim.fog.is_cell_gap_covered(b, 12, 12),
@@ -403,7 +404,10 @@ fn explicit_power_off_removes_gap_before_the_operational_visit_and_on_defers_add
     );
     sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
     assert!(sim.fog.is_cell_gap_covered(b, 12, 12));
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 #[test]
@@ -455,7 +459,16 @@ fn gap_operational_original_gate_and_native_order_corpus() {
         power.set_total_drain_for_test(v["drain"].as_i64().unwrap() as i32);
         power.set_is_low_power_for_test(!power.has_full_power());
         assert_eq!(
-            sim.gap_operational_state(1, &rules).unwrap().0,
+            gap_operational_state(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.power_states,
+                sim.session.binary_frame(),
+                1,
+                &rules
+            )
+            .unwrap()
+            .0,
             case["admitted"] == 1,
             "{}",
             case["name"]
@@ -570,7 +583,14 @@ pub fn gap_operational_power_loss_views() -> Vec<(
         *runtime = runtime.clone().with_phase_for_test(
             crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE,
         );
-        live.set_logic_order_for_test(order);
+        set_logic_order_for_test(
+            &mut live.substrate,
+            &mut live.terrain_objects,
+            &mut live.projectiles,
+            &mut live.waves,
+            live.smudge_grid.as_ref(),
+            order,
+        );
         live.advance_live_object_pass(
             &rules,
             None,

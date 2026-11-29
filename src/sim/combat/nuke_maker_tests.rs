@@ -12,6 +12,7 @@ use crate::sim::projectile::{
     ProjectileDetonation, ProjectileDetonationReason, ProjectileTarget, ProjectileTrajectory,
 };
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn int(value: &Value) -> i32 {
@@ -63,7 +64,7 @@ fn nuke_maker_matches_native() {
         );
         let level = u8::try_from(int(&row["cell_level"])).unwrap();
         let mut sim = Simulation::with_seed(3);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("Russians");
         sim.houses

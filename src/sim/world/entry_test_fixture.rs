@@ -1,6 +1,9 @@
 //! Shared native-shaped world fixture for live cell entry and bridge publication tests.
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::{ini_parser::IniFile, locomotor_type::MovementZone, ruleset::RuleSet};
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::{
     bridge_state::BridgeRuntimeState,
     overlay_grid::OverlayGrid,
@@ -50,8 +53,8 @@ pub(crate) fn fixture_with_rules_and_fixed_art(
     let mut sim = Simulation::with_seed(31);
     // Match production initialization: every registered type exists before
     // building the derived table, including types first spawned after load.
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     *sim.playfield_bounds = Some(parts.bounds);
     // Map Size height, which map load installs with the bounds
     // (`install_playfield_from_map_header`).
@@ -62,7 +65,17 @@ pub(crate) fn fixture_with_rules_and_fixed_art(
     *sim.bridge_state = Some(parts.bridges.clone());
     *sim.zone_grid = Some(parts.zones.clone().into());
     *sim.path_grid = Some(Arc::new(parts.path.clone()));
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     // Map load also sizes the ore queue stores from the same `[Map] Size`
     // rect (`initialize_native_tiberium_queues`); this map holds no ore.
     let frame = sim.session.binary_frame();

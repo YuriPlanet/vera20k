@@ -7,6 +7,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::world::{FrameEffects, Simulation};
 
 struct Fixture {
@@ -80,10 +81,14 @@ impl Fixture {
     }
 
     fn put(&mut self, id: u64, delta: [i32; 3]) {
-        let head = self
-            .sim
-            .team_target_coord(TeamTarget::Object(self.member))
-            .unwrap();
+        let head = team_target_coord(
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
+            TeamTarget::Object(self.member),
+        )
+        .unwrap();
         self.sim
             .substrate
             .entities

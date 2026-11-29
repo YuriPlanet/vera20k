@@ -22,6 +22,8 @@
 //! replayed in `fire_native_tests`.
 
 use super::Particle;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::particle_type::{ParticleBehavesLike, ParticleType, ParticleTypeId};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{
@@ -31,6 +33,8 @@ use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::world::cell_objects;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits, NativeF64Bits, X87Chop53,
@@ -130,7 +134,11 @@ impl FireWorld for LiveFire<'_> {
             .target()
             .filter(|&target| {
                 alive
-                    && crate::sim::combat::target_present(Some(target), sim)
+                    && crate::sim::combat::target_present(
+                        Some(target),
+                        &sim.substrate.entities,
+                        &sim.terrain_objects,
+                    )
                     && entity.body_facing.is_rotating(frame)
             })
             .and_then(|target| {
@@ -144,7 +152,11 @@ impl FireWorld for LiveFire<'_> {
                 )?;
                 let location = object_location(entity, terrain);
                 let flh = fire_coordinate(
-                    sim,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
                     rules,
                     &FireSource::of_entity(entity),
                     sim.object_type(entity.type_ref(), rules)?,
@@ -259,7 +271,13 @@ pub(super) fn tick_system_with(
         } else {
             super::system_ai::tick_particle(&mut p, sim, rules, owner_house, owner);
         }
-        super::system_ai::move_dispatch(&mut p, sim, rules);
+        super::system_ai::move_dispatch(
+            &mut p,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            rules,
+        );
         sim.substrate
             .particle_systems
             .commit_particle_tick(system, index, p);
@@ -432,8 +450,7 @@ fn spawn_with_insert(
         return;
     };
     let particle = Particle::new(kind, from, to, rules, sim);
-    let back = sim
-        .particle_rng()
+    let back = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
         .next_raw_abs_modulo(INSERT_RANGE.min(count) as u32) as usize;
     if let Some(sys) = sim.substrate.particle_systems.get_mut(system) {
         sys.particles.insert(count - 1 - back, particle);
@@ -460,8 +477,7 @@ pub(super) fn tick_particle(
     // 0x0062CB36..0x0062CBC1: this frame's step, the direction scaled by
     // 1 + 0.02·(Random() % 10 − 5) and the speed. X and Y pass through
     // floats first; Z does not.
-    let raw = sim
-        .particle_rng()
+    let raw = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
         .next_raw_modulo_signed(10)
         .wrapping_sub(5);
     let jitter = X87::add(
@@ -615,7 +631,11 @@ fn damage_cell(
 /// (`0x0062D609..0x0062D6C0`): while it has speed, the particle takes its
 /// step, and dies (`+0x131`) if the ground there (`0x00578080`) is higher.
 /// It also sets `+0x12D`, which nothing in gamemd reads.
-pub(super) fn move_fire(p: &mut Particle, sim: &Simulation) {
+pub(super) fn move_fire(
+    p: &mut Particle,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+) {
     if !has_speed(p.velocity) {
         return;
     }
@@ -625,10 +645,10 @@ pub(super) fn move_fire(p: &mut Particle, sim: &Simulation) {
         old.y.wrapping_add(p.prev_delta[1]),
         old.z.wrapping_add(p.prev_delta[2]),
     );
-    let dummy = sim.effective_shared_cell_dummy();
+    let dummy = effective_shared_cell_dummy(terrain, shared_cell_dummy);
     let ground = |at: IVec3| {
         crate::sim::projectile::projectile_ground_z(
-            sim.resolved_terrain.as_ref(),
+            terrain,
             &dummy,
             crate::sim::projectile::ProjectileCoord::new(at.x, at.y, at.z),
         )

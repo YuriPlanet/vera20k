@@ -15,7 +15,15 @@ use crate::sim::combat::inviso_scatter::{RandomDirectionSnap, random_direction_c
 use crate::sim::crates::CrateSlot;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+use crate::sim::native_identity::native_identity_cursor;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::house_is_human_player;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::map_rect;
+use crate::sim::world::path_grid_snapshot;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 use crate::sim::world::{PlacementEvidence, RevealPosition, RevealRequest, SimSoundEvent};
 use crate::util::lepton::lepton_to_cell;
 use crate::util::native_x87::NativeF64Bits;
@@ -414,10 +422,17 @@ fn solo_money_pays_saved_current_house_for_foreign_controlled_collector() {
     sim.restore_map_authority_after_snapshot_load(&rules, rules.overlay_registry(), None)
         .unwrap();
     assert_eq!(sim.session.current_house(), Some(current));
-    assert!(sim.house_is_human_player(collector));
+    assert!(house_is_human_player(&sim.session, &sim.houses, collector));
     assert!(overlay_at(&sim, CELL).is_some());
     assert_eq!(
-        super::super::read_crate_mark_fields(&sim, CELL),
+        super::super::read_crate_mark_fields(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            CELL
+        ),
         (overlay_at(&sim, CELL), 0)
     );
     let balances = [current, collector].map(|id| sim.houses[&id].economy().credits());
@@ -502,7 +517,7 @@ fn multiplayer_pickup_places_one_replacement_crate() {
         &mut crate::sim::world::FrameEffects::default()
     ));
 
-    let cells = crate_cells(&sim, &registry);
+    let cells = crate_cells(sim.overlay_grid.as_ref(), &registry);
     assert_eq!(cells.len(), 1, "one replacement crate: {cells:?}");
     assert!(!sim.crate_authority().slots()[0].is_empty());
     let (x, y) = cells[0];
@@ -528,7 +543,7 @@ fn authored_crates_are_consumed_even_with_runtime_slots_enabled() {
         let (mut sim, rules, registry, _owner, actor) = multiplayer_fixture(POWERUP_SPEED as u8);
         let policy = mode.stock_rule_policy(None).with_crates(authored_crates);
         assert!(policy.uses_match_crates());
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
         // The map overlay has no slot because the scenario did not place it
         // through the random crate owner.
         *sim.crate_authority_mut_for_test().slot_mut_for_test(0) = CrateSlot::default();
@@ -606,7 +621,7 @@ fn cloak_crate_grants_foot_stealth_inside_the_strict_radius_and_then_falls_back(
     );
     assert!(sounds(&rules, &sim).is_empty());
     assert!(eva_events(&sim).is_empty());
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     sim.advance_tick(&[], Some(&rules), grid.as_deref(), Some(&registry), 22);
     assert_eq!(
         sim.entities()
@@ -1232,7 +1247,14 @@ fn heal_base_reaches_mobile_logic_members_and_the_zero_damage_receiver() {
     cloak.set_state_for_test(2);
     sim.substrate.entities.get_mut(tank).unwrap().cloak = Some(Box::new(cloak));
     let logic = vec![aircraft, 0, enemy, infantry, tank];
-    sim.set_logic_order_for_test(logic.clone());
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        logic.clone(),
+    );
     place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_HEAL_BASE as u8);
 
     assert!(pickup_crate(
@@ -1280,7 +1302,7 @@ fn a_moving_tank_picks_up_the_crate_on_its_path() {
     let (mut sim, rules, registry, owner, actor) = arena();
     place_registered_crate(&mut sim, &registry, (22, 22), POWERUP_MONEY as u8);
     let credits = sim.houses[&owner].economy().credits();
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     let order = CommandEnvelope::new(
         owner,
         sim.session.tick() + 1,
@@ -1329,7 +1351,7 @@ fn a_moving_tank_collects_heal_base_for_its_house() {
             .set_for_test(25);
     }
     place_registered_crate(&mut sim, &registry, (22, 22), POWERUP_HEAL_BASE as u8);
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     let order = CommandEnvelope::new(
         owner,
         sim.session.tick() + 1,
@@ -1402,7 +1424,7 @@ fn a_walking_soldier_picks_up_the_crate_on_his_path() {
         .expect("the soldier spawns");
     place_registered_crate(&mut sim, &registry, (12, 10), POWERUP_MONEY as u8);
     let credits = sim.houses[&owner].economy().credits();
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     let order = CommandEnvelope::new(
         owner,
         sim.session.tick() + 1,
@@ -1822,7 +1844,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             "{name} original clipped LocalSize"
         );
         assert_eq!(
-            json!(sim.map_rect().unwrap()),
+            json!(map_rect(sim.playfield_bounds(), sim.playfield_size_height()).unwrap()),
             input["geometry"]["map_rect"],
             "{name} initialized MapRect"
         );
@@ -1922,13 +1944,13 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             "{name} original placement"
         );
         assert_eq!(overlay_at(&sim, cell), Some(crate_id));
-        while sim.native_identity_cursor().unwrap_or(0)
+        while native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap_or(0)
             < row["id_cursor_before"].as_u64().unwrap() as u32
         {
-            sim.next_native_runtime_id();
+            next_native_runtime_id(&mut sim.native_unique_ids);
         }
         assert_eq!(
-            json!(sim.native_identity_cursor().unwrap()),
+            json!(native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap()),
             row["id_cursor_before"]
         );
         let seed = input["seed"].as_u64().unwrap();
@@ -1969,7 +1991,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
         assert_eq!(overlay_at(&sim, cell), None, "{name} old image removed");
         assert_eq!(rng(&sim), row["rng_after"], "{name} all three streams");
         assert_eq!(
-            json!(sim.native_identity_cursor().unwrap()),
+            json!(native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap()),
             row["id_cursor_after"]
         );
         assert_eq!(
@@ -2050,7 +2072,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             row["cleanup"]["pending_delete_count"]
         );
         assert_eq!(
-            json!(sim.native_identity_cursor().unwrap()),
+            json!(native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap()),
             row["id_cursor_after_cleanup"]
         );
         assert_eq!(
@@ -2254,7 +2276,7 @@ fn tiberium_crate_with_the_drawn_type_one_clamps_to_type_zero_and_places_anyway(
     let receiver = sim.resolved_terrain.as_ref().map(|terrain| {
         crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(CELL)
     });
-    let base = crate_center(&sim, CELL, receiver);
+    let base = crate_center(sim.resolved_terrain.as_ref(), CELL, receiver);
 
     // The clamp spends nothing: exactly the drawn-0 arm's replay.
     let mut probe = sim.scenario_rng.clone();
@@ -2424,7 +2446,7 @@ fn napalm_crate_burns_at_the_midpoint_with_the_flame_warhead_without_rng() {
         "Napalm spends no draw"
     );
     let centre = crate_center(
-        &sim,
+        sim.resolved_terrain.as_ref(),
         CELL,
         sim.resolved_terrain.as_ref().map(|terrain| {
             crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(CELL)
@@ -2464,7 +2486,15 @@ fn retail_icbm_crate_grants_the_owner_a_one_time_nuke() {
         return;
     };
     let (mut sim, _, registry, owner, actor) = multiplayer_fixture(POWERUP_ICBM as u8);
-    crate::sim::superweapon::construct_house_supers(&mut sim, &rules, owner, false);
+    crate::sim::superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        owner,
+        false,
+    );
     let rng = sim.scenario_rng.native_state_hex();
 
     assert!(pickup_crate(

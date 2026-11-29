@@ -29,8 +29,18 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
 use super::{TeamScriptState, TeamTarget, script_action_at};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_claims;
+use crate::sim::house_threat::house_threat_at_cell;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::object_distance_to;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::orders::team_member_queue_mission;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::finish_batched_scans;
 use crate::sim::world::owner_is_human;
 
 /// Script actions 53 and 54 relax the stray distance (`Rules+0x1720`
@@ -259,7 +269,9 @@ impl Simulation {
             let Some(team) = self.team_script_vm.teams.get(&team_id) else {
                 continue;
             };
-            if self.team_own_turn(team_id) || !self.team_update_can_wait(team) {
+            if self.team_own_turn(team_id)
+                || !team_update_can_wait(&self.session, &self.team_script_vm, &self.houses, team)
+            {
                 self.team_ai(
                     team_id,
                     rules,
@@ -269,7 +281,7 @@ impl Simulation {
                 );
             }
         }
-        self.finish_batched_scans();
+        finish_batched_scans(&mut self.scan_batch);
     }
 
     /// The frames between a team's own turns ([`Self::run_team_ai_pass`]):
@@ -289,63 +301,70 @@ impl Simulation {
                 == 0
         })
     }
+}
 
-    /// Whether `team`'s update may wait for its own turn this frame
-    /// ([`Self::run_team_ai_pass`]); false runs it now, as natively. What
-    /// changes the team outside its update or at its end, and what a timer
-    /// ends, runs on the next frame; an action that counts its work in
-    /// updates, or that is not listed here, runs every frame. Natively
-    /// (`TeamClass::AI @ 0x006E9140`):
-    /// - a suspended team's update returns at once until its timer
-    ///   (`+0x64`) runs out ([`TeamScriptState::waits_out_suspension`]): it
-    ///   waits while time is left and runs on the frame it runs out;
-    /// - a team that is forming (`+0x7F` clear) gathers its members
-    ///   (`Coordinate_Move`) every update, and one that recruits
-    ///   ([`Self::team_recruits`]), forming or a formed `Reinforce=` team
-    ///   below full strength, recruits a member per short TaskForce entry
-    ///   per update: both run every frame;
-    /// - membership changes (`+0x7D`, `Recalc`, and the destruction or the
-    ///   under-strength retreat it leads to; an empty team that has never been
-    ///   full keeps `+0x7D`, so in a multiplayer game it dissolves on the
-    ///   frame its age passes `DissolveUnfilledTeamDelay=`,
-    ///   `0x006E929B..0x006E92D8`), regrouping (`+0x7B`,
-    ///   `0x006E9339..0x006E935B`), a finished action (`+0x80`: the next one
-    ///   starts on the next update) and `Coordinate_Attack`'s restart
-    ///   (`+0x81`) run at once;
-    /// - action 5 runs on the frame its guard timer (`+0x58`) runs out
-    ///   ([`TeamScriptState::guard_over`]);
-    /// - the actions that move or attack (0, 1, 3, 4, 15, 16, 22, 46, 47, 48,
-    ///   53, 54, 58, 59), whose updates order the members by their state,
-    ///   wait while the team has a target (`+0x40`); without one the update
-    ///   takes up the mission target (`+0x3C`, `0x006E9402..0x006E940C`),
-    ///   finds a target or finishes, at once. So when a target goes
-    ///   (`PointerExpired`) while the mission target stays, as the object
-    ///   `Coordinate_Attack` aims at on its cell or an Ares `TeamRetaliate=`
-    ///   attacker can, the mission target is taken up again on the next
-    ///   frame. Action 11 orders its members by their state and never
-    ///   finishes, and action 2 does nothing; both wait.
-    fn team_update_can_wait(&self, team: &TeamScriptState) -> bool {
-        let frame = self.session.binary_frame() as i32;
-        if team.suspended {
-            return team.waits_out_suspension(frame);
-        }
-        if !team.formed
-            || self.team_recruits(team)
-            || team.altered
-            || team.reforming
-            || team.advance_pending
-            || team.retarget
-        {
-            return false;
-        }
-        match team.current_action(&self.team_script_vm) {
-            5 => !team.guard_over(frame),
-            0 | 1 | 3 | 4 | 15 | 16 | 22 | 46 | 47 | 48 | 53 | 54 | 58 | 59 => team.focus.is_some(),
-            2 | 11 => true,
-            _ => false,
-        }
+/// Whether `team`'s update may wait for its own turn this frame
+/// ([`Self::run_team_ai_pass`]); false runs it now, as natively. What
+/// changes the team outside its update or at its end, and what a timer
+/// ends, runs on the next frame; an action that counts its work in
+/// updates, or that is not listed here, runs every frame. Natively
+/// (`TeamClass::AI @ 0x006E9140`):
+/// - a suspended team's update returns at once until its timer
+///   (`+0x64`) runs out ([`TeamScriptState::waits_out_suspension`]): it
+///   waits while time is left and runs on the frame it runs out;
+/// - a team that is forming (`+0x7F` clear) gathers its members
+///   (`Coordinate_Move`) every update, and one that recruits
+///   ([`Self::team_recruits`]), forming or a formed `Reinforce=` team
+///   below full strength, recruits a member per short TaskForce entry
+///   per update: both run every frame;
+/// - membership changes (`+0x7D`, `Recalc`, and the destruction or the
+///   under-strength retreat it leads to; an empty team that has never been
+///   full keeps `+0x7D`, so in a multiplayer game it dissolves on the
+///   frame its age passes `DissolveUnfilledTeamDelay=`,
+///   `0x006E929B..0x006E92D8`), regrouping (`+0x7B`,
+///   `0x006E9339..0x006E935B`), a finished action (`+0x80`: the next one
+///   starts on the next update) and `Coordinate_Attack`'s restart
+///   (`+0x81`) run at once;
+/// - action 5 runs on the frame its guard timer (`+0x58`) runs out
+///   ([`TeamScriptState::guard_over`]);
+/// - the actions that move or attack (0, 1, 3, 4, 15, 16, 22, 46, 47, 48,
+///   53, 54, 58, 59), whose updates order the members by their state,
+///   wait while the team has a target (`+0x40`); without one the update
+///   takes up the mission target (`+0x3C`, `0x006E9402..0x006E940C`),
+///   finds a target or finishes, at once. So when a target goes
+///   (`PointerExpired`) while the mission target stays, as the object
+///   `Coordinate_Attack` aims at on its cell or an Ares `TeamRetaliate=`
+///   attacker can, the mission target is taken up again on the next
+///   frame. Action 11 orders its members by their state and never
+///   finishes, and action 2 does nothing; both wait.
+fn team_update_can_wait(
+    session: &ScenarioSession,
+    teams: &crate::sim::team_script_vm::TeamScriptVm,
+    houses: &Houses,
+    team: &TeamScriptState,
+) -> bool {
+    let frame = session.binary_frame() as i32;
+    if team.suspended {
+        return team.waits_out_suspension(frame);
     }
+    if !team.formed
+        || team_recruits(session, teams, houses, team)
+        || team.altered
+        || team.reforming
+        || team.advance_pending
+        || team.retarget
+    {
+        return false;
+    }
+    match team.current_action(teams) {
+        5 => !team.guard_over(frame),
+        0 | 1 | 3 | 4 | 15 | 16 | 22 | 46 | 47 | 48 | 53 | 54 | 58 | 59 => team.focus.is_some(),
+        2 | 11 => true,
+        _ => false,
+    }
+}
 
+impl Simulation {
     /// The leaders whose patrol scan (Script16's, mask 1) this step reaches
     /// as the teams stand before its first update: of a formed team neither
     /// reforming nor under strength nor waiting out a suspension, which
@@ -385,7 +404,12 @@ impl Simulation {
         // stand as they are until the claim goes (RFC 0001 6i,
         // `sim::ext_modules::claims`).
         if let Some(team) = self.team_script_vm.teams.get(&team_id)
-            && self.module_claims(team.owner, vera20k_wasm_ext::DOMAIN_FORCES)
+            && module_claims(
+                &self.houses,
+                &self.ext_modules,
+                team.owner,
+                vera20k_wasm_ext::DOMAIN_FORCES,
+            )
         {
             return;
         }
@@ -470,19 +494,26 @@ impl Simulation {
         }
         self.team_step_script(team_id, rules, registry, frame_effects);
     }
+}
 
-    /// `0x006E9227..0x006E9299`: whether `team`'s update recruits
-    /// ([`Self::team_recruit_short_entries`]): it is still forming, or a
-    /// `Reinforce=` team below full strength, and its house is not human with
-    /// the team having been full.
-    pub(super) fn team_recruits(&self, team: &TeamScriptState) -> bool {
-        let reinforce = team
-            .team_type_id
-            .is_some_and(|team_type| self.team_script_vm.reinforce(team_type));
-        (!team.formed || (!team.full_strength && reinforce))
-            && !(owner_is_human(&self.session, &self.houses, team.owner) && team.has_been_full)
-    }
+/// `0x006E9227..0x006E9299`: whether `team`'s update recruits
+/// ([`Self::team_recruit_short_entries`]): it is still forming, or a
+/// `Reinforce=` team below full strength, and its house is not human with
+/// the team having been full.
+pub(super) fn team_recruits(
+    session: &ScenarioSession,
+    teams: &crate::sim::team_script_vm::TeamScriptVm,
+    houses: &Houses,
+    team: &TeamScriptState,
+) -> bool {
+    let reinforce = team
+        .team_type_id
+        .is_some_and(|team_type| teams.reinforce(team_type));
+    (!team.formed || (!team.full_strength && reinforce))
+        && !(owner_is_human(session, houses, team.owner) && team.has_been_full)
+}
 
+impl Simulation {
     /// `0x006E9227..0x006E9299`: a team that recruits
     /// ([`Self::team_recruits`]) does so for each short TaskForce entry.
     pub(super) fn team_recruit_short_entries(
@@ -491,12 +522,9 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if !self
-            .team_script_vm
-            .teams
-            .get(&team_id)
-            .is_some_and(|team| self.team_recruits(team))
-        {
+        if !self.team_script_vm.teams.get(&team_id).is_some_and(|team| {
+            team_recruits(&self.session, &self.team_script_vm, &self.houses, team)
+        }) {
             return;
         }
         let mut walks = super::membership::RecruitWalks::default();
@@ -617,7 +645,15 @@ impl Simulation {
             .team_type_id
             .and_then(|id| vm.team_type_ini.get(&id))
             .is_some_and(|metadata| metadata.guard_slower);
-        let focus = team.focus.map(|focus| self.team_target_xy(focus));
+        let focus = team.focus.map(|focus| {
+            team_target_xy(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                focus,
+            )
+        });
         let samples = team.members.iter().filter_map(|member| {
             let entity = self.substrate.entities.get(member.id)?;
             let naval_transport = self
@@ -743,7 +779,7 @@ impl Simulation {
             let Some(entity) = self.substrate.entities.get(member) else {
                 continue;
             };
-            let initiated = self.team_member_initiated(team_id, position, member);
+            let initiated = team_member_initiated(&self.team_script_vm, team_id, position, member);
             if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
                 continue;
             }
@@ -751,19 +787,56 @@ impl Simulation {
             let mission = entity.mission.effective().known();
             let area_guarding_target =
                 mission == Some(MissionType::AreaGuard) && entity.attack_target.target().is_some();
-            if self.team_member_distance(entity, zone) > stray && !area_guarding_target {
+            if team_member_distance(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                entity,
+                zone,
+            ) > stray
+                && !area_guarding_target
+            {
                 if entity.navigation.nav_com().is_some() {
                     continue;
                 }
-                self.team_member_queue_mission(member, MissionType::Move, rules);
+                team_member_queue_mission(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    member,
+                    MissionType::Move,
+                    rules,
+                );
                 regrouped = false;
-                let cell = zone.and_then(|zone| self.team_target_cell_of_coord(zone));
+                let cell = zone.and_then(|zone| {
+                    team_target_cell_of_coord(
+                        &self.substrate.entities,
+                        &self.substrate.voxel_anims,
+                        &self.terrain_objects,
+                        self.resolved_terrain.as_ref(),
+                        zone,
+                    )
+                });
                 self.team_member_set_destination(member, cell, rules, frame_effects);
             } else {
                 if mission == Some(MissionType::AreaGuard) {
                     continue;
                 }
-                self.team_member_queue_mission(member, MissionType::Guard, rules);
+                team_member_queue_mission(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    member,
+                    MissionType::Guard,
+                    rules,
+                );
                 self.team_member_set_destination(member, None, rules, frame_effects);
             }
         }
@@ -804,7 +877,13 @@ impl Simulation {
         }
         let zone = team.zone.expect("set above");
         let owner = team.owner;
-        let mut focus = self.team_target_cell_of_coord(zone);
+        let mut focus = team_target_cell_of_coord(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            zone,
+        );
         let mut best_score = i32::MAX;
         if let Some(house) = self.houses.get(&owner) {
             // 6EA173 iterates the retained House Building array, in order.
@@ -830,11 +909,22 @@ impl Simulation {
                 {
                     continue;
                 }
-                let Some(destination) = self.team_target_coord(TeamTarget::Object(building_id))
-                else {
+                let Some(destination) = team_target_coord(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    TeamTarget::Object(building_id),
+                ) else {
                     continue;
                 };
-                let Some(source) = self.team_target_coord(zone) else {
+                let Some(source) = team_target_coord(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    zone,
+                ) else {
                     continue;
                 };
                 // 6EA1FF..6EA256 squares dx,dz,dy through the shared original
@@ -845,7 +935,12 @@ impl Simulation {
                     destination.y.wrapping_sub(source.y),
                 ]);
                 let target = ((destination.x / 256) as i16, (destination.y / 256) as i16);
-                let Ok(threat) = self.house_threat_at_cell(owner, target) else {
+                let Ok(threat) = house_threat_at_cell(
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    owner,
+                    target,
+                ) else {
                     continue;
                 };
                 let mut score = distance.wrapping_mul(threat.wrapping_add(1));
@@ -1057,28 +1152,51 @@ impl Simulation {
         }
         let zone = team.and_then(|team| team.zone);
         let stray = team.map_or(rules.general.stray, |team| team.stray(vm, rules));
-        if self.team_member_distance(entity, zone) <= stray {
+        if team_member_distance(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            entity,
+            zone,
+        ) <= stray
+        {
             self.team_script_vm
                 .team_set_member_initiated(team_id, member);
             return false;
         }
         if entity.navigation.nav_com().is_none() {
-            self.team_member_queue_mission(member, MissionType::Move, rules);
+            team_member_queue_mission(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                member,
+                MissionType::Move,
+                rules,
+            );
             self.team_member_clear_target(member, rules);
             self.team_member_set_destination(member, zone, rules, frame_effects);
         }
         true
     }
+}
 
-    /// Whether `member` of team `team_id` has joined up (`+0x689`).
-    /// `position` is where the caller's walk met `member` in its copy of the
-    /// list ([`TeamScriptState::member_initiated`]).
-    pub(super) fn team_member_initiated(&self, team_id: u64, position: usize, member: u64) -> bool {
-        self.team_script_vm
-            .teams
-            .get(&team_id)
-            .is_some_and(|team| team.member_initiated(position, member))
-    }
+/// Whether `member` of team `team_id` has joined up (`+0x689`).
+/// `position` is where the caller's walk met `member` in its copy of the
+/// list ([`TeamScriptState::member_initiated`]).
+pub(super) fn team_member_initiated(
+    teams: &crate::sim::team_script_vm::TeamScriptVm,
+    team_id: u64,
+    position: usize,
+    member: u64,
+) -> bool {
+    teams
+        .teams
+        .get(&team_id)
+        .is_some_and(|team| team.member_initiated(position, member))
 }
 
 /// Team `team_id`'s stray distance ([`TeamScriptState::stray`]); `Stray=`
@@ -1099,57 +1217,92 @@ impl Simulation {
     /// height (`0x00486840`), else the object's GetCoords
     /// ([`object_get_coords`]): a building's foundation centre
     /// (`0x00447AC0`), any other object's Location.
+    #[cfg(test)]
     pub(super) fn team_target_coord(&self, target: TeamTarget) -> Option<DriveCoord> {
-        // Abstract+48 reads the retained pointer. The coordinate owner also
-        // keeps a Dummy's live coordinate instead of performing a new lookup.
-        crate::sim::movement::ground_pose::target_get_coords(
-            target.target_kind(),
+        team_target_coord(
             &self.substrate.entities,
             &self.substrate.voxel_anims,
             &self.terrain_objects,
-            self.resolved_terrain
-                .as_ref()
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
-                .as_ref(),
+            self.resolved_terrain.as_ref(),
+            target,
         )
     }
+}
 
-    /// A team target's XY (0, 0 for a missing object).
-    pub(super) fn team_target_xy(&self, target: TeamTarget) -> [i32; 2] {
-        self.team_target_coord(target)
-            .map_or([0, 0], |coord| [coord.x, coord.y])
-    }
+/// A team target's coordinate (`vt+0x48`): a cell's centre at its floor
+/// height (`0x00486840`), else the object's GetCoords
+/// ([`object_get_coords`]): a building's foundation centre
+/// (`0x00447AC0`), any other object's Location.
+pub(super) fn team_target_coord(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: TeamTarget,
+) -> Option<DriveCoord> {
+    // Abstract+48 reads the retained pointer. The coordinate owner also
+    // keeps a Dummy's live coordinate instead of performing a new lookup.
+    crate::sim::movement::ground_pose::target_get_coords(
+        target.target_kind(),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        terrain
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+            .as_ref(),
+    )
+}
 
-    /// The cell holding a team target's coordinate, as Regroup and the
-    /// retreat form it (`/256` truncating toward zero).
-    pub(super) fn team_target_cell_of_coord(&self, target: TeamTarget) -> Option<TeamTarget> {
-        let coord = self.team_target_coord(target)?;
-        Some(TeamTarget::Cell {
-            x: (coord.x / 256) as i16,
-            y: (coord.y / 256) as i16,
+/// A team target's XY (0, 0 for a missing object).
+pub(super) fn team_target_xy(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: TeamTarget,
+) -> [i32; 2] {
+    team_target_coord(entities, voxel_anims, terrain_objects, terrain, target)
+        .map_or([0, 0], |coord| [coord.x, coord.y])
+}
+
+/// The cell holding a team target's coordinate, as Regroup and the
+/// retreat form it (`/256` truncating toward zero).
+pub(super) fn team_target_cell_of_coord(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: TeamTarget,
+) -> Option<TeamTarget> {
+    let coord = team_target_coord(entities, voxel_anims, terrain_objects, terrain, target)?;
+    Some(TeamTarget::Cell {
+        x: (coord.x / 256) as i16,
+        y: (coord.y / 256) as i16,
+    })
+}
+
+/// `ObjectClass::Distance @ 0x005F6360` from `member` to `target`
+/// ([`Simulation::object_distance_to`]), 0 without one.
+pub(super) fn team_member_distance(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    member: &GameEntity,
+    target: Option<TeamTarget>,
+) -> i32 {
+    target
+        .and_then(|target| {
+            object_distance_to(
+                entities,
+                voxel_anims,
+                terrain_objects,
+                terrain,
+                member.stable_id(),
+                target.target_kind(),
+            )
         })
-    }
-
-    /// `ObjectClass::Distance @ 0x005F6360` from `member` to `target`
-    /// ([`Simulation::object_distance_to`]), 0 without one.
-    pub(super) fn team_member_distance(
-        &self,
-        member: &GameEntity,
-        target: Option<TeamTarget>,
-    ) -> i32 {
-        target
-            .and_then(|target| {
-                object_distance_to(
-                    &self.substrate.entities,
-                    &self.substrate.voxel_anims,
-                    &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                    member.stable_id(),
-                    target.target_kind(),
-                )
-            })
-            .unwrap_or(0)
-    }
+        .unwrap_or(0)
 }
 
 impl crate::sim::team_script_vm::TeamScriptVm {
@@ -1212,7 +1365,7 @@ mod tests {
             ));
             let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules");
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             let member = sim
                 .spawn_object("TANK", "Russians", 10, 10, 0, &rules)
@@ -1220,8 +1373,14 @@ mod tests {
             let attacker = sim
                 .spawn_object("TANK", "Americans", 14, 10, 0, &rules)
                 .expect("attacker");
-            let team =
-                crate::sim::team_script_vm::join_team_for_test(&mut sim, &[member], false, false);
+            let team = crate::sim::team_script_vm::join_team_for_test(
+                &sim.substrate.entities,
+                &mut sim.interner,
+                &mut sim.team_script_vm,
+                &[member],
+                false,
+                false,
+            );
             let state = sim.team_script_vm.teams.get_mut(&team).expect("team");
             state.formed = true;
             state.focus = None;

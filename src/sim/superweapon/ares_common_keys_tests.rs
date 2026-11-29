@@ -7,6 +7,10 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::RulesLayerStack;
 use crate::sim::command::Command;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::assess_power_for_test;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::intern_rule_type_ids;
 
 fn rules(extra: &str) -> RuleSet {
     let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
@@ -26,12 +30,20 @@ fn rules(extra: &str) -> RuleSet {
 
 fn scene(rules: &RuleSet, name: &str) -> (Simulation, InternedId, InternedId) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 29);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.get("Americans").unwrap();
     for house in ["Americans", "Russians"] {
         let house = sim.interner.get(house).unwrap();
-        construct_house_supers(&mut sim, rules, house, false);
+        construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            house,
+            false,
+        );
     }
     let sw = sim.interner.get(name).unwrap();
     (sim, owner, sw)
@@ -76,7 +88,8 @@ fn fire(
         rules,
         None,
         &mut FrameEffects::default(),
-    )).is_ok()
+    ))
+    .is_ok()
 }
 
 #[test]
@@ -103,7 +116,13 @@ fn battery_drains_by_its_ratio_lends_power_and_stops_when_drain_money_runs_out()
     let plant = sim
         .spawn_object("PLANT", "Americans", 8, 8, 0, &rules)
         .unwrap();
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     assert!(sim.power_states[&owner].low_power());
     assert!(fire(&mut sim, &rules, owner, sw, (0, 0)));
     let instance = &sim.super_weapons[&owner][&sw];
@@ -114,7 +133,13 @@ fn battery_drains_by_its_ratio_lends_power_and_stops_when_drain_money_runs_out()
     );
     let power = &sim.power_states[&owner];
     assert!(power.has_battery() && power.keeps_online("PLANT") && power.overpowers("PLANT"));
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     assert_eq!(
         (
             sim.power_states[&owner].total_output(),
@@ -124,7 +149,15 @@ fn battery_drains_by_its_ratio_lends_power_and_stops_when_drain_money_runs_out()
         "508C7F starts the counters from AuxPower"
     );
     assert!(
-        sim.building_operational_state(plant, &rules).unwrap(),
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            plant,
+            &rules
+        )
+        .unwrap(),
         "4555D5: a KeepOnline type needs no power"
     );
     let view = superweapon_views_for_owner(&sim, &rules, &owner)
@@ -156,9 +189,25 @@ fn battery_drains_by_its_ratio_lends_power_and_stops_when_drain_money_runs_out()
             if *house == owner && *sw_type == sw)));
     let power = &sim.power_states[&owner];
     assert!(!power.has_battery() && !power.keeps_online("PLANT"));
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     assert_eq!(sim.power_states[&owner].total_output(), 0);
-    assert!(!sim.building_operational_state(plant, &rules).unwrap());
+    assert!(
+        !building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            plant,
+            &rules
+        )
+        .unwrap()
+    );
 }
 
 #[test]
@@ -392,7 +441,9 @@ fn ares_timer_visibility_hides_an_owner_only_timer_from_other_players() {
     let seen = |sim: &Simulation| {
         [mine, open, team].map(|sw| {
             ares_timer_visible(
-                sim,
+                &sim.interner,
+                &sim.session,
+                &sim.house_alliances,
                 &rules,
                 SuperTimerView::for_test(owner, sw, 0, false, 0, 0),
             )

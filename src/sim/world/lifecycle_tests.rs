@@ -41,6 +41,10 @@ use super::{
     RevealPosition, RevealRequest, Simulation,
 };
 use super::{UninitContext, bridge_orchestrator, display_layers, lifecycle, techno_ai};
+use crate::sim::world::lifecycle::lose_projectile_targets;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_object_admission::admit_projectile;
 
 mod authority_order_tests;
 mod base_reservation_tests;
@@ -334,7 +338,6 @@ pub(super) fn gsi_05_02_projectile(source_id: u64, fuse_frames: Option<u16>) -> 
     }
 }
 
-
 /// NPatch (NPExt bug-fix changelog item 99, issue #2951): a dying or docking
 /// aircraft's PointerExpired repair loses the missile's target instead of
 /// substituting the pad's ground cell — native's low-flying repair flew the
@@ -351,8 +354,8 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
     rules.set_npatch_for_test(true);
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // The firer and its downed landing target.
     insert_entity(&mut sim, 1, crate::map::entities::EntityCategory::Unit);
     insert_entity(&mut sim, 2, crate::map::entities::EntityCategory::Aircraft);
@@ -365,8 +368,33 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
     entity.install_ammo_for_test(Some(ammo));
     let mut shot = gsi_05_02_projectile(1, None);
     shot.target = ProjectileTarget::Entity(aircraft);
-    sim.admit_projectile(77, shot);
-    sim.lose_projectile_targets(aircraft, &rules);
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        77,
+        shot,
+    );
+    lose_projectile_targets(
+        &sim.substrate.entities,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.interner,
+        &sim.terrain_objects,
+        *sim.object_placement_scope_depth,
+        &mut sim.projectiles,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        aircraft,
+        &rules,
+    );
     let bullet = sim.projectiles.get(77).unwrap();
     assert_eq!(
         bullet.target(),

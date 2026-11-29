@@ -25,6 +25,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::animation::SequenceKind;
+use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::infantry_action::DO_PARADROP;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -333,7 +334,18 @@ impl Simulation {
             return;
         };
         if rules.ares() {
-            self.ares_set_make_inf_owner(anim, type_id, house, Some(victim), house, rules);
+            ares_set_make_inf_owner(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.scenario_rng,
+                &mut self.houses,
+                anim,
+                type_id,
+                house,
+                Some(victim),
+                house,
+                rules,
+            );
             let spawns_particle = self
                 .anim(anim)
                 .and_then(|anim| {
@@ -446,7 +458,7 @@ impl Simulation {
     /// `superweapon::genetic_converter_tests`.
     fn infantry_mutation_admits(
         interner: &StringInterner,
-        scenario_rng: &mut crate::util::forked::Forked<SimRng>,
+        scenario_rng: &mut SimRng,
         substrate: &mut ObjectSubstrate,
         path_grid: &Option<Arc<PathGrid>>,
         resolved_terrain: &Option<ResolvedTerrainGrid>,

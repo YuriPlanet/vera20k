@@ -5,6 +5,9 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::cell_content::cell_object_list_location;
 use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 #[path = "bridge_rim_publication_tests.rs"]
 mod rim;
@@ -52,9 +55,19 @@ fn family_world(
     grid.place_overlay(3, 4, 42, 9);
     let state = BridgeRuntimeState::from_resolved_terrain(&terrain, true, 1);
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
-    sim.install_resolved_terrain_for_new_map(terrain);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     *sim.bridge_state = Some(state);
     *sim.overlay_grid = Some(grid);
     sim

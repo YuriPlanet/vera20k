@@ -44,7 +44,7 @@ pub(super) fn launch(
     sw_type: InternedId,
     (rx, ry): (u16, u16),
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
     let (x, y) = (i32::from(rx as i16), i32::from(ry as i16));

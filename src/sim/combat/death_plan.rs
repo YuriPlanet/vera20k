@@ -45,6 +45,7 @@ use super::EntityDamageEvent;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::ares_tiberium::ares_leaves_tiberium_remains;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::world::Simulation;
 
@@ -102,7 +103,9 @@ impl DeathPlan {
         }
         let weapon = match (bits >> WEAPON_SHIFT) as u32 {
             0 => None,
-            id => Some(id - 1).filter(|&id| rules.weapon_at(id).is_some())?.into(),
+            id => Some(id - 1)
+                .filter(|&id| rules.weapon_at(id).is_some())?
+                .into(),
         };
         let inf_death = ((bits >> INF_DEATH_SHIFT) & 0xFF) as i32;
         Some(Self {
@@ -138,15 +141,19 @@ pub(super) fn death_plan(
     damage_events: &[EntityDamageEvent],
 ) -> Option<DeathPlan> {
     let native = native_death_plan(world, rules, dead_id, damage_events)?;
-    if !world
-        .trigger_runtime
-        .module_decides(EVENT_FATAL_DAMAGE)
-    {
+    if !world.trigger_runtime.module_decides(EVENT_FATAL_DAMAGE) {
         return Some(native);
     }
-    let killing = damage_events.iter().rfind(|event| event.target_id == dead_id);
+    let killing = damage_events
+        .iter()
+        .rfind(|event| event.target_id == dead_id);
     let event = ModuleEvent {
-        other: super::world_receiver::killing_attacker(world, damage_events, dead_id).unwrap_or(0),
+        other: super::world_receiver::killing_attacker(
+            &world.substrate.entities,
+            damage_events,
+            dead_id,
+        )
+        .unwrap_or(0),
         value: killing.map_or(-1, |event| i64::from(event.damage)),
         id: killing
             .and_then(|event| rules.warhead_index(world.interner.resolve(event.warhead_ref)))
@@ -189,7 +196,9 @@ fn native_death_plan(
             );
             super::death_arm_explodes(object, entity.veterancy.rank(), numbered_weapon)
         });
-    let killing = damage_events.iter().rfind(|event| event.target_id == dead_id);
+    let killing = damage_events
+        .iter()
+        .rfind(|event| event.target_id == dead_id);
     let warhead = killing.and_then(|event| world.interner.warhead_type(event.warhead_ref, rules));
     // Ares TechnoClass_ReceiveDamage_SuppressDeathWeapon (hook 0x702669).
     let suppressed = rules.ares()
@@ -213,7 +222,13 @@ fn native_death_plan(
         crew: !flags.is_some_and(|flags| flags.arg6),
         announce: !unit_lost_suppressed,
         // Ares 3.0 1004B050 (hook 0x702216).
-        tiberium_remains: rules.ares() && world.ares_leaves_tiberium_remains(dead_id, rules),
+        tiberium_remains: rules.ares()
+            && ares_leaves_tiberium_remains(
+                &world.substrate.entities,
+                &world.interner,
+                dead_id,
+                rules,
+            ),
         inf_death: warhead.map_or(WarheadType::DEFAULT_INF_DEATH, |warhead| warhead.inf_death),
         weapon: None,
     })

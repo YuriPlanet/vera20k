@@ -37,7 +37,12 @@ use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::rng::SimRng;
 use crate::sim::world::display_layers::DisplayLayer;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_map_services::map_size_diamond;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::MaskedX87Chop53;
 
@@ -884,7 +889,14 @@ impl SuppliedFootFixture {
             );
             Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
         }
-        sim.set_logic_order_for_test(logic);
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            logic,
+        );
         // The original row writes pose/layer controls AFTER Unlimbo. They do
         // not reinsert Display or relocate the native Cell lists. In
         // particular a NullCoord archive keeps its original Display slot.
@@ -1304,7 +1316,17 @@ pub(in crate::sim::world::techno_ai) fn install_recorded_cell_coordinates(
     let mut terrain =
         crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(stride, stride, cells);
     terrain.test_set_native_allocated_cells(&fixture.cells.values().copied().collect::<Vec<_>>());
-    fixture.sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut fixture.sim.terrain_objects,
+        &mut fixture.sim.houses,
+        &mut fixture.sim.movement_pass_cache,
+        &mut fixture.sim.resolved_terrain,
+        &mut fixture.sim.shared_cell_dummy,
+        &mut fixture.sim.real_cell_bridge_flags_0x1180,
+        &mut fixture.sim.dynamic_terrain_cells,
+        &mut fixture.sim.ice_cracks,
+        terrain,
+    );
 }
 
 /// Use the production retail loader for the physical map and TMP owners,
@@ -1366,7 +1388,17 @@ fn install_recorded_anytown_query_state(
         let identity = terrain.native_cell_identity((x as i16, y as i16));
         terrain.write_native_cell_flags(identity, receipt["flags"].as_u64().unwrap() as u32);
     }
-    fixture.sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut fixture.sim.terrain_objects,
+        &mut fixture.sim.houses,
+        &mut fixture.sim.movement_pass_cache,
+        &mut fixture.sim.resolved_terrain,
+        &mut fixture.sim.shared_cell_dummy,
+        &mut fixture.sim.real_cell_bridge_flags_0x1180,
+        &mut fixture.sim.dynamic_terrain_cells,
+        &mut fixture.sim.ice_cracks,
+        terrain,
+    );
     let terrain = fixture.sim.resolved_terrain.as_ref().unwrap();
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
     let mut zones = crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
@@ -1389,7 +1421,7 @@ fn install_recorded_anytown_query_state(
     }
     zones.test_supply_uniform_raw_zone_rows(2);
     *fixture.sim.zone_grid = Some(zones.into());
-    fixture.sim.install_fixture_path_grid(Some(&path));
+    install_fixture_path_grid(&mut fixture.sim.path_grid, Some(&path));
     if row["house_return"].is_object() {
         let state = &row["house_return"];
         let bounds = fixture.sim.playfield_bounds.unwrap();
@@ -1987,7 +2019,8 @@ fn original_full_retail_supplied_rescue_gates_compare_distance_and_range_prerequ
         assert_eq!(range["args"][0], 1);
         assert_eq!(
             crate::sim::combat::threat_range::object_threat_range(
-                &fixture.sim,
+                &fixture.sim.substrate.entities,
+                &fixture.sim.interner,
                 fixture.actor,
                 &rules
             ),

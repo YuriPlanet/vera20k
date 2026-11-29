@@ -10,6 +10,10 @@ use super::harvest_field_oracle_tests::{registry, row_scene};
 use super::refinery_dock_oracle_tests::Scene;
 use crate::sim::miner::MinerState;
 use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::world_commands::area_guard_key_command;
+use crate::sim::world::world_commands::decode_native_command_record;
+use crate::sim::world::world_commands::encode_megamission_record;
 
 /// One miner's observable state after a frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,7 +26,7 @@ struct Sample {
 }
 
 fn frame(s: &mut Scene) -> Sample {
-    let grid = s.sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&s.sim.path_grid);
     s.sim
         .advance_tick(&[], Some(&s.rules), grid.as_deref(), Some(registry()), 67);
     let miner = s.sim.substrate.entities.get(s.miner).unwrap();
@@ -138,14 +142,17 @@ fn until_first_bale(s: &mut Scene) {
 }
 
 fn order(s: &mut Scene, command: crate::sim::command::Command) {
-    assert!((s.sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &command,
-        &s.rules,
-        Some(registry()),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (s.sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &command,
+            &s.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
 }
 
 /// A player refinery order on a cutting miner: its mission becomes the
@@ -208,20 +215,52 @@ fn retail_war_miner_area_guard_returns_to_harvesting() {
         );
         // G's existing selection producer, exact event codec and receiver;
         // no test assigns AreaGuard or Harvest directly.
-        let command = s.sim.area_guard_key_command(s.miner, &s.rules).unwrap();
-        let record = s.sim.encode_megamission_record(owner, &command).unwrap();
-        let command = s.sim.decode_native_command_record(&record, 0).unwrap();
-        assert!((s.sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Americans",
-            &command.payload,
+        let command = area_guard_key_command(
+            s.sim.playfield_bounds(),
+            s.sim.playfield_size_height(),
+            &s.sim.substrate.occupancy,
+            &s.sim.substrate.entities,
+            &s.sim.substrate.voxel_anims,
+            &s.sim.interner,
+            &s.sim.terrain_objects,
+            &s.sim.session,
+            &s.sim.houses,
+            s.sim.resolved_terrain.as_ref(),
+            s.sim.overlay_grid.as_ref(),
+            s.miner,
             &s.rules,
-            Some(&registry),
-            &mut Default::default(),
-        )).is_ok());
+        )
+        .unwrap();
+        let record = encode_megamission_record(
+            &s.sim.substrate.entities,
+            &s.sim.session,
+            &s.sim.houses,
+            owner,
+            &command,
+        )
+        .unwrap();
+        let command = decode_native_command_record(
+            &s.sim.substrate.entities,
+            &s.sim.session,
+            &s.sim.houses,
+            &record,
+            0,
+        )
+        .unwrap();
+        assert!(
+            (s.sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &command.payload,
+                &s.rules,
+                Some(&registry),
+                &mut Default::default(),
+            ))
+            .is_ok()
+        );
         let mut harvested = false;
         for _ in 0..180 {
-            let grid = s.sim.path_grid_snapshot();
+            let grid = path_grid_snapshot(&s.sim.path_grid);
             s.sim
                 .advance_tick(&[], Some(&s.rules), grid.as_deref(), Some(&registry), 67);
             let miner = s.sim.entities().get(s.miner).unwrap();
@@ -270,14 +309,17 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
         );
         *s.sim.ore_growth_config = OreGrowthConfig::disabled();
         let retail_order = |s: &mut Scene, command: Command| {
-            assert!((s.sim.apply_command_with_overlays(
-                crate::sim::command::CommandSender::Player(None),
-                "Americans",
-                &command,
-                &s.rules,
-                Some(&registry),
-                &mut crate::sim::world::FrameEffects::default(),
-            )).is_ok());
+            assert!(
+                (s.sim.apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Americans",
+                    &command,
+                    &s.rules,
+                    Some(&registry),
+                    &mut crate::sim::world::FrameEffects::default(),
+                ))
+                .is_ok()
+            );
         };
         if on_ore {
             let ore = registry.id_for_name("TIB01").unwrap();
@@ -298,7 +340,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
             );
         }
         let step = |s: &mut Scene| {
-            let grid = s.sim.path_grid_snapshot();
+            let grid = path_grid_snapshot(&s.sim.path_grid);
             s.sim
                 .advance_tick(&[], Some(&s.rules), grid.as_deref(), Some(&registry), 67);
         };

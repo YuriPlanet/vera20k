@@ -11,6 +11,15 @@ use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::global_variables;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::object_has_trigger_tag;
+use crate::sim::world::decode_native_command_record;
+use crate::sim::world::encode_planning_order_record;
+use crate::sim::world::flag_house_to_die;
+use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "\
 [General]
@@ -470,7 +479,14 @@ fn survivor_count_divides_the_refund_by_the_side_divisor() {
             .has_been_captured
             .set_for_test(captured);
         assert_eq!(
-            sim.building_survivor_count(&rules, id),
+            building_survivor_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                id
+            ),
             expected,
             "{kind} owned by {owner}, captured {captured}"
         );
@@ -481,7 +497,18 @@ fn survivor_count_divides_the_refund_by_the_side_divisor() {
             .building
             .no_survivor
             .set_for_test(true);
-        assert_eq!(sim.building_survivor_count(&rules, id), 0, "NoSurvivor");
+        assert_eq!(
+            building_survivor_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                id
+            ),
+            0,
+            "NoSurvivor"
+        );
     }
 }
 
@@ -652,7 +679,11 @@ fn pending_house_death_skips_crew_rolls_but_retains_every_cell_mark() {
         let owner = sim.interner.get("Americans").unwrap();
         let before_ids = sim.substrate.entities.keys_sorted();
         if pending {
-            assert!(sim.flag_house_to_die(owner));
+            assert!(flag_house_to_die(
+                &mut sim.houses,
+                sim.session.binary_frame(),
+                owner
+            ));
         }
         *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"].as_str().unwrap());
@@ -1100,7 +1131,9 @@ fn hijacked_vehicle_preserves_its_transferable_tag_until_captor_death() {
 [Tags]\nTAG=2,Survive,SURVIVE\n",
     )
     .unwrap();
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
@@ -1119,19 +1152,28 @@ fn hijacked_vehicle_preserves_its_transferable_tag_until_captor_death() {
         .seldom
         .capture_infantry_type_index
         .record(captor);
-    sim.attach_object_trigger_tag(unit, Some("TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        unit,
+        Some("TAG"),
+    );
     let before = sim.substrate.entities.keys_sorted();
 
     kill_by(&mut sim, &rules, unit, attacker, ORDINARY);
 
     assert!(sim.substrate.pending_delete.contains_object(&unit));
-    assert!(!sim.global_variables()[9], "the captor is still alive");
+    assert!(
+        !global_variables(&sim.trigger_runtime)[9],
+        "the captor is still alive"
+    );
     let added = new_ids(&sim, &before);
     assert_eq!(added.len(), 1);
     let escaped = added[0];
-    assert!(sim.object_has_trigger_tag(escaped));
+    assert!(object_has_trigger_tag(&sim.trigger_runtime, escaped));
     kill_by(&mut sim, &rules, escaped, attacker, ORDINARY);
-    assert!(sim.global_variables()[9]);
+    assert!(global_variables(&sim.trigger_runtime)[9]);
 }
 
 /// A vehicle on a bridge deck stands above the floor, so its crewman skips
@@ -1683,18 +1725,27 @@ fn a_reselected_escapee_in_planning_mode_selects_its_node_partner() {
         let passenger = load_passengers(&mut sim, &rules, apc, "AlliedHuman", 1)[0];
         // Same-frame planned moves to one cell share the tail node.
         for id in [passenger, partner] {
-            let record = sim
-                .encode_planning_order_record(
-                    owner,
-                    &crate::sim::command::Command::Move {
-                        entity_id: id,
-                        target_rx: 15,
-                        target_ry: 15,
-                    },
-                    None,
-                )
-                .expect("planning record");
-            let command = sim.decode_native_command_record(&record, 0).unwrap();
+            let record = encode_planning_order_record(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                owner,
+                &crate::sim::command::Command::Move {
+                    entity_id: id,
+                    target_rx: 15,
+                    target_ry: 15,
+                },
+                None,
+            )
+            .expect("planning record");
+            let command = decode_native_command_record(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                &record,
+                0,
+            )
+            .unwrap();
             assert!(sim.apply_command("AlliedHuman", &command.payload, Some(&rules)));
         }
         assert_eq!(
@@ -1765,18 +1816,27 @@ fn logic_selects(sim: &Simulation) -> Vec<u64> {
 fn plan_moves_to(sim: &mut Simulation, rules: &RuleSet, ids: &[u64], cell: (u16, u16)) {
     let owner = sim.interner.intern("AlliedHuman");
     for &id in ids {
-        let record = sim
-            .encode_planning_order_record(
-                owner,
-                &crate::sim::command::Command::Move {
-                    entity_id: id,
-                    target_rx: cell.0,
-                    target_ry: cell.1,
-                },
-                None,
-            )
-            .expect("planning record");
-        let command = sim.decode_native_command_record(&record, 0).unwrap();
+        let record = encode_planning_order_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            owner,
+            &crate::sim::command::Command::Move {
+                entity_id: id,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            },
+            None,
+        )
+        .expect("planning record");
+        let command = decode_native_command_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &record,
+            0,
+        )
+        .unwrap();
         assert!(sim.apply_command("AlliedHuman", &command.payload, Some(rules)));
     }
 }
@@ -1810,7 +1870,7 @@ fn selection_ejects_partner_passenger(power_loss: bool) {
     )
     .unwrap();
     let mut sim = sim_on_arena(1, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("AlliedHuman");
     sim.session.set_current_house_for_test(Some(owner));
@@ -1860,15 +1920,30 @@ fn selection_ejects_partner_passenger(power_loss: bool) {
         .as_bytes(),
     )
     .unwrap();
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.classify_map_triggers(&rules);
-    sim.attach_object_trigger_tag(apc, Some("BLOW_TAG"));
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        apc,
+        Some("BLOW_TAG"),
+    );
     sim.lifecycle_outputs.clear_for_test();
 
     let mut boundary = PlanningMode(true);
@@ -1979,9 +2054,39 @@ fn retail_rules_crew_the_power_plant_and_the_mcv() {
         let plant = spawn(&mut sim, &rules, "GAPOWR", "Americans", 10, 10);
         let soviet_plant = spawn(&mut sim, &rules, "NAPOWR", "Russians", 30, 10);
         let yard = spawn(&mut sim, &rules, "GACNST", "Americans", 40, 10);
-        assert_eq!(sim.building_survivor_count(&rules, plant), 1);
-        assert_eq!(sim.building_survivor_count(&rules, soviet_plant), 2);
-        assert_eq!(sim.building_survivor_count(&rules, yard), 5);
+        assert_eq!(
+            building_survivor_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                plant
+            ),
+            1
+        );
+        assert_eq!(
+            building_survivor_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                soviet_plant
+            ),
+            2
+        );
+        assert_eq!(
+            building_survivor_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                yard
+            ),
+            5
+        );
         let mcv = spawn(&mut sim, &rules, "AMCV", "Americans", 20, 10);
         let before = sim.substrate.entities.keys_sorted();
         kill_with(&mut sim, &rules, None, plant, "Super", ORDINARY);
@@ -2521,7 +2626,14 @@ fn ares_fourth_side_crew_and_survivor_defaults_follow_side_extension() {
     let mut sim = sim_with_houses(1);
     let default_building = spawn(&mut sim, &defaults, "GACNST", "Neutral", 10, 10);
     assert_eq!(
-        sim.building_survivor_count(&defaults, default_building),
+        building_survivor_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &defaults,
+            default_building
+        ),
         5,
         "a fourth side with no SurvivorDivisor uses AlliedSurvivorDivisor"
     );
@@ -2534,7 +2646,14 @@ fn ares_fourth_side_crew_and_survivor_defaults_follow_side_extension() {
     );
     let overridden_building = spawn(&mut sim, &overridden, "GACNST", "Neutral", 20, 10);
     assert_eq!(
-        sim.building_survivor_count(&overridden, overridden_building),
+        building_survivor_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &overridden,
+            overridden_building
+        ),
         4
     );
 }

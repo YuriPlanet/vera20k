@@ -2,6 +2,13 @@
 //! admission of a fired Bullet into the world ([`admit_fired_bullet`]).
 
 use super::*;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::ares_firestorm::ares_fire_at_firestorm;
+use crate::sim::intern::StringInterner;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::effective_shared_cell_dummy;
 
 /// Fire 468A49 dispatches target WhatAmI (+2C); Aircraft's 41C180
 /// returns 2 and selects zero Arm independently of current altitude/layer.
@@ -214,13 +221,12 @@ pub(crate) struct FiredBullet {
 }
 
 /// An Object target's OnBridge (`+0x8C`); `false` for anything else.
-pub(super) fn target_on_bridge(world: &Simulation, target: ProjectileTarget) -> bool {
+pub(super) fn target_on_bridge(
+    entities: &crate::sim::entity_store::EntityStore,
+    target: ProjectileTarget,
+) -> bool {
     match target {
-        ProjectileTarget::Entity(id) => world
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|target| target.on_bridge()),
+        ProjectileTarget::Entity(id) => entities.get(id).is_some_and(|target| target.on_bridge()),
         _ => false,
     }
 }
@@ -237,7 +243,11 @@ impl FiredBullet {
     ///
     /// [`cell_target_coord`]: crate::sim::projectile::cell_target_coord
     pub(crate) fn launched(
-        world: &Simulation,
+        entities: &crate::sim::entity_store::EntityStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
         rules: &RuleSet,
         native_unique_id: i32,
         source_id: u64,
@@ -247,25 +257,23 @@ impl FiredBullet {
         origin: ProjectileCoord,
         velocity: crate::sim::projectile::ProjectileVelocity,
     ) -> Option<Self> {
-        let terrain = world.resolved_terrain.as_ref();
+        let terrain = resolved_terrain;
         let target_position = match target {
             ProjectileTarget::Cell { rx, ry } => {
                 crate::sim::projectile::cell_target_coord(terrain, rx, ry)
             }
             ProjectileTarget::DummyCell => crate::sim::projectile::dummy_cell_target_coord(
-                &world.effective_shared_cell_dummy(),
+                &effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy),
             ),
             ProjectileTarget::Entity(id) => {
                 let coords = crate::sim::movement::ground_pose::object_get_coords(
-                    world.substrate.entities.get(id)?,
+                    entities.get(id)?,
                     terrain,
                 );
                 ProjectileCoord::new(coords.x, coords.y, coords.z)
             }
             // Terrain+58 (410540) forwards Object+48 (5F65A0).
-            ProjectileTarget::Terrain(id) => {
-                world.terrain_objects.objects().get(&id)?.world_coord()
-            }
+            ProjectileTarget::Terrain(id) => terrain_objects.objects().get(&id)?.world_coord(),
             ProjectileTarget::None => return None,
         };
         // Direct callers hand Fire a pre-Fire vector; FireAt's own launch
@@ -273,7 +281,7 @@ impl FiredBullet {
         // types have ROT=0; Execute96's ChemMissile has ROT=4 and requires it.
         let velocity = if payload
             .projectile_type()
-            .and_then(|id| world.interner.projectile_type(id, rules))
+            .and_then(|id| interner.projectile_type(id, rules))
             .is_some_and(|projectile| projectile.rot > 0)
         {
             crate::sim::projectile::launch::bullet_fire_homing_velocity(velocity)
@@ -291,7 +299,7 @@ impl FiredBullet {
             velocity,
             speed: crate::sim::projectile::projectile_velocity_magnitude(velocity)
                 .clamp(0.0, f64::from(u16::MAX)) as u16,
-            target_on_bridge: target_on_bridge(world, target),
+            target_on_bridge: target_on_bridge(entities, target),
         })
     }
 }
@@ -425,7 +433,19 @@ fn admit_bullet(
             .push((bullet_id, delivery.inviso, spawn));
     }
     if rules.ares() && techno_fire {
-        world.ares_fire_at_firestorm(bullet_id, bullet.origin, bullet.target_position, rules);
+        ares_fire_at_firestorm(
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            &mut world.projectiles,
+            world.resolved_terrain.as_ref(),
+            &world.ares_firestorm,
+            bullet_id,
+            bullet.origin,
+            bullet.target_position,
+            rules,
+        );
     }
     // Wasm module `Launch` (RFC 0001 section 9): a flying bullet, once
     // launched; an `Inviso=` one does not fly.
@@ -459,42 +479,37 @@ fn admit_bullet(
     true
 }
 
-impl Simulation {
-    /// SpawnShrapnel's Fire of an Ares child, which holds its shrapnel
-    /// weapon (`1001ABF0`, hooks `0x46A5B2`/`0x46AA27`): a `FlakScatter=`
-    /// Inviso child takes Fire's flak placement with that weapon's `Range=`
-    /// ([`inviso_fire_placement`]), two Scenario draws.
-    pub(crate) fn ares_shrapnel_flak_placement(
-        &mut self,
-        bullet_id: u64,
-        placement: ProjectileCoord,
-        rules: &RuleSet,
-    ) -> ProjectileCoord {
-        let Some(bullet) = self.projectiles.get(bullet_id) else {
-            return placement;
-        };
-        let origin = bullet.position();
-        let payload = bullet.payload();
-        let flak_scatter = payload
-            .projectile_type()
-            .and_then(|id| self.interner.projectile_type(id, rules))
-            .is_some_and(|kind| kind.flak_scatter);
-        let Some(weapon) = payload
-            .installed_weapon()
-            .and_then(|id| self.interner.weapon_type(id, rules))
-        else {
-            return placement;
-        };
-        inviso_fire_placement(
-            &mut self.scenario_rng,
-            rules,
-            flak_scatter,
-            weapon,
-            origin,
-            placement,
-        )
-    }
+/// SpawnShrapnel's Fire of an Ares child, which holds its shrapnel
+/// weapon (`1001ABF0`, hooks `0x46A5B2`/`0x46AA27`): a `FlakScatter=`
+/// Inviso child takes Fire's flak placement with that weapon's `Range=`
+/// ([`inviso_fire_placement`]), two Scenario draws.
+pub(crate) fn ares_shrapnel_flak_placement(
+    interner: &StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    projectiles: &ProjectileStore,
+    bullet_id: u64,
+    placement: ProjectileCoord,
+    rules: &RuleSet,
+) -> ProjectileCoord {
+    let Some(bullet) = projectiles.get(bullet_id) else {
+        return placement;
+    };
+    let origin = bullet.position();
+    let payload = bullet.payload();
+    let flak_scatter = payload
+        .projectile_type()
+        .and_then(|id| interner.projectile_type(id, rules))
+        .is_some_and(|kind| kind.flak_scatter);
+    let Some(weapon) = payload
+        .installed_weapon()
+        .and_then(|id| interner.weapon_type(id, rules))
+    else {
+        return placement;
+    };
+    inviso_fire_placement(&mut *rng, rules, flak_scatter, weapon, origin, placement)
+}
 
+impl Simulation {
     /// Ares `BulletClass_SetMovement_Obstacle @ 1001A940` (hook `0x4688BD`),
     /// `BulletClass::Fire`'s Inviso arm: the bullet stands on the first
     /// obstacle between the coordinate Fire was given (its Unlimbo location)
@@ -574,7 +589,7 @@ impl Simulation {
 /// The Scenario stream is the world's field (`util::forked`), written only
 /// by a flak scatter's draws.
 fn inviso_fire_placement(
-    scenario_rng: &mut crate::util::forked::Forked<crate::sim::rng::SimRng>,
+    scenario_rng: &mut crate::sim::rng::SimRng,
     rules: &RuleSet,
     flak_scatter: bool,
     weapon: &WeaponType,

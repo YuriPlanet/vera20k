@@ -1,9 +1,18 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::vision::OwnerVisibility;
+use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
+use crate::sim::world::fly_landing::foot_land_zone_clear;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
@@ -410,7 +419,14 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
         || unreachable!(),
     );
     entity.locomotor = Some(loco);
-    sim.set_logic_order_for_test(vec![1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1],
+    );
     (sim, rules)
 }
 
@@ -493,8 +509,15 @@ fn aircraft_reengagement_reserves_in_logic_order_and_ignores_inactive_objects() 
             other.set_stable_id_for_test(id);
             sim.substrate.entities.insert(other);
         }
-        sim.set_next_stable_object_id_for_test(10);
-        sim.set_logic_order_for_test(order.clone());
+        set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 10);
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            order.clone(),
+        );
         crate::sim::aircraft::tick_aircraft_missions(&mut sim, &rules);
         let first = sim.substrate.entities.get(order[0]).unwrap();
         assert_eq!(selected(first.navigation.nav_com()), base["nav"]);
@@ -560,7 +583,21 @@ fn fire_location_live_inputs_and_rng_match_original_search() {
         let target = (!row["input"]["null_target"].as_bool().unwrap_or(false))
             .then_some(NavTargetRef::Object { id: 2 });
         let before = sim.scenario_rng.logical_state();
-        let result = sim.aircraft_find_fire_location(1, target, &rules);
+        let result = aircraft_find_fire_location(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            sim.resolved_terrain.as_ref(),
+            1,
+            target,
+            &rules,
+        );
         assert_eq!(selected(result), row["result"], "{}", row["input"]);
         assert_eq!(
             before != sim.scenario_rng.logical_state(),
@@ -603,7 +640,17 @@ fn fire_location_reads_restored_reservations_cargo_and_current_house() {
         *restored.scenario_rng = (*sim.scenario_rng).clone();
         for world in [&mut sim, &mut restored] {
             assert_eq!(
-                selected(world.aircraft_find_fire_location(
+                selected(aircraft_find_fire_location(
+                    world.playfield_bounds(),
+                    &world.substrate.occupancy,
+                    &world.substrate.entities,
+                    &world.substrate.voxel_anims,
+                    &world.interner,
+                    &world.terrain_objects,
+                    &world.session,
+                    &mut world.scenario_rng,
+                    &world.fog,
+                    world.resolved_terrain.as_ref(),
                     1,
                     Some(NavTargetRef::Object { id: 2 }),
                     &rules
@@ -629,11 +676,33 @@ fn a_live_objects_cell_nav_com_holds_its_cell_against_a_landing_aircraft() {
     let input = json!({"name": "reserved_holds_its_cell", "reserved": [[59, 64]]});
     let (sim, rules) = fixture(&input);
     assert!(
-        !sim.aircraft_cell_free_for_landing(1, (59, 64), true, &rules, &mut None),
+        !aircraft_cell_free_for_landing(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            1,
+            (59, 64),
+            true,
+            &rules,
+            &mut None
+        ),
         "the cell a live object's NavCom holds is not free for landing"
     );
     assert!(
-        sim.aircraft_cell_free_for_landing(1, (59, 62), true, &rules, &mut None),
+        aircraft_cell_free_for_landing(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            1,
+            (59, 62),
+            true,
+            &rules,
+            &mut None
+        ),
         "a cell nobody holds stays free"
     );
 }
@@ -680,12 +749,33 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         cell
     });
     terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     sim.set_playfield_bounds_for_test(Some(
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(64, 0, 0, 64, 64),
     ));
     sim.set_playfield_size_height_for_test(Some(64));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     for (index, name) in ["Americans", "Russians"].into_iter().enumerate() {
         let owner = sim.interner.intern(name);
         sim.houses
@@ -762,7 +852,16 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         Some(crate::sim::mission::MissionType::Move)
     );
     if actor.mission.current().known() != Some(crate::sim::mission::MissionType::Move) {
-        assert!(sim.mission_ready_to_commence(hornet, &rules));
+        assert!(mission_ready_to_commence(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            hornet,
+            &rules
+        ));
         assert!(
             sim.substrate
                 .mission_commence_exact(hornet, sim.session.binary_frame())
@@ -782,7 +881,18 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     assert!(ship_entity.lifecycle.cell_marked());
     assert!(!ship_entity.on_bridge.get());
     assert!(ship_entity.spawn_manager.is_none());
-    assert!(!sim.aircraft_cell_free_for_landing(hornet, (59, 64), false, &rules, &mut None));
+    assert!(!aircraft_cell_free_for_landing(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        hornet,
+        (59, 64),
+        false,
+        &rules,
+        &mut None
+    ));
 
     let warhead = sim.interner.intern(&rules.bridge_warheads.c4_name);
     let hit = EntityDamageEvent::direct_receiver(
@@ -804,14 +914,58 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     assert!(retained.lifecycle.object_alive() && !retained.lifecycle.in_limbo());
     assert!(!retained.lifecycle.cell_marked());
     assert!(!sim.substrate.pending_delete.contains_object(&ship));
-    assert!(sim.aircraft_cell_free_for_landing(hornet, (59, 64), false, &rules, &mut None));
+    assert!(aircraft_cell_free_for_landing(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        hornet,
+        (59, 64),
+        false,
+        &rules,
+        &mut None
+    ));
     assert!(
-        sim.foot_land_zone_clear(hornet, target.unwrap(), &rules, None),
+        foot_land_zone_clear(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            hornet,
+            target.unwrap(),
+            &rules,
+            None
+        ),
         "empty bridge deck"
     );
     let before = sim.scenario_rng.logical_state();
     assert_eq!(
-        sim.aircraft_find_attack_cell(hornet, target, &rules),
+        aircraft_find_attack_cell(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            *sim.object_placement_scope_depth,
+            &mut sim.scenario_rng,
+            &sim.team_script_vm,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            hornet,
+            target,
+            &rules
+        ),
         target
     );
     assert_eq!(sim.scenario_rng.logical_state(), before, "no ring search");

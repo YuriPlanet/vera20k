@@ -29,11 +29,22 @@ use scenario_resources::{SavedScenarioResources, SavedScenarioResourcesRef};
 
 use crate::map::resolved_terrain::SavedSharedCellDummy;
 use crate::rules::compatibility::RulesCompatibility;
+use crate::sim::anim_class::refresh_animated_tiberium_after_load;
 use crate::sim::intern::InternedId;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::occupancy::RawCellOccupation;
 use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
+use crate::sim::snapshot::simulation_restore::restore_object_timers_after_player_load;
 use crate::sim::world::Simulation;
+use crate::sim::world::bind_shared_cell_dummy;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::techno_ai_cloak::restart_cloak_progress_after_player_load;
 use crate::util::save_codec;
+pub(crate) use simulation_restore::retains_snapshot_continuation;
+pub(crate) use simulation_restore::validate_ares_state_for_load;
 
 /// The layout this build writes and accepts: a digest of the
 /// [`save_codec::layout`] description of [`GameSnapshot`], traced once per
@@ -348,7 +359,7 @@ where
     D: serde::Deserializer<'de>,
 {
     let mut simulation = Simulation::deserialize(deserializer)?;
-    if !simulation.retains_snapshot_continuation() {
+    if !retains_snapshot_continuation(&simulation.session) {
         // gamemd reads the saved ScenarioClass Random at +0x218, then
         // immediately reseeds it. MapGen starts at Seed(0) until the live
         // process cursor, if present, is bound during player-load admission.
@@ -789,15 +800,19 @@ impl GameSnapshot {
             tactical_view,
             local_view,
             scenario_resources,
-            continuation: sim
-                .retains_snapshot_continuation()
-                .then(|| SnapshotContinuation {
+            continuation: retains_snapshot_continuation(&sim.session).then(|| {
+                SnapshotContinuation {
                     zone_levels: sim.zone_grid.as_ref().map(|zones| zones.saved_hierarchy()),
-                    fallback_cell: sim.effective_shared_cell_dummy().saved_continuation(),
+                    fallback_cell: effective_shared_cell_dummy(
+                        sim.resolved_terrain.as_ref(),
+                        &sim.shared_cell_dummy,
+                    )
+                    .saved_continuation(),
                     raw_occupation: sim.substrate.raw_cell_occupation.saved_fallback_cell(),
                     reservation_mask: sim.substrate.base_reservations.dummy_mask(),
                     kamikaze_timer: sim.kamikaze.saved_continuation_timer(),
-                }),
+                }
+            }),
         };
         save_codec::serialize(&snapshot)
     }
@@ -927,8 +942,16 @@ impl GameSnapshot {
         let interned = simulation.interner.len();
         saved_ids::check_saved_interned_ids(&self.sidebar_order, interned)?;
         saved_ids::check_saved_interned_ids(&self.continuation, interned)?;
-        simulation.retain_process_state_for_load(process);
-        let retain_continuation = simulation.retains_snapshot_continuation();
+        retain_process_state_for_load(
+            &mut simulation.substrate.raw_cell_occupation,
+            &mut simulation.session,
+            &mut simulation.main_rng,
+            &mut simulation.mapgen_rng,
+            &mut simulation.resolved_terrain,
+            &mut simulation.shared_cell_dummy,
+            process,
+        );
+        let retain_continuation = retains_snapshot_continuation(&simulation.session);
         if retain_continuation != self.continuation.is_some() {
             return Err(SnapshotRestoreError::InvalidCustomMapContinuation(
                 "presence differs from the saved scenario rules and authority",
@@ -937,16 +960,42 @@ impl GameSnapshot {
         // Native MouseLoad->Resize reconstructs the dummy before subsequent
         // LoadContent67E8CD hierarchy reads. The fallible candidate must see
         // that state without touching the running match's retained identity.
-        simulation.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
+        bind_shared_cell_dummy(
+            &mut simulation.resolved_terrain,
+            &mut simulation.shared_cell_dummy,
+            crate::map::resolved_terrain::SharedCellDummy::fresh(),
+        );
         if !retain_continuation {
-            simulation.reconstruct_cellclass_dummy_for_map_resize();
+            reconstruct_cellclass_dummy_for_map_resize(
+                &mut simulation.substrate.raw_cell_occupation,
+                &mut simulation.substrate.base_reservations,
+                simulation.resolved_terrain.as_ref(),
+                &simulation.shared_cell_dummy,
+                &mut simulation.trigger_runtime,
+            );
             // InfantryLoad521A0C -> TechnoNoInit6F4335 resets the transition clock.
-            simulation.restart_cloak_progress_after_player_load();
-            simulation.restore_object_timers_after_player_load();
+            restart_cloak_progress_after_player_load(
+                &mut simulation.substrate.entities,
+                simulation.session.binary_frame(),
+            );
+            restore_object_timers_after_player_load(
+                &mut simulation.substrate.entities,
+                simulation.session.binary_frame(),
+            );
         }
-        simulation.validate_ares_state_for_load(rules.ares())?;
+        validate_ares_state_for_load(
+            &simulation.substrate.entities,
+            &simulation.super_weapons,
+            &simulation.unit_deliveries,
+            rules.ares(),
+        )?;
         simulation.restore_after_snapshot_load()?;
-        crate::sim::production::validate_restored_factory_state(&simulation, rules)?;
+        crate::sim::production::validate_restored_factory_state(
+            &simulation.substrate.entities,
+            &simulation.interner,
+            &simulation.production,
+            rules,
+        )?;
         simulation.rebuild_caches_after_load(terrain_template, terrain_speed_config, rules);
 
         let map_restore = match cells {
@@ -966,14 +1015,28 @@ impl GameSnapshot {
         // Older headless saves may omit types that had never spawned. Add
         // those canonical names without changing any saved ID, then build
         // the handle table; a missing name must never become sidebar ID zero.
-        simulation.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut simulation.interner, rules);
         simulation.resolve_type_handles(rules);
-        simulation.rebuild_lighting_sources_after_load(rules);
+        rebuild_lighting_sources_after_load(
+            &simulation.substrate.entities,
+            &simulation.interner,
+            &simulation.session,
+            &mut simulation.lighting_sources,
+            rules,
+        );
         // Post_Load_Game6851AC/6851B1 reselects lighting, then refreshes the
         // flagged Anim conversions from the incoming stored Locations.
         if !retain_continuation {
             simulation.reinitialize_lighting_after_user_load();
-            simulation.refresh_animated_tiberium_after_load(rules, overlay_registry)?;
+            refresh_animated_tiberium_after_load(
+                &mut simulation.substrate.anims,
+                &simulation.interner,
+                &simulation.resolved_terrain,
+                &simulation.shared_cell_dummy,
+                simulation.overlay_grid.as_ref(),
+                rules,
+                overlay_registry,
+            )?;
         }
         if let Some(continuation) = self.continuation {
             continuation.restore(&mut simulation)?;
@@ -1132,7 +1195,7 @@ impl GameSnapshot {
         // Native content Load clears PlanMgr, then TechnoLoad zeros +514.
         // Stock player loads clear future paths. Internal checkpoints and
         // custom-authority player snapshots retain them.
-        let retain_continuation = snapshot.sim.retains_snapshot_continuation();
+        let retain_continuation = retains_snapshot_continuation(&snapshot.sim.session);
         if retain_continuation != snapshot.continuation.is_some() {
             return Err(SnapshotError::InvalidContinuation);
         }
@@ -1249,7 +1312,7 @@ impl SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]> {
             .ok_or(InvalidCustomMapContinuation("bound map terrain is missing"))?;
         // Map rebinding runs native lookups. Publish the saved fallback
         // values last so a read cannot overwrite its retained coordinate.
-        sim.effective_shared_cell_dummy()
+        effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
             .restore_saved_continuation(self.fallback_cell, terrain)
             .map_err(InvalidCustomMapContinuation)?;
         sim.substrate

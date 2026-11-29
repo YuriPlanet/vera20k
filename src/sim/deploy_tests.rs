@@ -10,8 +10,13 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell};
 use crate::sim::combat::{Health, TargetKind};
 use crate::sim::command::Command;
+use crate::sim::deploy::can_deploy_slash_unload;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseAiActivationLatches;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
+use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::world::can_undeploy_building_runtime;
+use crate::sim::world::install_session_admission;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 #[path = "ground_transport_deploy_tests.rs"]
@@ -397,7 +402,13 @@ fn a_lit_yard_lights_as_it_opens_and_goes_dark_as_it_undeploys() {
         .sim;
     restored.restore_after_snapshot_load().unwrap();
     restored.resolve_type_handles(&rules);
-    restored.rebuild_lighting_sources_after_load(&rules);
+    rebuild_lighting_sources_after_load(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &mut restored.lighting_sources,
+        &rules,
+    );
     assert!(!restored.lighting_sources.buildings().contains_key(&yard));
 
     tick_n(&mut sim, &rules, 60);
@@ -822,7 +833,7 @@ fn base_plan_recalc_deploy_respects_policy_human_control_and_nonyard_targets() {
             .get_mut(&owner)
             .unwrap()
             .set_ai_activation_for_test(SPLIT_AI_ACTIVATION);
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0x5566_7788);
         let mcv = sim
             .spawn_object("AMCV", "Americans", 20, 22, 128, &rules)
@@ -1104,7 +1115,15 @@ UndeploysInto=SMIN
         .expect("spawn refinery");
     sim.session.game_options_mut_for_test().mcv_redeploy = false;
 
-    assert!(sim.can_undeploy_building_runtime(refinery, false, &rules));
+    assert!(can_undeploy_building_runtime(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        refinery,
+        false,
+        &rules
+    ));
 }
 
 /// Reproduce only the prior state declared by an original execution row. These
@@ -1750,7 +1769,17 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
     // InfantryAI51BF03's Ready/Commence position promotes the stopped
     // actor's queue before dispatch may visit Mission_Unload51F6E0.
     let now = sim.session.binary_frame();
-    sim.mission_host_promote(id, now, &rules);
+    mission_host_promote(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        now,
+        &rules,
+    );
     let actor = sim.substrate.entities.get(id).unwrap();
     assert_eq!(actor.mission.current().known(), Some(MissionType::Unload));
     assert_eq!(actor.mission.queued(), MissionId::NONE);
@@ -1812,7 +1841,16 @@ fn transport_may_unload(
         mutate(&mut cell, (rx, ry));
         cell
     }));
-    sim.can_deploy_slash_unload(id, &rules)
+    can_deploy_slash_unload(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        &rules,
+    )
 }
 
 /// The transport arm (`Passengers=` above 0, `0x00700EEC..0x007010BB`):
@@ -1878,7 +1916,18 @@ fn can_deploy_slash_unload_follows_each_class_arm() {
         let rx = 2 + 3 * sim.substrate.entities.len() as u16;
         spawn(&mut sim, type_id, rx)
     });
-    let can = |sim: &Simulation, id| sim.can_deploy_slash_unload(id, &rules);
+    let can = |sim: &Simulation, id| {
+        can_deploy_slash_unload(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            id,
+            &rules,
+        )
+    };
     assert_eq!(
         [mcv, tank, firer, yuri, gi, e2, jet, carrier, yard, refiner].map(|id| can(&sim, id)),
         [
@@ -1994,6 +2043,24 @@ fn ares_no_manual_unload_refuses_an_unbunkered_transport() {
     let sealed = sim
         .spawn_object("SEALED", "Americans", 24, 22, 0, &rules)
         .unwrap();
-    assert!(sim.can_deploy_slash_unload(open, &rules));
-    assert!(!sim.can_deploy_slash_unload(sealed, &rules));
+    assert!(can_deploy_slash_unload(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        open,
+        &rules
+    ));
+    assert!(!can_deploy_slash_unload(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        sealed,
+        &rules
+    ));
 }

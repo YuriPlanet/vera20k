@@ -860,7 +860,7 @@ fn issued_repair_attack_is_not_readmitted_when_health_or_cargo_changes() {
         ifv,
         DepartureRoute::Vehicle,
         |sim, passenger, _| {
-            let position = exit_cell_position(sim, passenger, 16, 15, 0);
+            let position = exit_cell_position(sim.entities(), passenger, 16, 15, 0);
             reveal_unloaded_passenger(
                 sim,
                 rules,

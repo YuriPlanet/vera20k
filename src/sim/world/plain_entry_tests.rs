@@ -108,7 +108,7 @@ fn step_to(
     target: (i16, i16),
     args: InfantryEntryArgs,
 ) -> (Option<u8>, Result<u8, String>) {
-    let kept = EntryFacts::fitted(sim);
+    let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
     let batched = sim.foot_entry_receiver(id, rules, Some(&kept)).unwrap();
     let world = sim.foot_entry_receiver(id, rules, None).unwrap();
     let target = cell(sim, target);

@@ -111,7 +111,16 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS};
 
 mod ares;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::anim_class::anim_stage_and_frames;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::map_cell_in_bounds;
+use crate::sim::world::map_rect;
 pub(crate) use ares::bolt_explosion as ares_bolt_explosion;
 pub(super) use ares::{abort_fire as ares_abort_fire, launch as ares_launch};
 
@@ -224,15 +233,17 @@ impl LightningStorm {
 }
 
 /// `LightningStorm::HasDeferment @ 0x0053A0E0`: a storm rages or counts down.
-pub(crate) fn has_deferment(sim: &Simulation) -> bool {
-    let storm = &sim.lightning_storm;
+pub(crate) fn has_deferment(
+    lightning_storm: &crate::sim::superweapon::lightning_storm::LightningStorm,
+) -> bool {
+    let storm = lightning_storm;
     storm.active || storm.deferment > 0
 }
 
 /// `LightningStorm::IsActive @ 0x0053A100`: a storm rages, through the
 /// clouds that outlive its duration.
-pub fn raging(sim: &Simulation) -> bool {
-    sim.lightning_storm.active
+pub fn raging(lightning_storm: &crate::sim::superweapon::lightning_storm::LightningStorm) -> bool {
+    lightning_storm.active
 }
 
 /// `LightningStorm::Stop @ 0x0053A090` (Steam gamemd):
@@ -257,7 +268,7 @@ pub(super) fn launch(
     sw_type: InternedId,
     (rx, ry): (u16, u16),
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
     start(
@@ -312,14 +323,15 @@ pub(crate) fn start(
         return;
     }
     if cell == EMPTY_CELL
-        && !sim.map_cell_in_bounds(cell)
-        && let Some([_, _, width, height]) = sim.map_rect()
+        && !map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell)
+        && let Some([_, _, width, height]) =
+            map_rect(sim.playfield_bounds(), sim.playfield_size_height())
     {
         loop {
             let y = sim.superweapon_rng().next_range_i32_inclusive(0, height);
             let x = sim.superweapon_rng().next_range_i32_inclusive(0, width);
             cell = (x as i16, y as i16);
-            if sim.map_cell_in_bounds(cell) {
+            if map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell) {
                 break;
             }
         }
@@ -350,8 +362,8 @@ pub(crate) fn start(
     // LAN/WOL retains every House's radar, so one defeated local viewer cannot
     // suppress other Houses' retained outages. Their own Defeated test below
     // remains authoritative. Source: original gamemd.exe539FD3..53A002.
-    let local_player_defeated =
-        !sim.session.execution_topology().is_lockstep() && sim.local_player_defeated();
+    let local_player_defeated = !sim.session.execution_topology().is_lockstep()
+        && crate::sim::world::local_player_defeated(&sim.session, &sim.houses);
     // HouseClass::Array, in creation order.
     for index in 0..sim.houses.order().len() {
         let house = sim.houses.order()[index];
@@ -372,7 +384,7 @@ pub(crate) fn start(
             .house_mut(house)
             .start_radar_outage(frame, duration);
     }
-    recheck_viewer_radar(sim);
+    recheck_viewer_radar(&sim.session, &mut sim.houses, &mut sim.power_states);
     sim.update_lighting();
     if rules.general.lightning_print_text {
         sim.sound_events.emit(SimSoundEvent::LightningStormBegan);
@@ -383,23 +395,27 @@ pub(crate) fn start(
 /// Start's player radar recheck (`PlayerPtr+0x5779`), shared with the Ares
 /// redirect. A network game rechecks every human House's radar, so no
 /// peer's state depends on which House is its own.
-fn recheck_viewer_radar(sim: &mut Simulation) {
-    let radar_viewers = if sim.session.execution_topology().is_lockstep() {
-        sim.houses
+fn recheck_viewer_radar(
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
+) {
+    let radar_viewers = if session.execution_topology().is_lockstep() {
+        houses
             .order()
             .iter()
             .copied()
-            .filter(|owner| sim.houses.get(owner).is_some_and(|house| house.is_human()))
+            .filter(|owner| houses.get(owner).is_some_and(|house| house.is_human()))
             .collect::<Vec<_>>()
     } else {
-        sim.session
+        session
             .current_house()
-            .filter(|owner| sim.houses.contains_key(owner))
+            .filter(|owner| houses.contains_key(owner))
             .into_iter()
             .collect()
     };
     for viewer in radar_viewers {
-        sim.power_states.house_mut(viewer).recheck_radar();
+        power_states.house_mut(viewer).recheck_radar();
     }
 }
 
@@ -489,7 +505,14 @@ fn process_lists(
     while index > 0 {
         index -= 1;
         let anim = sim.lightning_storm.clouds_manifesting[index];
-        match cloud(sim, rules, anim) {
+        match cloud(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            rules,
+            anim,
+        ) {
             Some((stage, frames, coords)) => {
                 if stage > frames / 2 {
                     bridge_changed |=
@@ -519,8 +542,15 @@ fn process_lists(
         while index > 0 {
             index -= 1;
             let anim = sim.lightning_storm.clouds_present[index];
-            if cloud(sim, rules, anim)
-                .is_none_or(|(stage, frames, _)| stage >= frames.wrapping_sub(1))
+            if cloud(
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                rules,
+                anim,
+            )
+            .is_none_or(|(stage, frames, _)| stage >= frames.wrapping_sub(1))
             {
                 sim.lightning_storm.clouds_present.remove(index);
             }
@@ -532,13 +562,16 @@ fn process_lists(
 /// A listed cloud's stage and its image's frame count
 /// ([`Simulation::anim_stage_and_frames`]) and its coordinate (vt+0x48), or
 /// `None` once the anim has left the store (module residual).
-fn cloud(sim: &Simulation, rules: &RuleSet, id: AnimId) -> Option<(i32, i32, [i32; 3])> {
-    let (stage, frames) = sim.anim_stage_and_frames(id, rules)?;
-    let at = crate::sim::anim_class::anim_world_coords(
-        sim.anim(id)?,
-        &sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
-    );
+fn cloud(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    interner: &StringInterner,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    id: AnimId,
+) -> Option<(i32, i32, [i32; 3])> {
+    let (stage, frames) = anim_stage_and_frames(anims, interner, id, rules)?;
+    let at = crate::sim::anim_class::anim_world_coords(anims.get(id)?, entities, terrain);
     Some((stage, frames, [at.x, at.y, at.z]))
 }
 
@@ -563,13 +596,24 @@ fn scatter(sim: &mut Simulation, rules: &RuleSet) {
             .lightning_storm
             .clouds_present
             .iter()
-            .filter_map(|&anim| cloud(view, rules, anim))
+            .filter_map(|&anim| {
+                cloud(
+                    &view.substrate.entities,
+                    &view.substrate.anims,
+                    &view.interner,
+                    view.resolved_terrain.as_ref(),
+                    rules,
+                    anim,
+                )
+            })
             .any(|(_, _, [x, y, _])| {
                 let distance = (i32::from(cell.0) - i32::from((x / 256) as i16)).abs()
                     + (i32::from(cell.1) - i32::from((y / 256) as i16)).abs();
                 distance < rules.general.lightning_separation
             });
-        if sim.map_cell_in_bounds(cell) && !too_close {
+        if map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell)
+            && !too_close
+        {
             create_cloud_bolt(sim, rules, cell);
             return;
         }

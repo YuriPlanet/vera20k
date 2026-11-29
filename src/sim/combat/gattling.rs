@@ -67,6 +67,8 @@
 
 use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::world::FrameChannel;
 
 /// `TechnoClass+0x140` stage, `+0x144` value, `+0x4B8` report latch.
 #[derive(
@@ -520,33 +522,33 @@ impl crate::sim::world::Simulation {
             entity.gattling = state;
         }
     }
+}
 
-    /// NPatch (NPExt item 73, #2970): a sold gattling must not keep its
-    /// `Report=` loop through the sale stages. Releases the same handle the
-    /// limbo visit would, at the sale order instead of stage 2.
-    pub(crate) fn gattling_stop_sale_loop(&mut self, id: u64) {
-        let Some(mut state) = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.gattling)
-        else {
-            return;
-        };
-        if !state.report_latched() {
-            return;
-        }
-        state.limbo(|| {
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
-                    owner: gattling_sound_owner(id),
-                });
-        });
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.gattling = state;
-        }
+/// NPatch (NPExt item 73, #2970): a sold gattling must not keep its
+/// `Report=` loop through the sale stages. Releases the same handle the
+/// limbo visit would, at the sale order instead of stage 2.
+pub(crate) fn gattling_stop_sale_loop(
+    entities: &mut EntityStore,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    id: u64,
+) {
+    let Some(mut state) = entities.get(id).map(|entity| entity.gattling) else {
+        return;
+    };
+    if !state.report_latched() {
+        return;
     }
+    state.limbo(|| {
+        sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
+            owner: gattling_sound_owner(id),
+        });
+    });
+    if let Some(entity) = entities.get_mut(id) {
+        entity.gattling = state;
+    }
+}
 
+impl crate::sim::world::Simulation {
     /// TechnoClass::Limbo's `+0x4A4` release and latch clear.
     pub(crate) fn gattling_limbo(
         &mut self,

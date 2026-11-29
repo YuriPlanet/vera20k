@@ -126,7 +126,10 @@ fn building_aim_directions_match_the_original() {
         let obj = sim.object_type(building.type_ref(), &rules).unwrap();
         let current = building.body_facing.current(frame);
         let (flh, fire) = building_fire_facings(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
             &rules,
             &FireSource::of_entity(building),
             obj,
@@ -150,10 +153,17 @@ fn building_aim_directions_match_the_original() {
         let word = |key: &str| output[key].as_u64().map(|value| value as u16);
         assert_eq!(Some(fire), word("fire_facing"), "{name} vt+0x308");
         assert_eq!(Some(flh), word("turret_facing"), "{name} vt+0x2A8");
-        let direction = building
-            .attack_target
-            .target()
-            .and_then(|attack| building_direction_to(&sim, &rules, building, attack));
+        let direction = building.attack_target.target().and_then(|attack| {
+            building_direction_to(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                &rules,
+                building,
+                attack,
+            )
+        });
         assert_eq!(direction, word("direction_to"), "{name} vt+0x4E8");
     }
 }
@@ -219,7 +229,11 @@ fn building_primary_pixel_and_selected_flh_match_original_slot_and_burst_control
         let source = FireSource::of_entity(building);
         let [forward, lateral, height] = triplet("base", [0; 3]);
         let actual = fire_coordinate(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             &rules,
             &source,
             rules.object("BLD").unwrap(),
@@ -292,7 +306,11 @@ fn building_identity_matrix_matches_original_get_flh() {
         let source = FireSource::of_entity(sim.substrate.entities.get(1).unwrap());
         let before = sim.state_hash();
         let shot = fire_coordinate(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             &rules,
             &source,
             rules.object("BLD").unwrap(),
@@ -424,7 +442,11 @@ fn building_voxel_turret_shot_origin_matches_the_original_flh() {
         let building = sim.substrate.entities.get(1).unwrap();
         let obj = sim.object_type(building.type_ref(), &rules).unwrap();
         let shot = fire_coordinate(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             &rules,
             &FireSource::of_entity(building),
             obj,
@@ -512,7 +534,11 @@ fn building_voxel_barrel_shot_origin_matches_the_original_flh() {
         let obj = sim.object_type(building.type_ref(), &rules).unwrap();
         let before = sim.state_hash();
         let shot = fire_coordinate(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             &rules,
             &FireSource::of_entity(building),
             obj,
@@ -609,7 +635,13 @@ fn a_voxel_turrets_laser_birth_uses_the_original_get_flh_coordinate() {
         sim.substrate.entities.get_mut(1).unwrap().body_facing = FacingClass::new(heading, 0);
         sim.lifecycle_outputs.clear_for_test();
         crate::sim::combat::laser::fired(
-            &mut sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
             &rules,
             1,
             TargetKind::Entity(2),
@@ -658,7 +690,19 @@ fn an_occupied_voxel_building_keeps_its_muzzle_port_precedence() {
     let obj = sim.object_type(building.type_ref(), &rules).unwrap();
     let mut source = FireSource::of_entity(building);
     source.garrison_fire_index = Some(0);
-    let shot = fire_coordinate(&sim, &rules, &source, obj, 0, 0, Flh::default());
+    let shot = fire_coordinate(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &rules,
+        &source,
+        obj,
+        0,
+        0,
+        Flh::default(),
+    );
     assert_eq!(
         shot.coord,
         native_coord(&voxel_row(&native, "primary_pixel_precedence")["source"])
@@ -673,7 +717,19 @@ fn an_occupied_voxel_building_keeps_its_muzzle_port_precedence() {
     // not expose the later voxel-turret displacement.
     rules.replace_art_registry_for_test(ArtRegistry::from_ini(&IniFile::from_str("")));
     let obj = sim.object_type(building.type_ref(), &rules).unwrap();
-    let shot = fire_coordinate(&sim, &rules, &source, obj, 0, 0, Flh::default());
+    let shot = fire_coordinate(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &rules,
+        &source,
+        obj,
+        0,
+        0,
+        Flh::default(),
+    );
     assert_eq!(
         shot.coord,
         native_coord(&voxel_row(&native, "primary_pixel_precedence")["object_coordinate"]),
@@ -708,7 +764,19 @@ fn an_occupied_barrel_building_keeps_its_muzzle_port_precedence() {
     let obj = sim.object_type(building.type_ref(), &rules).unwrap();
     let mut source = FireSource::of_entity(building);
     source.garrison_fire_index = Some(0);
-    let shot = fire_coordinate(&sim, &rules, &source, obj, 0, 0, Flh::default());
+    let shot = fire_coordinate(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &rules,
+        &source,
+        obj,
+        0,
+        0,
+        Flh::default(),
+    );
     // The port's iso(6, -4) on the bare coordinate is exactly what the
     // recorded pixel-precedence row executed natively.
     assert_eq!(
@@ -724,7 +792,19 @@ fn an_occupied_barrel_building_keeps_its_muzzle_port_precedence() {
     // arm's pivots never surface.
     rules.replace_art_registry_for_test(ArtRegistry::from_ini(&IniFile::from_str("")));
     let obj = sim.object_type(building.type_ref(), &rules).unwrap();
-    let shot = fire_coordinate(&sim, &rules, &source, obj, 0, 0, Flh::default());
+    let shot = fire_coordinate(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &rules,
+        &source,
+        obj,
+        0,
+        0,
+        Flh::default(),
+    );
     assert_eq!(
         shot.coord,
         native_coord(&voxel_row(&native, "barrel_pixel_precedence")["object_coordinate"]),
@@ -805,7 +885,11 @@ fn retail_prism_main_and_support_muzzles_match_original_creation_inputs() {
         let source = FireSource::of_entity(sim.substrate.entities.get(1).unwrap());
         // The support constructor uses its tower's primary FLH as well.
         let actual = fire_coordinate(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             &retail.rules,
             &source,
             retail.rules.object("ATESLA").unwrap(),

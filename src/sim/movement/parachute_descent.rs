@@ -20,9 +20,13 @@
 //! - Part of sim/ — depends on sim/game_entity, sim/entity_store, sim/locomotor.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::set_anim_owner_object;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::light_sources::retain_anim_cell_light;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::entity_display_layer;
 
 /// Begin parachute descent for an entity at world Z `drop_z` (leptons).
 /// Returns `true` on success.
@@ -71,7 +75,13 @@ impl crate::sim::world::Simulation {
         {
             return Ok((false, false));
         }
-        let old_layer = self.entity_display_layer(id, rules);
+        let old_layer = entity_display_layer(
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
         let landed = self.advance_fall(id, rules.general.parachute_max_fall_rate, rules, effects);
         let mut changed = false;
         if landed {
@@ -103,7 +113,13 @@ impl crate::sim::world::Simulation {
             self.substrate.display.remove(id);
             return Ok((landed, changed));
         }
-        let new_layer = self.entity_display_layer(id, rules);
+        let new_layer = entity_display_layer(
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
         if old_layer != new_layer
             && let Some(layer) = new_layer
         {
@@ -214,7 +230,12 @@ impl crate::sim::world::Simulation {
             return None;
         };
         let type_name = self.interner.intern(canopy);
-        let mut coord = self.anim_owner_coords(owner_id)?;
+        let mut coord = anim_owner_coords(
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            owner_id,
+        )?;
         coord.z = coord.z.wrapping_add(PARACHUTE_ANIM_Z_LIFT_LEPTONS);
         let (rx, ry, sub_x, sub_y, level) = coord.to_cell_sub_z();
         let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
@@ -235,7 +256,15 @@ impl crate::sim::world::Simulation {
                 self.substrate
                     .entities
                     .hold_parachute_animation(owner_id, anim_id)?;
-                self.set_anim_owner_object(anim_id, Some(owner_id), rules);
+                set_anim_owner_object(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    anim_id,
+                    Some(owner_id),
+                    rules,
+                );
                 // Native Paradrop calls SetOwnerObject, then GetRemapColour
                 // through the owner's vtable and stores that ConvertClass at
                 // Anim+0xD4 (`ObjectClass::Paradrop @ 0x005F5940`,
@@ -245,7 +274,8 @@ impl crate::sim::world::Simulation {
                     .anims
                     .set_anim_house_remap(anim_id, owner_house);
                 let owner = self.substrate.entities.get(owner_id)?;
-                self.retain_anim_cell_light(
+                retain_anim_cell_light(
+                    &mut self.lighting_sources,
                     anim_id,
                     Some((owner.position.rx(), owner.position.ry())),
                 );
@@ -559,10 +589,21 @@ mod canopy_tests {
             AnimWorldCoord { x: 0, y: 0, z: 75 },
             "stored owner-relative: only the lift"
         );
-        let body = sim.anim_owner_coords(id).unwrap();
+        let body = crate::sim::anim_class::anim_owner_coords(
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            id,
+        )
+        .unwrap();
         assert_eq!(body.z, 600, "the object hangs at its drop Z");
         assert_eq!(
-            sim.anim_absolute_coord(anim_id),
+            crate::sim::anim_class::anim_absolute_coord(
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                sim.resolved_terrain.as_ref(),
+                anim_id
+            ),
             Some(AnimWorldCoord {
                 z: body.z + 75,
                 ..body
@@ -578,9 +619,26 @@ mod canopy_tests {
                 &mut crate::sim::world::FrameEffects::default(),
             );
         }
-        let lower = sim.anim_owner_coords(id).unwrap().z;
+        let lower = crate::sim::anim_class::anim_owner_coords(
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            id,
+        )
+        .unwrap()
+        .z;
         assert!(lower < 600);
-        assert_eq!(sim.anim_absolute_coord(anim_id).unwrap().z, lower + 75);
+        assert_eq!(
+            crate::sim::anim_class::anim_absolute_coord(
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                sim.resolved_terrain.as_ref(),
+                anim_id
+            )
+            .unwrap()
+            .z,
+            lower + 75
+        );
         let cell = sim.entities().get(id).unwrap().position;
         assert!(
             matches!(sim.lighting_sources.pending().as_ref(),

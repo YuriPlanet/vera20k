@@ -9,6 +9,7 @@ use crate::sim::projectile::{
     ProjectileCollisionPolicy, ProjectilePayload, ProjectileSpawn, ProjectileTrajectory,
     ProjectileVelocity, ProjectileVisualState, TargetExpiryPolicy,
 };
+use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "[Countries]\n0=Americans\n1=Russians\n\
      [BuildingTypes]\n0=FSWALL\n1=TRENCHA\n2=TRENCHB\n\
@@ -39,7 +40,7 @@ fn arena() -> (Simulation, RuleSet) {
         rules.bind_anim_frame_count_for_test(anim, 8);
     }
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x10013280);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     (sim, rules)
 }
@@ -235,24 +236,66 @@ fn a_powered_section_of_another_house_takes_a_shot_across_it() {
     let americans = Some(house(&sim, "Americans"));
     let russians = Some(house(&sim, "Russians"));
     assert_eq!(
-        sim.ares_find_first_firestorm(origin, target, americans, &rules),
+        ares_find_first_firestorm(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_firestorm,
+            origin,
+            target,
+            americans,
+            &rules
+        ),
         None,
         "the firestorm is down"
     );
     firestorm(&mut sim, &rules, "Russians", true);
     assert_eq!(
-        sim.ares_find_first_firestorm(origin, target, americans, &rules),
+        ares_find_first_firestorm(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_firestorm,
+            origin,
+            target,
+            americans,
+            &rules
+        ),
         Some((4, 2))
     );
     assert_eq!(
-        sim.ares_find_first_firestorm(origin, target, russians, &rules),
+        ares_find_first_firestorm(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_firestorm,
+            origin,
+            target,
+            russians,
+            &rules
+        ),
         None,
         "the firer's own section"
     );
 
     let bullet = sim.substrate.allocate_stable_id();
     sim.admit_projectile(bullet, shot(gunner, origin, (7, 2)));
-    sim.ares_fire_at_firestorm(bullet, origin, target, &rules);
+    ares_fire_at_firestorm(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &mut sim.projectiles,
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_firestorm,
+        bullet,
+        origin,
+        target,
+        &rules,
+    );
     assert_eq!(
         sim.projectiles.get(bullet).unwrap().target(),
         ProjectileTarget::Entity(wall)

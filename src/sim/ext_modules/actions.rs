@@ -134,9 +134,16 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
 use crate::sim::components::DriveCoord;
+use crate::sim::ext_modules::motion::module_set_facing;
+use crate::sim::ext_modules::motion::start_module_push;
+use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::stock_definition;
+use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
+use crate::sim::world::chrono_warp_coord;
+use crate::sim::world::emit_trigger_sound;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
@@ -788,17 +795,26 @@ impl Run<'_, '_, '_, '_> {
             PUSH => {
                 let id = self.object(target)?;
                 let cell = self.map_cell(self.params.cell)?;
-                answer(
-                    self.sim
-                        .start_module_push(id, cell, self.params.value, self.params.value2),
-                )
+                answer(start_module_push(
+                    &mut self.sim.substrate.entities,
+                    &mut self.sim.ext_modules,
+                    id,
+                    cell,
+                    self.params.value,
+                    self.params.value2,
+                ))
             }
             SET_FACING => {
                 let id = self.object(target)?;
                 let Ok(facing) = u8::try_from(self.params.value) else {
                     return invalid(format!("SetFacing facing {}", self.params.value));
                 };
-                answer(self.sim.module_set_facing(id, facing))
+                answer(module_set_facing(
+                    &mut self.sim.substrate.entities,
+                    self.sim.session.binary_frame(),
+                    id,
+                    facing,
+                ))
             }
             FIRE_WEAPON => self.fire_weapon(target),
             ATTACH_ANIM => self.attach_anim(target),
@@ -1293,18 +1309,24 @@ impl Run<'_, '_, '_, '_> {
                 return status(Status::Refused);
             }
         }
-        let warped = self
-            .sim
-            .chrono_warp_coord(cell, infantry, rules)
-            .and_then(|coord| {
-                self.sim.foot_chrono_warp_to(
-                    id,
-                    coord,
-                    rules,
-                    self.ctx.overlay_registry,
-                    self.ctx.frame_effects,
-                )
-            });
+        let warped = chrono_warp_coord(
+            &self.sim.substrate,
+            &self.sim.interner,
+            &mut self.sim.scenario_rng,
+            &self.sim.resolved_terrain,
+            cell,
+            infantry,
+            rules,
+        )
+        .and_then(|coord| {
+            self.sim.foot_chrono_warp_to(
+                id,
+                coord,
+                rules,
+                self.ctx.overlay_registry,
+                self.ctx.frame_effects,
+            )
+        });
         match warped {
             Ok(true) => {
                 self.sim.ext_modules.motions.end_push(id);
@@ -1333,7 +1355,17 @@ impl Run<'_, '_, '_, '_> {
             }
             Some(VarScope::Object) => target,
         };
-        match self.sim.write_module_var(scope, var, self.params.value)? {
+        match write_module_var(
+            &self.sim.substrate.entities,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &self.sim.houses,
+            &mut self.sim.trigger_runtime,
+            &mut self.sim.ext_modules,
+            scope,
+            var,
+            self.params.value,
+        )? {
             Status::Ok => Ok(0),
             other => status(other),
         }
@@ -1579,8 +1611,11 @@ impl Run<'_, '_, '_, '_> {
                 let reference = crate::rules::sound_ini::SoundReference::Name(
                     self.ctx.text.to_ascii_uppercase(),
                 );
-                self.sim
-                    .emit_trigger_sound(&reference, crate::sim::world::TriggerSoundTarget::Eva);
+                emit_trigger_sound(
+                    &mut self.sim.sound_events,
+                    &reference,
+                    crate::sim::world::TriggerSoundTarget::Eva,
+                );
                 self.ctx.frame_effects.flush_sound(self.sim, self.ctx.rules);
                 return Ok(0);
             }
@@ -1593,7 +1628,7 @@ impl Run<'_, '_, '_, '_> {
                     Operands::Trigger => (StockReferenceKind::Trigger, StockReference::Trigger),
                     _ => (StockReferenceKind::Tag, StockReference::Tag),
                 };
-                match self.sim.stock_definition(kind, self.ctx.text) {
+                match stock_definition(&self.sim.trigger_runtime, kind, self.ctx.text) {
                     Some(index) => call.reference = Some(wrap(index)),
                     None => return status(Status::NotFound),
                 }
@@ -1601,9 +1636,9 @@ impl Run<'_, '_, '_, '_> {
             Operands::Team { waypoint } => {
                 // 105 TalkBubble: −1 names no team, which clears the bubble.
                 if !(kind == 105 && params.id == -1) {
-                    let team = usize::try_from(params.id)
-                        .ok()
-                        .filter(|&id| self.sim.stock_team_type_name(id).is_some());
+                    let team = usize::try_from(params.id).ok().filter(|&id| {
+                        stock_team_type_name(&self.sim.trigger_runtime, id).is_some()
+                    });
                     let Some(team) = team else {
                         return invalid(format!("no TeamType {}", params.id));
                     };

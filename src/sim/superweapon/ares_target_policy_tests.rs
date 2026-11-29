@@ -5,6 +5,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::superweapon_targeting::TargetReject;
 use crate::sim::command::Command;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 
 fn scene(extra: &str, late: &str) -> (RuleSet, Simulation, InternedId, InternedId, u64, u64) {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
@@ -27,7 +29,7 @@ fn scene(extra: &str, late: &str) -> (RuleSet, Simulation, InternedId, InternedI
         .unwrap();
     let rules = RuleSet::from_processed_rules(&processed).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.get("Americans").unwrap();
     let enemy = sim.interner.get("Russians").unwrap();
@@ -70,12 +72,18 @@ fn ares_refusal_view_obeys_native_readiness_money_and_constraint_priority() {
         .get_mut(&owner)
         .unwrap()
         .set_enemy_house_for_test(None);
-    let before = (sim.state_hash(), sim.rng_state());
+    let before = (
+        sim.state_hash(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+    );
     let rejected = view(&sim);
     assert!(rejected.constraints_blocked && !rejected.sidebar_enabled());
     assert_eq!(rejected.ares_refusal, Some(AresCameoRefusal::CannotFire));
     assert_eq!(
-        (sim.state_hash(), sim.rng_state()),
+        (
+            sim.state_hash(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+        ),
         before,
         "query is read-only"
     );
@@ -87,14 +95,17 @@ fn ares_refusal_view_obeys_native_readiness_money_and_constraint_priority() {
         target_rx: 0,
         target_ry: 0,
     };
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &command,
-        &rules,
-        None,
-        &mut FrameEffects::default(),
-    )).is_err());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &command,
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        ))
+        .is_err()
+    );
     assert!(
         matches!(sim.sound_events.iter().collect::<Vec<_>>().as_slice(),
             [crate::sim::world::SimSoundEvent::AresSuperWeaponRefused { owner: house, sw_type }]
@@ -120,14 +131,17 @@ fn ares_refusal_view_obeys_native_readiness_money_and_constraint_priority() {
         .set_enemy_house_for_test(Some(enemy));
     sim.sound_events.clear_for_test();
     let health = sim.entities().get(target).unwrap().health.current();
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &command,
-        &rules,
-        None,
-        &mut FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &command,
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     assert!(sim.sound_events.is_empty());
     assert!(!sim.super_weapons[&owner][&sw].is_ready());
     assert_eq!(sim.entities().get(target).unwrap().health.current(), health);
@@ -201,18 +215,21 @@ fn use_ai_place_ignores_click_and_keeps_first_eligible_maximum_after_invalid_lat
         Err(TargetReject::TargetHouseMismatch)
     );
     let rng = sim.scenario_rng.logical_state();
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::LaunchSuperWeapon {
-            sw_type_id: sw,
-            target_rx: 28,
-            target_ry: 28,
-        },
-        &rules,
-        None,
-        &mut FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::LaunchSuperWeapon {
+                sw_type_id: sw,
+                target_rx: 28,
+                target_ry: 28,
+            },
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ))
+        .is_ok()
+    );
     assert_eq!(sim.entities().get(first).unwrap().health.current(), 75);
     assert_eq!(sim.entities().get(second).unwrap().health.current(), 100);
     assert_eq!(
@@ -264,18 +281,21 @@ fn no_target_selector_bypasses_designators_and_uses_empty_cell() {
         sim.super_weapon_target_check(&rules, owner, sw, (12, 15), false),
         Err(TargetReject::NoEligibleDesignator)
     );
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::LaunchSuperWeapon {
-            sw_type_id: sw,
-            target_rx: 15,
-            target_ry: 15,
-        },
-        &rules,
-        None,
-        &mut FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::LaunchSuperWeapon {
+                sw_type_id: sw,
+                target_rx: 15,
+                target_ry: 15,
+            },
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ))
+        .is_ok()
+    );
     assert!(sim.sound_events.iter().any(|event| matches!(event,
         SimSoundEvent::SuperWeaponLaunched { world, .. } if world.to_cell_sub_z().0 == 0 && world.to_cell_sub_z().1 == 0)));
     assert!(!sim.super_weapons[&owner][&sw].is_ready());

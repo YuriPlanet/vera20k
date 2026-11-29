@@ -3,14 +3,26 @@
 //! Extracted from production_placement.rs for file-size limits.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::NearbySearchOptions;
+use crate::sim::find_nearby_cell::nearby_wheel_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::terrain_cell_level;
 use crate::sim::world::{PlacementEvidence, Simulation};
 
 /// Native primary FreeUnit facing byte. Under the project facing convention,
@@ -119,7 +131,8 @@ fn try_spawn_building_free_unit(
     // placement commits. Each attempt supplies its own coordinate, and the
     // object is not on the map until one does.
     let (initial_rx, initial_ry) = primary.unwrap_or(search_seed);
-    let initial_z = sim.terrain_cell_level(initial_rx, initial_ry).unwrap_or(0);
+    let initial_z =
+        terrain_cell_level(sim.resolved_terrain.as_ref(), initial_rx, initial_ry).unwrap_or(0);
     let Some(free_unit_id) = sim.construct_object_limbo_at_height(
         free_unit_type,
         owner,
@@ -169,9 +182,23 @@ fn try_spawn_building_free_unit(
     // refused, and each search runs here — after the primary has failed — rather
     // than being precomputed, so it sees the occupancy the placement will meet.
     for options in FREE_UNIT_FALLBACK_ATTEMPTS {
-        let Some((fallback_rx, fallback_ry)) =
-            find_free_unit_nearby_cell(sim, rules, free_unit_type, search_seed, options)
-        else {
+        let Some((fallback_rx, fallback_ry)) = find_free_unit_nearby_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            free_unit_type,
+            search_seed,
+            options,
+        ) else {
             continue;
         };
         if try_place_free_unit(
@@ -237,7 +264,7 @@ fn try_place_free_unit(
             rx,
             ry,
             facing,
-            sim.terrain_cell_level(rx, ry).unwrap_or(0),
+            terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0),
             PlacementEvidence::EvaluateMark,
             rules,
             overlay_registry,
@@ -267,7 +294,13 @@ fn try_place_free_unit(
         MissionType::Harvest
     };
     let now = sim.session.binary_frame();
-    let _ = sim.mission_queue_exact(
+    let _ = mission_queue_exact(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         free_unit_id,
         MissionId::from_known(mission),
         0,
@@ -327,14 +360,39 @@ fn primary_free_unit_cell(
 /// buildings, except a FirestormWall one (`0x00483D8E`; none in retail), so
 /// the seed answers the zone of the ground around it.
 fn find_free_unit_nearby_cell(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     free_unit_type: &str,
     seed: (u16, u16),
     options: NearbySearchOptions,
 ) -> Option<(u16, u16)> {
     let free_unit = rules.object(free_unit_type)?;
-    sim.nearby_wheel_cell(seed, free_unit.movement_zone, options)
+    nearby_wheel_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        seed,
+        free_unit.movement_zone,
+        options,
+    )
 }
 
 #[cfg(all(test, tests_sim_production))]

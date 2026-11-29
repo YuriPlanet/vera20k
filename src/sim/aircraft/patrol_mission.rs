@@ -22,6 +22,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::OverridePacket;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::{motion_query, nav_target_coordinate};
+use crate::sim::world::aircraft_nav_cell_free;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 #[cfg(all(test, tests_sim_a_b))]
@@ -255,7 +256,17 @@ impl PatrolHost for WorldPatrol<'_> {
     }
 
     fn nav_cell_free(&mut self) -> bool {
-        self.sim.aircraft_nav_cell_free(self.id, self.rules)
+        aircraft_nav_cell_free(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
+            self.id,
+            self.rules,
+        )
     }
 
     fn epilogue(&mut self) -> i32 {

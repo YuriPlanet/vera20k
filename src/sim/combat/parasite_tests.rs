@@ -5,10 +5,13 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::combat::parasite::parasite_can_infect;
+use crate::sim::combat::parasite::parasite_can_place_at_victim;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
+use crate::sim::world::path_grid_snapshot;
 
 const RULES: &str = "\
 [General]\nRepairPercent=15%\nRepairStep=8\n\
@@ -125,8 +128,7 @@ impl Arena {
         }));
         sim.set_playfield_size_height_for_test(Some(20));
         assert!(sim.rebuild_dynamic_navigation(rules));
-        let grid = sim
-            .path_grid_snapshot()
+        let grid = path_grid_snapshot(&sim.path_grid)
             .map(|grid| (*grid).clone())
             .expect("navigation grid");
         Self { sim, grid }
@@ -320,7 +322,9 @@ fn team_dog_jumps(rules: &RuleSet, arena: &mut Arena) -> (u64, u64, u64) {
     arena.step(rules);
     assert!(!arena.in_limbo(dog), "the dog has not jumped yet");
     let team = crate::sim::team_script_vm::join_team_for_test(
-        &mut arena.sim,
+        &arena.sim.substrate.entities,
+        &mut arena.sim.interner,
+        &mut arena.sim.team_script_vm,
         &[dog, partner],
         false,
         false,
@@ -889,7 +893,7 @@ fn a_teleport_warp_drops_the_drone_onto_ore() {
         }
     }
     assert!(arena.sim.rebuild_dynamic_navigation(&rules));
-    arena.grid = (*arena.sim.path_grid_snapshot().unwrap()).clone();
+    arena.grid = (*path_grid_snapshot(&arena.sim.path_grid).unwrap()).clone();
     let host = arena.sim.substrate.entities.get_mut(tank).unwrap();
     host.locomotor = Some(
         crate::sim::movement::locomotor::LocomotorState::for_test_kind(
@@ -1072,13 +1076,19 @@ fn an_infected_unit_cannot_load_bunker_or_deploy() {
         |sim: &Simulation| crate::sim::passenger::can_enter_transport(sim, &rules, tank, transport);
     assert!(can_load(&arena.sim));
     assert!(crate::sim::docking::bunker_link::can_auto_deploy_here(
-        &arena.sim, tank, &rules
+        &arena.sim.substrate.entities,
+        &arena.sim.interner,
+        tank,
+        &rules
     ));
     arena.infect(&rules, drone, tank);
     // UnitClass::Receive_Radio 0x0F 0x007375FC; CanEnterBunker 0x0070FBB9.
     assert!(!can_load(&arena.sim));
     assert!(!crate::sim::docking::bunker_link::can_auto_deploy_here(
-        &arena.sim, tank, &rules
+        &arena.sim.substrate.entities,
+        &arena.sim.interner,
+        tank,
+        &rules
     ));
 
     // CanDeploySlashUnload 0x00700EB4 refuses a DeploysInto unit; UnitClass::
@@ -1274,7 +1284,7 @@ fn a_dog_released_on_a_bridge_deck_stays_on_the_deck() {
         cell.bridge_deck_level = 4;
     }
     assert!(arena.sim.rebuild_dynamic_navigation(&rules));
-    arena.grid = (*arena.sim.path_grid_snapshot().unwrap()).clone();
+    arena.grid = (*path_grid_snapshot(&arena.sim.path_grid).unwrap()).clone();
     let dog = arena.spawn(&rules, "DOG", "Russians", (10, 10));
     let gi = arena.spawn(&rules, "E1", "Americans", (11, 10));
     // Both stand on a deck four levels up.
@@ -1354,9 +1364,17 @@ fn a_parasite_is_placed_at_a_falling_victim_below_the_air_line() {
             .unwrap()
             .position
             .set_exact_z_leptons_for_test(Some(height));
-        arena
-            .sim
-            .parasite_can_place_at_victim(drone, victim, &rules)
+        parasite_can_place_at_victim(
+            &arena.sim.substrate.occupancy,
+            &arena.sim.substrate.entities,
+            &arena.sim.interner,
+            &arena.sim.terrain_objects,
+            arena.sim.resolved_terrain.as_ref(),
+            arena.sim.overlay_grid.as_ref(),
+            drone,
+            victim,
+            &rules,
+        )
     };
     assert!(
         place_at_height(207),
@@ -1407,7 +1425,14 @@ fn naval_owner_water_gate_matches_original_can_infect() {
                 .set_rx_for_test(200);
         }
         assert_eq!(
-            arena.sim.parasite_can_infect(owner, Some(victim), &rules),
+            parasite_can_infect(
+                &arena.sim.substrate.entities,
+                &arena.sim.interner,
+                arena.sim.resolved_terrain.as_ref(),
+                owner,
+                Some(victim),
+                &rules
+            ),
             row["admits"].as_bool().unwrap(),
             "{name}"
         );

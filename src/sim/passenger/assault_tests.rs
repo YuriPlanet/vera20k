@@ -12,6 +12,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 pub(crate) struct AssaultScene {
     pub(crate) rules: RuleSet,
@@ -49,7 +50,7 @@ pub(crate) fn ordered_assault(extra: &str) -> Option<AssaultScene> {
         sim.houses
             .register(HouseState::new(id, side, Some(id), human, 10_000, 10));
     }
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.resolve_rule_animation_lists(&rules);
     let spawn = |sim: &mut Simulation, kind: &str, owner: &str, rx: u16, ry: u16| {

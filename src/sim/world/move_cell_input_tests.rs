@@ -8,6 +8,18 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
 use crate::sim::intern::InternedId;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::planning::encode_planning_order_record;
+use crate::sim::world::planning::planning_draw_graph;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::place_overlay_for_test;
+use crate::sim::world::sim_state_access::rng_state;
+use crate::sim::world::world_commands::decode_native_command_record;
 use serde_json::{Value, json};
 
 /// 20 Infantry/Walk, 7 Unit/Drive and 2 Unit/Ship receivers of the same
@@ -119,7 +131,7 @@ fn ground_walk_order_preserves_native_human_deploy_refusal() {
     actor.mission_leaf.set_infantry_doing_verified(27).unwrap();
     actor.navigation.path_runtime_mut().start_movement(50, 5);
     let navigation_before = serde_json::to_value(&actor.navigation).unwrap();
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
     // The native class setter is void: its incidental EAX is not acceptance.
     let _ = sim.assign_destination_represented(
@@ -149,7 +161,10 @@ fn ground_walk_order_preserves_native_human_deploy_refusal() {
         serde_json::to_value(&actor.navigation).unwrap(),
         navigation_before
     );
-    assert_eq!(sim.rng_state(), rng_before);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng_before
+    );
 }
 
 /// The walk scene's river map with retail rules: the retail E1 it spawns at
@@ -161,7 +176,7 @@ fn retail_scene(type_name: &str) -> Option<(Simulation, RuleSet, InternedId, u64
     let id = sim
         .spawn_object(type_name, "Local", 6, 4, 0, &rules)
         .unwrap_or_else(|| panic!("retail {type_name} spawns"));
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     for cell in [(6, 4), (9, 5), (10, 5), (11, 5), (12, 5)] {
         assert!(
             cell_is_in_playfield_height_aware_in_query(
@@ -195,15 +210,25 @@ fn infantry_and_unit_click_through_a_tunnel_but_jumpjet_infantry_cannot() {
         cell.land_type = LandType::Tunnel.as_index();
         cell.tube_index = Some(TubeId(id as u16));
     }
-    sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells_with_tubes(
-        16,
-        16,
-        cells,
-        vec![
-            TubeFact::explicit(mouths[0], mouths[1], 2, vec![2; 4]),
-            TubeFact::explicit(mouths[1], mouths[0], 6, vec![6; 4]),
-        ],
-    ));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        ResolvedTerrainGrid::from_cells_with_tubes(
+            16,
+            16,
+            cells,
+            vec![
+                TubeFact::explicit(mouths[0], mouths[1], 2, vec![2; 4]),
+                TubeFact::explicit(mouths[1], mouths[0], 6, vec![6; 4]),
+            ],
+        ),
+    );
     for unit in [gi, tank] {
         assert_eq!(
             sim.cell_move_action(owner, unit, mouths[0], query(true, false), &rules)
@@ -279,21 +304,44 @@ fn an_aircraft_click_keeps_a_river_cell() {
     // 4D8095 sends the original click as auxiliary to the shared plan node.
     sim.session.set_current_house_for_test(Some(owner));
     for (actor, destination) in [(gi, goal), (harrier, (9, 5))] {
-        let record = sim
-            .encode_planning_order_record(
-                owner,
-                &crate::sim::command::Command::Move {
-                    entity_id: actor,
-                    target_rx: destination.0,
-                    target_ry: destination.1,
-                },
-                Some((9, 5)),
-            )
-            .unwrap();
-        let order = sim.decode_native_command_record(&record, 0).unwrap();
+        let record = encode_planning_order_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            owner,
+            &crate::sim::command::Command::Move {
+                entity_id: actor,
+                target_rx: destination.0,
+                target_ry: destination.1,
+            },
+            Some((9, 5)),
+        )
+        .unwrap();
+        let order = decode_native_command_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &record,
+            0,
+        )
+        .unwrap();
         assert!(sim.apply_command("Local", &order.payload, Some(&rules)));
     }
-    let graph = sim.planning_draw_graph(owner, None, None);
+    let graph = planning_draw_graph(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &sim.planning,
+        owner,
+        None,
+        None,
+    );
     assert_eq!(graph.nodes.len(), 1, "one river click is one shared node");
     assert_eq!(graph.nodes[0].coord, DriveCoord::cell(9, 5, 0));
     assert_eq!(graph.nodes[0].members, vec![gi, harrier]);
@@ -311,7 +359,7 @@ fn a_shrouded_aircraft_click_keeps_the_cell_when_its_fly_zone_is_split() {
     let (mut sim, rules, _) = Simulation::walk_cell_input_test_scene_with(battle.rules, false);
     let owner = sim.interner.get("Local").unwrap();
     let eagle = sim.spawn_object("BEAG", "Local", 6, 4, 0, &rules).unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let eagle_type = rules.object("BEAG").unwrap();
     assert!(eagle_type.move_to_shroud);
 
@@ -374,7 +422,7 @@ fn shroud_bars_a_type_without_move_to_shroud() {
         return;
     };
     let tank = sim.spawn_object("MTNK", "Local", 6, 6, 0, &rules).unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     assert!(!rules.object("CLEG").unwrap().move_to_shroud);
     assert!(rules.object("MTNK").unwrap().move_to_shroud);
     let shrouded = (12, 5);
@@ -427,7 +475,14 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
     let (open, taken) = ((11, 5), (12, 5));
     let ore = registry.id_for_name("TIB01").unwrap();
     for cell in [open, taken] {
-        sim.place_overlay_for_test(cell, ore, 6, &registry);
+        place_overlay_for_test(
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            cell,
+            ore,
+            6,
+            &registry,
+        );
     }
     let mut spawn = |name: &str, cell: (u16, u16)| {
         sim.spawn_object_with_overlay_registry(name, "Local", cell.0, cell.1, 0, &rules, &registry)
@@ -437,7 +492,7 @@ fn harvesters_answer_harvest_over_mapped_tiberium() {
     let chrono = spawn("CMIN", (6, 6));
     let slave = spawn("SMIN", (4, 4));
     let tank = spawn("MTNK", taken);
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let all = || (0..16).flat_map(|y| (0..16).map(move |x| (x, y)));
     *sim.fog = crate::sim::vision::FogState::new(16, 16);
     sim.fog.reveal_cells_for_owner(owner, all());
@@ -514,7 +569,7 @@ fn an_object_across_the_river_sends_the_mover_to_its_own_bank() {
         return;
     };
     let far = sim.spawn_object("MTNK", "Local", 11, 5, 0, &rules).unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let click = |id, action| {
         sim.object_move_click(owner, id, far, action, false, &rules)
             .unwrap()
@@ -545,7 +600,7 @@ fn no_move_over_a_shrouded_object_needs_move_to_shroud() {
     };
     let tank = sim.spawn_object("MTNK", "Local", 6, 6, 0, &rules).unwrap();
     let hidden = sim.spawn_object("MTNK", "Local", 12, 5, 0, &rules).unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     *sim.fog = crate::sim::vision::FogState::new(16, 16);
     sim.fog.reveal_cells_for_owner(
         owner,
@@ -575,7 +630,7 @@ fn a_jumpjet_infantry_no_move_searches_near_the_object_in_any_zone() {
     };
     assert!(rules.object("JUMPJET").unwrap().jumpjet);
     let far = sim.spawn_object("MTNK", "Local", 11, 5, 0, &rules).unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let click = |id, action| {
         sim.object_move_click(owner, id, far, action, false, &rules)
             .unwrap()
@@ -604,7 +659,7 @@ fn an_object_outside_the_playfield_sends_every_mover_to_a_cell() {
         return;
     };
     let outside = sim.spawn_object("MTNK", "Local", 3, 3, 0, &rules).unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     assert!(!cell_is_in_playfield_height_aware_in_query(
         (3, 3),
         *sim.playfield_bounds,
@@ -640,7 +695,7 @@ fn a_move_onto_a_tank_walks_the_gi_beside_it() {
         return;
     };
     let target = sim.spawn_object("MTNK", "Local", 2, 9, 0, &rules).unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let distance = |sim: &Simulation| {
         let a = sim.entities().get(gi).unwrap().position;
         let b = sim.entities().get(target).unwrap().position;
@@ -657,8 +712,8 @@ fn a_move_onto_a_tank_walks_the_gi_beside_it() {
         },
     ));
     for _ in 0..60 {
-        let due = sim.take_due_commands();
-        let grid = sim.path_grid_snapshot();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
+        let grid = path_grid_snapshot(&sim.path_grid);
         let result = sim.advance_tick(&due, Some(&rules), grid.as_deref(), None, 67);
         assert!(result.frame_committed, "{result:?}");
     }
@@ -696,7 +751,7 @@ impl Simulation {
     /// `[Clear]` and `[Water]` rows price the cells, and their E1 is spawned.
     pub fn walk_cell_input_test_scene_with(rules: RuleSet, bridge: bool) -> (Self, RuleSet, u64) {
         let mut sim = Self::with_seed(0x4de1d0);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         let owner = sim.interner.intern("Local");
         sim.houses
             .register(crate::sim::house_state::HouseState::new(
@@ -755,8 +810,29 @@ impl Simulation {
                 })
             })
             .collect();
-        sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(16, 16, cells));
-        assert!(sim.rebuild_dynamic_navigation(&rules));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            ResolvedTerrainGrid::from_cells(16, 16, cells),
+        );
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules
+        ));
         if bridge {
             let records = [BridgeEndpointRecord {
                 endpoint_a: (7, 6),
@@ -787,7 +863,7 @@ impl Simulation {
                 enemy, 1, None, false, 0, 10,
             ));
         sim.spawn_object("E1", "Enemy", 12, 11, 0, &rules).unwrap();
-        sim.resolve_type_handles(&rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         sim.fog.reveal_all_for_owner(owner);
         assert!(sim.entities().get(actor).unwrap().lifecycle.cell_marked());
         (sim, rules, actor)
@@ -807,7 +883,18 @@ impl Simulation {
             cell.bridge_transition = false;
         }
         *self.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
-        assert!(self.rebuild_dynamic_navigation(rules));
+        assert!(rebuild_dynamic_navigation(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            self.resolved_terrain.as_ref(),
+            self.bridge_state.as_ref(),
+            self.overlay_grid.as_ref(),
+            rules
+        ));
     }
 }
 
@@ -833,7 +920,7 @@ fn a_wall_warhead_reaches_the_attack_rung_over_an_enemy_wall() {
     let tank = sim
         .spawn_object("MTNK", "Local", 6, 4, 0, &rules)
         .expect("retail MTNK spawns");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let enemy = sim.interner.intern("Russians");
     let (width, height) = {
         let terrain = sim.resolved_terrain.as_ref().unwrap();
@@ -843,7 +930,22 @@ fn a_wall_warhead_reaches_the_attack_rung_over_an_enemy_wall() {
     grid.place_owned_wall(8, 4, wall, 0, enemy);
     grid.place_owned_wall(6, 6, wall, 0, owner);
     *sim.overlay_grid = Some(grid);
-    let admits = |id, cell| sim.cell_attack_rung_admits(id, cell, &rules, Some(&registry));
+    let admits = |id, cell| {
+        cell_attack_rung_admits(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            id,
+            cell,
+            &rules,
+            Some(&registry),
+        )
+    };
     assert!(admits(tank, (8, 4)));
     assert!(!admits(gi, (8, 4)), "SA has no Wall=");
     assert!(!admits(tank, (6, 6)), "an own wall");
@@ -874,7 +976,7 @@ fn a_terrain_fire_weapon_reaches_the_attack_rung_over_a_rock() {
     let tank = sim
         .spawn_object("MTNK", "Local", 6, 4, 0, &rules)
         .expect("retail MTNK spawns");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let (width, height) = {
         let terrain = sim.resolved_terrain.as_ref().unwrap();
         (terrain.width(), terrain.height())
@@ -882,7 +984,22 @@ fn a_terrain_fire_weapon_reaches_the_attack_rung_over_a_rock() {
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(width, height);
     grid.place_overlay(8, 4, rock, 0);
     *sim.overlay_grid = Some(grid);
-    let admits = |id, cell| sim.cell_attack_rung_admits(id, cell, &rules, Some(&registry));
+    let admits = |id, cell| {
+        cell_attack_rung_admits(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            id,
+            cell,
+            &rules,
+            Some(&registry),
+        )
+    };
     assert!(admits(tank, (8, 4)));
     assert!(!admits(gi, (8, 4)), "M60 has no TerrainFire=");
 }

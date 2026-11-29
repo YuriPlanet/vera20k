@@ -26,24 +26,50 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::base_plan::pack_base_plan_cell;
 use crate::sim::base_plan_generation::{preflight_recalc, recalc_base_plan};
+use crate::sim::bomb::transfer_ivan_bomb;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::Health;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::veterancy::{has_weapon_ability, rank_from_u16};
+use crate::sim::deploy::can_deploy_slash_unload;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_claims;
+use crate::sim::factory_owners::transfer_factory_country;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit, TechnoConstructorInit};
+#[cfg(feature = "phobos")]
+use crate::sim::house_tracking::begin_phobos_map_objects;
+#[cfg(feature = "phobos")]
+use crate::sim::house_tracking::finish_phobos_map_objects;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::production;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
 use crate::sim::vision::MAX_SIGHT_RANGE;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::object_entry::aircraft_can_enter_cell;
+use crate::sim::world::planning::initialize_planning_token;
+use crate::sim::world::sim_combat_commit::terrain_cell_level;
+use crate::sim::world::sim_frame_upkeep::move_unit_voice;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::world_spawn::construction::construct_resolved_runtime_techno;
+use crate::sim::world::world_spawn::construction::construct_runtime_techno;
 use crate::util::fixed_math::SimFixed;
 pub(crate) use construction::entity_object_type;
+pub(crate) use construction::is_evacuation_civilian;
 
 #[derive(Clone, Copy)]
 enum MapEntityOwner {
@@ -208,18 +234,10 @@ impl Simulation {
         vision_range: u16,
         is_voxel: bool,
     ) -> u64 {
-        let stable_id = self.substrate.allocate_stable_id();
-        let techno_ctor_random_word = resolve_techno_constructor_word(
+        insert_synthetic_techno_for_diagnostics(
+            &mut self.substrate,
             &mut self.scenario_rng,
-            TechnoConstructorInit::FreshScenario,
-            None,
-        )
-        .expect("fresh Techno constructor initialization cannot fail");
-        let entity = GameEntity::new_at_frame_from_constructor_word(
-            stable_id,
-            // This deliberately lifecycle-free diagnostic is not a native
-            // concrete constructor and must not spend the gameplay cursor.
-            0,
+            self.session.binary_frame(),
             rx,
             ry,
             z,
@@ -231,13 +249,63 @@ impl Simulation {
             veterancy,
             vision_range,
             is_voxel,
-            self.session.binary_frame(),
-            techno_ctor_random_word,
-        );
-        self.substrate.entities.insert(entity);
-        stable_id
+        )
     }
+}
 
+/// Build one deliberately lifecycle-free Techno for diagnostic tools.
+///
+/// This is not a gameplay spawn: it does not reveal the entity, register
+/// occupancy, or update house ownership. It still owns the two native
+/// constructor invariants that apply to every Techno-shaped object:
+/// Simulation allocates the stable identity and consumes one Scenario RNG
+/// draw stored at `TechnoClass +0x3C8` (`0x006F3259`) before the entity
+/// enters its store.
+#[doc(hidden)]
+pub fn insert_synthetic_techno_for_diagnostics(
+    substrate: &mut ObjectSubstrate,
+    rng: &mut crate::sim::rng::SimRng,
+    binary_frame: u32,
+    rx: u16,
+    ry: u16,
+    z: u8,
+    facing: u8,
+    owner: InternedId,
+    health: Health,
+    type_ref: InternedId,
+    category: EntityCategory,
+    veterancy: u16,
+    vision_range: u16,
+    is_voxel: bool,
+) -> u64 {
+    let stable_id = substrate.allocate_stable_id();
+    let techno_ctor_random_word =
+        resolve_techno_constructor_word(&mut *rng, TechnoConstructorInit::FreshScenario, None)
+            .expect("fresh Techno constructor initialization cannot fail");
+    let entity = GameEntity::new_at_frame_from_constructor_word(
+        stable_id,
+        // This deliberately lifecycle-free diagnostic is not a native
+        // concrete constructor and must not spend the gameplay cursor.
+        0,
+        rx,
+        ry,
+        z,
+        facing,
+        owner,
+        health,
+        type_ref,
+        category,
+        veterancy,
+        vision_range,
+        is_voxel,
+        binary_frame,
+        techno_ctor_random_word,
+    );
+    substrate.entities.insert(entity);
+    stable_id
+}
+
+impl Simulation {
     /// Moves a diagnostic insert from `insert_synthetic_techno_for_diagnostics`
     /// to `coord` for the telemetry demo's stroll. No simulation system moves
     /// these lifecycle-free inserts; an object in the logic vector moves only
@@ -249,15 +317,29 @@ impl Simulation {
         stable_id: u64,
         coord: crate::sim::components::DriveCoord,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
-            return false;
-        };
-        if entity.seldom.in_logic_vector.is_member() {
-            return false;
-        }
-        entity.position.put_location(coord);
-        true
+        place_synthetic_for_diagnostics(&mut self.substrate.entities, stable_id, coord)
     }
+}
+
+/// Moves a diagnostic insert from `insert_synthetic_techno_for_diagnostics`
+/// to `coord` for the telemetry demo's stroll. No simulation system moves
+/// these lifecycle-free inserts; an object in the logic vector moves only
+/// through its locomotor, so it is refused (`false`).
+#[doc(hidden)]
+#[cfg(feature = "telemetry")]
+pub fn place_synthetic_for_diagnostics(
+    entities: &mut EntityStore,
+    stable_id: u64,
+    coord: crate::sim::components::DriveCoord,
+) -> bool {
+    let Some(entity) = entities.get_mut(stable_id) else {
+        return false;
+    };
+    if entity.seldom.in_logic_vector.is_member() {
+        return false;
+    }
+    entity.position.put_location(coord);
+    true
 }
 
 fn resolve_techno_constructor_word(
@@ -371,9 +453,16 @@ impl Simulation {
 
         if generated_inits.is_some() {
             for (entity_index, entity) in entities.iter().enumerate() {
-                if self
-                    .map_entity_owner_before_constructor(entity, rules, true, authored_names)
-                    .is_none()
+                if map_entity_owner_before_constructor(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    entity,
+                    rules,
+                    true,
+                    authored_names,
+                )
+                .is_none()
                 {
                     return Err(GeneratedTechnoInitError::UnresolvableEntity {
                         entity_index,
@@ -390,7 +479,7 @@ impl Simulation {
         // which use the separate runtime spawn path. This projection retains
         // the same admission context through all constructor/Unlimbo callbacks.
         #[cfg(feature = "phobos")]
-        self.begin_phobos_map_objects();
+        begin_phobos_map_objects(&mut self.substrate.phobos_limbo_control, &mut self.houses);
         let result = self.with_object_placement_scope(|sim| {
             let mut count: u32 = 0;
             let mut follows = Vec::new();
@@ -411,10 +500,10 @@ impl Simulation {
                     && !unit_reader_finished
                     && map_ent.category != EntityCategory::Unit
                 {
-                    sim.link_authored_unit_followers(&follows);
+                    link_authored_unit_followers(&mut sim.substrate.entities, &follows);
                     unit_reader_finished = true;
                 }
-                let Some(owner) = sim.map_entity_owner_before_constructor(
+                let Some(owner) = map_entity_owner_before_constructor(&sim.interner, &sim.session, &sim.houses,
                     map_ent,
                     rules,
                     generated_inits.is_some(),
@@ -544,7 +633,7 @@ impl Simulation {
                 // and before Unlimbo. Generated rows already spent both effects at
                 // their original construction point; projection must not repeat it.
                 let native_unique_id = generated_inits.as_ref().map_or_else(
-                    || sim.next_native_runtime_id(),
+                    || next_native_runtime_id(&mut sim.native_unique_ids),
                     |inits| inits[entity_index].native_unique_id,
                 );
 
@@ -651,7 +740,7 @@ impl Simulation {
                 // Authored ReadFromINI resolves/births the Tag after the
                 // concrete constructor and before class Unlimbo. Shared
                 // Object5F5B50 attachment state belongs to TriggerRuntime.
-                sim.attach_object_trigger_tag(ge.stable_id(), map_ent.trigger_tag.as_deref());
+                attach_object_trigger_tag(&sim.session, &mut sim.scenario_rng, &mut sim.trigger_runtime, ge.stable_id(), map_ent.trigger_tag.as_deref());
                 let (stable_id, outcome) =
                     sim.unlimbo_authored_techno(ge, map_ent.health, rules, overlay_registry);
                 if !matches!(outcome, RevealOutcome::Revealed { .. } | RevealOutcome::Consumed) {
@@ -665,7 +754,7 @@ impl Simulation {
                     // Unlimbo already ran (0x00440D61 / 0x00440E76) passed
                     // Is_Operational.
                 }
-                sim.commit_map_placement_mission(stable_id, map_ent.mission, rules);
+                commit_map_placement_mission(&mut sim.substrate, &sim.interner, &sim.houses, sim.resolved_terrain.as_ref(), sim.session.binary_frame(), stable_id, map_ent.mission, rules);
                 // ReadINI44FC1B..44FD23: the factory callback is inside
                 // an admitted transition, not unconditional after Unlimbo.
                 if map_ent.category == EntityCategory::Structure {
@@ -727,136 +816,121 @@ impl Simulation {
             }
 
             if generated_inits.is_none() && !unit_reader_finished {
-                sim.link_authored_unit_followers(&follows);
+                link_authored_unit_followers(&mut sim.substrate.entities, &follows);
             }
             log::info!("Spawned {} entities", count);
             Ok(count)
         });
         #[cfg(feature = "phobos")]
-        self.finish_phobos_map_objects();
+        finish_phobos_map_objects(
+            &self.substrate.entities,
+            &mut self.substrate.phobos_limbo_control,
+            &mut self.houses,
+        );
         result
     }
+}
 
-    /// UnitClass::ReadINI743664..7436AA (original gamemd instructions): pair
-    /// initialized operands with the surviving Unit array, not with map keys
-    /// or successful rows. There are no callbacks inside this post-read pass.
-    fn link_authored_unit_followers(&mut self, follows: &[i32]) {
-        let units: Vec<_> = self.substrate.entities.unit_registry_ids().collect();
-        for (&id, &index) in units.iter().zip(follows) {
-            let peer = usize::try_from(index)
-                .ok()
-                .and_then(|index| units.get(index))
-                .copied();
-            self.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .set_unit_follower(peer);
-            if let Some(peer) = peer {
-                self.substrate
-                    .entities
-                    .get_mut(peer)
-                    .unwrap()
-                    .set_is_unit_follower(true);
-            }
-        }
-        if follows.len() < units.len() {
-            // Native indexes uninitialized backing memory for a short line;
-            // keep the unmatched constructor state and report that boundary.
-            log::warn!(
-                "UnitReadINI743664 has {} Units but only {} initialized FOLLOWS operands; unmatched native reads are unsupported",
-                units.len(),
-                follows.len()
-            );
+/// UnitClass::ReadINI743664..7436AA (original gamemd instructions): pair
+/// initialized operands with the surviving Unit array, not with map keys
+/// or successful rows. There are no callbacks inside this post-read pass.
+fn link_authored_unit_followers(entities: &mut EntityStore, follows: &[i32]) {
+    let units: Vec<_> = entities.unit_registry_ids().collect();
+    for (&id, &index) in units.iter().zip(follows) {
+        let peer = usize::try_from(index)
+            .ok()
+            .and_then(|index| units.get(index))
+            .copied();
+        entities.get_mut(id).unwrap().set_unit_follower(peer);
+        if let Some(peer) = peer {
+            entities.get_mut(peer).unwrap().set_is_unit_follower(true);
         }
     }
-
-    fn map_entity_owner_before_constructor(
-        &self,
-        map_ent: &MapEntity,
-        rules: &RuleSet,
-        require_owner: bool,
-        authored_names: bool,
-    ) -> Option<MapEntityOwner> {
-        let owner = if authored_names {
-            // FromName50C170 is shared by all four original object readers.
-            // Only BuildingReadINI44F8CB..44F8DB compares the current House
-            // in nonzero modes, before resolving Type or entering its ctor.
-            // Native controls: input_oracle/campaign_house_names.
-            // VERA network adaptation: PlayerPtr differs per client, so a map
-            // owner naming a human ("<human player>" in LAN, a WOL handle)
-            // dropped the structure on that human's peer alone. A network game
-            // keeps it on every peer, answering as if there were no local
-            // player, as HasOccurred53 does. No retail map gives a human one.
-            let owner = Self::scenario_house_named(&self.houses, &map_ent.owner)?;
-            if map_ent.category == EntityCategory::Structure
-                && self
-                    .session
-                    .rule_policy()
-                    .skips_local_player_authored_buildings()
-                && !self.session.execution_topology().is_lockstep()
-                && self.session.current_house() == Some(owner)
-            {
-                return None;
-            }
-            MapEntityOwner::Registered(owner)
-        } else if let Some(house) = crate::sim::house_state::house_state_for_owner(
-            &self.houses,
-            &map_ent.owner,
-            &self.interner,
-        ) {
-            MapEntityOwner::Registered(house.name())
-        } else if !require_owner && self.houses.is_empty() {
-            MapEntityOwner::UnregisteredDiagnostic
-        } else {
-            return None;
-        };
-        if authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules).is_none() {
-            return None;
-        }
-        Some(owner)
+    if follows.len() < units.len() {
+        // Native indexes uninitialized backing memory for a short line;
+        // keep the unmatched constructor state and report that boundary.
+        log::warn!(
+            "UnitReadINI743664 has {} Units but only {} initialized FOLLOWS operands; unmatched native reads are unsupported",
+            units.len(),
+            follows.len()
+        );
     }
+}
 
-    /// Building4408C8..4408DF asks Map4AA290/Cell47C5A0 with point(0,0),
-    /// then requires RTTI Building. GameActive admits the first Aircraft
-    /// before FindNearest; authored map loading precedes that startup flag.
-    /// Terrain fallback cannot supply the required Building result.
-    pub(crate) fn building_upgrade_host_at(
-        &self,
-        cell: (u16, u16),
-        game_active: bool,
-    ) -> Option<u64> {
-        use crate::sim::movement::locomotor::MovementLayer;
-        if game_active
-            && cell_objects(
-                &self.substrate.occupancy,
-                &self.terrain_objects,
-                cell,
-                MovementLayer::Ground,
-            )
-            .any(|member| {
-                matches!(member, crate::sim::occupancy::CellObjectMember::Entity(id)
-                    if self.substrate.entities.get(id)
-                        .is_some_and(|entity| entity.category() == EntityCategory::Aircraft))
-            })
+fn map_entity_owner_before_constructor(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    map_ent: &MapEntity,
+    rules: &RuleSet,
+    require_owner: bool,
+    authored_names: bool,
+) -> Option<MapEntityOwner> {
+    let owner = if authored_names {
+        // FromName50C170 is shared by all four original object readers.
+        // Only BuildingReadINI44F8CB..44F8DB compares the current House
+        // in nonzero modes, before resolving Type or entering its ctor.
+        // Native controls: input_oracle/campaign_house_names.
+        // VERA network adaptation: PlayerPtr differs per client, so a map
+        // owner naming a human ("<human player>" in LAN, a WOL handle)
+        // dropped the structure on that human's peer alone. A network game
+        // keeps it on every peer, answering as if there were no local
+        // player, as HasOccurred53 does. No retail map gives a human one.
+        let owner = crate::sim::world::Simulation::scenario_house_named(houses, &map_ent.owner)?;
+        if map_ent.category == EntityCategory::Structure
+            && session
+                .rule_policy()
+                .skips_local_player_authored_buildings()
+            && !session.execution_topology().is_lockstep()
+            && session.current_house() == Some(owner)
         {
             return None;
         }
-        nearest_cell_object(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            cell,
-            MovementLayer::Ground,
-            None,
-        )
-        .filter(|&id| {
-            self.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Structure)
-        })
+        MapEntityOwner::Registered(owner)
+    } else if let Some(house) =
+        crate::sim::house_state::house_state_for_owner(houses, &map_ent.owner, interner)
+    {
+        MapEntityOwner::Registered(house.name())
+    } else if !require_owner && houses.is_empty() {
+        MapEntityOwner::UnregisteredDiagnostic
+    } else {
+        return None;
+    };
+    if authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules).is_none() {
+        return None;
     }
+    Some(owner)
+}
 
+/// Building4408C8..4408DF asks Map4AA290/Cell47C5A0 with point(0,0),
+/// then requires RTTI Building. GameActive admits the first Aircraft
+/// before FindNearest; authored map loading precedes that startup flag.
+/// Terrain fallback cannot supply the required Building result.
+pub(crate) fn building_upgrade_host_at(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    cell: (u16, u16),
+    game_active: bool,
+) -> Option<u64> {
+    use crate::sim::movement::locomotor::MovementLayer;
+    if game_active
+        && cell_objects(occupancy, terrain_objects, cell, MovementLayer::Ground).any(|member| {
+            matches!(member, crate::sim::occupancy::CellObjectMember::Entity(id)
+                if entities.get(id)
+                    .is_some_and(|entity| entity.category() == EntityCategory::Aircraft))
+        })
+    {
+        return None;
+    }
+    nearest_cell_object(occupancy, entities, cell, MovementLayer::Ground, None).filter(|&id| {
+        entities
+            .get(id)
+            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+    })
+}
+
+impl Simulation {
     /// Building440871..440A2F returns before Techno/Object Unlimbo. Neither
     /// normal Cell clear-to-build nor Mark may run for an admitted upgrade.
     /// Production and authored constructors share the same installation owner.
@@ -891,8 +965,15 @@ impl Simulation {
                 crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
             );
         }
-        let host = Self::map_coord_cell(&self.resolved_terrain, x, y)
-            .and_then(|cell| self.building_upgrade_host_at(cell, game_active));
+        let host = Self::map_coord_cell(&self.resolved_terrain, x, y).and_then(|cell| {
+            building_upgrade_host_at(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                cell,
+                game_active,
+            )
+        });
         let installed = host.is_some_and(|host| {
             self.try_install_building_upgrade(
                 temporary,
@@ -956,52 +1037,76 @@ impl Simulation {
         }
         Some(stable_id)
     }
+}
 
-    /// The `MISSION=` column of a map placement, right after the reader's
-    /// successful Unlimbo. `UnitClass::Read_INI` queues it (`Queue_Mission(m,
-    /// 0)`, vt+0x1E8, `0x0074361B..0x00743623`) and commences only when
-    /// Ready_To_Commence (vt+0x200) answers yes (`0x0074362D..0x0074363B`);
-    /// `InfantryClass::Read_INI` (`0x0051FEA6..0x0051FEB0`) and
-    /// `AircraftClass::Read_INI` (`0x0041B3EE..0x0041B3F8`, through the
-    /// Aircraft Queue filter `0x0041BA90`) queue and commence without asking.
-    /// Harvesters take the same path, so an authored Sleep miner sleeps. An
-    /// unrecognised name (`-1`), or the mission Unlimbo already made current,
-    /// queues nothing, and Commence then promotes only what Unlimbo left
-    /// queued.
-    ///
-    /// A building's `[Structures]` line has no mission column. Its existing
-    /// discovery/GrandOpening and UpdateAnimation owners alone set readiness;
-    /// the reader must not ready a campaign turret hidden in the shroud.
-    fn commit_map_placement_mission(
-        &mut self,
-        stable_id: u64,
-        authored: Option<crate::sim::mission::MissionType>,
-        rules: &RuleSet,
-    ) {
-        let Some(category) = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .map(GameEntity::category)
-        else {
-            return;
-        };
-        if category == EntityCategory::Structure {
-            return;
-        }
-        let now = self.session.binary_frame();
-        let requested = authored.map_or(
-            crate::sim::mission::MissionId::NONE,
-            crate::sim::mission::MissionId::from_known,
-        );
-        let readiness = crate::sim::mission::authority::LiveReadyInputProvider { rules };
-        let _ = self.mission_queue_exact(stable_id, requested, 0, now, &readiness);
-        if category == EntityCategory::Unit && !self.mission_ready_to_commence(stable_id, rules) {
-            return;
-        }
-        let _ = self.substrate.mission_commence_exact(stable_id, now);
+/// The `MISSION=` column of a map placement, right after the reader's
+/// successful Unlimbo. `UnitClass::Read_INI` queues it (`Queue_Mission(m,
+/// 0)`, vt+0x1E8, `0x0074361B..0x00743623`) and commences only when
+/// Ready_To_Commence (vt+0x200) answers yes (`0x0074362D..0x0074363B`);
+/// `InfantryClass::Read_INI` (`0x0051FEA6..0x0051FEB0`) and
+/// `AircraftClass::Read_INI` (`0x0041B3EE..0x0041B3F8`, through the
+/// Aircraft Queue filter `0x0041BA90`) queue and commence without asking.
+/// Harvesters take the same path, so an authored Sleep miner sleeps. An
+/// unrecognised name (`-1`), or the mission Unlimbo already made current,
+/// queues nothing, and Commence then promotes only what Unlimbo left
+/// queued.
+///
+/// A building's `[Structures]` line has no mission column. Its existing
+/// discovery/GrandOpening and UpdateAnimation owners alone set readiness;
+/// the reader must not ready a campaign turret hidden in the shroud.
+fn commit_map_placement_mission(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    stable_id: u64,
+    authored: Option<crate::sim::mission::MissionType>,
+    rules: &RuleSet,
+) {
+    let Some(category) = substrate.entities.get(stable_id).map(GameEntity::category) else {
+        return;
+    };
+    if category == EntityCategory::Structure {
+        return;
     }
+    let now = binary_frame;
+    let requested = authored.map_or(
+        crate::sim::mission::MissionId::NONE,
+        crate::sim::mission::MissionId::from_known,
+    );
+    let readiness = crate::sim::mission::authority::LiveReadyInputProvider { rules };
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        stable_id,
+        requested,
+        0,
+        now,
+        &readiness,
+    );
+    if category == EntityCategory::Unit
+        && !mission_ready_to_commence(
+            &substrate.occupancy,
+            &substrate.entities,
+            interner,
+            houses,
+            terrain,
+            binary_frame,
+            stable_id,
+            rules,
+        )
+    {
+        return;
+    }
+    let _ = substrate.mission_commence_exact(stable_id, now);
+}
 
+impl Simulation {
     /// `BuildingClass::Enter_Idle_Mode @ 0x0044D6A0` (vt+0x484), shared by
     /// every Unlimbo (`TechnoClass::Unlimbo`'s `(1, 1)` at `0x006F6E2A`) and,
     /// with `(0, 1)`, owner change (`0x00701849`), factory Unload
@@ -1018,29 +1123,77 @@ impl Simulation {
         initial: bool,
         rules: &RuleSet,
     ) -> bool {
-        use crate::sim::building_construction::BuildingBodyMode;
-        use crate::sim::mission::MissionType;
-        let (body, mission) =
-            if initial && !self.object_placement_scope_active() && !self.buildup_bypass_active() {
-                (BuildingBodyMode::Construction, MissionType::Construction)
-            } else {
-                (BuildingBodyMode::Idle, MissionType::Guard)
-            };
-        let now = self.session.binary_frame();
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity.begin_building_body(body, now as i32);
-        }
-        let mission = crate::sim::mission::MissionId::from_known(mission);
-        let _ = self.mission_queue_exact(
+        building_enter_idle_mode(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            *self.object_placement_scope_depth,
+            *self.buildup_bypass,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             stable_id,
-            mission,
-            0,
-            now,
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
-        false
+            initial,
+            rules,
+        )
     }
+}
 
+/// `BuildingClass::Enter_Idle_Mode @ 0x0044D6A0` (vt+0x484), shared by
+/// every Unlimbo (`TechnoClass::Unlimbo`'s `(1, 1)` at `0x006F6E2A`) and,
+/// with `(0, 1)`, owner change (`0x00701849`), factory Unload
+/// (`0x0044E25A`) and Gate Open (`0x0044E70C`). An initial call outside
+/// the placement scope `0xA8E7AC` and the build-up bypass `0xA8ED6B`
+/// begins the Construction body (Begin_Mode(0), `0x00447780`) and queues
+/// Construction (`0x0044D6BD..0x0044D6D0`); any other begins the Idle
+/// body and queues Guard (`0x0044D6DC..0x0044D6F1`). Neither commences,
+/// and native returns false on both arms. Native execution:
+/// `tools/spatial_oracle/building_guard_attack.json` (`unlimbo` rows).
+pub(crate) fn building_enter_idle_mode(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    object_placement_scope_depth: u32,
+    buildup_bypass: bool,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    stable_id: u64,
+    initial: bool,
+    rules: &RuleSet,
+) -> bool {
+    use crate::sim::building_construction::BuildingBodyMode;
+    use crate::sim::mission::MissionType;
+    let (body, mission) = if initial
+        && !object_placement_scope_active(object_placement_scope_depth)
+        && !buildup_bypass
+    {
+        (BuildingBodyMode::Construction, MissionType::Construction)
+    } else {
+        (BuildingBodyMode::Idle, MissionType::Guard)
+    };
+    let now = binary_frame;
+    if let Some(entity) = entities.get_mut(stable_id) {
+        entity.begin_building_body(body, now as i32);
+    }
+    let mission = crate::sim::mission::MissionId::from_known(mission);
+    let _ = mission_queue_exact(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        stable_id,
+        mission,
+        0,
+        now,
+        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+    );
+    false
+}
+
+impl Simulation {
     /// Spawn one object instance, standing finished (tests, tools, debug
     /// spawns).
     /// Returns the stable_id on success.
@@ -1053,7 +1206,7 @@ impl Simulation {
         facing: u8,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let z: u8 = self.terrain_cell_level(rx, ry).unwrap_or(0);
+        let z: u8 = terrain_cell_level(self.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         self.spawn_object_at_height(type_id, owner, rx, ry, facing, z, rules)
     }
 
@@ -1068,7 +1221,7 @@ impl Simulation {
         facing: u8,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let z = self.terrain_cell_level(rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(self.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         self.spawn_object_at_height_with_overlay_context(
             type_id,
             owner,
@@ -1093,7 +1246,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     ) -> Option<u64> {
-        let z = self.terrain_cell_level(rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(self.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         self.spawn_object_at_height_with_overlay_registry(
             type_id,
             owner,
@@ -1194,19 +1347,25 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> Option<u64> {
-        let ge = self
-            .construct_resolved_runtime_techno(
-                object,
-                type_id,
-                owner,
-                rx,
-                ry,
-                facing,
-                z,
-                rules,
-                TechnoConstructorInit::FreshScenario,
-            )
-            .expect("fresh Techno constructor initialization cannot fail")?;
+        let ge = construct_resolved_runtime_techno(
+            &mut self.substrate,
+            &mut self.interner,
+            &self.session,
+            *self.object_placement_scope_depth,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &self.houses,
+            object,
+            type_id,
+            owner,
+            rx,
+            ry,
+            facing,
+            z,
+            rules,
+            TechnoConstructorInit::FreshScenario,
+        )
+        .expect("fresh Techno constructor initialization cannot fail")?;
         // This explicit adapter stands finished; authored map placement
         // uses only native discovery and animation readiness.
         let (stable_id, outcome) = self.with_buildup_bypass(|sim| {
@@ -1332,8 +1491,23 @@ impl Simulation {
         init: TechnoConstructorInit,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<Option<u64>, GeneratedTechnoInitError> {
-        let Some(ge) = self.construct_resolved_runtime_techno(
-            obj, type_id, owner, rx, ry, facing, z, rules, init,
+        let Some(ge) = construct_resolved_runtime_techno(
+            &mut self.substrate,
+            &mut self.interner,
+            &self.session,
+            *self.object_placement_scope_depth,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &self.houses,
+            obj,
+            type_id,
+            owner,
+            rx,
+            ry,
+            facing,
+            z,
+            rules,
+            init,
         )?
         else {
             return Ok(None);
@@ -1974,71 +2148,98 @@ impl Simulation {
     /// Cell481180 on gamemd; infantry_unlimbo_gate_native.json.
     pub(crate) fn infantry_unlimbo_position(
         &mut self,
-        mut position: RevealPosition,
+        position: RevealPosition,
         rules: &RuleSet,
     ) -> Option<RevealPosition> {
-        use crate::sim::movement::{bump_crush, ground_pose, locomotor::MovementLayer, walk_head};
-        use crate::sim::occupancy::RawCellKey;
-        let input = ground_pose::position_world_coord(&position);
-        let xy = [input.x, input.y];
-        let floor = ground_pose::ground_surface_z_at(
-            xy,
-            false,
-            self.resolved_terrain.as_ref(),
-            self.path_grid(),
-        );
-        //51E018..021 compares the supplied raw Z, including a coarse caller's
-        //signed level representation, before the later Object type clamp.
-        let requested_z = input.z;
-        if floor.is_some_and(|floor| requested_z != floor) {
-            return Some(position);
-        }
-        let packed_cell = (
-            crate::util::lepton::lepton_to_cell_packed(xy[0]),
-            crate::util::lepton::lepton_to_cell_packed(xy[1]),
-        );
-        //51E027..51E02E skips incoming Map578460 when A8E7AC is raised.
-        //Membership uses the incoming packed words even when their linear
-        //lookup aliases another real Cell; retained Map578540 is different.
-        let priority = self.object_placement_scope_active()
-            || self
-                .resolved_terrain
-                .as_ref()
-                .zip(*self.playfield_bounds)
-                .is_some_and(|(terrain, bounds)| {
-                    !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                        (i32::from(packed_cell.0), i32::from(packed_cell.1)),
-                        Some(bounds),
-                        Some(terrain),
-                    )
-                });
-        let key = self
-            .resolved_terrain
-            .as_ref()
-            .map_or(RawCellKey::Real(position.rx(), position.ry()), |terrain| {
-                RawCellKey::from_native(terrain, terrain.native_cell_identity(packed_cell))
-            });
-        let spot = bump_crush::place_infantry_in_native_cell(
+        infantry_unlimbo_position(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            key,
-            MovementLayer::Ground,
-            input,
-            priority,
-            bump_crush::GroundGate::Live {
-                occupancy: &self.substrate.occupancy,
-                entities: &self.substrate.entities,
-                rules,
-                interner: &self.interner,
-            },
+            &self.substrate.entities,
+            &self.interner,
+            *self.object_placement_scope_depth,
             &mut self.scenario_rng,
-        )?;
-        //Cell481180 removes each incoming XY low byte before adding the
-        //selected slot, including negative positions and real-cell aliases.
-        let selected = walk_head::selected_head(input, spot, requested_z, false);
-        position.put_world_xy([selected.x, selected.y]);
-        Some(position)
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            position,
+            rules,
+        )
     }
+}
 
+/// InfantryClass51DFF0 -> CellPlaceInfantry481180, reused by factory,
+/// survivor and slave entry. The class places only at the sampled floor;
+/// airborne exact coordinates keep their XY. Scenario priority/outside
+/// usable-area placement takes the requested quadrant without a draw.
+/// Native frontend/FootXYZ/three-stream controls:
+/// tools/spatial_oracle/_factory_infantry_output, Infantry51DFF0 and
+/// Cell481180 on gamemd; infantry_unlimbo_gate_native.json.
+pub(crate) fn infantry_unlimbo_position(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    object_placement_scope_depth: u32,
+    rng: &mut crate::sim::rng::SimRng,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    mut position: RevealPosition,
+    rules: &RuleSet,
+) -> Option<RevealPosition> {
+    use crate::sim::movement::{bump_crush, ground_pose, locomotor::MovementLayer, walk_head};
+    use crate::sim::occupancy::RawCellKey;
+    let input = ground_pose::position_world_coord(&position);
+    let xy = [input.x, input.y];
+    let floor = ground_pose::ground_surface_z_at(xy, false, resolved_terrain, path_grid);
+    //51E018..021 compares the supplied raw Z, including a coarse caller's
+    //signed level representation, before the later Object type clamp.
+    let requested_z = input.z;
+    if floor.is_some_and(|floor| requested_z != floor) {
+        return Some(position);
+    }
+    let packed_cell = (
+        crate::util::lepton::lepton_to_cell_packed(xy[0]),
+        crate::util::lepton::lepton_to_cell_packed(xy[1]),
+    );
+    //51E027..51E02E skips incoming Map578460 when A8E7AC is raised.
+    //Membership uses the incoming packed words even when their linear
+    //lookup aliases another real Cell; retained Map578540 is different.
+    let priority = object_placement_scope_active(object_placement_scope_depth)
+        || resolved_terrain
+            .zip(playfield_bounds)
+            .is_some_and(|(terrain, bounds)| {
+                !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                    (i32::from(packed_cell.0), i32::from(packed_cell.1)),
+                    Some(bounds),
+                    Some(terrain),
+                )
+            });
+    let key = resolved_terrain.map_or(RawCellKey::Real(position.rx(), position.ry()), |terrain| {
+        RawCellKey::from_native(terrain, terrain.native_cell_identity(packed_cell))
+    });
+    let spot = bump_crush::place_infantry_in_native_cell(
+        raw_occupation,
+        key,
+        MovementLayer::Ground,
+        input,
+        priority,
+        bump_crush::GroundGate::Live {
+            occupancy,
+            entities,
+            rules,
+            interner,
+        },
+        &mut *rng,
+    )?;
+    //Cell481180 removes each incoming XY low byte before adding the
+    //selected slot, including negative positions and real-cell aliases.
+    let selected = walk_head::selected_head(input, spot, requested_z, false);
+    position.put_world_xy([selected.x, selected.y]);
+    Some(position)
+}
+
+impl Simulation {
     /// Store a freshly constructed object in native-style limbo and account for
     /// its owner. Placement is a separate, result-bearing Reveal transaction.
     fn store_spawned_limbo(
@@ -2217,7 +2418,9 @@ impl Simulation {
         // at687ACB, retaining it until687C2B..687C44 after all map objects.
         // This initial-object entry preserves that caller state through the
         // class placement, common admission and downstream idle callbacks.
-        if scenario_initialization && !self.object_placement_scope_active() {
+        if scenario_initialization
+            && !object_placement_scope_active(*self.object_placement_scope_depth)
+        {
             return self.with_object_placement_scope(|sim| {
                 sim.unlimbo_constructed_parent(
                     stable_id,
@@ -2324,7 +2527,19 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
         let position = if infantry {
-            self.infantry_unlimbo_position(requested, rules)?
+            infantry_unlimbo_position(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                *self.object_placement_scope_depth,
+                &mut self.scenario_rng,
+                self.path_grid.as_deref(),
+                self.resolved_terrain.as_ref(),
+                requested,
+                rules,
+            )?
         } else {
             requested
         };
@@ -2368,15 +2583,26 @@ impl Simulation {
             // An Aircraft's +1AC is AircraftClass::Can_Enter_Cell (vtable
             // slot 0x007E2450 -> 0x004196B0), the only admission its Unlimbo
             // chain makes: the admitted Aircraft takes no playfield gate.
-            return if self.object_placement_scope_active()
-                || self.aircraft_can_enter_cell(stable_id, cells.lookup_world(x, y)) == 0
+            return if object_placement_scope_active(*self.object_placement_scope_depth)
+                || aircraft_can_enter_cell(
+                    self.playfield_bounds(),
+                    &self.substrate.entities,
+                    &self.session,
+                    &self.fog,
+                    &self.team_script_vm,
+                    self.resolved_terrain.as_ref(),
+                    stable_id,
+                    cells.lookup_world(x, y),
+                ) == 0
             {
                 PlacementEvidence::FootEntryAdmitted
             } else {
                 PlacementEvidence::RejectedEarly
             };
         }
-        if entity.category() != EntityCategory::Structure && self.object_placement_scope_active() {
+        if entity.category() != EntityCategory::Structure
+            && object_placement_scope_active(*self.object_placement_scope_depth)
+        {
             return PlacementEvidence::FootEntryAdmitted;
         }
         let cell = cells.lookup_world(x, y);
@@ -2395,7 +2621,7 @@ impl Simulation {
             if !matches!(admitted, Ok(0)) {
                 return PlacementEvidence::RejectedEarly;
             }
-            if !self.object_placement_scope_active()
+            if !object_placement_scope_active(*self.object_placement_scope_depth)
                 && !matches!(
                     super::object_entry::classify_object(
                         self,
@@ -2443,7 +2669,7 @@ impl Simulation {
     ) {
         // InitManagers6F3F83 registers the typed parent before constructing
         // its Spawn/Slave manager children. Load/NoInit bypasses this owner.
-        self.initialize_planning_token(parent_id);
+        initialize_planning_token(&mut self.planning, parent_id);
         crate::sim::spawn_manager::commit_spawn_manager_pool(self, parent_id, rules, frame_effects);
         self.create_slave_manager(parent_id, rules, frame_effects);
         Self::initialize_airstrike(&self.interner, &mut self.substrate, parent_id, rules);
@@ -2497,48 +2723,52 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// `UnitClass::Deploy @ 0x007393C0`: a stopped unit whose DeploysInto
-    /// type can stand at its origin turns to the type's `DeployFacing=` or,
-    /// already facing it, becomes that building. False when it refuses.
-    ///
-    /// Not carried over to the building: the unit's AttachedTag
-    /// (`+0x34`, `0x007399EE`), `DiscoveredBy(owner)` (vt+0x198,
-    /// `0x00739848`) and the turret facing a `+0x16CA`/`+0x16C4` type starts
-    /// at (`0x007397FB`).
-    /// Phobos `TechnoExt::SyncInvulnerability` (`Techno/Body.cpp:156`): a
-    /// deploy or undeploy conversion carries an active curtain to the new
-    /// object when the source type's `KeptOnDeploy` (else its global) allows
-    /// it. The copied state keeps the timer, kind and tint stage;
-    /// `IronTintTimer` restarts, as Phobos copies only those fields.
-    #[cfg(feature = "phobos")]
-    fn curtain_to_carry(
-        &self,
-        from: u64,
-        rules: &RuleSet,
-    ) -> Option<crate::sim::superweapon::invulnerability::InvulnerabilityState> {
-        use crate::sim::superweapon::invulnerability::InvulnKind;
-        let source = self.substrate.entities.get(from)?;
-        let frame = self.session.binary_frame() as i32;
-        let state = source
-            .invulnerability
-            .as_ref()
-            .filter(|state| state.is_active(frame))?;
-        let object = self.interner.object_type(source.type_ref(), rules)?;
-        let globals = rules.invulnerability_globals();
-        let (kept, fallback) = match state.kind() {
-            InvulnKind::IronCurtain => (
-                object.phobos_invulnerability.iron_curtain.kept_on_deploy,
-                globals.iron_curtain.kept_on_deploy,
-            ),
-            InvulnKind::ForceShield => (
-                object.phobos_invulnerability.force_shield.kept_on_deploy,
-                globals.force_shield.kept_on_deploy,
-            ),
-        };
-        kept.unwrap_or(fallback).then(|| state.synced())
-    }
+/// `UnitClass::Deploy @ 0x007393C0`: a stopped unit whose DeploysInto
+/// type can stand at its origin turns to the type's `DeployFacing=` or,
+/// already facing it, becomes that building. False when it refuses.
+///
+/// Not carried over to the building: the unit's AttachedTag
+/// (`+0x34`, `0x007399EE`), `DiscoveredBy(owner)` (vt+0x198,
+/// `0x00739848`) and the turret facing a `+0x16CA`/`+0x16C4` type starts
+/// at (`0x007397FB`).
+/// Phobos `TechnoExt::SyncInvulnerability` (`Techno/Body.cpp:156`): a
+/// deploy or undeploy conversion carries an active curtain to the new
+/// object when the source type's `KeptOnDeploy` (else its global) allows
+/// it. The copied state keeps the timer, kind and tint stage;
+/// `IronTintTimer` restarts, as Phobos copies only those fields.
+#[cfg(feature = "phobos")]
+fn curtain_to_carry(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    binary_frame: u32,
+    from: u64,
+    rules: &RuleSet,
+) -> Option<crate::sim::superweapon::invulnerability::InvulnerabilityState> {
+    use crate::sim::superweapon::invulnerability::InvulnKind;
+    let source = entities.get(from)?;
+    let frame = binary_frame as i32;
+    let state = source
+        .invulnerability
+        .as_ref()
+        .filter(|state| state.is_active(frame))?;
+    let object = interner.object_type(source.type_ref(), rules)?;
+    let globals = rules.invulnerability_globals();
+    let (kept, fallback) = match state.kind() {
+        InvulnKind::IronCurtain => (
+            object.phobos_invulnerability.iron_curtain.kept_on_deploy,
+            globals.iron_curtain.kept_on_deploy,
+        ),
+        InvulnKind::ForceShield => (
+            object.phobos_invulnerability.force_shield.kept_on_deploy,
+            globals.force_shield.kept_on_deploy,
+        ),
+    };
+    kept.unwrap_or(fallback).then(|| state.synced())
+}
 
+impl Simulation {
     /// The AI half of a construction yard's arrival for a house no human
     /// controls: `HouseClass::RefreshBuildOptionsAfterDeploy @ 0x00505180`
     /// (Computer_Paranoid in a nonzero game mode, `0x005051AF`, then Recalc
@@ -2633,7 +2863,16 @@ impl Simulation {
         }
         // Deploy asks CanDeploySlashUnload (vslot +0x314) first (0x007393CC);
         // its refusal clears Unit+0x68C (0x00739AA7).
-        if !self.can_deploy_slash_unload(stable_id, rules) {
+        if !can_deploy_slash_unload(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            stable_id,
+            rules,
+        ) {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
             }
@@ -2650,7 +2889,7 @@ impl Simulation {
         // Read deploy data from EntityStore before mutating.
         let deploy_data = self.substrate.entities.get(stable_id).and_then(|entity| {
             let type_str = self.interner.resolve(entity.type_ref());
-            let yard_obj = crate::sim::mcv_deploy::deploys_into(self, entity, rules)?;
+            let yard_obj = crate::sim::mcv_deploy::deploys_into(&self.interner, entity, rules)?;
             let origin = deploy_origin_from_unit_cell(
                 entity.position.rx(),
                 entity.position.ry(),
@@ -2873,19 +3112,24 @@ impl Simulation {
         // and failure739A6E..739AA7 are retained in mcv-placement-causality.
         self.foot_mark_remove(stable_id, rules, registry, frame_effects);
         self.locomotor_mark_all_occupation_bits(stable_id, false, rules.ares_form());
-        let Some(mut destination) = self
-            .construct_runtime_techno(
-                &yard_type,
-                owner_id,
-                rx,
-                ry,
-                0,
-                z,
-                rules,
-                TechnoConstructorInit::FreshScenario,
-            )
-            .expect("fresh Techno constructor initialization cannot fail")
-        else {
+        let Some(mut destination) = construct_runtime_techno(
+            &mut self.substrate,
+            &mut self.interner,
+            &self.session,
+            *self.object_placement_scope_depth,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &self.houses,
+            &yard_type,
+            owner_id,
+            rx,
+            ry,
+            0,
+            z,
+            rules,
+            TechnoConstructorInit::FreshScenario,
+        )
+        .expect("fresh Techno constructor initialization cannot fail") else {
             //739A77..739AA7 restores locomotor head bits before Mark(DOWN).
             self.locomotor_mark_all_occupation_bits(stable_id, true, rules.ares_form());
             self.foot_mark_put(stable_id, rules, registry, frame_effects);
@@ -2903,7 +3147,13 @@ impl Simulation {
         }
         #[cfg(feature = "phobos")]
         {
-            destination.invulnerability = self.curtain_to_carry(stable_id, rules);
+            destination.invulnerability = curtain_to_carry(
+                &self.substrate.entities,
+                &self.interner,
+                self.session.binary_frame(),
+                stable_id,
+                rules,
+            );
         }
         // RESIDUAL: native Selects the placed building (vt+0x14C,
         // `0x007399D4`) after its Unlimbo with the voice latch cleared
@@ -3035,7 +3285,14 @@ impl Simulation {
             // regroup (hook at `0x739920`) while keeping every earlier write.
             let gather = !rules.phobos() || rules.general.gather_when_mcv_deploy;
             // A Wasm module that claims Forces owns this house's unit orders.
-            if gather && !self.module_claims(owner_id, vera20k_wasm_ext::DOMAIN_FORCES) {
+            if gather
+                && !module_claims(
+                    &self.houses,
+                    &self.ext_modules,
+                    owner_id,
+                    vera20k_wasm_ext::DOMAIN_FORCES,
+                )
+            {
                 self.move_ground_forces_to_base(owner_id, rules, frame_effects);
             }
         }
@@ -3046,13 +3303,24 @@ impl Simulation {
         // Ares UnitClass_Deploy_Transfer (10048E90 -> 10045A80): the bomb,
         // then the original owner.
         if rules.ares() {
-            self.transfer_ivan_bomb(stable_id, new_sid);
-            self.transfer_factory_country(stable_id, new_sid);
+            transfer_ivan_bomb(
+                &mut self.substrate.entities,
+                &mut self.sound_events,
+                &mut self.bombs,
+                stable_id,
+                new_sid,
+            );
+            transfer_factory_country(&mut self.substrate.entities, stable_id, new_sid);
         }
         self.transfer_slave_manager(stable_id, new_sid, true, rules, registry, frame_effects);
         // 0x00739971..0x007399B2: the building takes the unit's voice handle
         // and latch, so a line the unit is speaking plays on.
-        self.move_unit_voice(stable_id, new_sid);
+        move_unit_voice(
+            &mut self.unit_voice_visit_interest,
+            &mut self.sound_events,
+            stable_id,
+            new_sid,
+        );
         // Wasm module `Deployed` on the unit and `Birth` for the deployed
         // building, the unit as `other`, while the unit is still there to
         // read.
@@ -3098,8 +3366,15 @@ impl Simulation {
         } else {
             production::SellOrder::Undeploy
         };
-        self.can_undeploy_building_runtime(stable_id, delegated, rules)
-            && production::sell_back(self, rules, stable_id, order, registry, frame_effects)
+        can_undeploy_building_runtime(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            stable_id,
+            delegated,
+            rules,
+        ) && production::sell_back(self, rules, stable_id, order, registry, frame_effects)
     }
 
     /// `BuildingClass::Mission_Selling`'s UndeploysInto conversion (`0x00449CEA`), on
@@ -3177,19 +3452,24 @@ impl Simulation {
         else {
             return;
         };
-        let Some(unit) = self
-            .construct_runtime_techno(
-                unit_type_id,
-                owner_id,
-                rx,
-                ry,
-                unlimbo_facing,
-                z,
-                rules,
-                TechnoConstructorInit::FreshScenario,
-            )
-            .expect("fresh Techno constructor initialization cannot fail")
-        else {
+        let Some(unit) = construct_runtime_techno(
+            &mut self.substrate,
+            &mut self.interner,
+            &self.session,
+            *self.object_placement_scope_depth,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &self.houses,
+            unit_type_id,
+            owner_id,
+            rx,
+            ry,
+            unlimbo_facing,
+            z,
+            rules,
+            TechnoConstructorInit::FreshScenario,
+        )
+        .expect("fresh Techno constructor initialization cannot fail") else {
             self.uninit_with_context(
                 sid,
                 super::UninitContext::new(rules).with_effects(frame_effects),
@@ -3199,7 +3479,13 @@ impl Simulation {
         #[cfg(feature = "phobos")]
         let unit = {
             let mut unit = unit;
-            unit.invulnerability = self.curtain_to_carry(sid, rules);
+            unit.invulnerability = curtain_to_carry(
+                &self.substrate.entities,
+                &self.interner,
+                self.session.binary_frame(),
+                sid,
+                rules,
+            );
             unit
         };
         let mut unit = unit;
@@ -3209,7 +3495,14 @@ impl Simulation {
         let (new_sid, position) = self.store_with_constructor_managers(unit, rules, frame_effects);
         // Selling449E74/449E80 caches the building's refund before its Limbo
         // and the new Unit's Unlimbo. Those callbacks may change the owner.
-        let failed_unlimbo_refund = production::techno_refund(self, rules, sid);
+        let failed_unlimbo_refund = production::techno_refund(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            rules,
+            sid,
+        );
         // Selling449F12..449F1E turns the light off before the attacker list.
         self.lighting_sources.set_building_light_active(sid, false);
         let targeters: Vec<u64> = self
@@ -3306,8 +3599,14 @@ impl Simulation {
         }
         // Ares BuildingClass_Mi_Selling_Transfer (10048E90 -> 10045A80).
         if rules.ares() {
-            self.transfer_ivan_bomb(sid, new_sid);
-            self.transfer_factory_country(sid, new_sid);
+            transfer_ivan_bomb(
+                &mut self.substrate.entities,
+                &mut self.sound_events,
+                &mut self.bombs,
+                sid,
+                new_sid,
+            );
+            transfer_factory_country(&mut self.substrate.entities, sid, new_sid);
         }
         self.transfer_slave_manager(sid, new_sid, false, rules, overlay_registry, frame_effects);
         // Ares hook 0x44A04C (10053D60), right after that handover: the unit
@@ -3317,7 +3616,12 @@ impl Simulation {
         }
         // BuildingClass::Mission_Selling 0x0044A0D4..0x0044A115: the unit
         // takes the building's voice handle and latch.
-        self.move_unit_voice(sid, new_sid);
+        move_unit_voice(
+            &mut self.unit_voice_visit_interest,
+            &mut self.sound_events,
+            sid,
+            new_sid,
+        );
         // Cell clicks, object clicks (event 0x1E) and the SlaveManager
         // relocation share ArchiveTarget; conversion sends the new Unit to
         // that existing goal, a Cell or an object: vt+0x480
@@ -3350,68 +3654,67 @@ impl Simulation {
             super::UninitContext::new(rules).with_effects(frame_effects),
         );
     }
+}
 
-    pub(crate) fn can_undeploy_building_runtime(
-        &self,
-        stable_id: u64,
-        delegated: bool,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return false;
-        };
-        if entity.category() != EntityCategory::Structure
-            || entity.building_up()
-            || entity.building_down()
-        {
-            return false;
-        }
-        let type_str = self.interner.resolve(entity.type_ref());
-        let Some(obj) = rules.object(type_str) else {
-            return false;
-        };
-        let Some(target) = obj.undeploys_into.as_deref() else {
-            return false;
-        };
-        if rules.object(target).is_none() {
-            return false;
-        }
-        if !obj.construction_yard {
-            return true;
-        }
-        (!delegated
-            || self
-                .session
-                .rule_policy()
-                .allows_construction_yard_redeploy())
-            && self.construction_yard_redeploy_core_gate(
-                entity,
-                delegated
-                    || self
-                        .houses
-                        .get(&entity.owner())
-                        .is_some_and(|house| house.is_human()),
-            )
+pub(crate) fn can_undeploy_building_runtime(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    stable_id: u64,
+    delegated: bool,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(stable_id) else {
+        return false;
+    };
+    if entity.category() != EntityCategory::Structure
+        || entity.building_up()
+        || entity.building_down()
+    {
+        return false;
     }
+    let type_str = interner.resolve(entity.type_ref());
+    let Some(obj) = rules.object(type_str) else {
+        return false;
+    };
+    let Some(target) = obj.undeploys_into.as_deref() else {
+        return false;
+    };
+    if rules.object(target).is_none() {
+        return false;
+    }
+    if !obj.construction_yard {
+        return true;
+    }
+    (!delegated || session.rule_policy().allows_construction_yard_redeploy())
+        && construction_yard_redeploy_core_gate(
+            session,
+            entity,
+            delegated
+                || houses
+                    .get(&entity.owner())
+                    .is_some_and(|house| house.is_human()),
+        )
+}
 
-    pub(crate) fn construction_yard_redeploy_core_gate(
-        &self,
-        entity: &GameEntity,
-        authorized: bool,
-    ) -> bool {
-        // Building44374F..443778 /44F5F3..44F61C admit existing radio
-        // contacts. Selling44AB68/44A2EE notifies and breaks them later.
-        if !self.session.game_options().mcv_redeploy {
-            return false;
-        }
-        // `BuildingClass::CanUndeployMCV @ 0x00449C15` and
-        // `ShouldShowDeployButton @ 0x0044F614`: a mind-controlled yard (+0x2C0)
-        // cannot repack.
-        if entity.seldom.mind_control.controller().is_some() {
-            return false;
-        }
-        authorized
+pub(crate) fn construction_yard_redeploy_core_gate(
+    session: &ScenarioSession,
+    entity: &GameEntity,
+    authorized: bool,
+) -> bool {
+    // Building44374F..443778 /44F5F3..44F61C admit existing radio
+    // contacts. Selling44AB68/44A2EE notifies and breaks them later.
+    if !session.game_options().mcv_redeploy {
+        return false;
     }
+    // `BuildingClass::CanUndeployMCV @ 0x00449C15` and
+    // `ShouldShowDeployButton @ 0x0044F614`: a mind-controlled yard (+0x2C0)
+    // cannot repack.
+    if entity.seldom.mind_control.controller().is_some() {
+        return false;
+    }
+    authorized
 }
 
 impl crate::sim::world::ObjectSubstrate {

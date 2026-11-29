@@ -45,13 +45,18 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::nearby_wheel_cell;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::concrete_effects::destination_setter_available;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -525,7 +530,12 @@ impl Simulation {
             3 => {
                 //4B2B38 / 4B301A: the result of 0x578AD0 is discarded.
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (cell.0 as u16, cell.1 as u16),
                     id,
                     rules,
@@ -746,7 +756,19 @@ impl Simulation {
         let Some(requested) = actor.navigation.nav_com() else {
             return;
         };
-        if !self.destination_setter_available(id, requested, rules) {
+        if !destination_setter_available(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            requested,
+            rules,
+        ) {
             return;
         }
         if let Some(actor) = self.substrate.entities.get_mut(id) {
@@ -805,23 +827,30 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// Whether the Unit setter (`0x741970`) is represented for `id` as the
-    /// team, harvest and undeploy callers use it: a Drive, Ship, Hover, Walk,
-    /// Jumpjet, Teleport or Tunnel receiver, or a `Teleporter=` Unit whatever
-    /// its locomotor.
-    pub(crate) fn unit_setter_receiver(&self, id: u64, rules: &RuleSet) -> bool {
-        self.substrate.entities.get(id).is_some_and(|actor| {
-            track_unit(actor)
-                || hover_unit(actor)
-                || walk_unit(actor)
-                || jumpjet_unit(actor)
-                || teleport_unit(actor)
-                || tunnel_unit(actor)
-                || teleporter_unit(&self.interner, actor, rules)
-        })
-    }
+/// Whether the Unit setter (`0x741970`) is represented for `id` as the
+/// team, harvest and undeploy callers use it: a Drive, Ship, Hover, Walk,
+/// Jumpjet, Teleport or Tunnel receiver, or a `Teleporter=` Unit whatever
+/// its locomotor.
+pub(crate) fn unit_setter_receiver(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|actor| {
+        track_unit(actor)
+            || hover_unit(actor)
+            || walk_unit(actor)
+            || jumpjet_unit(actor)
+            || teleport_unit(actor)
+            || tunnel_unit(actor)
+            || teleporter_unit(interner, actor, rules)
+    })
+}
 
+impl Simulation {
     /// Unit 0x741970(target, clear_queue). Calls whose receiver may be of any
     /// class reach it through the class-setter dispatcher
     /// ([`Self::assign_destination_represented`], mode 1, and
@@ -913,7 +942,9 @@ impl Simulation {
             .and_then(|actor| entity_object_type(&self.interner, actor, rules))
             .is_some_and(|object| object.harvester);
         let requested_techno = match requested {
-            NavTargetRef::Object { id } => crate::sim::radio::as_techno(self, id),
+            NavTargetRef::Object { id } => {
+                crate::sim::radio::as_techno(&self.substrate.entities, id)
+            }
             NavTargetRef::Cell { .. } => None,
         };
         // 741AD1..741B22: a transport (`Passengers=` above 0) whose first
@@ -947,7 +978,7 @@ impl Simulation {
             && unit.mission.effective()
                 == crate::sim::mission::MissionId::from_known(MissionType::Sleep)
             && let Some(carryall) = unit.seldom.radio_contacts.slot(0)
-            && self.is_carryall(carryall, rules)
+            && is_carryall(&self.substrate.entities, &self.interner, carryall, rules)
         {
             self.assign_aircraft_destination(carryall, None, rules, frame_effects);
             for message in [
@@ -1564,7 +1595,13 @@ impl Simulation {
             || mission_is_enter_or_harvest(self);
         if !queue_near {
             let now = self.session.binary_frame();
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 id,
                 crate::sim::mission::MissionId::from_known(MissionType::Enter),
                 0,
@@ -1594,7 +1631,18 @@ impl Simulation {
         {
             return UnitDockArm::Keep;
         }
-        match self.nearby_wheel_cell(
+        match nearby_wheel_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             dock_cell,
             movement_zone,
             crate::sim::find_nearby_cell::NearbySearchOptions::default(),
@@ -1759,7 +1807,16 @@ impl Simulation {
                 return false;
             }
             // 0x0074250E..0x0074258A: a piggyback that may end ends instead.
-            if self.try_end_piggyback(id, rules) {
+            if try_end_piggyback(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                rules,
+            ) {
                 return false;
             }
             if let Err(cause) = self.locomotor_stop_moving(id, rules, registry, frame_effects) {
@@ -1774,7 +1831,13 @@ impl Simulation {
                 crate::sim::mission::MissionId::NONE,
                 frame,
             );
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 id,
                 crate::sim::mission::MissionId::from_known(MissionType::Enter),
                 0,

@@ -42,14 +42,20 @@
 //!   private state and presentation commands are in `chrono_screen`.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::projectile::ProjectileNukeImpact;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The rest of a `NUKE` warhead's impact in `BulletClass::AI`
@@ -219,7 +225,7 @@ pub(super) fn launch(
     sw: &SuperWeaponType,
     cell: (u16, u16),
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type_id) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
         return false;
     }
     let one_time = sim
@@ -231,7 +237,19 @@ pub(super) fn launch(
         // 6CDA72..6CDC85 drops NukePayload at the target, bypassing the silo.
         sim.launch_nuke_payload_at_cell(rules, (cell.0 as i16, cell.1 as i16), None, Some(owner))
     } else {
-        launch_from_silo(sim, rules, owner, sw_type_id, sw, cell)
+        launch_from_silo(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            owner,
+            sw_type_id,
+            sw,
+            cell,
+        )
     };
     if let Some(coordinate) = strike {
         let activation = Some(SimSoundEvent::SuperWeaponActivation {
@@ -275,7 +293,12 @@ pub(super) fn launch(
 }
 
 fn launch_from_silo(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     sw_type_id: InternedId,
@@ -301,23 +324,40 @@ fn launch_from_silo(
                 .filter(|object| fires(object))
                 .map(|object| (slot, object))
         })
-        .and_then(|(slot, object)| Some((sim.interner.get(&ids[slot])?, object)))?;
+        .and_then(|(slot, object)| Some((interner.get(&ids[slot])?, object)))?;
     // VERA's Superweapon Limit: each `SuperWeaponPerBuilding=` silo fires its
     // own shot, so a launch takes the silo whose charge the ready shot is and
     // gives it its own target; gamemd's first silo and NukeTarget otherwise.
     let per_building = silo_object.super_weapon_per_building;
     let silo = if per_building {
-        find_charged_silo(sim, owner, sw_type_id, silo_type)
-            .or_else(|| find_idle_silo(sim, owner, silo_type))
-            .or_else(|| find_building_of_type(sim, owner, silo_type))
+        find_charged_silo(
+            &substrate.entities,
+            &*houses,
+            super_weapons,
+            binary_frame,
+            owner,
+            sw_type_id,
+            silo_type,
+        )
+        .or_else(|| find_idle_silo(&substrate.entities, &*houses, owner, silo_type))
+        .or_else(|| find_building_of_type(&substrate.entities, &*houses, owner, silo_type))
     } else {
-        find_building_of_type(sim, owner, silo_type)
+        find_building_of_type(&substrate.entities, &*houses, owner, silo_type)
     }?;
-    crate::sim::world::queue_and_commence(sim, silo, MissionType::Missile, rules);
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    crate::sim::world::queue_and_commence(
+        substrate,
+        interner,
+        &*houses,
+        terrain,
+        binary_frame,
+        silo,
+        MissionType::Missile,
+        rules,
+    );
+    if let Some(house) = houses.get_mut(&owner) {
         house.set_nuke_target(cell);
     }
-    if let Some(entity) = sim.substrate.entities.get_mut(silo) {
+    if let Some(entity) = substrate.entities.get_mut(silo) {
         entity
             .mission_leaf
             .set_building_firing_super_weapon(sw.kind.native_index());
@@ -327,10 +367,7 @@ fn launch_from_silo(
     }
     // `0x006CDD62..0x006CDDE9`: the cell centre at Map578080's ground height,
     // no deck. At its centre that is the cell's own GetCoords (`0x00486840`).
-    let cells = sim
-        .resolved_terrain
-        .as_ref()
-        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
     Some(crate::sim::movement::target_cell_coord(
         cell.0,
         cell.1,
@@ -341,8 +378,13 @@ fn launch_from_silo(
 /// `HouseClass::Find_Building_Of_Type @ 0x004FD060` with no edge (`-1`):
 /// when the house's owned-type counter (`+0x5500`, `0x0049FAE0`) holds the
 /// type, its first building (`+0x68` order) of that type outside Limbo.
-fn find_building_of_type(sim: &Simulation, owner: InternedId, type_id: InternedId) -> Option<u64> {
-    let house = sim.houses.get(&owner)?;
+fn find_building_of_type(
+    entities: &EntityStore,
+    houses: &Houses,
+    owner: InternedId,
+    type_id: InternedId,
+) -> Option<u64> {
+    let house = houses.get(&owner)?;
     if house
         .tracking()
         .owned_count(EntityCategory::Structure, type_id)
@@ -356,7 +398,7 @@ fn find_building_of_type(sim: &Simulation, owner: InternedId, type_id: InternedI
         .iter()
         .copied()
         .find(|&id| {
-            sim.substrate.entities.get(id).is_some_and(|building| {
+            entities.get(id).is_some_and(|building| {
                 !building.lifecycle.in_limbo() && building.type_ref() == type_id
             })
         })
@@ -369,14 +411,17 @@ fn find_building_of_type(sim: &Simulation, owner: InternedId, type_id: InternedI
 /// order. Falls back to the most charged idle silo when the holder is gone or
 /// already firing.
 pub(super) fn find_charged_silo(
-    sim: &Simulation,
+    entities: &EntityStore,
+    houses: &Houses,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
     owner: InternedId,
     sw_type: InternedId,
     type_id: InternedId,
 ) -> Option<u64> {
-    let instance = sim.super_weapons.get(&owner)?.get(&sw_type)?;
+    let instance = super_weapons.get(&owner)?.get(&sw_type)?;
     let idle = |id: u64| {
-        sim.substrate.entities.get(id).is_some_and(|building| {
+        entities.get(id).is_some_and(|building| {
             !building.lifecycle.in_limbo()
                 && building.type_ref() == type_id
                 && building.mission.current().known() != Some(MissionType::Missile)
@@ -387,8 +432,8 @@ pub(super) fn find_charged_silo(
     {
         return Some(holder);
     }
-    let frame = sim.session.binary_frame() as i32;
-    sim.houses
+    let frame = binary_frame as i32;
+    houses
         .get(&owner)?
         .base_projection()
         .buildings()
@@ -408,18 +453,19 @@ pub(super) fn find_charged_silo(
 /// Superweapon Limit: the house's first silo of `type_id`, as
 /// [`find_building_of_type`] orders them, whose mission is not Missile.
 pub(super) fn find_idle_silo(
-    sim: &Simulation,
+    entities: &EntityStore,
+    houses: &Houses,
     owner: InternedId,
     type_id: InternedId,
 ) -> Option<u64> {
-    let house = sim.houses.get(&owner)?;
+    let house = houses.get(&owner)?;
     house
         .base_projection()
         .buildings()
         .iter()
         .copied()
         .find(|&id| {
-            sim.substrate.entities.get(id).is_some_and(|building| {
+            entities.get(id).is_some_and(|building| {
                 !building.lifecycle.in_limbo()
                     && building.type_ref() == type_id
                     && building.mission.current().known() != Some(MissionType::Missile)
@@ -483,14 +529,14 @@ pub(super) fn ares_launch(
     sw: &SuperWeaponType,
     cell: (u16, u16),
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type_id) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
         return false;
     }
     let Some(metadata) = rules.super_weapon_metadata(&sw.id) else {
         return false;
     };
     let nuke = metadata.launch().nuke();
-    let [x, y, z] = super::deck_coords(sim, cell);
+    let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
     let target = crate::sim::components::DriveCoord { x, y, z };
     let one_time_grant = sim
         .super_weapons
@@ -517,7 +563,16 @@ pub(super) fn ares_launch(
                     .mission_leaf
                     .set_building_firing_super_weapon(index as i32);
             }
-            crate::sim::world::queue_and_commence(sim, silo, MissionType::Missile, rules);
+            crate::sim::world::queue_and_commence(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                silo,
+                MissionType::Missile,
+                rules,
+            );
             if let Some(house) = sim.houses.get_mut(&owner) {
                 house.set_nuke_target(cell);
             }
@@ -585,7 +640,7 @@ fn drop_payload(
     )
     .with_installed_weapon(Some(sim.interner.intern(&weapon.id)));
     let bullet_id = sim.substrate.allocate_stable_id();
-    let native_id = sim.next_native_runtime_id();
+    let native_id = next_native_runtime_id(&mut sim.native_unique_ids);
     if let Some(psi_warning) = rules
         .super_weapon_metadata(sim.interner.resolve(sw_type_id))
         .and_then(|metadata| metadata.launch().nuke().psi_warning.clone())
@@ -608,7 +663,7 @@ fn drop_payload(
             owner,
         );
     }
-    let [x, y, z] = super::deck_coords(sim, cell);
+    let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
     let (origin, velocity) = if projectile.vertical {
         (
             ProjectileCoord::new(x, y, z.wrapping_add(20000)),
@@ -621,7 +676,11 @@ fn drop_payload(
         )
     };
     let Some(bullet) = crate::sim::combat::FiredBullet::launched(
-        sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
         rules,
         native_id,
         crate::sim::combat::RAD_NO_ATTACKER,

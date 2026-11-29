@@ -8,6 +8,7 @@ use crate::rules::weapon_type::WeaponType;
 use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim, world_receiver};
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::world::trigger_camera::trigger_cell_coord;
 
 impl Simulation {
     /// Original DoExplosionAt6E2390..6E251B, reached by Execute42 at6DECDD.
@@ -55,7 +56,7 @@ impl Simulation {
     ) -> Option<bool> {
         // 6E23A8..6E2426: signed centre, ground, then separate raw bridge
         // flag queries. Share their existing owner, including Dummy writes.
-        let [x, y, z] = self.trigger_cell_coord(cell)?;
+        let [x, y, z] = trigger_cell_coord(self.resolved_terrain.as_ref(), cell)?;
         let coordinate = ProjectileCoord::new(x, y, z);
         let damage = weapon.damage;
         // A null Warhead makes SelectAnim (48A4FF), Flash (48A652) and

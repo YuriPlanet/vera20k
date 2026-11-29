@@ -10,17 +10,38 @@ use super::{
     anim_world_coords, apply_anim_raw_occupation,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::overlay_types::TiberiumImageError;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::anim_class::EffectAnims;
+use crate::sim::anim_class::lifecycle::anim_owner_coords;
+use crate::sim::anim_class::lifecycle::intern_presentation_chain;
+use crate::sim::anim_class::lifecycle::set_anim_owner_object;
+use crate::sim::anim_class::store::effect_anims_presented;
 use crate::sim::bounce::BounceState;
+use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::{RawCellKey, infantry_raw_occupation_mask};
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::psychic_detection::psychic_detection_sites;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::fog_viewers;
+use crate::sim::world::represented_player_maps;
+use crate::sim::world::sight_reveal_config;
+use crate::sim::world::trigger_cell_coord;
+use crate::sim::world::trigger_waypoint_coord;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF64Bits, NativeX87Error};
 
@@ -32,23 +53,29 @@ impl Simulation {
     pub fn anims(&self) -> impl Iterator<Item = (&AnimId, &AnimObject)> {
         self.substrate.anims.iter()
     }
+}
 
-    /// An anim's stage (`AnimClass+0xAC`) and its image's frame count (the
-    /// type's GetImage, vt+0x9C, SHP header `+0x6`; 0 for an image that never
-    /// bound), or `None` once the anim has left the store. The superweapons
-    /// pace themselves by it: the Psychic Dominator's followed anim
-    /// (`PsyDom::Process @ 0x0053AF40`) and the Lightning Storm's clouds
-    /// (`LightningStorm::Process @ 0x0053A6C0`).
-    pub(crate) fn anim_stage_and_frames(&self, id: AnimId, rules: &RuleSet) -> Option<(i32, i32)> {
-        let anim = self.anim(id)?;
-        let frames = self
-            .interner
-            .anim_type_config(anim.type_id, rules)
-            .and_then(|config| config.raw_shp_frame_count)
-            .unwrap_or(0);
-        Some((anim.runtime.current_frame, frames))
-    }
+/// An anim's stage (`AnimClass+0xAC`) and its image's frame count (the
+/// type's GetImage, vt+0x9C, SHP header `+0x6`; 0 for an image that never
+/// bound), or `None` once the anim has left the store. The superweapons
+/// pace themselves by it: the Psychic Dominator's followed anim
+/// (`PsyDom::Process @ 0x0053AF40`) and the Lightning Storm's clouds
+/// (`LightningStorm::Process @ 0x0053A6C0`).
+pub(crate) fn anim_stage_and_frames(
+    anims: &AnimStore,
+    interner: &StringInterner,
+    id: AnimId,
+    rules: &RuleSet,
+) -> Option<(i32, i32)> {
+    let anim = anims.get(id)?;
+    let frames = interner
+        .anim_type_config(anim.type_id, rules)
+        .and_then(|config| config.raw_shp_frame_count)
+        .unwrap_or(0);
+    Some((anim.runtime.current_frame, frames))
+}
 
+impl Simulation {
     /// `AnimClass::MarkCellOccupancy` (vt+0xF0 = `0x00426270`) at the anim's
     /// stored Location, called directly: InfantryClass::ReceiveDamage's
     /// InfDeath 9 arm marks its new InfantryMutate anim (`0x00518B26`),
@@ -162,7 +189,12 @@ impl Simulation {
             descriptor.sub_y,
             descriptor.z,
         );
-        let constructor = self.effect_anim_constructor(rules, descriptor.type_name);
+        let constructor = effect_anim_constructor(
+            &self.interner,
+            &self.effect_anims,
+            rules,
+            descriptor.type_name,
+        );
         self.spawn_anim_at_world_with_constructor(
             rules,
             descriptor,
@@ -258,7 +290,7 @@ impl Simulation {
         let constructor = if keeps {
             AnimConstructorInput::Runtime
         } else {
-            self.effect_anim_constructor(rules, type_name)
+            effect_anim_constructor(&self.interner, &self.effect_anims, rules, type_name)
         };
         match self.spawn_anim_at_world_with_constructor(
             rules,
@@ -309,30 +341,33 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// The constructor a muzzle flash, an impact or a trailer of type
-    /// `type_id` takes: a presentation anim when the match runs them
-    /// ([`Self::present_effect_anims`]) and the type changes nothing but
-    /// its picture ([`crate::rules::art_data::ArtRegistry::anim_presentation_only`]),
-    /// else an ordinary one. Only producers that keep no hold on the anim ask.
-    pub(crate) fn effect_anim_constructor(
-        &self,
-        rules: &RuleSet,
-        type_id: InternedId,
-    ) -> AnimConstructorInput {
-        // The set of types that affect play is keyed by name: one probe with
-        // the name uppercased on the stack, no allocation.
-        if self.effect_anims_presented()
-            && rules
-                .art()
-                .anim_presentation_only(self.interner.resolve(type_id))
-        {
-            AnimConstructorInput::Presentation
-        } else {
-            AnimConstructorInput::Runtime
-        }
+/// The constructor a muzzle flash, an impact or a trailer of type
+/// `type_id` takes: a presentation anim when the match runs them
+/// ([`Self::present_effect_anims`]) and the type changes nothing but
+/// its picture ([`crate::rules::art_data::ArtRegistry::anim_presentation_only`]),
+/// else an ordinary one. Only producers that keep no hold on the anim ask.
+pub(crate) fn effect_anim_constructor(
+    interner: &StringInterner,
+    effect_anims: &EffectAnims,
+    rules: &RuleSet,
+    type_id: InternedId,
+) -> AnimConstructorInput {
+    // The set of types that affect play is keyed by name: one probe with
+    // the name uppercased on the stack, no allocation.
+    if effect_anims_presented(effect_anims)
+        && rules
+            .art()
+            .anim_presentation_only(interner.resolve(type_id))
+    {
+        AnimConstructorInput::Presentation
+    } else {
+        AnimConstructorInput::Runtime
     }
+}
 
+impl Simulation {
     pub fn spawn_anim_at_world(
         &mut self,
         rules: &RuleSet,
@@ -385,7 +420,7 @@ impl Simulation {
         let Some(type_name) = rules.anim_type_runtime_key_by_index(anim_type_index) else {
             return false;
         };
-        let Some([x, y, z]) = self.trigger_cell_coord(cell) else {
+        let Some([x, y, z]) = trigger_cell_coord(self.resolved_terrain.as_ref(), cell) else {
             return false;
         };
         let world_coord = AnimWorldCoord { x, y, z };
@@ -415,7 +450,18 @@ impl Simulation {
                 .anim_runtime_config(&type_name)
                 .is_some_and(|config| config.make_infantry > -1)
         {
-            self.ares_set_make_inf_owner(id, type_id, house, house, house, rules);
+            ares_set_make_inf_owner(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.scenario_rng,
+                &mut self.houses,
+                id,
+                type_id,
+                house,
+                house,
+                house,
+                rules,
+            );
         }
         self.substrate.set_anim_no_effects(id, true);
         true
@@ -531,7 +577,9 @@ impl Simulation {
         else {
             return false;
         };
-        let Some([x, y, z]) = self.trigger_waypoint_coord(waypoint) else {
+        let Some([x, y, z]) =
+            trigger_waypoint_coord(&self.session, self.resolved_terrain.as_ref(), waypoint)
+        else {
             return false;
         };
         let count = base.wrapping_add(crate::sim::rng::abs_before_modulo(
@@ -549,7 +597,10 @@ impl Simulation {
             };
             coord.z = crate::sim::projectile::projectile_ground_z(
                 self.resolved_terrain.as_ref(),
-                &self.effective_shared_cell_dummy(),
+                &effective_shared_cell_dummy(
+                    self.resolved_terrain.as_ref(),
+                    &self.shared_cell_dummy,
+                ),
                 crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
             );
             let name = if crate::sim::rng::abs_before_modulo(self.scenario_rng.next_u32(), 2) == 0 {
@@ -577,7 +628,9 @@ impl Simulation {
             //Native would pass the null pointer to the constructor.
             return false;
         };
-        let Some([x, y, z]) = self.trigger_waypoint_coord(waypoint) else {
+        let Some([x, y, z]) =
+            trigger_waypoint_coord(&self.session, self.resolved_terrain.as_ref(), waypoint)
+        else {
             return false;
         };
         let world_coord = AnimWorldCoord { x, y, z };
@@ -605,7 +658,7 @@ impl Simulation {
     /// Every native client reveals for its own PlayerPtr, so a network game
     /// reveals for each human House ([`Self::represented_player_maps`]).
     fn reveal_drop_zone_from_anim(&mut self, rules: &RuleSet, world: AnimWorldCoord) {
-        let owners = self.represented_player_maps();
+        let owners = represented_player_maps(&self.session, &self.houses);
         // Preserve large positive inputs through the narrower Rust parameter;
         // Map567A3E/the shared reveal owner still applies the native cap10.
         let radius = (rules.general.drop_zone_radius / 256).min(i32::from(u16::MAX));
@@ -619,9 +672,14 @@ impl Simulation {
             y: world.y,
             z: world.z,
         });
-        let config = self.sight_reveal_config(rules);
+        let config = sight_reveal_config(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.houses,
+            rules,
+        );
         for owner in owners {
-            let clients = self.fog_viewers();
+            let clients = fog_viewers(&self.session, &self.houses, &self.reveal_viewers);
             let viewers = self.reveal_viewers.direct(
                 self.house_alliances.as_map(),
                 owner,
@@ -663,8 +721,8 @@ impl Simulation {
             AnimConstructorInput::AssignedIdentity(id) => id,
             AnimConstructorInput::Preconsumed(draws) => draws
                 .native_unique_id
-                .unwrap_or_else(|| self.next_native_runtime_id()),
-            AnimConstructorInput::Runtime => self.next_native_runtime_id(),
+                .unwrap_or_else(|| next_native_runtime_id(&mut self.native_unique_ids)),
+            AnimConstructorInput::Runtime => next_native_runtime_id(&mut self.native_unique_ids),
             // ClickedAction_Cell sets Scenario+0x214 to -3 around the
             // constructor (0x004D7F42) and restores it after (0x004D7FCB), so
             // NextUniqueID's pre-increment (0x0068BCB0) gives the flash -2,
@@ -704,7 +762,7 @@ impl Simulation {
             }
         });
         if presentation {
-            self.intern_presentation_chain(rules, config);
+            intern_presentation_chain(&mut self.interner, rules, config);
         }
         let stable_id = if local {
             self.substrate.anims.allocate_local_id()
@@ -861,9 +919,15 @@ impl Simulation {
                     && (config.scorch
                         || config.crater
                         || (config.spawns_particle.is_some() && config.num_particles > 0))));
-        let attaches = descriptor
-            .owner
-            .is_some_and(|owner| self.anim_owner_coords(owner).is_some());
+        let attaches = descriptor.owner.is_some_and(|owner| {
+            anim_owner_coords(
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                owner,
+            )
+            .is_some()
+        });
         self.reveal_anim(stable_id, rules, !attaches || start_reaches_display);
         //42264D..4226BF reveals DropZone before the constructor-time Start.
         if self.interner.is_drop_zone_anim(config_handle, rules) {
@@ -886,7 +950,15 @@ impl Simulation {
             )?;
         }
         if let Some(owner) = descriptor.owner {
-            self.set_anim_owner_object(stable_id, Some(owner), rules);
+            set_anim_owner_object(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                stable_id,
+                Some(owner),
+                rules,
+            );
         }
         Ok(stable_id)
     }
@@ -914,103 +986,119 @@ impl Simulation {
         }
         removed
     }
+}
 
-    /// One Map565730 lookup and Cell+44/+11E read. Live IsAnimatedTiberium
-    /// AI424402 and post-load426224 use this same real/dummy field owner.
-    pub(super) fn anim_cell_overlay_fields(&self, location: AnimWorldCoord) -> (Option<u8>, u8) {
-        let grid_fields = |(rx, ry): (u16, u16)| {
-            self.overlay_grid
-                .as_ref()
-                .filter(|grid| rx < grid.width() && ry < grid.height())
-                .map(|grid| {
-                    let cell = grid.cell(rx, ry);
-                    (cell.overlay_id, cell.overlay_data)
-                })
-        };
-        match self.resolved_terrain.as_ref() {
-            Some(terrain) => {
-                let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                match cells.lookup_world(location.x, location.y) {
-                    cell @ crate::map::cell_index::NativeCellIdentity::Real(_) => {
-                        let (rx, ry) = cells.coord(cell);
-                        grid_fields((rx as u16, ry as u16)).unwrap_or((None, 0))
-                    }
-                    crate::map::cell_index::NativeCellIdentity::Dummy => {
-                        cells.dummy().overlay_fields()
-                    }
-                }
-            }
-            None => Self::map_coord_cell(&self.resolved_terrain, location.x, location.y)
-                .and_then(grid_fields)
-                .unwrap_or_else(|| self.effective_shared_cell_dummy().overlay_fields()),
-        }
-    }
-
-    /// Cell485020 value from raw Location via Object5F6960: two Map565730
-    /// lookups. Keep its first lookup separate from the shared field read.
-    pub(super) fn anim_cell_tiberium_value(
-        &self,
-        location: AnimWorldCoord,
-        rules: &RuleSet,
-        overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-    ) -> Result<i32, TiberiumImageError> {
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let _ = cells.lookup_world(location.x, location.y);
-        }
-        let (overlay_id, overlay_data) = self.anim_cell_overlay_fields(location);
-        crate::map::tiberium_cell::tiberium_value(
-            overlay_id,
-            overlay_data,
-            overlay_registry,
-            &rules.tiberium_types,
-        )
-    }
-
-    /// Anims_Refresh_Tiberium_LightConverts4261D0, after user-load lighting:
-    /// all flagged stored Anims sample raw Location, including inactive and
-    /// attached entries. Non-resource cells keep the prior Convert. This is not
-    /// the live AI's virtual coordinate minus384, and does not alter timers,
-    /// intensity, depth, attachment or RNG.
-    pub(crate) fn refresh_animated_tiberium_after_load(
-        &mut self,
-        rules: &RuleSet,
-        overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-    ) -> Result<(), TiberiumImageError> {
-        // Remap writes have no callbacks. Snapshot the selected coordinates
-        // in storage order so the shared setter retains touch invalidation.
-        let candidates: Vec<_> = self
-            .anims()
-            .filter(|(_, anim)| {
-                self.interner
-                    .anim_type_config(anim.type_id, rules)
-                    .is_some_and(|config| config.is_animated_tiberium)
+/// One Map565730 lookup and Cell+44/+11E read. Live IsAnimatedTiberium
+/// AI424402 and post-load426224 use this same real/dummy field owner.
+pub(super) fn anim_cell_overlay_fields(
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    location: AnimWorldCoord,
+) -> (Option<u8>, u8) {
+    let grid_fields = |(rx, ry): (u16, u16)| {
+        overlays
+            .filter(|grid| rx < grid.width() && ry < grid.height())
+            .map(|grid| {
+                let cell = grid.cell(rx, ry);
+                (cell.overlay_id, cell.overlay_data)
             })
-            .map(|(&id, anim)| (id, anim.world_coord))
-            .collect();
-        for (id, location) in candidates {
-            let (Some(overlay), _) = self.anim_cell_overlay_fields(location) else {
-                continue;
-            };
-            let Some(kind) =
-                overlay_registry.tiberium_type_for_overlay(&rules.tiberium_types, overlay)?
-            else {
-                continue;
-            };
-            let tiberium = rules
-                .tiberium_types
-                .get(kind)
-                .ok_or(TiberiumImageError::MissingType(kind))?;
-            if let Ok(index) = u8::try_from(tiberium.color_scheme() / 2) {
-                assert!(self.substrate.anims.set_anim_remap(
-                    id,
-                    AnimRemap::ColorScheme(crate::rules::house_colors::HouseColorIndex(index)),
-                ));
+    };
+    match resolved_terrain.as_ref() {
+        Some(terrain) => {
+            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+            match cells.lookup_world(location.x, location.y) {
+                cell @ crate::map::cell_index::NativeCellIdentity::Real(_) => {
+                    let (rx, ry) = cells.coord(cell);
+                    grid_fields((rx as u16, ry as u16)).unwrap_or((None, 0))
+                }
+                crate::map::cell_index::NativeCellIdentity::Dummy => cells.dummy().overlay_fields(),
             }
         }
-        Ok(())
+        None => Simulation::map_coord_cell(resolved_terrain, location.x, location.y)
+            .and_then(grid_fields)
+            .unwrap_or_else(|| {
+                effective_shared_cell_dummy(resolved_terrain.as_ref(), shared_cell_dummy)
+                    .overlay_fields()
+            }),
     }
+}
 
+/// Cell485020 value from raw Location via Object5F6960: two Map565730
+/// lookups. Keep its first lookup separate from the shared field read.
+pub(super) fn anim_cell_tiberium_value(
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    location: AnimWorldCoord,
+    rules: &RuleSet,
+    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+) -> Result<i32, TiberiumImageError> {
+    if let Some(terrain) = resolved_terrain.as_ref() {
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let _ = cells.lookup_world(location.x, location.y);
+    }
+    let (overlay_id, overlay_data) =
+        anim_cell_overlay_fields(resolved_terrain, shared_cell_dummy, overlays, location);
+    crate::map::tiberium_cell::tiberium_value(
+        overlay_id,
+        overlay_data,
+        overlay_registry,
+        &rules.tiberium_types,
+    )
+}
+
+/// Anims_Refresh_Tiberium_LightConverts4261D0, after user-load lighting:
+/// all flagged stored Anims sample raw Location, including inactive and
+/// attached entries. Non-resource cells keep the prior Convert. This is not
+/// the live AI's virtual coordinate minus384, and does not alter timers,
+/// intensity, depth, attachment or RNG.
+pub(crate) fn refresh_animated_tiberium_after_load(
+    anims: &mut AnimStore,
+    interner: &StringInterner,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+) -> Result<(), TiberiumImageError> {
+    // Remap writes have no callbacks. Snapshot the selected coordinates
+    // in storage order so the shared setter retains touch invalidation.
+    let candidates: Vec<_> = anims
+        .iter()
+        .filter(|(_, anim)| {
+            interner
+                .anim_type_config(anim.type_id, rules)
+                .is_some_and(|config| config.is_animated_tiberium)
+        })
+        .map(|(&id, anim)| (id, anim.world_coord))
+        .collect();
+    for (id, location) in candidates {
+        let (Some(overlay), _) =
+            anim_cell_overlay_fields(resolved_terrain, shared_cell_dummy, overlays, location)
+        else {
+            continue;
+        };
+        let Some(kind) =
+            overlay_registry.tiberium_type_for_overlay(&rules.tiberium_types, overlay)?
+        else {
+            continue;
+        };
+        let tiberium = rules
+            .tiberium_types
+            .get(kind)
+            .ok_or(TiberiumImageError::MissingType(kind))?;
+        if let Ok(index) = u8::try_from(tiberium.color_scheme() / 2) {
+            assert!(anims.set_anim_remap(
+                id,
+                AnimRemap::ColorScheme(crate::rules::house_colors::HouseColorIndex(index)),
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl Simulation {
     /// Original43B5E0: caller supplies the target's GetCoords and the name;
     /// construct delay0/loop1/flags600, then SetBullet424C90, SetHouse424CA0
     /// and hidden+19D. PointerExpired425150 owns the eventual bullet detach.
@@ -1063,37 +1151,84 @@ impl Simulation {
         anim: &AnimObject,
         rules: &RuleSet,
     ) -> bool {
-        if anim.owner_house.is_some_and(|house| {
-            crate::sim::combat::combat_weapon::is_ally_by_object(
-                Some(&self.house_alliances),
-                &self.interner,
-                viewer,
-                house,
-            )
-        }) {
-            return false;
-        }
-        let terrain = self.resolved_terrain.as_ref();
-        let at = anim_world_coords(anim, &self.substrate.entities, terrain);
-        // The lookup stamps the fallback CellClass on a miss, as native's
-        // does. The presentation asks this, so the stamp stays private to
-        // the query: drawing must not change the simulation.
-        let cell = self.effective_shared_cell_dummy().detached(|| {
-            crate::sim::projectile::cell_ground_coord(
-                terrain,
-                (at.x / 256) as u16,
-                (at.y / 256) as u16,
-            )
-        });
-        self.psychic_detection_sites(viewer, rules)
-            .any(|(site, radius)| {
-                crate::util::native_x87::distance_3d_leptons(
-                    [site.x, site.y, site.z],
-                    [cell.x, cell.y, cell.z],
-                ) <= radius
-            })
+        psi_warning_detected_by(
+            &self.substrate.entities,
+            &self.interner,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            &self.power_states,
+            self.session.binary_frame(),
+            viewer,
+            anim,
+            rules,
+        )
     }
+}
 
+/// `0x0043B4C0`, the test `AnimClass::AI` runs every frame for an anim
+/// whose type sets `PsiWarning=` (`AnimTypeClass+0x373`,
+/// `0x00423B29..0x00423B5C`) and stores negated as the hidden byte
+/// `+0x19D`: does `viewer` (native asks for the local player,
+/// `0x00A83D4C`) detect the anim? Not when it is allied with the anim's
+/// House (`HouseClass::IsAlliedWith @ 0x004F9A50`, null not allied).
+/// Otherwise, when one of its PsychicDetection buildings
+/// ([`Simulation::psychic_detection_sites`]) is operational and its
+/// GetCoords lies within the radius in leptons (`<< 8`, `jle` at
+/// `0x0043B5A9`) of the centre of the anim's cell (`MapClass::operator[]
+/// @ 0x00565730`, `CellClass::Get_Center_Coords @ 0x00480A30`), measured
+/// as `CoordStruct::Distance3D` (inline at `0x0043B547..0x0043B593`).
+/// The answer depends on the local player, so the presentation asks it
+/// in place of the hidden flag. Evidence: instruction reading only; no
+/// native run compares the distance's rounding at the radius edge.
+pub fn psi_warning_detected_by(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    viewer: InternedId,
+    anim: &AnimObject,
+    rules: &RuleSet,
+) -> bool {
+    if anim.owner_house.is_some_and(|house| {
+        crate::sim::combat::combat_weapon::is_ally_by_object(
+            Some(alliances),
+            interner,
+            viewer,
+            house,
+        )
+    }) {
+        return false;
+    }
+    let terrain = resolved_terrain;
+    let at = anim_world_coords(anim, entities, terrain);
+    // The lookup stamps the fallback CellClass on a miss, as native's
+    // does. The presentation asks this, so the stamp stays private to
+    // the query: drawing must not change the simulation.
+    let cell = effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy).detached(|| {
+        crate::sim::projectile::cell_ground_coord(terrain, (at.x / 256) as u16, (at.y / 256) as u16)
+    });
+    psychic_detection_sites(
+        entities,
+        interner,
+        resolved_terrain,
+        power_states,
+        binary_frame,
+        viewer,
+        rules,
+    )
+    .any(|(site, radius)| {
+        crate::util::native_x87::distance_3d_leptons(
+            [site.x, site.y, site.z],
+            [cell.x, cell.y, cell.z],
+        ) <= radius
+    })
+}
+
+impl Simulation {
     /// `new AnimClass(AnimTypes[FindIndex(name)], &coord, delay, 1, flags,
     /// zAdjust, 0)`: a landing chunk's follow-up anims and the rocket puffs of
     /// Rocket Process and the spawn manager's Boomer launch. A type that never

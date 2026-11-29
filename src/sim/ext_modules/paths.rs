@@ -71,6 +71,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::world::Simulation;
+use crate::sim::world::map_cell_in_bounds;
 use crate::util::direction::{direction_delta, direction_from_delta};
 
 impl Simulation {
@@ -155,7 +156,8 @@ impl Simulation {
             return native;
         };
         let native_ref = cell_ref(x, y);
-        let (other, target_cell) = super::control::target_fields(self, Some(target));
+        let (other, target_cell) =
+            super::control::target_fields(&self.substrate.entities, Some(target));
         let event = ModuleEvent {
             other,
             cell: Some((x, y)),
@@ -170,7 +172,13 @@ impl Simulation {
             return native;
         };
         match decode_ref(answer) {
-            Ok(Some(Ref::Cell { x, y })) if self.map_cell_in_bounds((x as i16, y as i16)) => {
+            Ok(Some(Ref::Cell { x, y }))
+                if map_cell_in_bounds(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    (x as i16, y as i16),
+                ) =>
+            {
                 (x as i16, y as i16)
             }
             _ => native,

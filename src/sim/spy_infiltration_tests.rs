@@ -15,6 +15,9 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::power_system::PowerState;
 use crate::sim::spy_infiltration::InfiltrationEffect;
 use crate::sim::superweapon::SuperWeaponInstance;
+use crate::sim::world::infiltrator_building_action;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// The oracle's `infiltrate` rows.
@@ -99,7 +102,7 @@ fn rules_for(row: &Value) -> RuleSet {
 pub fn replay(row: &Value) -> Replay {
     let rules = rules_for(row);
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
@@ -351,7 +354,7 @@ fn arena_rules() -> RuleSet {
 /// and the computer `Russians`.
 fn arena(rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::PathGrid) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4571E0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.set_input_delay_ticks(0);
     sim.session
@@ -360,8 +363,7 @@ fn arena(rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::PathGrid) {
     sim.session.game_options_mut_for_test().short_game = false;
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)
@@ -386,8 +388,18 @@ fn the_infiltration_arm_takes_only_admitted_buildings() {
     let depot = spawn(&mut sim, &rules, "DEPOT", "Russians", 14, 10);
     let own_plant = spawn(&mut sim, &rules, "PLANT", "Americans", 10, 16);
     let computer_spy = spawn(&mut sim, &rules, "SPY", "Russians", 20, 20);
-    let takes =
-        |sim: &Simulation, actor, target| sim.infiltrator_building_action(actor, target, &rules);
+    let takes = |sim: &Simulation, actor, target| {
+        infiltrator_building_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            actor,
+            target,
+            &rules,
+        )
+    };
 
     // An Agent= spy needs Spyable=; any other infiltrator Capturable=.
     assert!(takes(&sim, spy, plant));

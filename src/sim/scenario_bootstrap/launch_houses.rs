@@ -14,8 +14,19 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::waypoints::Waypoint;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ext_modules::seat_mod_ai_houses;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
+use crate::sim::intern::StringInterner;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::scenario_bootstrap::assign_native_battle_starts;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::scenario_bootstrap::assign_native_cooperative_starts;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::scenario_bootstrap::gather_native_start_positions;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::Simulation;
+use crate::sim::world::install_network_timing;
+use crate::sim::world::install_wol_start;
 use crate::skirmish_launch::{
     LaunchCountry, LaunchStartPosition, LaunchTeam, SkirmishLaunchSession,
 };
@@ -119,9 +130,9 @@ impl MatchNetworkStart {
     /// Requires an already admitted lockstep execution topology.
     pub fn install(&self, sim: &mut Simulation) {
         if let Some(max_ahead_frames) = self.max_ahead_frames {
-            sim.install_network_timing(max_ahead_frames);
+            install_network_timing(&mut sim.session, max_ahead_frames);
         }
-        sim.install_wol_start(self.tournament, self.squad_lists.clone());
+        install_wol_start(&mut sim.session, self.tournament, self.squad_lists.clone());
     }
 }
 
@@ -312,7 +323,7 @@ pub fn initialize_skirmish_launch_houses(
         })
         .unwrap_or(0);
     sim.session.install_scenario_side(scenario_side);
-    install_shared_house_sources(sim, &slots, session.local_player_index);
+    install_shared_house_sources(&mut sim.session, &slots, session.local_player_index);
     let observers = slots
         .iter()
         .filter(|slot| slot.observer)
@@ -333,14 +344,19 @@ pub fn initialize_skirmish_launch_houses(
     populate_special_houses(sim, house_roster, rules);
     // VERA: "mod AI" seats (RFC 0001 6i). The Wasm modules were installed
     // before the houses existed, so their claims are given here.
-    sim.seat_mod_ai_houses(&session.mod_ai_house_names());
+    seat_mod_ai_houses(
+        &sim.interner,
+        &sim.houses,
+        &mut sim.ext_modules,
+        &session.mod_ai_house_names(),
+    );
 }
 
 /// VERA shared control: when players share Houses, record which House each
 /// command sender controls and this process's own sender. Otherwise every
 /// sender is its House index, as in gamemd, and nothing is installed.
 fn install_shared_house_sources(
-    sim: &mut Simulation,
+    session: &mut ScenarioSession,
     slots: &[NormalizedSkirmishSlot],
     local_player_index: usize,
 ) {
@@ -364,8 +380,7 @@ fn install_shared_house_sources(
             local_source = Some(controller.source);
         }
     }
-    sim.session
-        .install_shared_house_sources(source_houses, local_source);
+    session.install_shared_house_sources(source_houses, local_source);
 }
 
 /// Commit the explicit launch-session diplomacy graph at the post-crate boundary.
@@ -505,13 +520,23 @@ fn apply_resolved_skirmish_launch_session(
             // Direct unit fixtures historically enter with a constructed map.
             // Keep their compatibility resolver outside production compilation,
             // while still modeling two independent Gather callbacks.
-            let _first_gather = sim.gather_native_start_positions(
+            let _first_gather = gather_native_start_positions(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &mut sim.scenario_rng,
+                sim.session.binary_frame(),
                 &map_data.waypoints,
                 slots.len(),
                 resolved_terrain,
                 bounds,
             );
-            let starts = sim.gather_native_start_positions(
+            let starts = gather_native_start_positions(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &mut sim.scenario_rng,
+                sim.session.binary_frame(),
                 &map_data.waypoints,
                 slots.len(),
                 resolved_terrain,
@@ -523,14 +548,25 @@ fn apply_resolved_skirmish_launch_session(
                 sim.session.install_start_header(header);
                 let human_start_spots =
                     sim.session.start_header().coop_human_start_spots().max(0) as usize;
-                sim.assign_native_cooperative_starts(session, &starts, human_start_spots)
+                assign_native_cooperative_starts(
+                    &mut sim.scenario_rng,
+                    session,
+                    &starts,
+                    human_start_spots,
+                )
             } else {
-                sim.assign_native_battle_starts(session, &starts)
+                assign_native_battle_starts(&mut sim.scenario_rng, session, &starts)
             };
             (starts, assignment)
         }
     };
-    project_pre_fill_start_assignment(sim, &slots, &start_assignment);
+    project_pre_fill_start_assignment(
+        &mut sim.interner,
+        &mut sim.session,
+        &mut sim.houses,
+        &slots,
+        &start_assignment,
+    );
     let assignments = &start_assignment.placements;
     let mut spawned_mcvs = 0;
 
@@ -703,7 +739,9 @@ fn apply_resolved_skirmish_launch_session(
 /// intentionally incapable of drawing: the selected-mode chooser completed in
 /// the pre-Fill plan, while starting Technos and the force tail remain later.
 pub(super) fn project_pre_fill_start_assignment(
-    sim: &mut Simulation,
+    interner: &mut StringInterner,
+    session: &mut ScenarioSession,
+    houses: &mut crate::sim::houses::Houses,
     slots: &[NormalizedSkirmishSlot],
     start_assignment: &NativeStartAssignment,
 ) {
@@ -717,10 +755,10 @@ pub(super) fn project_pre_fill_start_assignment(
         let Some(slot) = slots.get(slot_idx) else {
             continue;
         };
-        table.push((start_idx as u32, sim.interner.intern(&slot.owner_name)));
+        table.push((start_idx as u32, interner.intern(&slot.owner_name)));
     }
-    sim.session.install_start_slot_houses(table);
-    assign_launch_base_centers(sim, slots, &start_assignment.placements);
+    session.install_start_slot_houses(table);
+    assign_launch_base_centers(&*interner, houses, slots, &start_assignment.placements);
 }
 
 /// `Read_Scenario`'s `Shroud=no` start (`0x006849D0..0x006849E7`): with
@@ -744,7 +782,8 @@ pub fn apply_launch_shroud_option(
 }
 
 fn assign_launch_base_centers(
-    sim: &mut Simulation,
+    interner: &StringInterner,
+    houses: &mut crate::sim::houses::Houses,
     slots: &[NormalizedSkirmishSlot],
     assignments: &[(usize, Waypoint)],
 ) {
@@ -755,9 +794,9 @@ fn assign_launch_base_centers(
         // The House edge (+0x577C) keeps the constructor's North (0x004F5C79)
         // until a yard's DetermineEdge (0x0050DB00); a start does not set it.
         if let Some(house) = crate::sim::house_state::house_state_for_owner_mut(
-            &mut sim.houses,
+            &mut *houses,
             &slot.owner_name,
-            &sim.interner,
+            interner,
         ) {
             house.set_base_center((waypoint.rx, waypoint.ry));
         }
@@ -886,7 +925,15 @@ pub fn populate_special_houses(sim: &mut Simulation, house_roster: &HouseRoster,
             sim.session.game_options().tech_level,
         );
         // The House constructor builds its whole Supers vector.
-        crate::sim::superweapon::construct_house_supers(sim, rules, name_id, false);
+        crate::sim::superweapon::construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            name_id,
+            false,
+        );
         // House4F62BA copies its HouseType's ID. These fixed-tail Houses do
         // not pass the generated participant-name writers below.
         house.initialize_scenario_name(
@@ -934,7 +981,15 @@ pub fn populate_launch_houses(
             sim.session.game_options().tech_level,
         );
         // The House constructor builds its whole Supers vector.
-        crate::sim::superweapon::construct_house_supers(sim, rules, name_id, false);
+        crate::sim::superweapon::construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            name_id,
+            false,
+        );
         // CreateHouses overwrites the constructor name independently of the
         // display handle: GameMode 4 gives a human its node's name narrowed
         // to 20 bytes (0x687FCE..0x688043), other modes "<human player>"

@@ -235,7 +235,12 @@ impl Simulation {
                 //75BA0E..75BA27: ignore gate answer, then+64C=10. Neither
                 //timer nor path words are reset on this response.
                 crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (packed.0 as u16, packed.1 as u16),
                     id,
                     rules,

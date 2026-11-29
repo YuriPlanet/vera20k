@@ -31,6 +31,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{Health, TargetKind};
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::mission::mega_mission::foot_assign_target_command;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::LocomotorState;
@@ -224,7 +225,11 @@ fn queued_mission(row: &Value) -> Option<MissionType> {
 fn compare_after(sim: &Simulation, row: &Value, unread_mission: Option<i64>, context: &str) {
     let expected = mega_mission(&row["after"], unread_mission)
         .unwrap_or_else(|| panic!("{context}: after state"));
-    assert_eq!(sim.mega_mission(OWNER), expected, "{context}: fields");
+    assert_eq!(
+        crate::sim::mission::mega_mission::mega_mission(&sim.substrate.entities, OWNER),
+        expected,
+        "{context}: fields"
+    );
     let state = &row["input"]["state"];
     let entity = sim.substrate.entities.get(OWNER).unwrap();
     let before = [
@@ -305,7 +310,11 @@ fn mega_mission_bodies_match_the_original_rows() {
                 match entry {
                     "clear" => sim.substrate.foot_clear_all_tarcom(OWNER),
                     "has_saved_mission" | "is_attack_move" => assert_eq!(
-                        sim.mega_mission(OWNER).is_attack_move(),
+                        crate::sim::mission::mega_mission::mega_mission(
+                            &sim.substrate.entities,
+                            OWNER
+                        )
+                        .is_attack_move(),
                         answer != 0,
                         "{context}"
                     ),
@@ -404,7 +413,11 @@ fn mega_mission_bodies_match_the_original_rows() {
                 let Some(mut sim) = fixture(row, &owner_type, unread) else {
                     continue;
                 };
-                let answered = sim.foot_assign_target_command(
+                let answered = foot_assign_target_command(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
                     OWNER,
                     event_mission,
                     event_target,

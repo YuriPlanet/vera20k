@@ -6,6 +6,7 @@ use crate::map::resolved_terrain::test_flat_cell;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::intern::test_interner;
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::world::intern_rule_type_ids;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -253,7 +254,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         .find(|case| case["direct_evaluate"] == true)
         .unwrap()["steps"][0];
     let mut world = Simulation::with_seed(31);
-    world.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut world.interner, &rules);
     world.session.set_binary_frame_for_test(173);
     let obj = rules.object("FV").unwrap();
     for (id, owner, x, y, hp) in [(1, "Americans", 10, 20, 200), (2, "Russians", 41, 41, 0)] {

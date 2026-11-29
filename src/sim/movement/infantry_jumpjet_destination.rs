@@ -15,98 +15,116 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_path::estimate_zone_cost_in_query;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::world::Simulation;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::owner_is_human;
 
-impl Simulation {
-    /// Infantry 0x0051AD17..0x0051B1CA, after the Enter radio arm and before
-    /// the Foot setter. None passes a null destination to the Foot.
-    pub(super) fn prepare_jumpjet_infantry_destination(
-        &mut self,
-        id: u64,
-        requested: NavTargetRef,
-        hover_attack: bool,
-        rules: &RuleSet,
-    ) -> Result<Option<NavTargetRef>, String> {
-        let actor = self.substrate.entities.get(id).ok_or("missing infantry")?;
-        let loco = actor
-            .locomotor
-            .as_ref()
-            .ok_or("missing infantry locomotor")?;
-        let kind = loco.active_kind();
-        if motion_query::is_moving(actor) == Some(true) {
-            if kind != LocomotorKind::Walk {
-                return Ok(Some(requested));
-            }
-            // 51ADBE..51AE57: the new order goes on the front. For this
-            // call use GetOccupiedCellClass2 (5F6A10), or NULL on a bridge.
-            let entity = self.substrate.entities.get_mut(id).unwrap();
-            let note = entity.note_names();
-            entity.navigation.prepend_nav_list(requested, note);
-            let here = coord_cell(foot_navigation_coordinate(
-                &self.substrate.entities,
-                self.resolved_terrain.as_ref(),
-                id,
-            )?);
-            let terrain = self
-                .resolved_terrain
-                .as_ref()
-                .ok_or("Walk order needs map cells")?;
-            let cells = NativeCellQuery::canonical(terrain);
-            let cell = cells.lookup(here);
-            let (x, y) = cells.coord(cell);
-            return Ok(
-                (cells.flags(cell) & 0x100 == 0).then(|| NavTargetRef::cell(x as u16, y as u16))
-            );
-        }
-
-        // A fresh Walk cannot end a piggyback. HoverAttack (51AFB5) always
-        // flies even when the grounded-distance query would choose walking.
-        let fly = if hover_attack {
-            true
-        } else if kind == LocomotorKind::Jumpjet || loco.piggyback().is_some() {
-            infantry_should_use_jumpjet(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.team_script_vm,
-                &self.houses,
-                self.zone_grid.as_ref(),
-                self.resolved_terrain.as_ref(),
-                id,
-                requested,
-                rules,
-            )?
-        } else {
+/// Infantry 0x0051AD17..0x0051B1CA, after the Enter radio arm and before
+/// the Foot setter. None passes a null destination to the Foot.
+pub(super) fn prepare_jumpjet_infantry_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    requested: NavTargetRef,
+    hover_attack: bool,
+    rules: &RuleSet,
+) -> Result<Option<NavTargetRef>, String> {
+    let actor = entities.get(id).ok_or("missing infantry")?;
+    let loco = actor
+        .locomotor
+        .as_ref()
+        .ok_or("missing infantry locomotor")?;
+    let kind = loco.active_kind();
+    if motion_query::is_moving(actor) == Some(true) {
+        if kind != LocomotorKind::Walk {
             return Ok(Some(requested));
-        };
-        if kind == LocomotorKind::Jumpjet && !fly {
-            self.try_end_piggyback(id, rules);
-            let frame = self.session.binary_frame();
-            if let Some(loco) = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .and_then(|e| e.locomotor.as_mut())
-            {
-                loco.begin_piggyback(LocomotorKind::Walk, frame);
-            }
-        } else if kind != LocomotorKind::Jumpjet && fly {
-            self.try_end_piggyback(id, rules);
         }
-        Ok(Some(requested))
+        // 51ADBE..51AE57: the new order goes on the front. For this
+        // call use GetOccupiedCellClass2 (5F6A10), or NULL on a bridge.
+        let entity = entities.get_mut(id).unwrap();
+        let note = entity.note_names();
+        entity.navigation.prepend_nav_list(requested, note);
+        let here = coord_cell(foot_navigation_coordinate(
+            &*entities,
+            resolved_terrain,
+            id,
+        )?);
+        let terrain = resolved_terrain.ok_or("Walk order needs map cells")?;
+        let cells = NativeCellQuery::canonical(terrain);
+        let cell = cells.lookup(here);
+        let (x, y) = cells.coord(cell);
+        return Ok((cells.flags(cell) & 0x100 == 0).then(|| NavTargetRef::cell(x as u16, y as u16)));
     }
+
+    // A fresh Walk cannot end a piggyback. HoverAttack (51AFB5) always
+    // flies even when the grounded-distance query would choose walking.
+    let fly = if hover_attack {
+        true
+    } else if kind == LocomotorKind::Jumpjet || loco.piggyback().is_some() {
+        infantry_should_use_jumpjet(
+            playfield_bounds,
+            playfield_size_height,
+            &*entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            teams,
+            houses,
+            zone_grid,
+            resolved_terrain,
+            id,
+            requested,
+            rules,
+        )?
+    } else {
+        return Ok(Some(requested));
+    };
+    if kind == LocomotorKind::Jumpjet && !fly {
+        try_end_piggyback(
+            occupancy,
+            entities,
+            interner,
+            houses,
+            resolved_terrain,
+            session.binary_frame(),
+            id,
+            rules,
+        );
+        let frame = session.binary_frame();
+        if let Some(loco) = entities.get_mut(id).and_then(|e| e.locomotor.as_mut()) {
+            loco.begin_piggyback(LocomotorKind::Walk, frame);
+        }
+    } else if kind != LocomotorKind::Jumpjet && fly {
+        try_end_piggyback(
+            occupancy,
+            entities,
+            interner,
+            houses,
+            resolved_terrain,
+            session.binary_frame(),
+            id,
+            rules,
+        );
+    }
+    Ok(Some(requested))
 }
 
 /// InfantryClass::ShouldUseJumpjetForDestination (0x005221D0).

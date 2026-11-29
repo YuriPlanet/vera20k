@@ -6,11 +6,14 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::bomb::bomb_detonate_action;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
+use crate::sim::world::encode_detonate_record;
+use crate::sim::world::intern_rule_type_ids;
 
 pub(crate) struct BombScene {
     pub(crate) rules: RuleSet,
@@ -36,7 +39,7 @@ pub(crate) fn own_bombed_tank(patch: &str) -> Option<BombScene> {
         sim.houses
             .register(HouseState::new(id, side, Some(id), human, 10_000, 10));
     }
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.resolve_rule_animation_lists(&rules);
     let player = sim.interner.intern("Americans");
@@ -47,7 +50,17 @@ pub(crate) fn own_bombed_tank(patch: &str) -> Option<BombScene> {
     let tank = sim
         .spawn_object_at_height("MTNK", "Americans", 12, 10, 0, 0, &rules)
         .unwrap();
-    assert!(!sim.bomb_detonate_action(tank, &rules), "no bomb yet");
+    assert!(
+        !bomb_detonate_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            tank,
+            &rules
+        ),
+        "no bomb yet"
+    );
     sim.queue_command(CommandEnvelope::new(
         player,
         sim.session.tick() + 1,
@@ -90,10 +103,13 @@ impl BombScene {
     /// The player's click on the lone selected tank over itself: the
     /// DETONATE event the input layer sends.
     pub(crate) fn click_detonate(&mut self) {
-        let record = self
-            .sim
-            .encode_detonate_record(self.tank)
-            .expect("a bombed carrier");
+        let record = encode_detonate_record(
+            &self.sim.substrate.entities,
+            &self.sim.session,
+            &self.sim.houses,
+            self.tank,
+        )
+        .expect("a bombed carrier");
         self.sim.queue_command(CommandEnvelope::new(
             self.player,
             self.sim.session.tick() + 1,
@@ -120,7 +136,14 @@ fn a_player_detonates_a_timed_bomb_on_click() {
     let Some(mut scene) = own_bombed_tank("[CombatDamage]\nCanDetonateTimeBomb=yes\n") else {
         return;
     };
-    assert!(scene.sim.bomb_detonate_action(scene.tank, &scene.rules));
+    assert!(bomb_detonate_action(
+        &scene.sim.substrate.entities,
+        &scene.sim.interner,
+        &scene.sim.session,
+        &scene.sim.houses,
+        scene.tank,
+        &scene.rules
+    ));
     assert!(scene.tank_alive());
     scene.click_detonate();
     assert!(!scene.armed());
@@ -135,7 +158,14 @@ fn retail_rules_offer_no_detonate() {
         return;
     };
     assert!(!scene.rules.combat_damage.can_detonate_time_bomb);
-    assert!(!scene.sim.bomb_detonate_action(scene.tank, &scene.rules));
+    assert!(!bomb_detonate_action(
+        &scene.sim.substrate.entities,
+        &scene.sim.interner,
+        &scene.sim.session,
+        &scene.sim.houses,
+        scene.tank,
+        &scene.rules
+    ));
 }
 
 /// Ares `TechnoExt::CanDetonateAttachedBomb @ 100433A0` (hook `0x006FFEC0`):
@@ -149,7 +179,14 @@ fn the_planting_weapons_key_offers_detonate() {
         return;
     };
     assert!(!scene.rules.combat_damage.can_detonate_time_bomb);
-    assert!(scene.sim.bomb_detonate_action(scene.tank, &scene.rules));
+    assert!(bomb_detonate_action(
+        &scene.sim.substrate.entities,
+        &scene.sim.interner,
+        &scene.sim.session,
+        &scene.sim.houses,
+        scene.tank,
+        &scene.rules
+    ));
     scene.click_detonate();
     assert!(!scene.tank_alive());
 }
@@ -169,7 +206,13 @@ fn online_only_the_bombs_house_detonates_it() {
     let russians = scene.sim.interner.get("Russians").unwrap();
     scene.sim.change_owner(scene.tank, russians);
     let detonate = Command::SynchronizedRecord {
-        record: scene.sim.encode_detonate_record(scene.tank).unwrap(),
+        record: encode_detonate_record(
+            &scene.sim.substrate.entities,
+            &scene.sim.session,
+            &scene.sim.houses,
+            scene.tank,
+        )
+        .unwrap(),
     };
     assert!(
         !scene

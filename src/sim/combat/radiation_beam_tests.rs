@@ -14,6 +14,8 @@ use crate::sim::world::{LifecycleOutput, Simulation};
 use serde_json::Value;
 
 use super::radiation_beam::CopiedBeamMode;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 fn native() -> &'static Value {
     crate::test_fixture::json("tools/procedural_drawing_oracle/rad_beam.json")
@@ -112,7 +114,7 @@ fn retail_deso_attack_emits_a_copied_straight_radiation_beam() {
     *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("DESO", "Americans", 16, 16, 64, rules)
@@ -134,7 +136,7 @@ fn retail_deso_attack_emits_a_copied_straight_radiation_beam() {
         Some(rules),
     ));
     sim.lifecycle_outputs.clear_for_test();
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..32 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if let Some(shot) = sim
@@ -192,7 +194,7 @@ fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
     *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("CLEG", "Americans", 16, 16, 64, rules)
@@ -217,7 +219,7 @@ fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
         Some(rules)
     ));
     sim.lifecycle_outputs.clear_for_test();
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..32 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if let Some(shot) = sim
@@ -470,7 +472,13 @@ fn assert_native_births(
         let logic_before = sim.live_object_order_snapshot();
         sim.lifecycle_outputs.clear_for_test();
         super::radiation_beam::create(
-            &mut sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
             &rules,
             source,
             ProjectileTarget::Entity(target),
@@ -585,7 +593,7 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
     *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("DESO", "Americans", 16, 16, 64, rules)
@@ -603,7 +611,7 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
         Some(rules),
     ));
     sim.lifecycle_outputs.clear_for_test();
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..32 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if !sim
@@ -731,7 +739,7 @@ fn ares_beam_keys_and_weapon_index_shape_the_copied_beam() {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let source = sim
         .spawn_object("BEAMER", "Americans", 16, 16, 64, &rules)
@@ -742,7 +750,13 @@ fn ares_beam_keys_and_weapon_index_shape_the_copied_beam() {
     let mut birth = |index: i32, weapon: &str| {
         sim.lifecycle_outputs.clear_for_test();
         super::radiation_beam::create(
-            &mut sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
             &rules,
             source,
             ProjectileTarget::Entity(target),

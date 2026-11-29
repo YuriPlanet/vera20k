@@ -123,8 +123,22 @@ use crate::sim::world::Simulation;
 
 #[path = "ares_prism_forwarding.rs"]
 mod ares_prism_forwarding;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::building_art::aim_building_turret_anim;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::gap_generator::building_operational_state;
+use crate::sim::world::gap_generator::toggle_gap_supercharge;
+use crate::sim::world::planning::planning_enter_idle;
+use crate::sim::world::world_spawn::building_enter_idle_mode;
 pub(crate) use ares_prism_forwarding::AresPrismForwarding;
+pub(crate) use ares_prism_forwarding::ares_prism_breaks_support;
+pub(crate) use ares_prism_forwarding::ares_prism_change_owner;
+pub(crate) use ares_prism_forwarding::ares_prism_shot_damage_add;
 
 /// A building's delayed fire (`BuildingClass+0x704` mode, `+0x714`
 /// countdown, `+0x708..+0x710` payload), armed by Mission_Attack and served by
@@ -269,7 +283,13 @@ pub(super) fn update_animation(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     sim.update_super_weapon_anims(id, rules);
     // 451234..45128C, the tail before the ready admission: the turret
     // animation in slot 9 takes its frame from the heading.
-    sim.aim_building_turret_anim(id, has_turret);
+    aim_building_turret_anim(
+        &sim.substrate.entities,
+        &mut sim.substrate.anims,
+        sim.session.binary_frame(),
+        id,
+        has_turret,
+    );
 }
 
 ///43FE27's first check requires BState!=0;43FF91's second does not.
@@ -391,7 +411,12 @@ fn mission_construction(
             .or(rules.general.construction_sound.as_deref());
         if let Some(sound) = sound {
             let sound_id = sim.interner.intern(sound);
-            if let Some(world) = sim.anim_owner_coords(id) {
+            if let Some(world) = anim_owner_coords(
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                id,
+            ) {
                 sim.sound_events
                     .emit(crate::sim::world::SimSoundEvent::ObjectSoundStarted {
                         owner: id,
@@ -513,10 +538,28 @@ fn mission_unload(
     if object.weapons_factory {
         return Some(mission_factory_unload(sim, id, rules, ctx));
     }
-    sim.toggle_gap_supercharge(id, rules);
+    toggle_gap_supercharge(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.reveal_viewers,
+        &sim.resolved_terrain,
+        &mut sim.power_states,
+        id,
+        rules,
+    );
     let now = sim.session.binary_frame();
     let readiness = LiveReadyInputProvider { rules };
-    let _ = sim.mission_queue_exact(
+    let _ = mission_queue_exact(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         id,
         MissionId::from_known(MissionType::Guard),
         0,
@@ -562,7 +605,16 @@ fn mission_factory_unload(
             //44DD56..44DD75: contact0 queues Guard and Commences before
             //the producer opens its own Door and publishes state1 (4 naval).
             if let Some(product) = contact {
-                queue_and_commence(sim, product, MissionType::Guard, rules);
+                queue_and_commence(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    product,
+                    MissionType::Guard,
+                    rules,
+                );
             }
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity.open_door(ticks, now);
@@ -586,7 +638,13 @@ fn mission_factory_unload(
         }
         2 if phase == DoorPhase::OpenStable => {
             if let Some(product) = contact {
-                let _ = sim.mission_queue_exact(
+                let _ = mission_queue_exact(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
                     product,
                     MissionId::from_known(MissionType::Move),
                     0,
@@ -675,7 +733,19 @@ fn mission_factory_unload(
             entity.mission.set_handler_state(4);
         }
         4 if phase == DoorPhase::ClosedStable || naval => {
-            sim.building_enter_idle_mode(id, false, rules);
+            building_enter_idle_mode(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                *sim.object_placement_scope_depth,
+                *sim.buildup_bypass,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                false,
+                rules,
+            );
         }
         _ => {}
     }
@@ -763,15 +833,31 @@ fn clear_factory_exit_bib(
 /// missions (`0x00449792`/`0x0044979C`, `0x0044B13E`/`0x0044B148`) and
 /// `SuperClass::Launch` starts a silo's Missile (`0x006CDDAD`/`0x006CDDB7`).
 pub(crate) fn queue_and_commence(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     id: u64,
     mission: MissionType,
     rules: &RuleSet,
 ) {
-    let now = sim.session.binary_frame();
+    let now = binary_frame;
     let readiness = LiveReadyInputProvider { rules };
-    let _ = sim.mission_queue_exact(id, MissionId::from_known(mission), 0, now, &readiness);
-    let _ = sim.substrate.mission_commence_exact(id, now);
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        MissionId::from_known(mission),
+        0,
+        now,
+        &readiness,
+    );
+    let _ = substrate.mission_commence_exact(id, now);
 }
 
 /// `ftol(rate x 900) + RandomRanged(0, 2)` on the Scenario stream, the rate
@@ -808,7 +894,16 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
             entity.mission_leaf.set_building_ready_latch(1);
         }
         if !obj.emp_pulse_cannon && !empty_garrison && has_target {
-            queue_and_commence(sim, id, MissionType::Attack, rules);
+            queue_and_commence(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                MissionType::Attack,
+                rules,
+            );
             return 1;
         }
         // `0x004497AF..0x004497DA`: the AARate delay.
@@ -953,7 +1048,18 @@ fn mission_attack(
         return 1;
     };
     let mut code = fire_error_at(sim, rules, id, Some(target), weapon, true);
-    if code == FireError::Facing && voxel_turret_snaps(sim, id, rules, target) {
+    if code == FireError::Facing
+        && voxel_turret_snaps(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            id,
+            rules,
+            target,
+        )
+    {
         code = fire_error_at(sim, rules, id, Some(target), weapon, true);
     }
     attack_arm(
@@ -984,13 +1090,44 @@ fn attack_prelude(sim: &mut Simulation, id: u64, rules: &RuleSet) -> Option<(Tar
         );
         clear_support_count(&mut sim.substrate, id);
         //44AFA5..44AFB1: the warp-in readiness gate precedes705D60 ->6385C0.
-        sim.planning_enter_idle(id, rules, true);
-        if !waits(sim, id) {
-            queue_and_commence(sim, id, MissionType::Guard, rules);
+        planning_enter_idle(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.planning,
+            id,
+            rules,
+            true,
+        );
+        if !waits(&sim.substrate.entities, id) {
+            queue_and_commence(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                MissionType::Guard,
+                rules,
+            );
         }
         return None;
     };
-    let weapon = select_weapon(sim, rules, id, Some(target));
+    let weapon = select_weapon(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        rules,
+        id,
+        Some(target),
+    );
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.mission_leaf.set_building_ready_latch(1);
     }
@@ -1023,13 +1160,33 @@ fn attack_arm(
             let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
             clear_support_count(&mut sim.substrate, id);
             //44B0F3..44B0FF: retain the Wait queued by planned dispatch.
-            sim.planning_enter_idle(id, rules, true);
-            if waits(sim, id) {
+            planning_enter_idle(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.planning,
+                id,
+                rules,
+                true,
+            );
+            if waits(&sim.substrate.entities, id) {
                 return 1;
             }
             // `0x0044B113..0x0044B131`, before Commence zeroes the count.
             gattling_step(sim, id, rules, StageCall::Update, &mut ctx.effects);
-            queue_and_commence(sim, id, MissionType::Guard, rules);
+            queue_and_commence(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                MissionType::Guard,
+                rules,
+            );
             clear_ai_counter(&mut sim.substrate, id);
             1
         }
@@ -1037,7 +1194,16 @@ fn attack_arm(
         // charges (`0x0044B1C6`, `0x0044B21D`); any other keeps the count, and
         // on REARM advances `+0x148` (`0x0044B235..0x0044B23C`).
         FireError::Facing | FireError::Rearm => {
-            aim_turret(sim, id, rules, target);
+            aim_turret(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+                target,
+            );
             if !gattling_step(sim, id, rules, StageCall::Increase, &mut ctx.effects)
                 && code == FireError::Rearm
             {
@@ -1050,7 +1216,16 @@ fn attack_arm(
         FireError::Cloaked => {
             crate::sim::combat::world_fire::start_uncloaking_to_fire(sim, rules, id);
             gattling_step(sim, id, rules, StageCall::Update, &mut ctx.effects);
-            aim_turret(sim, id, rules, target);
+            aim_turret(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+                target,
+            );
             clear_ai_counter(&mut sim.substrate, id);
             1
         }
@@ -1062,7 +1237,16 @@ fn attack_arm(
         }
         // Codes 4, 7 and above 10 (`0x0044B14E`).
         FireError::Rotating | FireError::Moving | FireError::MustDeploy => {
-            aim_turret(sim, id, rules, target);
+            aim_turret(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+                target,
+            );
             clear_ai_counter(&mut sim.substrate, id);
             1
         }
@@ -1071,8 +1255,8 @@ fn attack_arm(
 
 /// `Get_Mission() == Wait` (vt+0x184, `0x0044AFBA`/`0x0044B108`): the current
 /// mission, else the queued one.
-fn waits(sim: &Simulation, id: u64) -> bool {
-    sim.substrate.entities.get(id).is_some_and(|entity| {
+fn waits(entities: &EntityStore, id: u64) -> bool {
+    entities.get(id).is_some_and(|entity| {
         entity.mission.effective() == MissionId::from_known(MissionType::Deliberate)
     })
 }
@@ -1129,9 +1313,15 @@ fn clear_ai_counter(substrate: &mut ObjectSubstrate, id: u64) {
 }
 
 /// Whether the building's type is a Gattling one (TechnoType `+0xCD5`).
-fn is_gattling(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
-    sim.substrate.entities.get(id).is_some_and(|entity| {
-        sim.object_type(entity.type_ref(), rules)
+fn is_gattling(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        interner
+            .object_type(entity.type_ref(), rules)
             .is_some_and(|obj| obj.is_gattling)
     })
 }
@@ -1148,7 +1338,7 @@ fn gattling_step(
     call: StageCall,
     effects: &mut crate::sim::world::FrameEffects<'_>,
 ) -> bool {
-    if !is_gattling(sim, id, rules) {
+    if !is_gattling(&sim.substrate.entities, &sim.interner, id, rules) {
         return false;
     }
     let Some(ticks) = sim
@@ -1405,7 +1595,17 @@ fn prism_arm(
         return;
     };
     let supporter = (master.building.prism_support_count.count() < rules.general.prism_support.max)
-        .then(|| prism_supporter(sim, id, rules, obj))
+        .then(|| {
+            prism_supporter(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.session.binary_frame(),
+                id,
+                rules,
+                obj,
+            )
+        })
         .flatten();
     let Some(supporter) = supporter else {
         arm_delayed_fire(
@@ -1426,7 +1626,11 @@ fn prism_arm(
         return;
     };
     let to = fire_coord::fire_coordinate(
-        sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         rules,
         &fire_coord::FireSource::of_entity(master),
         obj,
@@ -1462,14 +1666,17 @@ fn prism_arm(
 /// FireAt already started the shooter's actual rearm inside its visit
 /// (`0x006FF2B2..0x006FF2BB`); a zero ROF remains expired, as in native.
 fn prism_supporter(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    binary_frame: u32,
     id: u64,
     rules: &RuleSet,
     obj: &crate::rules::object_type::ObjectType,
 ) -> Option<u64> {
-    let master = sim.substrate.entities.get(id)?;
-    let house = sim.houses.get(&master.owner())?;
-    let now = sim.session.binary_frame() as i32;
+    let master = entities.get(id)?;
+    let house = houses.get(&master.owner())?;
+    let now = binary_frame as i32;
     let location = |entity: &crate::sim::game_entity::GameEntity| {
         let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         [coord.x, coord.y, coord.z]
@@ -1478,7 +1685,7 @@ fn prism_supporter(
     let attack = MissionId::from_known(MissionType::Attack);
     let mut best: Option<(u64, i32)> = None;
     for &candidate_id in house.base_projection().buildings() {
-        let Some(candidate) = sim.substrate.entities.get(candidate_id) else {
+        let Some(candidate) = entities.get(candidate_id) else {
             continue;
         };
         // NPatch (NPExt bug-fix changelog item 18, issue #2978): a tower
@@ -1497,14 +1704,7 @@ fn prism_supporter(
             continue;
         }
         let distance = crate::util::native_x87::distance_3d_leptons(origin, location(candidate));
-        let range = combat_weapon::weapon_range(
-            master,
-            obj,
-            1,
-            &sim.substrate.entities,
-            rules,
-            &sim.interner,
-        );
+        let range = combat_weapon::weapon_range(master, obj, 1, entities, rules, interner);
         if distance > range {
             continue;
         }
@@ -1598,7 +1798,17 @@ fn stock_delayed_fire(
             }
         }
         DelayedFire::SupportBeam { to } => {
-            crate::sim::combat::laser::support(sim, rules, id, to);
+            crate::sim::combat::laser::support(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.lifecycle_outputs,
+                sim.resolved_terrain.as_ref(),
+                rules,
+                id,
+                to,
+            );
             let entity = sim
                 .substrate
                 .entities
@@ -1626,8 +1836,13 @@ fn support_multiplier(modifier: i32, count: i32) -> i32 {
 /// whose projectile is not `AA=` (BulletType `+0x2A4`). BuildingClass::SetTarget
 /// admits every target when it has not (`0x00443BC0..0x00443BED`), and
 /// ReceiveDamage's retaliation block stops (`0x004429B4..0x004429E5`).
-pub(super) fn building_weapon0_aims(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    weapon_at_index(sim, rules, id, 0).is_some_and(|weapon| {
+pub(super) fn building_weapon0_aims(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    weapon_at_index(entities, interner, rules, id, 0).is_some_and(|weapon| {
         !rules
             .weapon_projectile(weapon)
             .is_some_and(|projectile| projectile.aa)
@@ -1640,22 +1855,35 @@ pub(super) fn building_weapon0_aims(sim: &Simulation, rules: &RuleSet, id: u64) 
 /// `abs(low-byte ROT << 8)` as signed16, without FacingClass
 /// SetROT's clamp; any miss at ROT 0), snaps its turret (`0x0044B0AC`) and
 /// asks GetFireError again. Original decisions: building_fire_turn.json.
-fn voxel_turret_snaps(sim: &mut Simulation, id: u64, rules: &RuleSet, target: TargetKind) -> bool {
-    let now = sim.session.binary_frame();
-    let Some(entity) = sim.substrate.entities.get(id) else {
+fn voxel_turret_snaps(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    target: TargetKind,
+) -> bool {
+    let now = binary_frame;
+    let Some(entity) = entities.get(id) else {
         return false;
     };
-    let Some(obj) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
-    if !(entity
-        .building_upgrades()
-        .has_turret(obj, rules, &sim.interner)
-        && obj.turret_anim_is_voxel)
-    {
+    if !(entity.building_upgrades().has_turret(obj, rules, interner) && obj.turret_anim_is_voxel) {
         return false;
     }
-    let Some(direction) = fire_coord::building_direction_to(sim, rules, entity, target) else {
+    let Some(direction) = fire_coord::building_direction_to(
+        &*entities,
+        interner,
+        terrain_objects,
+        terrain,
+        rules,
+        entity,
+        target,
+    ) else {
         return false;
     };
     let delta = i32::from(entity.body_facing_current(now).wrapping_sub(direction) as i16);
@@ -1663,7 +1891,7 @@ fn voxel_turret_snaps(sim: &mut Simulation, id: u64, rules: &RuleSet, target: Ta
     if obj.turret_rot != 0 && delta.abs() > rot_step {
         return false;
     }
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = entities.get_mut(id) {
         entity.body_facing.snap(direction, now);
     }
     true
@@ -1673,15 +1901,32 @@ fn voxel_turret_snaps(sim: &mut Simulation, id: u64, rules: &RuleSet, target: Ta
 /// `0x0044B1FF`; [`fire_coord::building_direction_to`]), at the `ROT=` rate
 /// `BuildingClass::Init` gave it: the turret of a `Turret=yes` type, the body
 /// of any other.
-fn aim_turret(sim: &mut Simulation, id: u64, rules: &RuleSet, target: TargetKind) {
-    let now = sim.session.binary_frame();
-    let Some(entity) = sim.substrate.entities.get(id) else {
+fn aim_turret(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    target: TargetKind,
+) {
+    let now = binary_frame;
+    let Some(entity) = entities.get(id) else {
         return;
     };
-    let Some(desired) = fire_coord::building_direction_to(sim, rules, entity, target) else {
+    let Some(desired) = fire_coord::building_direction_to(
+        &*entities,
+        interner,
+        terrain_objects,
+        terrain,
+        rules,
+        entity,
+        target,
+    ) else {
         return;
     };
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = entities.get_mut(id) {
         entity.body_facing.set(desired, now);
     }
 }
@@ -1707,7 +1952,18 @@ pub(super) fn range_drop(
     let Some(target) = entity.attack_target.target() else {
         return;
     };
-    let weapon = select_weapon(sim, rules, id, Some(target));
+    let weapon = select_weapon(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        rules,
+        id,
+        Some(target),
+    );
     if can_fire_at(sim, rules, id, target, weapon) {
         return;
     }
@@ -1748,17 +2004,35 @@ impl Simulation {
             return true;
         }
         if entity.mission.current().known() == Some(MissionType::Selling)
-            || self.building_operational_state(id, rules) == Some(false)
+            || building_operational_state(
+                &self.substrate.entities,
+                &self.interner,
+                &self.power_states,
+                self.session.binary_frame(),
+                id,
+                rules,
+            ) == Some(false)
         {
             return false;
         }
         let Some(target) = requested else {
             return true;
         };
-        if !building_weapon0_aims(self, rules, id) {
+        if !building_weapon0_aims(&self.substrate.entities, &self.interner, rules, id) {
             return true;
         }
-        let weapon = select_weapon(self, rules, id, Some(target));
+        let weapon = select_weapon(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            rules,
+            id,
+            Some(target),
+        );
         can_fire_at(self, rules, id, target, weapon)
     }
 

@@ -7,17 +7,33 @@ use super::{ObjectAiCtx, Simulation, target_scan};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::estimate_zone_cost_in_query;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::ground_pose::object_navigation_cell_identity;
 use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
+use crate::sim::rng::SimRng;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::ObjectSubstrate;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "foot_patrol_tests.rs"]
@@ -55,7 +71,7 @@ pub(super) fn mission_patrol(
             .close_door(ticks, sim.session.binary_frame());
         // Unit740B13's harvesting clear is owned by UnitAI, as for Move.
     }
-    let range = threat_range(sim, id, rules);
+    let range = threat_range(&sim.substrate.entities, &sim.interner, id, rules);
     let limit = (range / 256).wrapping_add(6);
     //4D429D also sets the legacy Techno430 planning hint. Its sole literal
     //reader4DC8C9 belongs to the old WaypointPath producer502160, for which
@@ -75,7 +91,18 @@ pub(super) fn mission_patrol(
                 sim.resolved_terrain.as_ref(),
             );
             let candidate = scan(sim, id, rules, ctx, point);
-            let weapon = target_scan::select_weapon(sim, rules, id, candidate);
+            let weapon = target_scan::select_weapon(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                rules,
+                id,
+                candidate,
+            );
             if let Some(candidate) = candidate
                 && qualifies(sim, id, candidate, weapon, None, limit, rules)
             {
@@ -96,8 +123,34 @@ pub(super) fn mission_patrol(
                     .seldom
                     .patrol_post
                     .cell = Some(post);
-                if cell_bridge(sim, post) && !should_bridge(sim, id, rules) {
-                    let Some(found) = bridge_post(sim, id, post, rules) else {
+                if cell_bridge(sim.resolved_terrain.as_ref(), post)
+                    && !should_bridge(
+                        &sim.substrate.entities,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        sim.resolved_terrain.as_ref(),
+                        id,
+                        rules,
+                    )
+                {
+                    let Some(found) = bridge_post(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        sim.zone_grid.as_ref(),
+                        sim.path_grid.as_deref(),
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        sim.session.binary_frame(),
+                        id,
+                        post,
+                        rules,
+                    ) else {
                         sim.substrate
                             .entities
                             .get_mut(id)
@@ -125,7 +178,7 @@ pub(super) fn mission_patrol(
                         .copied()
                         .or(actor.navigation.nav_com())
                         .map(TargetKind::from)
-                        .unwrap_or_else(|| cell_target(sim, post));
+                        .unwrap_or_else(|| cell_target(sim.resolved_terrain.as_ref(), post));
                     sim.substrate
                         .entities
                         .get_mut(id)
@@ -152,10 +205,29 @@ pub(super) fn mission_patrol(
                 .unwrap()
                 .attack_target
                 .target();
-            let object = held.filter(|target| is_object(sim, *target));
-            let weapon = target_scan::select_weapon(sim, rules, id, object);
+            let object = held
+                .filter(|target| is_object(&sim.substrate.entities, &sim.terrain_objects, *target));
+            let weapon = target_scan::select_weapon(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                rules,
+                id,
+                object,
+            );
             if let Some(object) = object {
-                if healthy_allied_building_for_engineer(sim, id, object, rules) {
+                if healthy_allied_building_for_engineer(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.house_alliances,
+                    id,
+                    object,
+                    rules,
+                ) {
                     target(sim, id, None, rules, ctx);
                 } else if qualifies(sim, id, object, weapon, Some(post(sim, id)), limit, rules) {
                     sim.approach_target(id, rules, ctx.overlay_registry, &mut ctx.effects);
@@ -176,7 +248,7 @@ pub(super) fn mission_patrol(
                         actor.mission.set_handler_state(0);
                         return 45;
                     }
-                    return cadence(sim, id, rules);
+                    return cadence(&sim.substrate, &mut sim.scenario_rng, id, rules);
                 }
             }
             //4D465F rereads the raw pointer: an out-of-leash held target
@@ -192,7 +264,18 @@ pub(super) fn mission_patrol(
             {
                 let point = post_coords(sim, id);
                 let candidate = scan(sim, id, rules, ctx, point);
-                let weapon = target_scan::select_weapon(sim, rules, id, candidate);
+                let weapon = target_scan::select_weapon(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.house_alliances,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    sim.session.binary_frame(),
+                    rules,
+                    id,
+                    candidate,
+                );
                 if let Some(candidate) = candidate
                     && qualifies(
                         sim,
@@ -225,7 +308,15 @@ pub(super) fn mission_patrol(
                 rules,
             )
             .expect("Patrol return navigation cell");
-            let current_bridge = should_bridge(sim, id, rules);
+            let current_bridge = should_bridge(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                id,
+                rules,
+            );
             let terrain = sim.resolved_terrain.as_ref().expect("Patrol return map");
             let cells = NativeCellQuery::canonical(terrain);
             let archive_coord = ground_pose::target_get_coords(
@@ -239,27 +330,39 @@ pub(super) fn mission_patrol(
             let archive_cell = cells.lookup_world(archive_coord.x, archive_coord.y);
             let post = post(sim, id);
             let post_cost = zone_cost(
-                sim,
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.resolved_terrain.as_ref(),
                 id,
                 ZoneQueryCell::Retained(current),
                 ZoneQueryCell::Retained(post),
                 current_bridge,
-                cell_bridge(sim, post),
+                cell_bridge(sim.resolved_terrain.as_ref(), post),
                 rules,
             );
             let archive_cost = zone_cost(
-                sim,
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.resolved_terrain.as_ref(),
                 id,
                 ZoneQueryCell::Retained(current),
                 ZoneQueryCell::Retained(archive_cell),
                 current_bridge,
-                cell_bridge(sim, archive_cell),
+                cell_bridge(sim.resolved_terrain.as_ref(), archive_cell),
                 rules,
             );
             let chosen = if archive_cost <= post_cost {
                 archive
             } else {
-                cell_target(sim, post)
+                cell_target(sim.resolved_terrain.as_ref(), post)
             };
             destination(sim, id, Some(chosen.into()), rules, ctx);
             return 1;
@@ -267,7 +370,18 @@ pub(super) fn mission_patrol(
         2 => {
             let point = post_coords(sim, id);
             let candidate = scan(sim, id, rules, ctx, point);
-            let weapon = target_scan::select_weapon(sim, rules, id, candidate);
+            let weapon = target_scan::select_weapon(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                rules,
+                id,
+                candidate,
+            );
             if let Some(candidate) = candidate
                 && qualifies(
                     sim,
@@ -319,7 +433,7 @@ pub(super) fn mission_patrol(
         }
         _ => {}
     }
-    cadence(sim, id, rules)
+    cadence(&sim.substrate, &mut sim.scenario_rng, id, rules)
 }
 
 fn post(sim: &Simulation, id: u64) -> NativeCellIdentity {
@@ -338,31 +452,26 @@ fn post_coords(sim: &Simulation, id: u64) -> DriveCoord {
     crate::sim::cell_rect::native_cell_ref(&cells, post(sim, id)).get_coords()
 }
 
-fn cell_bridge(sim: &Simulation, cell: NativeCellIdentity) -> bool {
-    sim.resolved_terrain
-        .as_ref()
-        .expect("Patrol map")
-        .native_cell_flags(cell)
-        & 0x100
-        != 0
+fn cell_bridge(terrain: Option<&ResolvedTerrainGrid>, cell: NativeCellIdentity) -> bool {
+    terrain.expect("Patrol map").native_cell_flags(cell) & 0x100 != 0
 }
 
 /// Convert a retained pointer without a Map query. The impossible fixed-stride
 /// coordinate(-1,-1) names Dummy even when Dummy's current coordinate is real.
-fn cell_target(sim: &Simulation, cell: NativeCellIdentity) -> TargetKind {
+fn cell_target(terrain: Option<&ResolvedTerrainGrid>, cell: NativeCellIdentity) -> TargetKind {
     let (x, y) = match cell {
-        NativeCellIdentity::Real(_) => sim
-            .resolved_terrain
-            .as_ref()
-            .unwrap()
-            .native_cell_coord(cell),
+        NativeCellIdentity::Real(_) => terrain.unwrap().native_cell_coord(cell),
         NativeCellIdentity::Dummy => (-1, -1),
     };
     TargetKind::Cell(x as u16, y as u16)
 }
 
-fn is_object(sim: &Simulation, target: TargetKind) -> bool {
-    matches!(target, TargetKind::Entity(id) if sim.substrate.entities.contains(id) || sim.terrain_objects.objects().contains_key(&id))
+fn is_object(
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    target: TargetKind,
+) -> bool {
+    matches!(target, TargetKind::Entity(id) if entities.contains(id) || terrain_objects.objects().contains_key(&id))
 }
 
 /// Each of Mission_Patrol's three scans (`0x004D4314`, `0x004D4686`,
@@ -386,9 +495,14 @@ fn scan(
     .map(TargetKind::Entity)
 }
 
-fn threat_range(sim: &Simulation, id: u64, rules: &RuleSet) -> i32 {
-    let actor = sim.substrate.entities.get(id).unwrap();
-    let object = sim
+fn threat_range(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let actor = entities.get(id).unwrap();
+    let object = interner
         .object_type(actor.type_ref(), rules)
         .expect("Patrol type");
     let ranges = if object.guard_range.is_none_or(|range| range.to_bits() == 0) {
@@ -397,9 +511,9 @@ fn threat_range(sim: &Simulation, id: u64, rules: &RuleSet) -> i32 {
                 actor,
                 object,
                 index as i32,
-                &sim.substrate.entities,
+                entities,
                 rules,
-                &sim.interner,
+                interner,
             )
         })
     } else {
@@ -410,31 +524,38 @@ fn threat_range(sim: &Simulation, id: u64, rules: &RuleSet) -> i32 {
 
 /// Virtual+BC with null requester: a tube Foot returns before either ground
 /// query; otherwise Object5F6A70 samples +4C then raw Object+9C Location.
-fn should_bridge(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
-    let actor = sim.substrate.entities.get(id);
+fn should_bridge(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let actor = entities.get(id);
     if actor.is_some_and(|a| a.category().is_foot() && a.active_tube().is_some()) {
         return false;
     }
     let navigation = navigation_target_coordinate(
-        &sim.substrate.entities,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        terrain,
         NavTargetRef::object(id),
         None,
         rules,
     )
     .expect("Patrol bridge navigation");
-    let cells =
-        NativeCellQuery::canonical(sim.resolved_terrain.as_ref().expect("Patrol bridge map"));
+    let cells = NativeCellQuery::canonical(terrain.expect("Patrol bridge map"));
     let current = actor.map_or_else(
         || {
             ground_pose::target_get_coords(
                 TargetKind::Entity(id),
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.terrain_objects,
+                entities,
+                voxel_anims,
+                terrain_objects,
                 Some(&cells),
             )
             .expect("Patrol bridge Terrain")
@@ -495,24 +616,30 @@ fn qualifies(
         },
         ZoneQueryCell::Retained,
     );
-    let goal_bridge = should_bridge(sim, candidate, rules);
-    let start_bridge = post.map_or_else(
-        || should_bridge(sim, id, rules),
-        |post| cell_bridge(sim, post),
+    let goal_bridge = should_bridge(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        candidate,
+        rules,
     );
-    zone_cost(sim, id, start, goal, start_bridge, goal_bridge, rules) < limit
-}
-
-fn zone_cost(
-    sim: &Simulation,
-    id: u64,
-    start: ZoneQueryCell,
-    goal: ZoneQueryCell,
-    start_bridge: bool,
-    goal_bridge: bool,
-    rules: &RuleSet,
-) -> i32 {
-    estimate_zone_cost_in_query(
+    let start_bridge = post.map_or_else(
+        || {
+            should_bridge(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                id,
+                rules,
+            )
+        },
+        |post| cell_bridge(sim.resolved_terrain.as_ref(), post),
+    );
+    zone_cost(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
@@ -526,47 +653,86 @@ fn zone_cost(
         start_bridge,
         goal_bridge,
         rules,
+    ) < limit
+}
+
+fn zone_cost(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    start: ZoneQueryCell,
+    goal: ZoneQueryCell,
+    start_bridge: bool,
+    goal_bridge: bool,
+    rules: &RuleSet,
+) -> i32 {
+    estimate_zone_cost_in_query(
+        playfield_bounds,
+        entities,
+        interner,
+        teams,
+        houses,
+        zone_grid,
+        terrain,
+        id,
+        start,
+        goal,
+        start_bridge,
+        goal_bridge,
+        rules,
         None,
     )
     .expect("Patrol zone-cost topology")
 }
 
 fn bridge_post(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     id: u64,
     post: NativeCellIdentity,
     rules: &RuleSet,
 ) -> Option<NativeCellIdentity> {
-    let actor = sim.substrate.entities.get(id).unwrap();
-    let object = sim
+    let actor = entities.get(id).unwrap();
+    let object = interner
         .object_type(actor.type_ref(), rules)
         .expect("Patrol FNPC type");
-    let terrain = sim.resolved_terrain.as_ref().expect("Patrol FNPC map");
+    let terrain = resolved_terrain.expect("Patrol FNPC map");
     let seed = terrain.native_cell_coord(post);
-    let zone = sim
-        .zone_grid
-        .as_ref()
-        .expect("Patrol FNPC zones")
-        .get_zone_id_native(
-            terrain,
-            (seed.0 as u16, seed.1 as u16),
-            object.movement_zone,
-            false,
-        );
+    let zone = zone_grid.expect("Patrol FNPC zones").get_zone_id_native(
+        terrain,
+        (seed.0 as u16, seed.1 as u16),
+        object.movement_zone,
+        false,
+    );
     //GetZoneID can stamp Dummy before FNPC reads the retained seed.
     let seed = terrain.native_cell_coord(post);
     let found = nearby_passable_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        resolved_terrain,
+        overlays,
+        binary_frame,
         (i32::from(seed.0), i32::from(seed.1)),
         NearbyArgs {
             allow_bridge_cells: false,
@@ -587,14 +753,16 @@ fn bridge_post(
 }
 
 fn healthy_allied_building_for_engineer(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
     id: u64,
     target: TargetKind,
     rules: &RuleSet,
 ) -> bool {
-    let actor = sim.substrate.entities.get(id).unwrap();
+    let actor = entities.get(id).unwrap();
     if actor.category() != EntityCategory::Infantry
-        || !sim
+        || !interner
             .object_type(actor.type_ref(), rules)
             .is_some_and(|t| t.engineer)
     {
@@ -603,23 +771,21 @@ fn healthy_allied_building_for_engineer(
     let TargetKind::Entity(target) = target else {
         return false;
     };
-    let Some(building) = sim
-        .substrate
-        .entities
+    let Some(building) = entities
         .get(target)
         .filter(|t| t.category() == EntityCategory::Structure)
     else {
         return false;
     };
     if !crate::sim::combat::combat_weapon::is_ally_by_object(
-        Some(&sim.house_alliances),
-        &sim.interner,
+        Some(alliances),
+        interner,
         actor.owner(),
         building.owner(),
     ) {
         return false;
     }
-    let strength = sim
+    let strength = interner
         .object_type(building.type_ref(), rules)
         .expect("Patrol building type")
         .strength;
@@ -664,12 +830,6 @@ fn idle(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut ObjectAiCtx<'_
     1
 }
 
-fn cadence(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
-    Simulation::mission_rate_epilogue_for(
-        &mut sim.scenario_rng,
-        &sim.substrate,
-        rules,
-        id,
-        MissionType::Patrol,
-    )
+fn cadence(substrate: &ObjectSubstrate, rng: &mut SimRng, id: u64, rules: &RuleSet) -> i32 {
+    Simulation::mission_rate_epilogue_for(&mut *rng, substrate, rules, id, MissionType::Patrol)
 }

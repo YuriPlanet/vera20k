@@ -6,11 +6,15 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::present_effect_anims;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
 use crate::sim::world::cell_objects;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::map_size_diamond;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::rng_state;
 
 const RULES: &str = "\
 [General]
@@ -1060,10 +1064,13 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             assert_eq!(sim.houses[&owner].stats().units_lost(), 1);
             // An area dispatch rejects the now-unmarked hull (489A80).
             // The native repeated-hit packet is a direct Unit737C90 call.
-            let before_area = sim.rng_state();
+            let before_area = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             kill(&mut sim, &rules, ship);
             assert_eq!(sim.houses[&owner].stats().units_lost(), 1);
-            assert_eq!(sim.rng_state(), before_area);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                before_area
+            );
             assert_eq!(sim.scenario_rng.state(), replay.state());
 
             // Match the native control's complete ambient streams after
@@ -1189,7 +1196,7 @@ fn a_sinking_ships_damage_smoke_stops_at_its_kill_presented_or_shared() {
     for presented in [false, true] {
         let mut sim = water_cell_sim(&rules, true);
         if presented {
-            sim.present_effect_anims();
+            present_effect_anims(&mut sim.effect_anims);
         }
         let ship = spawn(&mut sim, &rules, "SHIP", 12, 12);
         let hit = EntityDamageEvent::direct_receiver(
@@ -1654,12 +1661,11 @@ fn retail_building(
     rules.bind_anim_class_assets(&roots, &assets, "TEM", "TEMPERATE");
     rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, seed, 48);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     let id = sim
@@ -1741,7 +1747,7 @@ fn stock_oil_derrick_submits_nested_death_sound_before_building_crumble() {
     rules.bind_anim_class_assets(&roots, &assets, "TEM", "TEMPERATE");
     rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let neutral = sim.intern("Neutral");
     sim.houses

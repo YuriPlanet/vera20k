@@ -11,6 +11,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellObjectMember, RawCellKey};
 use crate::sim::world::TickLane;
 use crate::sim::world::cell_content::cell_object_list_location;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
 
 fn hills_battle() -> Option<crate::headless_scenario::HeadlessScenario> {
@@ -35,9 +36,11 @@ fn spawn_mtnk(scene: &mut crate::headless_scenario::HeadlessScenario, p: (u16, u
         .simulation
         .spawn_object("MTNK", &owner_name, p.0, p.1, 0, &runtime.resources.rules)
         .expect("ordinary retail MTNK Unlimbo on physical Hills terrain");
-    runtime
-        .simulation
-        .resolve_type_handles(&runtime.resources.rules);
+    resolve_type_handles(
+        &mut runtime.simulation.interner,
+        &mut runtime.simulation.rule_handles,
+        &runtime.resources.rules,
+    );
     id
 }
 
@@ -352,9 +355,11 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
         .simulation
         .spawn_object("TANY", &owner_name, 74, 75, 0, &runtime.resources.rules)
         .expect("ordinary TANY Unlimbo on the physical bank");
-    runtime
-        .simulation
-        .resolve_type_handles(&runtime.resources.rules);
+    resolve_type_handles(
+        &mut runtime.simulation.interner,
+        &mut runtime.simulation.rule_handles,
+        &runtime.resources.rules,
+    );
     let hut = runtime
         .simulation
         .entities()

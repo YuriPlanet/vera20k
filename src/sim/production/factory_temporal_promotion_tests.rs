@@ -8,6 +8,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{FactoryHolder, ProductionCategory};
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 
 fn frame(runtime: &mut SimRuntime, owner: InternedId, commands: &[Command]) {
@@ -27,7 +28,7 @@ fn frame(runtime: &mut SimRuntime, owner: InternedId, commands: &[Command]) {
 
 fn fixture(rules: &RuleSet, producer: &str, backup: bool) -> (SimRuntime, InternedId, u64, u64) {
     let mut sim = Simulation::with_seed(0x4FA4_3800);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));

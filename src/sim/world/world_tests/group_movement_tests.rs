@@ -3,6 +3,7 @@
 //! group-destination spread.
 
 use super::*;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 
 // ===========================================================================
 // GROUP-MOVE STACKING REPRODUCTION
@@ -39,8 +40,19 @@ fn stacking_navigation_world(rules: RuleSet, size: u16) -> (Simulation, RuleSet,
     });
     *sim.playfield_size_height = Some(i32::from(size));
     *sim.resolved_terrain = Some(gsi_04_10_clear_terrain(size, size));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
-    let grid = PathGrid::clone(&sim.path_grid_snapshot().expect("navigation built"));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
+    let grid = PathGrid::clone(&path_grid_snapshot(&sim.path_grid).expect("navigation built"));
     (sim, rules, grid)
 }
 
@@ -330,8 +342,19 @@ fn parked_friendly_on_the_route_is_scattered_out_of_the_way() {
             cell.base_speed_costs = rock;
         }
     }
-    assert!(sim.rebuild_dynamic_navigation(&rules));
-    let grid = PathGrid::clone(&sim.path_grid_snapshot().expect("navigation rebuilt"));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
+    let grid = PathGrid::clone(&path_grid_snapshot(&sim.path_grid).expect("navigation rebuilt"));
 
     let mover = sim
         .spawn_object("MTNK", "Americans", 6, 8, 64, &rules)
@@ -433,7 +456,7 @@ fn unit_route_beside_building(
         let e = sim.substrate.entities.get_mut(tank).unwrap();
         e.seldom.radio_contacts.insert(building_id);
     }
-    let grid = PathGrid::clone(&sim.path_grid_snapshot().expect("navigation built"));
+    let grid = PathGrid::clone(&path_grid_snapshot(&sim.path_grid).expect("navigation built"));
     sim.substrate
         .mission_assign_exact(tank, MissionId::from_known(MissionType::Move), 0)
         .unwrap();

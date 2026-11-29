@@ -203,24 +203,40 @@ fn ordinary_cell_launch_uses_terrain_ground_leptons() {
     let raised = terrain_at_level(RAISED_LEVEL);
 
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Cell(7, 9), &world, Some(&raised)),
+        attack_world_z_leptons(
+            TargetKind::Cell(7, 9),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            Some(&raised)
+        ),
         208,
         "a non-bridge Cell+58 aim is its ground surface in leptons"
     );
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Cell(7, 9), &world, Some(&flat)),
+        attack_world_z_leptons(
+            TargetKind::Cell(7, 9),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            Some(&flat)
+        ),
         0,
         "level-0 ground is still zero — that is the value, not the fallback"
     );
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Cell(7, 9), &world, None),
+        attack_world_z_leptons(
+            TargetKind::Cell(7, 9),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            None
+        ),
         0,
         "no loaded map means no cell to read"
     );
     assert_eq!(
         attack_world_z_leptons(
             TargetKind::Cell(TEST_GRID + 5, TEST_GRID + 5),
-            &world,
+            &world.substrate.entities,
+            &world.terrain_objects,
             Some(&raised)
         ),
         0,
@@ -264,17 +280,32 @@ fn entity_launch_uses_the_object_coordinate() {
     let terrain = terrain_at_level(RAISED_LEVEL);
 
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Entity(1), &world, Some(&terrain)),
+        attack_world_z_leptons(
+            TargetKind::Entity(1),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            Some(&terrain)
+        ),
         624,
         "the object-owned bridge layer raises its ground coordinate"
     );
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Entity(1), &world, None),
+        attack_world_z_leptons(
+            TargetKind::Entity(1),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            None
+        ),
         624,
         "the mapless fallback already includes the object layer"
     );
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Entity(404), &world, Some(&terrain)),
+        attack_world_z_leptons(
+            TargetKind::Entity(404),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            Some(&terrain)
+        ),
         0,
         "a vanished target contributes nothing"
     );

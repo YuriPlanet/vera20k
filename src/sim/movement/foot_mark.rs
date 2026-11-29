@@ -475,47 +475,51 @@ pub(crate) fn foot_mark_cell(
     Some((cell, layer))
 }
 
-impl Simulation {
-    /// The raw (Cell, plane) pairs whose vehicle bit Mark(UP) clears for the
-    /// Unit `id` ([`Self::foot_mark_remove`]), read without clearing them:
-    /// once Mark(UP) admits it and [`Self::foot_pick_up`] finds its Cell,
-    /// [`Self::foot_mark_raw`] clears the plane its Location picks, and the
-    /// plane its last mark chose where Ares recorded one
-    /// ([`Self::track_raw_mark_at`]).
-    pub(crate) fn unit_mark_up_raw_cleared(&self, id: u64) -> Vec<((u16, u16), MovementLayer)> {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Vec::new();
-        };
-        if entity.category() != EntityCategory::Unit
-            || entity.lifecycle.in_limbo()
-            || !entity.lifecycle.cell_marked()
-            || !entity.foot_occupation_enabled()
-            || foot_mark_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-                .is_none()
-        {
-            return Vec::new();
-        }
-        let (at, layer) = raw_occupation_plane(
-            ground_pose::position_world_coord(&entity.position),
-            false,
-            self.resolved_terrain.as_ref(),
-            self.path_grid.as_deref(),
-        );
-        let mut cleared = vec![(at, layer)];
-        // Only Ares' raw mark records a plane; `None` leaves the stock list.
-        if let Some(deck) = entity.ares_alt_occupation() {
-            let last = if deck {
-                MovementLayer::Bridge
-            } else {
-                MovementLayer::Ground
-            };
-            if last != layer {
-                cleared.push((at, last));
-            }
-        }
-        cleared
+/// The raw (Cell, plane) pairs whose vehicle bit Mark(UP) clears for the
+/// Unit `id` ([`Self::foot_mark_remove`]), read without clearing them:
+/// once Mark(UP) admits it and [`Self::foot_pick_up`] finds its Cell,
+/// [`Self::foot_mark_raw`] clears the plane its Location picks, and the
+/// plane its last mark chose where Ares recorded one
+/// ([`Self::track_raw_mark_at`]).
+pub(crate) fn unit_mark_up_raw_cleared(
+    entities: &EntityStore,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> Vec<((u16, u16), MovementLayer)> {
+    let Some(entity) = entities.get(id) else {
+        return Vec::new();
+    };
+    if entity.category() != EntityCategory::Unit
+        || entity.lifecycle.in_limbo()
+        || !entity.lifecycle.cell_marked()
+        || !entity.foot_occupation_enabled()
+        || foot_mark_cell(entities, terrain, id).is_none()
+    {
+        return Vec::new();
     }
+    let (at, layer) = raw_occupation_plane(
+        ground_pose::position_world_coord(&entity.position),
+        false,
+        terrain,
+        path_grid,
+    );
+    let mut cleared = vec![(at, layer)];
+    // Only Ares' raw mark records a plane; `None` leaves the stock list.
+    if let Some(deck) = entity.ares_alt_occupation() {
+        let last = if deck {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        };
+        if last != layer {
+            cleared.push((at, last));
+        }
+    }
+    cleared
+}
 
+impl Simulation {
     /// Remove/AddContent's receiver tail: Infantry returns first
     /// (`0x0047EAFE` / `0x0047E9EA`), then the Foot enable gates the object's
     /// vt+0xF4/+0xF0 on its stored Location. Whether a receiver ran.

@@ -12,6 +12,9 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::sim::ai_team_creation::tests::{Draws, events, index};
 use crate::sim::ai_team_creation::tests::{dword, flag, native_draws, rows};
 use crate::sim::house_state::HouseState;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 use serde_json::Value;
 
 /// HouseChooseInfantry4FEEE0 counts Foot4DA230's free objects without an HP
@@ -36,7 +39,7 @@ fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     *sim.fog = crate::sim::vision::FogState::new(32, 32);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.resolve_rule_animation_lists(&rules);
     let owner = sim.interner.intern("Americans");
@@ -48,7 +51,16 @@ fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
         sim.session.rule_policy(),
     )
     .unwrap();
-    assert!(sim.install_team_ai_registry(&registry, &rules).is_empty());
+    assert!(
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules
+        )
+        .is_empty()
+    );
     // Installed Ares CanBuild10024090 (hook 0x4F7870) -> PrereqValidate10021B00
     // asks HasFactory for computer houses too, where stock 0x004F7B5C answers
     // them 1 before any factory; the replacement GI needs a real barracks.
@@ -108,12 +120,18 @@ fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
     );
     let barracks_rtti = rules.object("GAPILE").unwrap().factory_rtti();
     assert!(
-        crate::sim::ai_base_building::suggest_new_object(&sim, &rules, owner, barracks_rtti, false)
-            .is_none()
+        crate::sim::ai_base_building::suggest_new_object(
+            &sim.houses,
+            &rules,
+            owner,
+            barracks_rtti,
+            false
+        )
+        .is_none()
     );
 
     for _ in 0..180 {
-        let grid = sim.path_grid_snapshot().unwrap();
+        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
         let retained = sim
             .substrate
@@ -129,7 +147,7 @@ fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
         if !retained && choice != -1 {
             assert_eq!(
                 crate::sim::ai_base_building::suggest_new_object(
-                    &sim,
+                    &sim.houses,
                     &rules,
                     owner,
                     barracks_rtti,
@@ -172,9 +190,15 @@ fn a_class_no_team_needs_still_draws_once() {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = Simulation::with_seed(0x4FF210);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let owner = sim.interner.intern("Computer");
     sim.houses
         .register(HouseState::new(owner, 0, None, false, 0, 10));

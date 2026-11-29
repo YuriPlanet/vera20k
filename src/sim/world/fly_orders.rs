@@ -10,16 +10,36 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::aircraft_may_leave_map;
+use crate::sim::aircraft::aircraft_nearest_friendly_airfield_cell;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::{DestinationTiming, air_movement, ground_pose};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
+use crate::sim::world::fly_landing::fly_building_at;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::trace_lifecycle_for_test;
+use crate::sim::world::planning::planning_start_actor;
 
 impl Simulation {
     /// `AircraftClass::Assign_Destination @ 0x0041AA80` (vt+0x480), the
@@ -269,7 +289,23 @@ impl Simulation {
                     MissionType::Enter
                 }
                 None => {
-                    destination = Some(self.aircraft_nearest_friendly_airfield_cell(id, rules));
+                    destination = Some(aircraft_nearest_friendly_airfield_cell(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &self.substrate.occupancy,
+                        &self.substrate.raw_cell_occupation,
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        self.path_grid.as_deref(),
+                        self.resolved_terrain.as_ref(),
+                        self.overlay_grid.as_ref(),
+                        self.session.binary_frame(),
+                        id,
+                        rules,
+                    ));
                     MissionType::Move
                 }
             };
@@ -279,7 +315,16 @@ impl Simulation {
                     MissionId::from_known(mission),
                 );
             }
-            if self.mission_ready_to_commence(id, rules) {
+            if mission_ready_to_commence(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                rules,
+            ) {
                 let now = self.session.binary_frame();
                 let _ = self.substrate.mission_commence_exact(id, now);
             }
@@ -318,7 +363,13 @@ impl Simulation {
             terrain.native_cell_flags(cell) & 0x100 != 0
         });
         let pad = (!bridge)
-            .then(|| self.fly_building_at(coord))
+            .then(|| {
+                fly_building_at(
+                    &self.substrate.occupancy,
+                    self.resolved_terrain.as_ref(),
+                    coord,
+                )
+            })
             .flatten()
             .filter(|&building| {
                 self.substrate
@@ -391,34 +442,32 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// `MapClass::PickCellOnEdge @ 0x004AA440` as the aircraft missions call
-    /// it, with the empty cell `0x00889E68` as both references and criterion
-    /// 4 ([`edge_cell::find_paradrop_edge_cell`](super::edge_cell::find_paradrop_edge_cell)):
-    /// Mission_Attack's state 10, Mission_Retreat and the Spy Plane missions.
-    /// `None` with no playfield (headless fixtures), where there is no edge
-    /// to pick and no draw.
-    pub(crate) fn aircraft_edge_cell(
-        &mut self,
-        edge: super::edge_cell::Edge,
-    ) -> Option<(u16, u16)> {
-        super::edge_cell::find_paradrop_edge_cell(
-            *self.playfield_bounds,
-            self.resolved_terrain.as_ref(),
-            edge,
-            &mut self.scenario_rng,
-        )
-    }
+/// `MapClass::PickCellOnEdge @ 0x004AA440` as the aircraft missions call
+/// it, with the empty cell `0x00889E68` as both references and criterion
+/// 4 ([`edge_cell::find_paradrop_edge_cell`](super::edge_cell::find_paradrop_edge_cell)):
+/// Mission_Attack's state 10, Mission_Retreat and the Spy Plane missions.
+/// `None` with no playfield (headless fixtures), where there is no edge
+/// to pick and no draw.
+pub(crate) fn aircraft_edge_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    rng: &mut SimRng,
+    terrain: Option<&ResolvedTerrainGrid>,
+    edge: super::edge_cell::Edge,
+) -> Option<(u16, u16)> {
+    super::edge_cell::find_paradrop_edge_cell(playfield_bounds, terrain, edge, &mut *rng)
+}
 
-    /// The waypoint edge (`HouseClass+0x577C`) of aircraft `id`'s house.
-    pub(crate) fn aircraft_house_waypoint_edge(&self, id: u64) -> u8 {
-        self.substrate
-            .entities
-            .get(id)
-            .and_then(|entity| self.houses.get(&entity.owner()))
-            .map_or(0, |house| house.waypoint_edge())
-    }
+/// The waypoint edge (`HouseClass+0x577C`) of aircraft `id`'s house.
+pub(crate) fn aircraft_house_waypoint_edge(entities: &EntityStore, houses: &Houses, id: u64) -> u8 {
+    entities
+        .get(id)
+        .and_then(|entity| houses.get(&entity.owner()))
+        .map_or(0, |house| house.waypoint_edge())
+}
 
+impl Simulation {
     /// Fly `Move_To @ 0x004CCC80` with a non-null coordinate. Answers whether
     /// it took the destination (native MoveTo is void): its refusals are a
     /// landing toward the same cell, the empty coordinate and an unpowered or
@@ -605,7 +654,19 @@ impl Simulation {
         //4CFA79..4CFA8E: Get_Mission excludes Enter(7), then a successful
         //planning dispatch returns before any Fly landing flags are changed.
         let entering = entity.mission.effective().known() == Some(MissionType::Enter);
-        if !entering && self.planning_start_actor(id, rules) {
+        if !entering
+            && planning_start_actor(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &mut self.planning,
+                id,
+                rules,
+            )
+        {
             return false;
         }
         let entity = self.substrate.entities.get(id).unwrap();
@@ -616,9 +677,12 @@ impl Simulation {
                 .is_some_and(|o| o.airport_bound);
         if airport_bound {
             let cell = ground_pose::position_world_coord(&entity.position);
-            let contact = self
-                .fly_building_at(cell)
-                .is_some_and(|building| entity.seldom.radio_contacts.contains(building));
+            let contact = fly_building_at(
+                &self.substrate.occupancy,
+                self.resolved_terrain.as_ref(),
+                cell,
+            )
+            .is_some_and(|building| entity.seldom.radio_contacts.contains(building));
             if !contact {
                 crate::sim::aircraft::enter_idle_mode_for(self, id, rules, frame_effects);
                 return false;
@@ -667,27 +731,24 @@ impl Simulation {
         }
         let rate = self.scenario_rng.next_range_i32_inclusive(20, 30);
         let negate = self.scenario_rng.next_range_i32_inclusive(0, 99) < 50;
-        self.fly_state_mut(id)
+        fly_state_mut(&mut self.substrate.entities, id)
             .expect("moving Fly")
             .start_spin(if negate { rate.wrapping_neg() } else { rate });
         self.fly_stop_moving(id, rules, registry, frame_effects);
-        if let Some(state) = self.fly_state_mut(id) {
+        if let Some(state) = fly_state_mut(&mut self.substrate.entities, id) {
             state.clear_fall();
         }
     }
+}
 
-    fn fly_state_mut(
-        &mut self,
-        id: u64,
-    ) -> Option<&mut crate::sim::movement::fly_height::FlyRuntime> {
-        self.substrate
-            .entities
-            .get_mut(id)?
-            .locomotor
-            .as_mut()?
-            .fly_runtime_mut()
-    }
+fn fly_state_mut(
+    entities: &mut EntityStore,
+    id: u64,
+) -> Option<&mut crate::sim::movement::fly_height::FlyRuntime> {
+    entities.get_mut(id)?.locomotor.as_mut()?.fly_runtime_mut()
+}
 
+impl Simulation {
     /// `FlyLocomotionClass::Stop_Moving @ 0x004CCFD0` (ILocomotion `+0x48`),
     /// [`Self::locomotor_stop_moving`]'s Fly arm: [`Self::fly_stop_order`],
     /// then its effect. A self-destruct is `ReceiveDamage` of the owner's own
@@ -702,16 +763,39 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let order = self.fly_stop_order(id, rules);
+        let order = fly_stop_order(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            *self.object_placement_scope_depth,
+            &mut self.scenario_rng,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
         #[cfg(any(test, feature = "test-support"))]
         if let Some(order) = order {
-            self.trace_lifecycle_for_test(super::LifecycleTestEvent::FlyStopOrdered { id, order });
+            trace_lifecycle_for_test(
+                &mut self.lifecycle_test_events,
+                super::LifecycleTestEvent::FlyStopOrdered { id, order },
+            );
         }
         match order {
             None => {}
             Some(FlyStopOrder::SelfDestruct) => {
                 self.receive_own_health_c4(id, rules, registry, frame_effects);
-                if let Some(state) = self.fly_state_mut(id) {
+                if let Some(state) = fly_state_mut(&mut self.substrate.entities, id) {
                     state.clear_destination();
                 }
             }
@@ -721,81 +805,140 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// What Fly's `Stop_Moving` (`0x004CCFD0`) does to Aircraft `id`. Nothing
-    /// while the Fly is not moving (Is_Moving, `0x004CCA90`). Otherwise it
-    /// takes the cell of the owner's Location (over 256 toward zero); an owner
-    /// that is no loaner (`+0x3D4`), lies outside the playfield
-    /// (`MapClass::IsCellInPlayfield @ 0x00578460`, mode 1) and may not leave
-    /// the map (vt+0x4DC, [`Self::aircraft_may_leave_map`]) takes the LocalSize
-    /// edge cell instead
-    /// ([`playfield_edge_cell`](crate::map::playfield::playfield_edge_cell),
-    /// inset 1). Then:
-    /// - cell (0, 0) is a self-destruct;
-    /// - with Attack its current mission (vt+0x184), the destination is the
-    ///   cell [`Self::aircraft_find_nearest_friendly_airfield`] answers;
-    /// - otherwise it is the cell Find_Attack_Cell picks from that cell
-    ///   ([`Self::aircraft_find_attack_cell`]), which draws on the Scenario
-    ///   RNG when the cell will not do.
-    ///
-    /// Both cells come through `MapClass::GetCellAt`. Native execution:
-    /// `tools/spatial_oracle/fly_stop`, replayed in
-    /// `fly_process_tests::fly_stop_matches_native_rows`.
-    ///
-    /// RESIDUAL: a cell beyond the MapClass cell array is the shared dummy
-    /// cell, which every later miss restamps. Native's Find_Attack_Cell then
-    /// centres its rings on the dummy's latest coordinate and answers the
-    /// dummy itself, read again by the setter; VERA holds the cell it asked
-    /// for (`aircraft::leave_map`'s RESIDUAL). Trigger: Stop on an aircraft
-    /// whose cell, or edge cell, lies beyond the array; only an aircraft the
-    /// map edge lets past the Size diamond (vt+0x4DC false, or FlyBy) gets
-    /// there. Effect: another destination and Scenario draw count.
-    ///
-    /// RESIDUAL: the arm for an owner that is not an Aircraft
-    /// (`0x004CD132..0x004CD28F`): a 1x1 Track/Fly passable cell, given as its
-    /// ground coordinate through the owner's vt+0x480 twice unless the first
-    /// makes it land, else the C4 self-destruct of a live owner. No retail
-    /// Unit or Infantry type has the Fly locomotor
-    /// (`fly_process_tests::retail_fly_owners_are_aircraft`); VERA leaves such
-    /// an owner flying as it was.
-    pub(crate) fn fly_stop_order(&mut self, id: u64, rules: &RuleSet) -> Option<FlyStopOrder> {
-        use crate::sim::mission::{MissionId, MissionType};
-        let entity = self.substrate.entities.get(id)?;
-        if entity.category() != crate::map::entities::EntityCategory::Aircraft
-            || !crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
-        {
-            return None;
-        }
-        let location = ground_pose::position_world_coord(&entity.position);
-        let mut cell = ((location.x / 256) as i16, (location.y / 256) as i16);
-        if let Some(bounds) = *self.playfield_bounds
-            && !entity.is_mission_only()
-            && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                (i32::from(cell.0), i32::from(cell.1)),
-                Some(bounds),
-                self.resolved_terrain.as_ref(),
-            )
-            && !self.aircraft_may_leave_map(id)
-        {
-            cell = crate::map::playfield::playfield_edge_cell(bounds, cell, true);
-        }
-        if cell == (0, 0) {
-            return Some(FlyStopOrder::SelfDestruct);
-        }
-        // Get_Mission (vt+0x184, `0x004CD0DD`).
-        let entity = self.substrate.entities.get(id)?;
-        let attacking = entity.mission.effective() == MissionId::from_known(MissionType::Attack);
-        Some(FlyStopOrder::Destination(if attacking {
-            Some(self.aircraft_nearest_friendly_airfield_cell(id, rules))
-        } else {
-            let (x, y) = self
-                .resolved_terrain
-                .as_ref()
-                .map_or(cell, |t| t.native_cell_coord(t.native_cell_identity(cell)));
-            let under = NavTargetRef::cell(x as u16, y as u16);
-            self.aircraft_find_attack_cell(id, Some(under), rules)
-        }))
+/// What Fly's `Stop_Moving` (`0x004CCFD0`) does to Aircraft `id`. Nothing
+/// while the Fly is not moving (Is_Moving, `0x004CCA90`). Otherwise it
+/// takes the cell of the owner's Location (over 256 toward zero); an owner
+/// that is no loaner (`+0x3D4`), lies outside the playfield
+/// (`MapClass::IsCellInPlayfield @ 0x00578460`, mode 1) and may not leave
+/// the map (vt+0x4DC, [`Self::aircraft_may_leave_map`]) takes the LocalSize
+/// edge cell instead
+/// ([`playfield_edge_cell`](crate::map::playfield::playfield_edge_cell),
+/// inset 1). Then:
+/// - cell (0, 0) is a self-destruct;
+/// - with Attack its current mission (vt+0x184), the destination is the
+///   cell [`Self::aircraft_find_nearest_friendly_airfield`] answers;
+/// - otherwise it is the cell Find_Attack_Cell picks from that cell
+///   ([`Self::aircraft_find_attack_cell`]), which draws on the Scenario
+///   RNG when the cell will not do.
+///
+/// Both cells come through `MapClass::GetCellAt`. Native execution:
+/// `tools/spatial_oracle/fly_stop`, replayed in
+/// `fly_process_tests::fly_stop_matches_native_rows`.
+///
+/// RESIDUAL: a cell beyond the MapClass cell array is the shared dummy
+/// cell, which every later miss restamps. Native's Find_Attack_Cell then
+/// centres its rings on the dummy's latest coordinate and answers the
+/// dummy itself, read again by the setter; VERA holds the cell it asked
+/// for (`aircraft::leave_map`'s RESIDUAL). Trigger: Stop on an aircraft
+/// whose cell, or edge cell, lies beyond the array; only an aircraft the
+/// map edge lets past the Size diamond (vt+0x4DC false, or FlyBy) gets
+/// there. Effect: another destination and Scenario draw count.
+///
+/// RESIDUAL: the arm for an owner that is not an Aircraft
+/// (`0x004CD132..0x004CD28F`): a 1x1 Track/Fly passable cell, given as its
+/// ground coordinate through the owner's vt+0x480 twice unless the first
+/// makes it land, else the C4 self-destruct of a live owner. No retail
+/// Unit or Infantry type has the Fly locomotor
+/// (`fly_process_tests::retail_fly_owners_are_aircraft`); VERA leaves such
+/// an owner flying as it was.
+pub(crate) fn fly_stop_order(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope_depth: u32,
+    rng: &mut SimRng,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<FlyStopOrder> {
+    use crate::sim::mission::{MissionId, MissionType};
+    let entity = entities.get(id)?;
+    if entity.category() != crate::map::entities::EntityCategory::Aircraft
+        || !crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
+    {
+        return None;
     }
+    let location = ground_pose::position_world_coord(&entity.position);
+    let mut cell = ((location.x / 256) as i16, (location.y / 256) as i16);
+    if let Some(bounds) = playfield_bounds
+        && !entity.is_mission_only()
+        && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+            (i32::from(cell.0), i32::from(cell.1)),
+            Some(bounds),
+            terrain,
+        )
+        && !aircraft_may_leave_map(
+            playfield_bounds,
+            entities,
+            terrain_objects,
+            session,
+            teams,
+            terrain,
+            id,
+        )
+    {
+        cell = crate::map::playfield::playfield_edge_cell(bounds, cell, true);
+    }
+    if cell == (0, 0) {
+        return Some(FlyStopOrder::SelfDestruct);
+    }
+    // Get_Mission (vt+0x184, `0x004CD0DD`).
+    let entity = entities.get(id)?;
+    let attacking = entity.mission.effective() == MissionId::from_known(MissionType::Attack);
+    Some(FlyStopOrder::Destination(if attacking {
+        Some(aircraft_nearest_friendly_airfield_cell(
+            playfield_bounds,
+            playfield_size_height,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            houses,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            session.binary_frame(),
+            id,
+            rules,
+        ))
+    } else {
+        let (x, y) = terrain.map_or(cell, |t| t.native_cell_coord(t.native_cell_identity(cell)));
+        let under = NavTargetRef::cell(x as u16, y as u16);
+        aircraft_find_attack_cell(
+            playfield_bounds,
+            occupancy,
+            raw_occupation,
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            object_placement_scope_depth,
+            rng,
+            teams,
+            zone_grid,
+            terrain,
+            overlays,
+            id,
+            Some(under),
+            rules,
+        )
+    }))
 }
 
 /// What Fly's `Stop_Moving` does to a moving Aircraft

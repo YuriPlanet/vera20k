@@ -17,6 +17,7 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::Simulation;
 
 /// `TreeFire=` anims are constructed with flags 0x600 and 255 loops
@@ -78,22 +79,23 @@ impl Simulation {
         self.terrain_objects.set_on_fire(terrain_id, true);
         true
     }
+}
 
-    /// `TerrainClass::Finish_Fire_Death @ 0x0071C6B0`, the tree's vt+0x17C
-    /// that SetOwnerObject (`0x00424BB0`) calls when its last fire anim
-    /// leaves: IsOnFire clears. Its tail (`0x0071C6CD..0x0071C72B`) starts the
-    /// crumble of a tree left at zero Health, which VERA never holds: a
-    /// lethal hit UnInits the tree in the same Take_Damage call.
-    pub(crate) fn terrain_finish_fire_death(&mut self, terrain_id: u64) {
-        if self
-            .terrain_objects
-            .get(terrain_id)
-            .is_some_and(|terrain| terrain.on_fire())
-        {
-            self.terrain_objects.set_on_fire(terrain_id, false);
-        }
+/// `TerrainClass::Finish_Fire_Death @ 0x0071C6B0`, the tree's vt+0x17C
+/// that SetOwnerObject (`0x00424BB0`) calls when its last fire anim
+/// leaves: IsOnFire clears. Its tail (`0x0071C6CD..0x0071C72B`) starts the
+/// crumble of a tree left at zero Health, which VERA never holds: a
+/// lethal hit UnInits the tree in the same Take_Damage call.
+pub(crate) fn terrain_finish_fire_death(terrain_objects: &mut TerrainObjectStore, terrain_id: u64) {
+    if terrain_objects
+        .get(terrain_id)
+        .is_some_and(|terrain| terrain.on_fire())
+    {
+        terrain_objects.set_on_fire(terrain_id, false);
     }
+}
 
+impl Simulation {
     /// Ares 3.0 TerrainClass_Update_ForestFire (1004F530, hook 0x71C7C2, in
     /// `TerrainClass::AI @ 0x0071C730`): with `TreeFlammability=` above zero,
     /// a burning tree draws Scenario `RandomRanged(0, 99)`; on 0 it visits the

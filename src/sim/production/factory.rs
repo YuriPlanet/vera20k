@@ -29,8 +29,11 @@ use std::hash::{Hash, Hasher};
 use crate::rules::object_type::{BuildCategory, FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::economy::Economy;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_tracking::FactorySlot;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
 use crate::sim::production::production_tech::production_category_for_object;
 use crate::sim::production::production_types::ProductionCategory;
 use crate::sim::timer::CdTimer;
@@ -718,12 +721,14 @@ pub fn ares_time_to_build(
 /// `TechnoClass::Time_To_Build @ 0x006F47A0` for `owner` building `obj`:
 /// [`time_to_build`], or when Ares plays its replacement [`ares_time_to_build`].
 pub(super) fn object_time_to_build(
-    sim: &crate::sim::world::Simulation,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    power_states: &PowerStates,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
 ) -> i32 {
-    let inputs = time_to_build_inputs(sim, rules, owner, obj);
+    let inputs = time_to_build_inputs(interner, houses, power_states, rules, owner, obj);
     if rules.ares_form() {
         ares_time_to_build(&inputs, obj.ares_production())
     } else {
@@ -737,21 +742,21 @@ pub(super) fn object_time_to_build(
 /// 0x00500910`, called at `0x006F48CF` with the object's class and, for a
 /// unit, its type's `Naval=`).
 pub(super) fn time_to_build_inputs(
-    sim: &crate::sim::world::Simulation,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    power_states: &PowerStates,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
 ) -> TimeToBuildInputs {
-    let country_multiplier = sim.houses.get(&owner).map_or(NativeF32Bits::ONE, |house| {
-        rules.country_build_time_mult_for_type(sim.interner.resolve(house.house_type_id()), obj)
+    let country_multiplier = houses.get(&owner).map_or(NativeF32Bits::ONE, |house| {
+        rules.country_build_time_mult_for_type(interner.resolve(house.house_type_id()), obj)
     });
-    let (power_output, power_drain) = sim
-        .power_states
+    let (power_output, power_drain) = power_states
         .get(&owner)
         .map_or((0, 0), |power| power.effective_totals());
     let slot = FactorySlot::of(FactoryType::for_category(obj.category), obj.naval);
-    let factory_count = sim
-        .houses
+    let factory_count = houses
         .get(&owner)
         .map_or(0, |house| house.tracking().factory_count(slot));
     TimeToBuildInputs {
@@ -776,15 +781,26 @@ pub(super) fn time_to_build_inputs(
 /// original House retains the Factory and a producer. Both GetRate4C9FB0
 /// and Resume4C9EEF/UpdateBuildRate4CA705 call this same Techno receiver.
 pub(super) fn held_time_to_build(
-    sim: &crate::sim::world::Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    power_states: &PowerStates,
     rules: &RuleSet,
     held: &PendingObject,
 ) -> i32 {
     held.entity_id
-        .and_then(|id| sim.substrate.entities.get(id))
+        .and_then(|id| entities.get(id))
         .and_then(|entity| {
-            entity_object_type(&sim.interner, entity, rules)
-                .map(|object| object_time_to_build(sim, rules, entity.owner(), object))
+            entity_object_type(interner, entity, rules).map(|object| {
+                object_time_to_build(
+                    interner,
+                    houses,
+                    power_states,
+                    rules,
+                    entity.owner(),
+                    object,
+                )
+            })
         })
         .unwrap_or(0)
 }
@@ -892,9 +908,16 @@ impl<'a> FactoryView<'a> {
     /// An empty Factory supplies zero duration, which the shared clamp maps
     /// to one. Evidence: tools/sidebar_oracle/pending_production.md.
     pub fn build_step_rate(&self, sim: &crate::sim::world::Simulation, rules: &RuleSet) -> u16 {
-        let duration = self
-            .object
-            .map_or(0, |held| held_time_to_build(sim, rules, held));
+        let duration = self.object.map_or(0, |held| {
+            held_time_to_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &sim.power_states,
+                rules,
+                held,
+            )
+        });
         build_step_rate(duration)
     }
 
@@ -2279,8 +2302,14 @@ mod tests {
             power.set_total_drain_for_test(input["power_drain"].as_i64().unwrap() as i32);
             sim.power_states.map_mut_for_test().insert(owner, power);
             let type_id = sim.interner.intern("PENDING");
-            let inputs =
-                time_to_build_inputs(&sim, &rules, owner, rules.object("PENDING").unwrap());
+            let inputs = time_to_build_inputs(
+                &sim.interner,
+                &sim.houses,
+                &sim.power_states,
+                &rules,
+                owner,
+                rules.object("PENDING").unwrap(),
+            );
             // Pin inputs independently of the resulting rate. The shared
             // numeric owner is already compared by time_to_build.json.
             let supplied = native_time_to_build_inputs(input);
@@ -2357,7 +2386,13 @@ mod tests {
             let prior = registry.clone();
             *sim.production.factories_mut_for_test() = registry;
             super::super::factory_lifecycle::refresh_factory_rates_for_house(
-                &mut sim, &rules, owner,
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.production,
+                &sim.houses,
+                &sim.power_states,
+                &rules,
+                owner,
             );
             let registry = sim.production.factories();
             for (index, actual) in registry.iter_insertion_ordered().iter().enumerate() {

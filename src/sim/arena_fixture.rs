@@ -9,6 +9,9 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::path_grid_snapshot;
 use std::sync::Arc;
 
 /// Explicit rules prior for a synthetic clear-ground component scene.
@@ -165,7 +168,7 @@ fn flat_ground_with_size(sim: &mut Simulation, rules: &RuleSet, size: u16) -> Pa
         size,
     );
     assert!(sim.rebuild_dynamic_navigation(rules));
-    sim.path_grid_snapshot()
+    path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .expect("navigation grid")
 }
@@ -290,7 +293,7 @@ pub fn supply_native_map(sim: &mut Simulation) {
     }
     sim.playfield_size_height_mut_for_test()
         .get_or_insert(size.1);
-    sim.install_fixture_path_grid(Some(&grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
 }
 
 /// [`supply_native_map`] for a fixture whose installed terrain is a function

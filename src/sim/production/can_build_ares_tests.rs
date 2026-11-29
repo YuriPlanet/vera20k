@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 const PRODUCTION_FACTORY: &str = "ARES_PREREQ_FACTORY";
@@ -79,7 +80,7 @@ fn house_prerequisites_match_executed_controls() {
             alternate.join(",")
         )));
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("H0");
         let country = sim.interner.intern("C0");
@@ -158,7 +159,15 @@ fn house_prerequisites_match_executed_controls() {
             .iter()
             .map(|code| entry(code.as_i64().unwrap()))
             .collect::<Vec<_>>();
-        let owns = |&entry| prerequisite_on_map(&sim, &rules, &sim.houses[&owner], entry);
+        let owns = |&entry| {
+            prerequisite_on_map(
+                &sim.substrate.entities,
+                &sim.interner,
+                &rules,
+                &sim.houses[&owner],
+                entry,
+            )
+        };
         let any = row["name"]
             .as_str()
             .unwrap()

@@ -43,6 +43,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::rng::SimRng;
+use crate::sim::world::lifecycle::register_open_topped_passenger;
 use crate::sim::world::{
     PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation, UninitContext,
 };
@@ -281,7 +282,15 @@ fn scene(input: &Value) -> Scene {
             .unwrap()
             .board_forced_chain(&[(id, 1.0)]);
         if input["open_topped"] == true {
-            assert!(sim.register_open_topped_passenger(id));
+            assert!(register_open_topped_passenger(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.smudge_grid.as_ref(),
+                id
+            ));
             // A target to drop: Assign_Target(NULL) is the only writer here.
             let stored = crate::sim::mission::concrete_effects::assign_target_stored(
                 &sim.substrate.entities,

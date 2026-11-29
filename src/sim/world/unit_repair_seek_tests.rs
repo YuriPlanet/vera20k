@@ -1,6 +1,13 @@
 use super::*;
 use crate::sim::arena_fixture::{flood, rival_arena_with_size};
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::world_commands::decode_native_command_record;
+use crate::sim::world::world_commands::encode_megamission_record;
 
 const ARENA: u16 = 48;
 
@@ -9,15 +16,14 @@ const ARENA: u16 = 48;
 fn scene() -> Option<(Simulation, RuleSet, PathGrid)> {
     let rules = crate::rules::retail_ini_fixture::retail_battle_rules()?.rules;
     let mut sim = rival_arena_with_size(&rules, 0x0073_671F, ARENA);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
     sim.session.set_binary_frame_for_test(160);
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     Some((sim, rules, grid))
@@ -65,7 +71,7 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
     );
     let registry = crate::sim::tiberium::test_support::overlay_registry_with_land();
     for _ in 0..500 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), Some(registry), 33);
     }
     assert!(
@@ -114,10 +120,22 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
         MissionType::Repair,
         TargetKind::Entity(depot),
     );
-    let record = sim.encode_megamission_record(americans, &command).unwrap();
-    let directed = sim
-        .decode_native_command_record(&record, sim.session.tick())
-        .expect("Repair event decodes with its depot destination");
+    let record = encode_megamission_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        americans,
+        &command,
+    )
+    .unwrap();
+    let directed = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .expect("Repair event decodes with its depot destination");
     sim.advance_tick(&[directed], Some(&rules), Some(&grid), Some(registry), 33);
     assert_eq!(
         sim.substrate
@@ -150,7 +168,7 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
     // reach the native sale gate.
     let mut repair_service_ready = false;
     for _ in 0..800 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), Some(registry), 33);
         if sim.substrate.entities.get(depot).is_some_and(|building| {
             building.mission.current().known() == Some(MissionType::Repair)
@@ -189,7 +207,14 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         None,
         &mut FrameEffects::default(),
     );
-    let _ = crate::sim::team_script_vm::join_team_for_test(&mut sim, &[harvester], false, false);
+    let _ = crate::sim::team_script_vm::join_team_for_test(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &[harvester],
+        false,
+        false,
+    );
     assert!(
         sim.assign_target_represented(
             targeter,
@@ -210,13 +235,21 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         Some(depot),
         "ChangeOwner retains the explicit Repair contact"
     );
-    let expected_refund = crate::sim::production::techno_refund(&sim, &rules, harvester).unwrap();
+    let expected_refund = crate::sim::production::techno_refund(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &rules,
+        harvester,
+    )
+    .unwrap();
     let repair_cost =
         crate::sim::production::repair_step_cost(&rules, rules.object("HARV").unwrap());
     let credits_before = sim.houses[&russians].economy().credits();
 
     for _ in 0..8 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         if sim
             .substrate
@@ -316,7 +349,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         .unwrap_or(0)
         .max(0) as u32;
     for _ in 0..=next_visit_delay {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         if sim
             .substrate
@@ -362,7 +395,7 @@ fn a_human_owned_useless_harvester_is_not_sold() {
     let mut first_repair_step = false;
 
     for _ in 0..8 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         if sim
             .substrate
@@ -418,7 +451,13 @@ fn an_archive_destination_clears_a_stale_useless_latch_after_a_scan_miss() {
         .set_archive_target(Some(TargetKind::Cell(15, 15)));
     let now = sim.session.binary_frame();
     let readiness = crate::sim::mission::authority::LiveReadyInputProvider { rules: &rules };
-    sim.mission_queue_exact(
+    mission_queue_exact(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         harvester,
         MissionId::from_known(MissionType::Harvest),
         1,
@@ -529,7 +568,7 @@ fn map_repair_waits_without_nav_and_a_directed_event_completes_service() {
     let initial_health = sim.substrate.entities.get(tank).unwrap().health.current();
     let mut entered = false;
     for _ in 0..64 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         assert!(
             sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33)
                 .frame_committed
@@ -551,10 +590,22 @@ fn map_repair_waits_without_nav_and_a_directed_event_completes_service() {
         MissionType::Repair,
         TargetKind::Entity(depot),
     );
-    let record = sim.encode_megamission_record(owner, &directed).unwrap();
-    let directed = sim
-        .decode_native_command_record(&record, sim.session.tick())
-        .expect("native Repair event decodes with its depot destination");
+    let record = encode_megamission_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &directed,
+    )
+    .unwrap();
+    let directed = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .expect("native Repair event decodes with its depot destination");
     assert!(
         sim.advance_tick(&[directed], Some(&rules), Some(&grid), None, 33)
             .frame_committed
@@ -569,7 +620,7 @@ fn map_repair_waits_without_nav_and_a_directed_event_completes_service() {
         .known()
         == Some(MissionType::Enter);
     for _ in 0..3000 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         assert!(
             sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33)
                 .frame_committed
@@ -889,7 +940,13 @@ fn only_a_damaged_idle_computer_vehicle_seeks_repair() {
     );
     let move_ = MissionId::from_known(MissionType::Move);
     let now = sim.session.binary_frame();
-    let _ = sim.mission_queue_exact(
+    let _ = mission_queue_exact(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         busy,
         move_,
         0,
@@ -1039,7 +1096,7 @@ fn the_production_frame_sends_a_damaged_computer_tank_to_its_depot() {
     // (`0x00736473`).
     let mut seek_frame = None;
     for _ in 0..40 {
-        let commands = sim.take_due_commands();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         let unit = sim.substrate.entities.get(tank).unwrap();
         if unit.mission.queued() == enter {
@@ -1055,7 +1112,7 @@ fn the_production_frame_sends_a_damaged_computer_tank_to_its_depot() {
         sim.substrate.entities.get(tank).unwrap().archive_target(),
         Some(TargetKind::Cell(14, 20))
     );
-    let commands = sim.take_due_commands();
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
     sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
     assert_eq!(
         sim.substrate.entities.get(tank).unwrap().mission.current(),

@@ -44,8 +44,11 @@
 use crate::rules::object_type::FactoryType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::credit_income;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::NativeF32Bits;
@@ -211,7 +214,15 @@ impl Simulation {
         };
         if ares && object.infiltration_rules().custom {
             let arms = self.ares_infiltrated_by(building_id, owner, infiltrator, object, rules);
-            self.announce_infiltration(owner, infiltrator, InfiltrationEffect::Ares(arms), radar);
+            announce_infiltration(
+                &self.session,
+                &mut self.sound_events,
+                &self.houses,
+                owner,
+                infiltrator,
+                InfiltrationEffect::Ares(arms),
+                radar,
+            );
             return;
         }
         let effect = if object.radar {
@@ -272,31 +283,41 @@ impl Simulation {
         } else {
             InfiltrationEffect::None
         };
-        self.announce_infiltration(owner, infiltrator, effect, radar);
+        announce_infiltration(
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            owner,
+            infiltrator,
+            effect,
+            radar,
+        );
     }
+}
 
-    /// The radar event and EVA lines, asked for only when the owner or the
-    /// spy's house is a player's (`0x004571FE`, `0x0045720E`; Ares
-    /// `ControlledByPlayer` at `10012000`).
-    fn announce_infiltration(
-        &mut self,
-        owner: InternedId,
-        infiltrator: InternedId,
-        effect: InfiltrationEffect,
-        radar: RadarEventRequest,
-    ) {
-        if owner_is_human(&self.session, &self.houses, owner)
-            || owner_is_human(&self.session, &self.houses, infiltrator)
-        {
-            self.sound_events.emit(SimSoundEvent::BuildingInfiltrated {
-                owner,
-                infiltrator,
-                effect,
-                radar,
-            });
-        }
+/// The radar event and EVA lines, asked for only when the owner or the
+/// spy's house is a player's (`0x004571FE`, `0x0045720E`; Ares
+/// `ControlledByPlayer` at `10012000`).
+fn announce_infiltration(
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    owner: InternedId,
+    infiltrator: InternedId,
+    effect: InfiltrationEffect,
+    radar: RadarEventRequest,
+) {
+    if owner_is_human(session, houses, owner) || owner_is_human(session, houses, infiltrator) {
+        sounds.emit(SimSoundEvent::BuildingInfiltrated {
+            owner,
+            infiltrator,
+            effect,
+            radar,
+        });
     }
+}
 
+impl Simulation {
     /// The Ares arms of `BuildingExt::ExtData::InfiltratedBy @ 10012000`
     /// (hook `0x004571E0`) for a `SpyEffect.Custom=` building of `owner`
     /// entered by a spy of `infiltrator`, in its order. Each applies on its
@@ -382,7 +403,12 @@ impl Simulation {
             .and_then(|name| self.interner.get(name))
         {
             arms.super_granted = crate::sim::superweapon::spy_grant_super(
-                self,
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.power_states,
+                &mut self.super_weapons,
                 rules,
                 infiltrator,
                 type_id,

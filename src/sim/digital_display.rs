@@ -13,6 +13,7 @@
 
 use crate::rules::digital_display::DigitalInfoType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::capture_manager::capture_effective_count;
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
@@ -71,9 +72,13 @@ pub fn values_for_display(
         DigitalInfoType::Ammo => (entity.ammo()?.current(), object.ammo),
         DigitalInfoType::MindControl => {
             let manager = entity.capture_manager.as_ref()?;
-            let count = sim
-                .capture_effective_count(entity.stable_id(), rules)
-                .unwrap_or_else(|| manager.count());
+            let count = capture_effective_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                entity.stable_id(),
+                rules,
+            )
+            .unwrap_or_else(|| manager.count());
             (count, manager.max_control())
         }
         DigitalInfoType::Spawns => {

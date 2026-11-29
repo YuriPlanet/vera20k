@@ -236,6 +236,7 @@ use crate::sim::pathfinding::{BlockerNeighborCounts, PathGrid, search_steps};
 use crate::sim::radio::Contacts;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{EntryFacts, Simulation};
 
 /// The most registrations one turn of a live object pass takes: the turn of
@@ -749,9 +750,18 @@ fn heads_for_own_cell(
 impl Simulation {
     /// Batch the path searches from now on; see the module docs.
     pub fn batch_path_searches(&mut self) {
-        self.path_batch.get_or_insert_with(PathBatch::default);
+        batch_path_searches(&mut self.path_batch)
     }
+}
 
+/// Batch the path searches from now on; see the module docs.
+pub fn batch_path_searches(
+    path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
+) {
+    path_batch_slot.get_or_insert_with(PathBatch::default);
+}
+
+impl Simulation {
     /// Whether `id`'s `request` waits for the next frame's batch, as if its
     /// movement timer still ran. It does, and registers, when batching is
     /// on, the batch can search this map, `id` has no unclaimed answer this
@@ -977,7 +987,7 @@ impl Simulation {
         turn.extend(others);
         let searched = turn.len();
         let (turns, expanded, repaths_made, largest_search, beside) =
-            match self.path_grid_snapshot() {
+            match path_grid_snapshot(&self.path_grid) {
                 Some(grid) if self.overlay_grid.is_some() && self.resolved_terrain.is_some() => {
                     self.search_batch(&turn, repaths, bounds, rules, &grid, beside)
                 }
@@ -1042,17 +1052,36 @@ impl Simulation {
     /// What the latest path batch pass did: its own counts and durations.
     /// `None` while the simulation searches serially, since then no pass runs.
     pub fn path_batch_stats(&self) -> Option<PathBatchStats> {
-        Some(self.path_batch.as_ref()?.stats.stats())
+        path_batch_stats(self.path_batch.as_ref())
     }
+}
 
+/// What the latest path batch pass did: its own counts and durations.
+/// `None` while the simulation searches serially, since then no pass runs.
+pub fn path_batch_stats(
+    path_batch: Option<&crate::sim::movement::path_batch::PathBatch>,
+) -> Option<PathBatchStats> {
+    Some(path_batch?.stats.stats())
+}
+
+impl Simulation {
     /// Actor ids whose requests are waiting for the next live object pass.
     /// A Foot can register more than once in a pass; callers needing a set
     /// deduplicate this read-only projection of the existing pending queue.
     pub fn pending_path_search_actor_ids(&self) -> impl Iterator<Item = u64> + '_ {
-        self.path_batch
-            .iter()
-            .flat_map(|batch| batch.pending.iter().map(|&(id, _)| id))
+        pending_path_search_actor_ids(&self.path_batch)
     }
+}
+
+/// Actor ids whose requests are waiting for the next live object pass.
+/// A Foot can register more than once in a pass; callers needing a set
+/// deduplicate this read-only projection of the existing pending queue.
+pub fn pending_path_search_actor_ids(
+    path_batch_slot: &Option<crate::sim::movement::path_batch::PathBatch>,
+) -> impl Iterator<Item = u64> + '_ {
+    path_batch_slot
+        .iter()
+        .flat_map(|batch| batch.pending.iter().map(|&(id, _)| id))
 }
 
 /// Empty the batch's entry-fact tables ([`EntryFacts`]) before a batch of
@@ -1143,7 +1172,7 @@ impl Simulation {
         // draw; tests check it anyway, as a guard against a draw added
         // through some other owner.
         #[cfg(any(test, feature = "test-support"))]
-        let rng = sim.rng_state();
+        let rng = crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         // Urgency-2 re-paths route around every moving friendly and cost the
         // most by far (match bench: a median of ~720 expansions against ~70
         // for the rest), so they start first, then the urgency-1 ones, each
@@ -1212,7 +1241,11 @@ impl Simulation {
             |index| beside(sim, index),
         );
         #[cfg(any(test, feature = "test-support"))]
-        assert_eq!(rng, sim.rng_state(), "batched searches draw no RNG");
+        assert_eq!(
+            rng,
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            "batched searches draw no RNG"
+        );
         // Expansions the pass actually made, counted before the cut drops the
         // answers past the budget: that work was still done.
         let expanded: u64 = searched.iter().flatten().map(|entry| entry.1).sum();

@@ -66,11 +66,20 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::is_ally_by_object;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_strategy::update_anger_nodes;
+use crate::sim::house_threat::rebuild_house_spatial_threat;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::touch_log::live_read_check_enabled;
 use crate::sim::vision::RevealViewers;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LogicVector;
+use crate::sim::world::house_type_is_civilian;
+use crate::sim::world::local_player_defeated;
+use crate::sim::world::network_ai_alone;
 use crate::sim::world::{FrameEffects, ParanoidMaps, Simulation};
 
 /// The native ScenarioInit counter is nonzero during ReadScenarioINI's House
@@ -455,7 +464,16 @@ impl Simulation {
         self.house_alliances.replace(alliances);
         self.reveal_viewers.forget();
         for owner in changed {
-            self.rebuild_house_spatial_threat(owner, rules);
+            rebuild_house_spatial_threat(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.house_alliances,
+                &mut self.houses,
+                self.resolved_terrain.as_ref(),
+                owner,
+                rules,
+            );
         }
         if sight_changed {
             self.admit_alliance_sight(context);
@@ -491,7 +509,7 @@ impl Simulation {
         // to turn on together (`Simulation::network_ai_alone`); Can_Ally
         // refuses only an alliance that leaves no enemy, so two of three
         // left would gang up on the third.
-        if self.network_ai_alone() {
+        if network_ai_alone(&self.session, &self.houses) {
             return;
         }
         // Each bracket's walks visit only the maps that may change.
@@ -628,8 +646,8 @@ impl Simulation {
                 .houses
                 .get(&owner)
                 .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy()))
-            && !self.may_drop_targets(owner);
-        let edge_maps = self.maps_keyed_like(other);
+            && !may_drop_targets(&self.substrate.logic, &self.substrate.entities, owner);
+        let edge_maps = maps_keyed_like(&self.interner, &self.houses, other);
         let walks = self.open_alliance_walks(
             paranoid.as_deref_mut(),
             edge_maps,
@@ -645,7 +663,16 @@ impl Simulation {
             other,
             true,
         );
-        self.rebuild_house_spatial_threat(owner, rules);
+        rebuild_house_spatial_threat(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.house_alliances,
+            &mut self.houses,
+            self.resolved_terrain.as_ref(),
+            owner,
+            rules,
+        );
         // 0x004F9BBE..0x004F9BEA: the ally's anger is cancelled, which
         // rescans the enemy; 0x004F9BEF..0x004F9BFC: the ally is no enemy.
         let anger = self
@@ -721,39 +748,55 @@ impl Simulation {
                     let _ = self.assign_target_represented(id, None, rules, context.effects());
                 }
             }
-            self.announce_alliance(owner, other, true, announce);
+            announce_alliance(
+                &self.interner,
+                &self.session,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                owner,
+                other,
+                true,
+                announce,
+            );
         }
         // 0x004F9F46..0x004F9F4F: both arms end in the re-admission bracket.
         self.close_alliance_walks(walks, paranoid, context);
     }
+}
 
-    /// Whether Make_Ally's live tail may pass one of `owner`'s Technos to
-    /// Assign_Target (`0x004F9C7F..0x004F9D48`): one out of limbo with a
-    /// Techno target, whoever owns it.
-    fn may_drop_targets(&self, owner: InternedId) -> bool {
-        self.logic_order().iter().any(|&id| {
-            self.substrate.entities.get(id).is_some_and(|entity| {
-                entity.owner() == owner
-                    && entity.is_ai_alive()
-                    && !entity.lifecycle.in_limbo()
-                    && matches!(entity.attack_target.target(), Some(TargetKind::Entity(_)))
-            })
+/// Whether Make_Ally's live tail may pass one of `owner`'s Technos to
+/// Assign_Target (`0x004F9C7F..0x004F9D48`): one out of limbo with a
+/// Techno target, whoever owns it.
+fn may_drop_targets(logic: &LogicVector, entities: &EntityStore, owner: InternedId) -> bool {
+    logic.as_slice().iter().any(|&id| {
+        entities.get(id).is_some_and(|entity| {
+            entity.owner() == owner
+                && entity.is_ai_alive()
+                && !entity.lifecycle.in_limbo()
+                && matches!(entity.attack_target.target(), Some(TargetKind::Entity(_)))
         })
-    }
+    })
+}
 
-    /// The maps whose alliance reads change when a House's mask gains or
-    /// loses `house`: each House the graph keys by `house`'s name
-    /// ([`normalize_house_name`]).
-    fn maps_keyed_like(&self, house: InternedId) -> BTreeSet<InternedId> {
-        let key = normalize_house_name(self.interner.resolve(house));
-        self.houses
-            .order()
-            .iter()
-            .copied()
-            .filter(|&peer| normalize_house_name(self.interner.resolve(peer)) == key)
-            .collect()
-    }
+/// The maps whose alliance reads change when a House's mask gains or
+/// loses `house`: each House the graph keys by `house`'s name
+/// ([`normalize_house_name`]).
+fn maps_keyed_like(
+    interner: &StringInterner,
+    houses: &Houses,
+    house: InternedId,
+) -> BTreeSet<InternedId> {
+    let key = normalize_house_name(interner.resolve(house));
+    houses
+        .order()
+        .iter()
+        .copied()
+        .filter(|&peer| normalize_house_name(interner.resolve(peer)) == key)
+        .collect()
+}
 
+impl Simulation {
     /// `HouseClass::Make_Enemy @ 0x004F9F90`. Only the ALLY event passes
     /// `announce` (`0x004C6E08`).
     pub(crate) fn make_enemy(
@@ -796,8 +839,8 @@ impl Simulation {
         // and may take `owner` from `other`'s.
         let mut edge_maps = BTreeSet::new();
         if is_ally_by_object(Some(&self.house_alliances), &self.interner, owner, other) {
-            edge_maps = self.maps_keyed_like(other);
-            edge_maps.extend(self.maps_keyed_like(owner));
+            edge_maps = maps_keyed_like(&self.interner, &self.houses, other);
+            edge_maps.extend(maps_keyed_like(&self.interner, &self.houses, owner));
         }
         let walks =
             self.open_alliance_walks(paranoid.as_deref_mut(), edge_maps, true, context.reborrow());
@@ -823,7 +866,16 @@ impl Simulation {
                 other,
                 false,
             );
-            self.rebuild_house_spatial_threat(owner, rules);
+            rebuild_house_spatial_threat(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.house_alliances,
+                &mut self.houses,
+                self.resolved_terrain.as_ref(),
+                owner,
+                rules,
+            );
             // 0x004FA067..0x004FA0DF: the other house breaks its side too, then
             // rescans its enemy: native passes it as both house and peer, and a
             // house holds no anger node of its own.
@@ -837,7 +889,16 @@ impl Simulation {
                     owner,
                     false,
                 );
-                self.rebuild_house_spatial_threat(other, rules);
+                rebuild_house_spatial_threat(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    self.resolved_terrain.as_ref(),
+                    other,
+                    rules,
+                );
                 update_anger_nodes(
                     &mut self.houses,
                     &self.house_alliances,
@@ -851,81 +912,92 @@ impl Simulation {
                 );
             }
             if !self.object_placement_scope_active() {
-                self.announce_alliance(owner, other, false, announce && both);
+                announce_alliance(
+                    &self.interner,
+                    &self.session,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    owner,
+                    other,
+                    false,
+                    announce && both,
+                );
             }
         }
         //4FA1DA is shared by changed-edge and no-edge paths.
         self.close_alliance_walks(walks, paranoid, context);
     }
+}
 
-    /// The human tail of MakeAlly (`0x004F9D4E..0x004F9F35`) and MakeEnemy
-    /// (`0x004FA0E4..0x004FA1D5`), outside initialization. Every client
-    /// prints `TXT_HAS_ALLIED` / `TXT_AT_WAR` with both UI names when the
-    /// sender is human in a nonzero mode (MakeAlly also needs a target that
-    /// is not MultiplayPassive). The EVA line depends on the local House, so
-    /// it is chosen here, at the call, against the graph as it now stands.
-    /// `voice` is `announce`, and for a break also that both sides broke.
-    fn announce_alliance(
-        &mut self,
-        owner: InternedId,
-        other: InternedId,
-        formed: bool,
-        voice: bool,
-    ) {
-        let uses_match_diplomacy = !self.session.rule_policy().uses_campaign_diplomacy();
-        let human = self
-            .houses
-            .get(&owner)
-            .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy()));
-        let passive_target = self
-            .houses
-            .get(&other)
-            .is_some_and(|house| house.multiplay_passive());
-        let line = uses_match_diplomacy && human && (!formed || !passive_target);
-        let local = self.session.current_house();
-        let allied = |asker, house| {
-            is_ally_by_object(Some(&self.house_alliances), &self.interner, asker, house)
-        };
-        // Every voice sits inside the line's gate (0x004F9D72..0x004F9D8D and
-        // 0x004FA0EB..0x004FA106 jump past both).
-        let eva = match (voice && line, formed, local) {
-            (false, _, _) | (_, _, None) => None,
-            // 0x004F9E01..0x004F9E85: the alliance is now mutual.
-            (true, true, Some(local)) if allied(other, owner) => {
-                if self.local_player_defeated() {
-                    None
-                } else if allied(local, other) && allied(local, owner) {
-                    Some(crate::sim::world::AllianceEva::Formed)
-                } else {
-                    Some(crate::sim::world::AllianceEva::EnemyFormed)
-                }
+/// The human tail of MakeAlly (`0x004F9D4E..0x004F9F35`) and MakeEnemy
+/// (`0x004FA0E4..0x004FA1D5`), outside initialization. Every client
+/// prints `TXT_HAS_ALLIED` / `TXT_AT_WAR` with both UI names when the
+/// sender is human in a nonzero mode (MakeAlly also needs a target that
+/// is not MultiplayPassive). The EVA line depends on the local House, so
+/// it is chosen here, at the call, against the graph as it now stands.
+/// `voice` is `announce`, and for a break also that both sides broke.
+fn announce_alliance(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    owner: InternedId,
+    other: InternedId,
+    formed: bool,
+    voice: bool,
+) {
+    let uses_match_diplomacy = !session.rule_policy().uses_campaign_diplomacy();
+    let human = houses
+        .get(&owner)
+        .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+    let passive_target = houses
+        .get(&other)
+        .is_some_and(|house| house.multiplay_passive());
+    let line = uses_match_diplomacy && human && (!formed || !passive_target);
+    let local = session.current_house();
+    let allied = |asker, house| is_ally_by_object(Some(alliances), interner, asker, house);
+    // Every voice sits inside the line's gate (0x004F9D72..0x004F9D8D and
+    // 0x004FA0EB..0x004FA106 jump past both).
+    let eva = match (voice && line, formed, local) {
+        (false, _, _) | (_, _, None) => None,
+        // 0x004F9E01..0x004F9E85: the alliance is now mutual.
+        (true, true, Some(local)) if allied(other, owner) => {
+            if local_player_defeated(session, houses) {
+                None
+            } else if allied(local, other) && allied(local, owner) {
+                Some(crate::sim::world::AllianceEva::Formed)
+            } else {
+                Some(crate::sim::world::AllianceEva::EnemyFormed)
             }
-            // 0x004F9E8A..0x004F9F35: one way, only the two Houses hear it.
-            (true, true, Some(local)) if local == owner => {
-                Some(crate::sim::world::AllianceEva::Requesting)
-            }
-            (true, true, Some(local)) if local == other => {
-                Some(crate::sim::world::AllianceEva::Requested)
-            }
-            (true, true, _) => None,
-            // 0x004FA186..0x004FA1D5.
-            (true, false, Some(local)) if local == owner || local == other => {
-                Some(crate::sim::world::AllianceEva::Broken)
-            }
-            (true, false, _) => None,
-        };
-        if line || eva.is_some() {
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::AllianceChanged {
-                    owner,
-                    other,
-                    formed,
-                    line,
-                    eva,
-                });
         }
+        // 0x004F9E8A..0x004F9F35: one way, only the two Houses hear it.
+        (true, true, Some(local)) if local == owner => {
+            Some(crate::sim::world::AllianceEva::Requesting)
+        }
+        (true, true, Some(local)) if local == other => {
+            Some(crate::sim::world::AllianceEva::Requested)
+        }
+        (true, true, _) => None,
+        // 0x004FA186..0x004FA1D5.
+        (true, false, Some(local)) if local == owner || local == other => {
+            Some(crate::sim::world::AllianceEva::Broken)
+        }
+        (true, false, _) => None,
+    };
+    if line || eva.is_some() {
+        sounds.emit(crate::sim::world::SimSoundEvent::AllianceChanged {
+            owner,
+            other,
+            formed,
+            line,
+            eva,
+        });
     }
+}
 
+impl Simulation {
     /// `HouseClass::Can_Ally @ 0x00501540`, including its initialization gate.
     fn can_ally(&self, owner: InternedId, other: InternedId, rules: &RuleSet) -> bool {
         // 0x00501548..0x00501579: itself, or an existing ally.
@@ -938,7 +1010,7 @@ impl Simulation {
         // 0x0050157C..0x0050159E: a house type of the `Civilian` side, in a
         // nonzero game mode.
         if !self.session.rule_policy().uses_campaign_diplomacy()
-            && self.house_type_is_civilian(other, rules)
+            && house_type_is_civilian(&self.interner, &self.houses, other, rules)
         {
             return false;
         }

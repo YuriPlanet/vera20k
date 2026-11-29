@@ -588,7 +588,12 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
             spread(actors, &targets, 1)
                 .into_iter()
                 .filter(|&(actor, _target)| {
-                    crate::sim::docking::bunker_link::can_auto_deploy_here(sim, actor, rules)
+                    crate::sim::docking::bunker_link::can_auto_deploy_here(
+                        sim.entities(),
+                        sim.interner(),
+                        actor,
+                        rules,
+                    )
                 })
                 .map(|(actor, target)| Command::MegaMission {
                     entity_id: actor,

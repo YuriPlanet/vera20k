@@ -3,6 +3,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::power_system::PowerState;
 use crate::sim::rng::SimRng;
+use crate::sim::world::install_session_admission;
 use serde_json::Value;
 
 fn oracle() -> &'static Value {
@@ -61,7 +62,8 @@ fn suggest_new_object_matches_original_raw_factory_dispatch_table() {
             _ => panic!("unreviewed native jump target {entry:x}"),
         };
         assert_eq!(
-            suggest_new_object(&sim, &rules, owner, rtti, false).map(|object| object.id.as_str()),
+            suggest_new_object(&sim.houses, &rules, owner, rtti, false)
+                .map(|object| object.id.as_str()),
             expected,
             "{row}"
         );
@@ -126,7 +128,7 @@ fn managed_ai_base_controls_reservation_and_production_together() {
         (campaign, campaign_rules.with_uses_ai_economy(true), true, 0),
     ] {
         let (mut sim, owner) = computer_house(false);
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
         sim.houses
             .get_mut(&owner)
             .unwrap()
@@ -708,7 +710,9 @@ fn a_unit_of_the_house_on_the_site_makes_the_yard_try_later() {
     }
     assert!(sim.substrate.entities.get(tank).is_some());
     let mut retained = sim.clone();
-    retained.install_session_admission(
+    install_session_admission(
+        &mut retained.session,
+        &mut retained.mapgen_rng,
         crate::sim::scenario_session::ScenarioGameMode::Skirmish,
         None,
         sim.session
@@ -829,12 +833,12 @@ fn a_naval_producer_reads_its_own_vehicle_choice() {
     sim.houses.register(house);
 
     assert_eq!(
-        suggest_new_object(&sim, &rules, owner, unit_type_rtti, false)
+        suggest_new_object(&sim.houses, &rules, owner, unit_type_rtti, false)
             .map(|object| object.id.as_str()),
         Some("U"),
         "a land producer keeps the land channel"
     );
-    let naval = suggest_new_object(&sim, &rules, owner, unit_type_rtti, true)
+    let naval = suggest_new_object(&sim.houses, &rules, owner, unit_type_rtti, true)
         .map(|object| object.id.as_str());
     assert_eq!(
         naval,

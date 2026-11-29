@@ -3,9 +3,15 @@
 
 use super::*;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::set_anim_owner_object;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::retain_anim_cell_light;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::cost_of;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Value};
 use crate::util::retail_trig::TrigTable;
@@ -276,7 +282,17 @@ impl Simulation {
             4 => {
                 self.substrate.write_grapple_roll(victim, SimFixed::ZERO);
                 self.grapple_splashes(victim, origin, rules);
-                if warhead.culling && self.grapple_cull_admitted(owner, victim, warhead, rules) {
+                if warhead.culling
+                    && grapple_cull_admitted(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &mut self.scenario_rng,
+                        owner,
+                        victim,
+                        warhead,
+                        rules,
+                    )
+                {
                     self.grapple_cull(owner, victim, rules, effects);
                     return;
                 }
@@ -322,7 +338,15 @@ impl Simulation {
             .anim(anim)
             .is_some_and(|anim| anim.owner_entity() != Some(victim))
         {
-            self.set_anim_owner_object(anim, Some(victim), rules);
+            set_anim_owner_object(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                anim,
+                Some(victim),
+                rules,
+            );
             if let Some(source) = self.substrate.entities.get(owner) {
                 self.substrate
                     .anims
@@ -336,7 +360,7 @@ impl Simulation {
                 .get(victim)
                 .map(|entity| (entity.position.rx(), entity.position.ry()));
             if let Some(cell) = cell {
-                self.retain_anim_cell_light(anim, Some(cell));
+                retain_anim_cell_light(&mut self.lighting_sources, anim, Some(cell));
             }
         }
     }
@@ -411,58 +435,57 @@ impl Simulation {
             log::debug!("grapple effect [{name}] did not construct: {error}");
         }
     }
+}
 
-    fn grapple_cull_admitted(
-        &mut self,
-        owner: u64,
-        victim: u64,
-        warhead: &crate::rules::warhead_type::WarheadType,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(target) = self.substrate.entities.get(victim) else {
+fn grapple_cull_admitted(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    owner: u64,
+    victim: u64,
+    warhead: &crate::rules::warhead_type::WarheadType,
+    rules: &RuleSet,
+) -> bool {
+    let Some(target) = entities.get(victim) else {
+        return false;
+    };
+    let Some(kind) = interner.object_type(target.type_ref(), rules) else {
+        return false;
+    };
+    // Ares ParasiteClass_UpdateSquiddy_Culling (10053AC0, hook 0x629BC0)
+    // replaces the red/elite-at-yellow test with CanCull 10052590.
+    let admitted = if rules.ares() {
+        let (health, strength) = (target.health, kind.strength);
+        let Some(veterancy) = entities.get(owner).map(|source| source.veterancy.raw()) else {
             return false;
         };
-        let Some(kind) = self.object_type(target.type_ref(), rules) else {
-            return false;
-        };
-        // Ares ParasiteClass_UpdateSquiddy_Culling (10053AC0, hook 0x629BC0)
-        // replaces the red/elite-at-yellow test with CanCull 10052590.
-        let admitted = if rules.ares() {
-            let (health, strength) = (target.health, kind.strength);
-            let Some(veterancy) = self
-                .substrate
-                .entities
-                .get(owner)
-                .map(|source| source.veterancy.raw())
-            else {
-                return false;
-            };
-            crate::sim::combat::object_health::ares_can_cull(
-                warhead,
-                veterancy,
-                health,
-                strength,
-                rules.general.condition_red,
-                rules.general.condition_yellow,
-                &mut self.scenario_rng,
-            )
-        } else {
-            match crate::sim::combat::health_category(
-                target.health.current(),
-                kind.strength,
-                rules.general.condition_red,
-                rules.general.condition_yellow,
-            ) {
-                0 => true,
-                1 => self.substrate.entities.get(owner).is_some_and(|source| {
-                    super::super::veterancy::raw_is_elite(source.veterancy.raw())
-                }),
-                _ => false,
-            }
-        };
-        admitted
-    }
+        crate::sim::combat::object_health::ares_can_cull(
+            warhead,
+            veterancy,
+            health,
+            strength,
+            rules.general.condition_red,
+            rules.general.condition_yellow,
+            &mut *rng,
+        )
+    } else {
+        match crate::sim::combat::health_category(
+            target.health.current(),
+            kind.strength,
+            rules.general.condition_red,
+            rules.general.condition_yellow,
+        ) {
+            0 => true,
+            1 => entities.get(owner).is_some_and(|source| {
+                super::super::veterancy::raw_is_elite(source.veterancy.raw())
+            }),
+            _ => false,
+        }
+    };
+    admitted
+}
 
+impl Simulation {
     fn grapple_cull(
         &mut self,
         owner: u64,
@@ -482,8 +505,20 @@ impl Simulation {
         let Some(target_type) = self.object_type(target.type_ref(), rules) else {
             return;
         };
-        let source_cost = self.cost_of(source.owner(), source_type, rules);
-        let target_cost = self.cost_of(target.owner(), target_type, rules);
+        let source_cost = cost_of(
+            &self.interner,
+            &self.houses,
+            source.owner(),
+            source_type,
+            rules,
+        );
+        let target_cost = cost_of(
+            &self.interner,
+            &self.houses,
+            target.owner(),
+            target_type,
+            rules,
+        );
         // Ares 10053AC0 resumes past this experience block (0x629C5D) when
         // the victim's house counts the squid's house an ally (the owner
         // itself included), else at the block (0x629BF3).

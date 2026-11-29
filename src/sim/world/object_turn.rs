@@ -6,10 +6,36 @@
 
 use super::{Simulation, techno_ai};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
+use crate::sim::cloak_disguise::update_unit_disguise;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_motion_active;
+use crate::sim::intern::StringInterner;
+use crate::sim::limpet::wrap_drone_stage;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::{self, teleport_movement};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::world::lifecycle::lose_projectile_targets;
+use crate::sim::world::playfield_membership::promote_balloon_playfield_membership_before_process;
+#[cfg(debug_assertions)]
+use crate::sim::world::quiet_units::check_quiet;
+use crate::sim::world::shroud_refresh::fog_viewers;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::steady_ai::mark_resting_after_pass;
+use crate::sim::world::techno_ai::batched_scan_objects;
+use crate::sim::world::techno_ai::batched_scans;
+use crate::sim::world::techno_ai::finish_batched_scans;
+use crate::sim::world::techno_ai::install_scan_answers;
+use crate::sim::world::techno_ai::object_ai_post_movement_promote_one;
+use crate::sim::world::turn_streams::begin_turn_streams;
+use crate::sim::world::turn_streams::end_turn_streams;
+use crate::sim::world::turn_streams::enter_turn_stream;
+use crate::sim::world::turn_streams::leave_turn_stream;
 use crate::sim::world::world_spawn::entity_object_type;
 
 /// Whether this Foot visit reaches the shared body-counter cadence.
@@ -131,13 +157,16 @@ impl LocomotorProcess {
 
 /// Whether Kratos freezes this object's movement: its type is a `Wreck`
 /// (`kratos_freeze`) in a game that plays Kratos.
-fn frozen_for_movement(sim: &Simulation, stable_id: u64, rules: &RuleSet) -> bool {
+fn frozen_for_movement(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    stable_id: u64,
+    rules: &RuleSet,
+) -> bool {
     rules.kratos()
-        && sim
-            .substrate
-            .entities
+        && entities
             .get(stable_id)
-            .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
+            .and_then(|entity| entity_object_type(interner, entity, rules))
             .is_some_and(|object| object.kratos_freeze().frozen())
 }
 
@@ -177,7 +206,11 @@ impl Simulation {
             return Ok(false);
         };
         let coord = movement::ground_pose::position_world_coord(&infantry.position);
-        let Some(building_id) = self.ground_building_in_cell(infantry) else {
+        let Some(building_id) = ground_building_in_cell(
+            &self.substrate.occupancy,
+            self.resolved_terrain.as_ref(),
+            infantry,
+        ) else {
             return Ok(false);
         };
         let Some(building) = self.substrate.entities.get(building_id) else {
@@ -240,29 +273,30 @@ impl Simulation {
             effects,
         )
     }
+}
 
-    /// The first ground Building in the cell under `infantry`'s physical
-    /// location (Object+9C, not the virtual+4C navigation or bridge XY), which
-    /// [`Self::scatter_idle_infantry_from_building`] scatters it out of. A
-    /// sleeping infantryman is woken by one (`world::idle_sleep`).
-    pub(super) fn ground_building_in_cell(
-        &self,
-        infantry: &crate::sim::game_entity::GameEntity,
-    ) -> Option<u64> {
-        use crate::map::cell_index::NativeCellIdentity;
-        use crate::sim::movement::locomotor::MovementLayer;
-        let terrain = self.resolved_terrain.as_ref()?;
-        let coord = movement::ground_pose::position_world_coord(&infantry.position);
-        let cell = terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16));
-        let NativeCellIdentity::Real(index) = cell else {
-            return None;
-        };
-        let c = &terrain.cells()[index];
-        self.substrate
-            .occupancy
-            .first_building_on_layer(c.rx, c.ry, MovementLayer::Ground)
-    }
+/// The first ground Building in the cell under `infantry`'s physical
+/// location (Object+9C, not the virtual+4C navigation or bridge XY), which
+/// [`Self::scatter_idle_infantry_from_building`] scatters it out of. A
+/// sleeping infantryman is woken by one (`world::idle_sleep`).
+pub(super) fn ground_building_in_cell(
+    occupancy: &OccupancyGrid,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    infantry: &crate::sim::game_entity::GameEntity,
+) -> Option<u64> {
+    use crate::map::cell_index::NativeCellIdentity;
+    use crate::sim::movement::locomotor::MovementLayer;
+    let terrain = resolved_terrain?;
+    let coord = movement::ground_pose::position_world_coord(&infantry.position);
+    let cell = terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16));
+    let NativeCellIdentity::Real(index) = cell else {
+        return None;
+    };
+    let c = &terrain.cells()[index];
+    occupancy.first_building_on_layer(c.rx, c.ry, MovementLayer::Ground)
+}
 
+impl Simulation {
     /// FootClass::AI's one call of the active locomotor's Process
     /// (`0x004DA877`, `ILocomotion` vtable `+0x40`).
     ///
@@ -311,7 +345,7 @@ impl Simulation {
         // Wasm module movement (`ext_modules::motion`): a `Push` or a
         // `MoveFrame` answer takes the frame of a ground mover whose
         // locomotor has no step in flight, in place of its Process.
-        if self.module_motion_active()
+        if module_motion_active(&self.trigger_runtime, &self.ext_modules)
             && let Some(module) =
                 self.module_locomotor_frame(stable_id, rules, overlay_registry, &mut ctx.effects)?
         {
@@ -375,7 +409,7 @@ impl Simulation {
     ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
         // Kratos `Wreck` (`kratos_freeze`): a frozen aircraft holds its
         // position and heading as the ground arm does.
-        if frozen_for_movement(self, stable_id, rules) {
+        if frozen_for_movement(&self.substrate.entities, &self.interner, stable_id, rules) {
             return Ok(LocomotorProcess::admitted());
         }
         let mut process = LocomotorProcess::admitted();
@@ -482,7 +516,19 @@ impl Simulation {
             sim.stop_all_targeting_on_detach(stable_id, rules, &mut ctx.effects);
             // 7193CC..7193F4: walk the Bullet array backwards before WarpOut,
             // Mark(UP), or relocation changes the target's original pose.
-            sim.lose_projectile_targets(stable_id, rules);
+            lose_projectile_targets(
+                &sim.substrate.entities,
+                &sim.substrate.spotlights,
+                &sim.substrate.particle_systems,
+                &sim.interner,
+                &sim.terrain_objects,
+                *sim.object_placement_scope_depth,
+                &mut sim.projectiles,
+                sim.resolved_terrain.as_ref(),
+                sim.smudge_grid.as_ref(),
+                stable_id,
+                rules,
+            );
             // `0x00719442`: the departure WarpOut at its Location.
             sim.teleport_warp_out(stable_id, rules);
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
@@ -617,7 +663,7 @@ impl Simulation {
         grid: Option<&crate::sim::pathfinding::PathGrid>,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> Result<movement::MovementTickStats, super::FrameAdvanceError> {
-        self.install_fixture_path_grid(grid);
+        install_fixture_path_grid(&mut self.path_grid, grid);
         self.process_ground_locomotor_stats_for_test(id, rules, registry)
     }
 
@@ -667,7 +713,7 @@ impl Simulation {
         // Kratos `Wreck` (`kratos_freeze`): a frozen type never advances its
         // locomotor, so it keeps its coordinate, facing and pending route
         // untouched (`TechnoStatus::OnUpdate_Freeze` stops it every update).
-        if frozen_for_movement(self, stable_id, rules) {
+        if frozen_for_movement(&self.substrate.entities, &self.interner, stable_id, rules) {
             return Ok(GroundLocomotorOutcome {
                 movement: Default::default(),
                 bridge_state_changed: false,
@@ -676,7 +722,12 @@ impl Simulation {
         // Sleep-check keeps the full native Process in the loop.
         if !self.idle_sleep.check && self.substrate.entities.is_locomotor_resting(stable_id) {
             self.idle_sleep.locomotor += 1;
-            self.sample_ground_locomotor_slope(stable_id);
+            sample_ground_locomotor_slope(
+                &mut self.substrate.entities,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                stable_id,
+            );
             return Ok(GroundLocomotorOutcome::default());
         }
         self.complete_pending_order(stable_id, rules, effects);
@@ -724,35 +775,36 @@ impl Simulation {
         }
         result
     }
+}
 
-    /// Drive4B050B..0557 / Ship69FC1B..FC67 samples the containing cell
-    /// slope before any active-track, destination or turn return.
-    fn sample_ground_locomotor_slope(&mut self, stable_id: u64) {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return;
-        };
-        if movement::slope_transition::state_for_entity(entity).is_none() {
-            return;
-        }
-        let Some(slope) = self
-            .resolved_terrain
-            .as_ref()
-            .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
-            .map(|cell| cell.slope_type)
-        else {
-            return;
-        };
-        if let Some(entity) = self.substrate.entities.get_mut_if(stable_id, |entity| {
-            movement::slope_transition::process_entry_changes(entity, slope)
-        }) {
-            movement::slope_transition::sample_process_entry(
-                entity,
-                slope,
-                self.session.binary_frame(),
-            );
-        }
+/// Drive4B050B..0557 / Ship69FC1B..FC67 samples the containing cell
+/// slope before any active-track, destination or turn return.
+fn sample_ground_locomotor_slope(
+    entities: &mut EntityStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    stable_id: u64,
+) {
+    let Some(entity) = entities.get(stable_id) else {
+        return;
+    };
+    if movement::slope_transition::state_for_entity(entity).is_none() {
+        return;
     }
+    let Some(slope) = resolved_terrain
+        .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
+        .map(|cell| cell.slope_type)
+    else {
+        return;
+    };
+    if let Some(entity) = entities.get_mut_if(stable_id, |entity| {
+        movement::slope_transition::process_entry_changes(entity, slope)
+    }) {
+        movement::slope_transition::sample_process_entry(entity, slope, binary_frame);
+    }
+}
 
+impl Simulation {
     fn process_ground_movement(
         &mut self,
         stable_id: u64,
@@ -772,7 +824,12 @@ impl Simulation {
             outcome.movement.movers_total += 1;
             return Ok(outcome);
         }
-        sim.sample_ground_locomotor_slope(stable_id);
+        sample_ground_locomotor_slope(
+            &mut sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            stable_id,
+        );
         match sim.process_track_turn(
             stable_id,
             rules,
@@ -820,7 +877,13 @@ impl Simulation {
                     .map_err(|cause| frame_error(sim, cause))?;
                 if outcome == movement::FootPathOutcome::Resume {
                     pending_movement.reenter_mover(
-                        sim,
+                        sim.playfield_bounds(),
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        &sim.houses,
+                        sim.path_grid.as_deref(),
+                        sim.resolved_terrain.as_ref(),
+                        sim.session.binary_frame(),
                         movement::movement_tick::MoverReentry::FootPath(request),
                         rules,
                     );
@@ -913,7 +976,13 @@ impl Simulation {
                 break;
             }
             pending_movement.reenter_mover(
-                sim,
+                sim.playfield_bounds(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
                 movement::movement_tick::MoverReentry::AfterTrackEnd(invocation.entity_id),
                 rules,
             );
@@ -1036,9 +1105,15 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) {
-        let scans = self.batched_scans(rules, overlay_registry);
+        let scans = batched_scans(
+            self.scan_batch.as_ref(),
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            rules,
+            overlay_registry,
+        );
         let objects = if scans.is_some() {
-            self.batched_scan_objects()
+            batched_scan_objects(&self.substrate.logic)
         } else {
             0
         };
@@ -1054,7 +1129,7 @@ impl Simulation {
             }
         };
         if scans.is_some() {
-            self.install_scan_answers(scanned);
+            install_scan_answers(&mut self.scan_batch, scanned);
         }
     }
 
@@ -1066,7 +1141,11 @@ impl Simulation {
     ) -> Result<LiveObjectPassOutcome, super::FrameAdvanceError> {
         // The pass's key for its turns' own streams, drawn on every frame
         // alike (`world::turn_streams`, sim-scale).
-        self.begin_turn_streams();
+        begin_turn_streams(
+            &mut self.scenario_rng,
+            *self.turn_streams,
+            self.session.binary_frame(),
+        );
         self.answer_batched_work(rules, overlay_registry);
         let mut object_ctx = techno_ai::ObjectAiCtx {
             effects: effects.reborrow(),
@@ -1090,7 +1169,7 @@ impl Simulation {
         }
         // The pass's sight walks ask the client maps once, and each owner's
         // viewers once until the ally graph changes (`vision::RevealViewers`).
-        let clients = self.fog_viewers();
+        let clients = fog_viewers(&self.session, &self.houses, &self.reveal_viewers);
         self.reveal_viewers.begin(clients);
         // Its garrisonable civilian buildings walk the Houses for the
         // Civilian-side one once between them (`CivilianSideHouse`).
@@ -1140,19 +1219,31 @@ impl Simulation {
         let walked = self.try_for_each_live_object::<super::FrameAdvanceError>(|sim, stable_id| {
             // The slot's visit, and everything it calls, draws from its
             // object's own stream (`world::turn_streams`).
-            sim.enter_turn_stream(stable_id);
+            enter_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
             let visited = visit(sim, stable_id);
-            sim.leave_turn_stream(stable_id);
+            leave_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
             visited
         });
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();
         self.civilian_house_memo.end();
         finish_batched_path_searches(&mut self.path_batch);
-        self.finish_batched_scans();
-        self.end_turn_streams();
+        finish_batched_scans(&mut self.scan_batch);
+        end_turn_streams(&mut self.scenario_rng, *self.turn_streams);
         walked?;
-        self.mark_resting_after_pass(rules);
+        mark_resting_after_pass(
+            &self.substrate.logic,
+            &self.substrate.hidden_occupation,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.object_custom_sounds,
+            &self.houses,
+            &self.idle_sleep,
+            self.resolved_terrain.as_ref(),
+            rules,
+        );
         Ok(outcome)
     }
 
@@ -1190,7 +1281,14 @@ impl Simulation {
         let quiet = |sim: &Simulation| entered_quiet && sim.quiet(stable_id);
         #[cfg(debug_assertions)]
         if entered_quiet {
-            sim.check_quiet(stable_id, rules);
+            check_quiet(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.session.binary_frame(),
+                stable_id,
+                rules,
+            );
         }
         let _building_area = was_structure
             .then(|| crate::sim::frame_profile::area(crate::sim::frame_profile::phase::BUILDINGS));
@@ -1277,7 +1375,15 @@ impl Simulation {
                 overlay_registry,
                 &mut object_ctx.effects,
             );
-            sim.ares_foot_tiberium_heal(stable_id, rules);
+            ares_foot_tiberium_heal(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                stable_id,
+                rules,
+            );
             if sim
                 .substrate
                 .entities
@@ -1333,7 +1439,14 @@ impl Simulation {
         if !tube_active_at_entry {
             // Foot4DA63B..670 precedes the high-flight sight block and
             // Process. Cruise crossing itself has no PerCell promotion.
-            sim.promote_balloon_playfield_membership_before_process(stable_id, rules);
+            promote_balloon_playfield_membership_before_process(
+                sim.playfield_bounds(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                stable_id,
+                rules,
+            );
             sim.refresh_high_flying_sight_before_process(stable_id, rules, &mut object_ctx.effects);
             sim.dispatch_airborne_cell_tag_event(
                 stable_id,
@@ -1486,7 +1599,16 @@ impl Simulation {
         }
         // FootClass::AI 0x004DAE5F..0x004DAEC3: the active IPiggyback ends
         // when its Is_Ok_To_End allows.
-        sim.try_end_piggyback(stable_id, rules);
+        try_end_piggyback(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            stable_id,
+            rules,
+        );
         // Foot4DAECA clears the transient draw lift after piggyback callbacks,
         // before the warp-in/pending-entry predicate and ParasiteAI.
         if let Some(entity) = sim
@@ -1506,13 +1628,23 @@ impl Simulation {
 
         // Unit73649C follows the complete Foot tail. Its disguise pick must
         // follow Foot's own Scenario draws and precede Unit's firing suffix.
-        sim.update_unit_disguise(stable_id, rules)
-            .map_err(|cause| super::FrameAdvanceError {
-                tick: sim.session.tick(),
-                binary_frame: sim.session.binary_frame(),
-                entity_id: stable_id,
-                cause,
-            })?;
+        update_unit_disguise(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            stable_id,
+            rules,
+        )
+        .map_err(|cause| super::FrameAdvanceError {
+            tick: sim.session.tick(),
+            binary_frame: sim.session.binary_frame(),
+            entity_id: stable_id,
+            cause,
+        })?;
 
         // FootClass::AI4DA806..4DAEF3 adds no PerCell for a bare coordinate
         // change. Keep sensors/uncloak/Temporal under actual class arrivals;
@@ -1629,7 +1761,7 @@ impl Simulation {
             // Unit73666B..736685: a visceroid's UpdateVisceroid737180.
             sim.unit_update_visceroid(stable_id, rules, &mut object_ctx.effects);
             // Firestorm 2.0 follows it with the Limpet Drone's Stage wrap.
-            sim.wrap_drone_stage(stable_id, rules);
+            wrap_drone_stage(&mut sim.substrate.entities, &sim.interner, stable_id, rules);
             // UnitAI736689 Reload+424 follows FireAtTarget/Facing and
             // precedes the second Ready/Commence. Aircraft/Infantry have
             // no corresponding ordinary Reload dispatch here. The native
@@ -1652,7 +1784,15 @@ impl Simulation {
                         cause,
                     })?;
             }
-            sim.object_ai_post_movement_promote_one(stable_id, rules);
+            object_ai_post_movement_promote_one(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                stable_id,
+                rules,
+            );
             // Unit73671F..736817 follows that Commence (the CTF flag block
             // between them is unreachable).
             sim.unit_ai_seek_repair(stable_id, rules, &mut object_ctx.effects);

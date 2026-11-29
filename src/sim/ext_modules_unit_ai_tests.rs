@@ -9,6 +9,8 @@ use vera20k_wasm_ext::decide::{EVENT_HARVEST_CELL, EVENT_IDLE_MISSION, EVENT_MIS
 
 use super::ModuleSource;
 use crate::headless_scenario::HeadlessScenario;
+#[cfg(test)]
+use crate::sim::world::infantry_idle_guard_pick_for_test;
 
 /// A `TriggerDef`: house 0, repeating, every difficulty, decision handler
 /// key 1, one event of `kind`, no actions.
@@ -125,7 +127,11 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
         (at.rx(), at.ry())
     };
     let walk = CommandEnvelope::new(
-        scene.sim().interner.get("Americans").expect("Americans house"),
+        scene
+            .sim()
+            .interner
+            .get("Americans")
+            .expect("Americans house"),
         scene.sim().session.tick() + 1,
         Command::Move {
             entity_id: attacker,
@@ -143,7 +149,10 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
     let kind = i32::from_le_bytes(memory[516..520].try_into().unwrap());
     assert_eq!(kind, EVENT_IDLE_MISSION);
     let native = i64::from_le_bytes(memory[632..640].try_into().unwrap());
-    assert!(native == 5 || native == 11, "Guard or Area Guard natively, {native}");
+    assert!(
+        native == 5 || native == 11,
+        "Guard or Area Guard natively, {native}"
+    );
     let mission = scene
         .sim()
         .entities()
@@ -242,7 +251,16 @@ fn claimed_forces_leave_the_idle_stance_to_the_unit() {
         return;
     };
     assert_eq!(
-        sim.infantry_idle_guard_pick_for_test(gi, rules),
+        infantry_idle_guard_pick_for_test(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.ext_modules,
+            gi,
+            rules
+        ),
         crate::sim::mission::MissionType::Guard
     );
 }

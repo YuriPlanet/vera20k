@@ -15,6 +15,11 @@ use crate::sim::world::Simulation;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::entity_object_type;
 
 /// The arm of `BuildingClass::ExitObject_Main @ 0x00443C60` that releases a
@@ -190,42 +195,64 @@ impl Simulation {
     /// exclusion, `UnitClass::Is_Ready_To_Commence`'s contact read
     /// (`0x0074433C`) and [`Self::unit_in_contact_war_factory`] ask it.
     pub(crate) fn is_weapons_factory(&self, id: u64, rules: &RuleSet) -> bool {
-        self.substrate.entities.get(id).is_some_and(|building| {
-            building.category() == crate::map::entities::EntityCategory::Structure
-                && entity_object_type(&self.interner, building, rules)
-                    .is_some_and(|object| object.weapons_factory)
-        })
+        is_weapons_factory(&self.substrate.entities, &self.interner, id, rules)
     }
+}
 
-    /// A Unit whose radio contact slot 0 (`0x0065AD30(0)`: the slot itself,
-    /// not the first filled one) is a war factory
-    /// ([`Self::is_weapons_factory`]) that is also the first ground building
-    /// in the Unit's own cell (`0x0047C520`): one still leaving the factory
-    /// that linked it ([`mark_war_factory_spawn_contact`]). Native inlines
-    /// the test in `UnitClass::ReceiveDamage` (`0x00737CB6..0x00737D2E`),
-    /// `TemporalClass::CanWarpTarget` (`0x0071AE50`), the Chrono Warp
-    /// (`SuperClass::Launch 0x006CC7BC..0x006CC858`) and the locomotor imbue
-    /// (`0x0046953E..0x004695E6`).
-    pub(crate) fn unit_in_contact_war_factory(&self, id: u64, rules: &RuleSet) -> bool {
-        self.unit_war_factory_contact(id, rules).is_some()
-    }
+/// A Unit whose radio contact slot 0 (`0x0065AD30(0)`: the slot itself,
+/// not the first filled one) is a war factory
+/// ([`Self::is_weapons_factory`]) that is also the first ground building
+/// in the Unit's own cell (`0x0047C520`): one still leaving the factory
+/// that linked it ([`mark_war_factory_spawn_contact`]). Native inlines
+/// the test in `UnitClass::ReceiveDamage` (`0x00737CB6..0x00737D2E`),
+/// `TemporalClass::CanWarpTarget` (`0x0071AE50`), the Chrono Warp
+/// (`SuperClass::Launch 0x006CC7BC..0x006CC858`) and the locomotor imbue
+/// (`0x0046953E..0x004695E6`).
+pub(crate) fn unit_in_contact_war_factory(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    unit_war_factory_contact(occupancy, entities, interner, id, rules).is_some()
+}
 
-    /// The war factory of [`Self::unit_in_contact_war_factory`], for the
-    /// ReceiveDamage site whose Ares hook also reads its type.
-    pub(crate) fn unit_war_factory_contact(&self, id: u64, rules: &RuleSet) -> Option<u64> {
-        let unit = self.substrate.entities.get(id)?;
-        if unit.category() != crate::map::entities::EntityCategory::Unit {
-            return None;
-        }
-        unit.seldom.radio_contacts.slot(0).filter(|&contact| {
-            self.is_weapons_factory(contact, rules)
-                && self.substrate.occupancy.first_building_on_layer(
-                    unit.position.rx(),
-                    unit.position.ry(),
-                    MovementLayer::Ground,
-                ) == Some(contact)
-        })
+/// The war factory of [`Self::unit_in_contact_war_factory`], for the
+/// ReceiveDamage site whose Ares hook also reads its type.
+pub(crate) fn unit_war_factory_contact(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let unit = entities.get(id)?;
+    if unit.category() != crate::map::entities::EntityCategory::Unit {
+        return None;
     }
+    unit.seldom.radio_contacts.slot(0).filter(|&contact| {
+        is_weapons_factory(entities, interner, contact, rules)
+            && occupancy.first_building_on_layer(
+                unit.position.rx(),
+                unit.position.ry(),
+                MovementLayer::Ground,
+            ) == Some(contact)
+    })
+}
+
+/// Whether `id` is a Building whose type sets `WeaponsFactory=`.
+pub(crate) fn is_weapons_factory(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|building| {
+        building.category() == crate::map::entities::EntityCategory::Structure
+            && entity_object_type(interner, building, rules)
+                .is_some_and(|object| object.weapons_factory)
+    })
 }
 
 /// The naval arm's Cell (`0x00444175..0x004443DC`) for a product of
@@ -237,12 +264,22 @@ impl Simulation {
 /// call at `0x004443DC`. FNPC failure is the literal zero cell; the caller still
 /// performs one normal Unlimbo attempt against that result.
 pub(super) fn naval_exit_cell(
-    sim: &Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     producer_id: u64,
     speed_type: SpeedType,
 ) -> Option<(u16, u16)> {
-    let producer = sim.substrate.entities.get(producer_id)?;
-    let Some(origin) = producer_get_coords_cell(&sim.substrate.entities, producer_id) else {
+    let producer = entities.get(producer_id)?;
+    let Some(origin) = producer_get_coords_cell(entities, producer_id) else {
         return Some((0, 0));
     };
     if let Some(rally) = producer.rally_cell()
@@ -251,10 +288,10 @@ pub(super) fn naval_exit_cell(
             (producer.position.rx(), producer.position.ry()),
             origin,
             rally,
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            sim.resolved_terrain.as_ref(),
-            sim.playfield_bounds(),
+            occupancy,
+            entities,
+            terrain,
+            playfield_bounds,
         )
     {
         return Some(candidate);
@@ -267,17 +304,17 @@ pub(super) fn naval_exit_cell(
     // The caller passes a pointer to CellStruct(0,0): no target, the
     // live-frame pick, no RNG draw; final object-list occupancy is off.
     let cell = nearby_passable_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
         (i32::from(origin.0), i32::from(origin.1)),
         NearbyArgs::plain(
             PassabilityArgs {
@@ -606,9 +643,11 @@ mod tests {
         sim
     }
 
-    fn set_admission_water_cell(sim: &mut Simulation, cell: (u16, u16)) {
-        let water = sim
-            .resolved_terrain
+    fn set_admission_water_cell(
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        cell: (u16, u16),
+    ) {
+        let water = resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(cell.0, cell.1)
@@ -622,7 +661,7 @@ mod tests {
     fn unit_unlimbo_native_deck_query_keeps_the_callers_ground_pose() {
         let rules = production_admission_rules();
         let mut sim = production_admission_sim();
-        set_admission_water_cell(&mut sim, (8, 8));
+        set_admission_water_cell(&mut sim.resolved_terrain, (8, 8));
         let cell = sim
             .resolved_terrain
             .as_mut()

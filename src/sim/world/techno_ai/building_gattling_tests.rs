@@ -22,6 +22,9 @@ use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::rng::SimRng;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 /// The oracle weapons' ROF by slot (retail `[YAGGUN]`'s: the AA weapon of
 /// each stage fires faster than the last).
@@ -79,8 +82,8 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         .bind_effect_assets(&assets, theater.extension, "TEMPERATE");
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6f9ea8);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let cannon = sim
         .spawn_object("YAGGUN", "Americans", 12, 12, 0, &rules)
         .unwrap();
@@ -728,7 +731,17 @@ fn gattling_cadence_matches_the_original() {
         assert_eq!(input["seed"], 1, "{name}");
         let rules = row_rules(input);
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            test_flat_ground_grid(16),
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let building = sim
             .spawn_object("GAT", "Americans", 5, 5, 0, &rules)

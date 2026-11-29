@@ -12,10 +12,21 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseAiActivationLatches;
 use crate::sim::intern::InternedId;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::mission::MissionType;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::SnapshotProcessState;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
+use crate::sim::world::sim_state_access::install_fresh_process_main;
+use crate::sim::world::sim_state_access::publish_scenario_started;
+use crate::sim::world::sim_state_access::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
 const MAP: &str = "XMP03T4.MAP";
@@ -36,7 +47,10 @@ fn stock_scene() -> (HeadlessScenario, InternedId, InternedId) {
     launch.options.multi_engineer = false;
     let mut scene = load_session(&root, MAP, 0x4492_D7, launch).expect("retail Battle loads");
     let sim = &mut scene.runtime.simulation;
-    sim.hash_state_every(std::num::NonZeroU64::new(10_000).unwrap());
+    hash_state_every(
+        &mut sim.state_hash_interval,
+        std::num::NonZeroU64::new(10_000).unwrap(),
+    );
     let human = sim.session.current_house().unwrap();
     assert!(sim.houses[&human].is_human());
     let computers: Vec<_> = sim
@@ -114,7 +128,10 @@ fn place_plant(scene: &mut HeadlessScenario, owner: InternedId) -> u64 {
 }
 
 fn advance(scene: &mut HeadlessScenario) {
-    let due = scene.runtime.simulation.take_due_commands();
+    let due = take_due_commands(
+        &scene.runtime.simulation.session,
+        &mut scene.runtime.simulation.pending_commands,
+    );
     scene.runtime.advance_frame_for_tooling(&due, 22).unwrap();
 }
 
@@ -160,14 +177,17 @@ fn capture_by_walking(scene: &mut HeadlessScenario, owner: InternedId, plant: u6
         // This fixture supplies an AI class order, not a player EventClass.
         // Execute_DoList skips an AI House without PlayerControl; drive the
         // existing class/mission receiver at this setup boundary instead.
-        assert!((runtime.simulation.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            &name,
-            &command,
-            &runtime.resources.rules,
-            Some(runtime.resources.rules.overlay_registry()),
-            &mut crate::sim::world::FrameEffects::default(),
-        )).is_ok());
+        assert!(
+            (runtime.simulation.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                &name,
+                &command,
+                &runtime.resources.rules,
+                Some(runtime.resources.rules.overlay_registry()),
+                &mut crate::sim::world::FrameEffects::default(),
+            ))
+            .is_ok()
+        );
     }
     let mut walked = false;
     for _ in 0..FRAME_LIMIT {
@@ -291,12 +311,39 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
     )
     .unwrap()
     .sim;
-    restored.retain_process_state_for_load(SnapshotProcessState::Live(&runtime.simulation));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        SnapshotProcessState::Live(&runtime.simulation),
+    );
     restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    restored.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.substrate.base_reservations,
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+        &mut restored.trigger_runtime,
+    );
     restored.restore_after_snapshot_load().unwrap();
-    crate::sim::production::validate_restored_factory_state(&restored, rules).unwrap();
-    restored.rebuild_caches_after_load(
+    crate::sim::production::validate_restored_factory_state(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.production,
+        rules,
+    )
+    .unwrap();
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         restore_terrain,
         runtime.simulation.terrain_speed_config().clone(),
         rules,
@@ -308,17 +355,29 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
             None,
         )
         .unwrap();
-    restored.intern_rule_type_ids(rules);
-    restored.resolve_type_handles(rules);
-    restored.rebuild_lighting_sources_after_load(rules);
+    intern_rule_type_ids(&mut restored.interner, rules);
+    resolve_type_handles(&mut restored.interner, &mut restored.rule_handles, rules);
+    rebuild_lighting_sources_after_load(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &mut restored.lighting_sources,
+        rules,
+    );
     // PreparedLoad commits the candidate's dummy fields onto the retained
     // identity, then resumes Main and publishes the scenario-started latch.
-    let live_dummy = runtime.simulation.effective_shared_cell_dummy();
-    live_dummy.adopt_prepared_load_state(&restored.effective_shared_cell_dummy());
+    let live_dummy = effective_shared_cell_dummy(
+        runtime.simulation.resolved_terrain.as_ref(),
+        &runtime.simulation.shared_cell_dummy,
+    );
+    live_dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+    ));
     restored.bind_shared_cell_dummy(live_dummy);
     // No app process cell here: the install writes a stand-in nothing reads.
-    restored.install_fresh_process_main(&crate::sim::rng::MainRng::new(0));
-    restored.publish_scenario_started();
+    install_fresh_process_main(&restored.main_rng, &crate::sim::rng::MainRng::new(0));
+    publish_scenario_started(&mut restored.session);
     let plant_after_load = restored.entities().get(plant).unwrap();
     assert_eq!(
         (plant_after_load.owner(), plant_after_load.initial_owner()),

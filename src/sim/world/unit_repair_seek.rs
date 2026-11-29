@@ -26,6 +26,11 @@ use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
 use crate::util::native_x87::{X87Chop53, distance_3d_leptons, sqrt_approx_f32};
 
 use super::{FrameEffects, Simulation};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_claims;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::world::house_base::house_unit_repair_stations;
 
 /// `0x00455DD0`'s reach, `ftol(CellDiagonal * 20.0)`
 /// (`0x00455E03..0x00455E1C`). CellDiagonal is Sqrt_Approx of `2 * 256²`
@@ -143,7 +148,7 @@ impl Simulation {
                 .get(&unit.owner())
                 .is_none_or(|house| house.is_controlled_by_human(self.session.rule_policy()))
             // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
-            || self.module_claims(unit.owner(), vera20k_wasm_ext::DOMAIN_FORCES)
+            || module_claims(&self.houses, &self.ext_modules, unit.owner(), vera20k_wasm_ext::DOMAIN_FORCES)
             || unit.mission.queued() != MissionId::NONE
         {
             return;
@@ -169,7 +174,13 @@ impl Simulation {
             unit.set_archive_target(Some(post));
         }
         let now = self.session.binary_frame();
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Enter),
             0,
@@ -201,12 +212,26 @@ impl Simulation {
         let reach = unit_repair_reach();
         let mut best = None;
         let mut best_distance = i32::MAX;
-        for station in self.house_unit_repair_stations(owner, rules) {
+        for station in house_unit_repair_stations(
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            owner,
+            rules,
+        ) {
             // Ares 3.0 HouseClass_FindRepairBay (1005CB50, hook 0x455E4C):
             // a BalloonHover unit, a bay of the other Naval kind, an
             // aircraft factory, a helipad, or a hover pad without
             // `SeparateAircraft=` is passed over without the query.
-            if rules.ares() && !self.ares_repair_bay_accepts(id, station, rules) {
+            if rules.ares()
+                && !ares_repair_bay_accepts(
+                    &self.substrate.entities,
+                    &self.interner,
+                    id,
+                    station,
+                    rules,
+                )
+            {
                 continue;
             }
             let answer = transmit(
@@ -239,32 +264,36 @@ impl Simulation {
         }
         best
     }
+}
 
-    /// The type tests of `HouseClass_FindRepairBay @ 1005CB50` (Ares 3.0,
-    /// hook 0x455E4C) ahead of the CAN_LOAD query: the unit is not
-    /// `BalloonHover=` (UnitType `+0xD6A`), the bay's `Naval=` matches the
-    /// unit's (`+0xCCE`), and the bay is no aircraft factory (`Factory=` RTTI
-    /// 3, `+0xEB8`), no `Helipad=` (`+0x16CB`) and no `HoverPad=` (`+0x154E`)
-    /// unless `[General] SeparateAircraft=yes`.
-    fn ares_repair_bay_accepts(&self, unit: u64, bay: u64, rules: &RuleSet) -> bool {
-        let (Some(unit), Some(bay)) = (
-            self.substrate
-                .entities
-                .get(unit)
-                .and_then(|entity| self.object_type(entity.type_ref(), rules)),
-            self.substrate
-                .entities
-                .get(bay)
-                .and_then(|entity| self.object_type(entity.type_ref(), rules)),
-        ) else {
-            return false;
-        };
-        !(unit.balloon_hover
-            || bay.naval != unit.naval
-            || bay.factory_rtti() == 3
-            || bay.helipad
-            || bay.hover_pad && !rules.general.separate_aircraft)
-    }
+/// The type tests of `HouseClass_FindRepairBay @ 1005CB50` (Ares 3.0,
+/// hook 0x455E4C) ahead of the CAN_LOAD query: the unit is not
+/// `BalloonHover=` (UnitType `+0xD6A`), the bay's `Naval=` matches the
+/// unit's (`+0xCCE`), and the bay is no aircraft factory (`Factory=` RTTI
+/// 3, `+0xEB8`), no `Helipad=` (`+0x16CB`) and no `HoverPad=` (`+0x154E`)
+/// unless `[General] SeparateAircraft=yes`.
+fn ares_repair_bay_accepts(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    unit: u64,
+    bay: u64,
+    rules: &RuleSet,
+) -> bool {
+    let (Some(unit), Some(bay)) = (
+        entities
+            .get(unit)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules)),
+        entities
+            .get(bay)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules)),
+    ) else {
+        return false;
+    };
+    !(unit.balloon_hover
+        || bay.naval != unit.naval
+        || bay.factory_rtti() == 3
+        || bay.helipad
+        || bay.hover_pad && !rules.general.separate_aircraft)
 }
 
 #[cfg(all(test, tests_sim_world_t_z))]

@@ -4,13 +4,16 @@
 use super::Simulation;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_kernel::{CellCoordinate, cell_center};
 use crate::sim::combat::{FiredBullet, RAD_NO_ATTACKER, admit_fired_bullet};
 use crate::sim::components::DriveCoord;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::ground_pose::{deck_surface_z, query_ground_height};
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget};
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::util::native_x87::NativeF64Bits;
 
 impl Simulation {
@@ -26,7 +29,7 @@ impl Simulation {
         let Some(cell) = self.session.waypoint_cell(waypoint) else {
             return false;
         };
-        let Some(location) = self.direct_strike_coord(cell) else {
+        let Some(location) = direct_strike_coord(self.resolved_terrain.as_ref(), cell) else {
             return false;
         };
         let Some(bounds) = *self.playfield_bounds else {
@@ -46,7 +49,7 @@ impl Simulation {
         let Some(projectile) = rules.weapon_projectile(weapon) else {
             return false;
         };
-        let target = self.direct_strike_target(location);
+        let target = direct_strike_target(self.resolved_terrain.as_ref(), location);
         let payload = ProjectilePayload::new(
             weapon.damage,
             self.interner.intern(&warhead.id),
@@ -69,9 +72,13 @@ impl Simulation {
             NativeF64Bits::from_bits(0),
         ]);
         let stable_id = self.substrate.allocate_stable_id();
-        let native_id = self.next_native_runtime_id();
+        let native_id = next_native_runtime_id(&mut self.native_unique_ids);
         if let Some(bullet) = FiredBullet::launched(
-            self,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
             rules,
             native_id,
             RAD_NO_ATTACKER,
@@ -120,13 +127,13 @@ impl Simulation {
         speed_override: Option<i32>,
         warning_house: Option<InternedId>,
     ) -> Option<DriveCoord> {
-        let location = self.direct_strike_coord(cell)?;
+        let location = direct_strike_coord(self.resolved_terrain.as_ref(), cell)?;
         let weapon = rules.weapon("NukePayload")?;
         let warhead = rules.weapon_warhead(weapon)?;
         // 6E34D3's Map565730 looks up world XY again. Preserve truncation
         // and the retained Dummy rather than assuming the packed waypoint
         // is always the CellClass that becomes the Bullet's target.
-        let target = self.direct_strike_target(location);
+        let target = direct_strike_target(self.resolved_terrain.as_ref(), location);
         let payload = ProjectilePayload::new(
             weapon.damage,
             self.interner.intern(&warhead.id),
@@ -138,7 +145,7 @@ impl Simulation {
         )
         .with_installed_weapon(Some(self.interner.intern(&weapon.id)));
         let stable_id = self.substrate.allocate_stable_id();
-        let native_id = self.next_native_runtime_id();
+        let native_id = next_native_runtime_id(&mut self.native_unique_ids);
         if let Some(owner) = warning_house {
             //43B5E0 uses the target Cell's GetCoords, not this producer's
             //raised bridge coordinate. The House belongs to the warning;
@@ -149,9 +156,12 @@ impl Simulation {
                     rx,
                     ry,
                 ),
-                ProjectileTarget::DummyCell => crate::sim::projectile::dummy_cell_ground_coord(
-                    &self.effective_shared_cell_dummy(),
-                ),
+                ProjectileTarget::DummyCell => {
+                    crate::sim::projectile::dummy_cell_ground_coord(&effective_shared_cell_dummy(
+                        self.resolved_terrain.as_ref(),
+                        &self.shared_cell_dummy,
+                    ))
+                }
                 _ => unreachable!("direct nuke target is a Cell"),
             };
             self.spawn_bullet_warning(
@@ -173,7 +183,11 @@ impl Simulation {
             NativeF64Bits::from_bits(0xc059_0000_0000_0000),
         );
         if let Some(bullet) = FiredBullet::launched(
-            self,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
             rules,
             native_id,
             RAD_NO_ATTACKER,
@@ -188,47 +202,52 @@ impl Simulation {
         // 6E35D1 returns true independently of Fire's Boolean result.
         Some(location)
     }
+}
 
-    /// Shared coordinate setup in 95's6E3446..6E3495 and 96's6E3917..6E3975.
-    /// Ground578080 and packed lookup5657A0 remain separate, in that order.
-    /// These callers test structural bit100 alone (camera uses100/400).
-    fn direct_strike_coord(&self, cell: (i16, i16)) -> Option<DriveCoord> {
-        let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref()?);
-        let centre = cell_center(
-            CellCoordinate {
-                x: i32::from(cell.0),
-                y: i32::from(cell.1),
-            },
-            0,
-        );
-        let mut location = DriveCoord {
-            x: centre.x,
-            y: centre.y,
-            z: 0,
-        };
-        location.z = query_ground_height(&cells, location)
-            .expect("direct strike ground query requires a supported native slope");
-        let target = cells.lookup(cell);
-        if cells.flags(target) & 0x100 != 0 {
-            location.z = deck_surface_z(&cells, target, location.z);
-        }
-        Some(location)
+/// Shared coordinate setup in 95's6E3446..6E3495 and 96's6E3917..6E3975.
+/// Ground578080 and packed lookup5657A0 remain separate, in that order.
+/// These callers test structural bit100 alone (camera uses100/400).
+fn direct_strike_coord(
+    terrain: Option<&ResolvedTerrainGrid>,
+    cell: (i16, i16),
+) -> Option<DriveCoord> {
+    let cells = NativeCellQuery::canonical(terrain?);
+    let centre = cell_center(
+        CellCoordinate {
+            x: i32::from(cell.0),
+            y: i32::from(cell.1),
+        },
+        0,
+    );
+    let mut location = DriveCoord {
+        x: centre.x,
+        y: centre.y,
+        z: 0,
+    };
+    location.z = query_ground_height(&cells, location)
+        .expect("direct strike ground query requires a supported native slope");
+    let target = cells.lookup(cell);
+    if cells.flags(target) & 0x100 != 0 {
+        location.z = deck_surface_z(&cells, target, location.z);
     }
+    Some(location)
+}
 
-    /// Both callers re-query Map565730 with the world XY after Weapon lookup;
-    /// signed division, aliases and retained Dummy belong to NativeCellQuery.
-    fn direct_strike_target(&self, location: DriveCoord) -> ProjectileTarget {
-        let cells =
-            NativeCellQuery::canonical(self.resolved_terrain.as_ref().expect("strike terrain"));
-        match cells.lookup_world(location.x, location.y) {
-            NativeCellIdentity::Real(index) => {
-                let (x, y) = cells.coord(NativeCellIdentity::Real(index));
-                ProjectileTarget::Cell {
-                    rx: x as u16,
-                    ry: y as u16,
-                }
+/// Both callers re-query Map565730 with the world XY after Weapon lookup;
+/// signed division, aliases and retained Dummy belong to NativeCellQuery.
+fn direct_strike_target(
+    terrain: Option<&ResolvedTerrainGrid>,
+    location: DriveCoord,
+) -> ProjectileTarget {
+    let cells = NativeCellQuery::canonical(terrain.expect("strike terrain"));
+    match cells.lookup_world(location.x, location.y) {
+        NativeCellIdentity::Real(index) => {
+            let (x, y) = cells.coord(NativeCellIdentity::Real(index));
+            ProjectileTarget::Cell {
+                rx: x as u16,
+                ry: y as u16,
             }
-            NativeCellIdentity::Dummy => ProjectileTarget::DummyCell,
         }
+        NativeCellIdentity::Dummy => ProjectileTarget::DummyCell,
     }
 }

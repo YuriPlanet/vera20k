@@ -56,6 +56,7 @@ use crate::sim::cell_rect::{
 };
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
+use crate::sim::world::base_reservation_house_index;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, facing16_from_delta};
 
@@ -160,8 +161,24 @@ pub(crate) fn find_base_building_site(
     key: SiteKey,
 ) -> (i16, i16) {
     if ty.naval {
-        return crate::sim::naval_base_placement::find_naval_base_placement(sim, rules, owner)
-            .map_or((0, 0), |(x, y)| (x as i16, y as i16));
+        return crate::sim::naval_base_placement::find_naval_base_placement(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            rules,
+            owner,
+        )
+        .map_or((0, 0), |(x, y)| (x as i16, y as i16));
     }
     let Some(house) = sim.houses.get(&owner) else {
         return (0, 0);
@@ -407,7 +424,7 @@ impl<'a> SimSiteWorld<'a> {
             sim,
             rules,
             owner,
-            house_index: sim.base_reservation_house_index(owner),
+            house_index: base_reservation_house_index(&sim.houses, owner),
             ty,
         }
     }

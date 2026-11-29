@@ -14,8 +14,11 @@ use std::sync::Arc;
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::world::sight_reveal_config;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF32Bits, NativeF64Bits};
 
@@ -286,33 +289,40 @@ impl Simulation {
             self.change_limpets(id, rules, effects, Limpets::clear);
         }
     }
+}
 
-    /// Firestorm 2.0 `UnitClass::AI` after its visceroid AI
-    /// (`0x0064E1FA..0x0064E221`): a Limpet Drone's (`IsLimpetDrone=`,
-    /// UnitType+0x4A2) Stage of 10 or more goes back to 0. Its Unlimbo starts
-    /// the Stage at rate 1 (`world::lifecycle::reveal`) and the common
-    /// Techno step (`TechnoClass::AI` `0x0062EAF2..0x0062EB30`, before this
-    /// in the same AI) adds one a frame, so its body, which the Unit SHP draw
-    /// (`0x00652EE0`) takes from the Stage in place of a facing
-    /// (`0x00652F2D`, `0x0065377F`), loops ten frames. The Stage is read
-    /// first, so no other Unit looks up its type here.
-    pub(crate) fn wrap_drone_stage(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.native_stage().value() < 10
-            || entity.category() != crate::map::entities::EntityCategory::Unit
-            || !self
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| object.is_limpet_drone)
-        {
-            return;
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.set_native_stage_value(0);
-        }
+/// Firestorm 2.0 `UnitClass::AI` after its visceroid AI
+/// (`0x0064E1FA..0x0064E221`): a Limpet Drone's (`IsLimpetDrone=`,
+/// UnitType+0x4A2) Stage of 10 or more goes back to 0. Its Unlimbo starts
+/// the Stage at rate 1 (`world::lifecycle::reveal`) and the common
+/// Techno step (`TechnoClass::AI` `0x0062EAF2..0x0062EB30`, before this
+/// in the same AI) adds one a frame, so its body, which the Unit SHP draw
+/// (`0x00652EE0`) takes from the Stage in place of a facing
+/// (`0x00652F2D`, `0x0065377F`), loops ten frames. The Stage is read
+/// first, so no other Unit looks up its type here.
+pub(crate) fn wrap_drone_stage(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.native_stage().value() < 10
+        || entity.category() != crate::map::entities::EntityCategory::Unit
+        || !interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.is_limpet_drone)
+    {
+        return;
     }
+    if let Some(entity) = entities.get_mut(id) {
+        entity.set_native_stage_value(0);
+    }
+}
 
+impl Simulation {
     /// Change `id`'s limpets between a release and a reveal of its sight, so
     /// each map a limpeting house holds is given and taken back the same
     /// sight (`world::shroud_refresh`, the house gate). VERA-only: Firestorm
@@ -325,7 +335,12 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
         change: impl FnOnce(&mut Limpets),
     ) {
-        let config = self.sight_reveal_config(rules);
+        let config = sight_reveal_config(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.houses,
+            rules,
+        );
         let sees = self
             .substrate
             .entities

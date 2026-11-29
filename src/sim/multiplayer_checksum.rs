@@ -14,6 +14,8 @@ use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::particles::Particle;
 use crate::sim::world::Simulation;
+use crate::sim::world::classify_object;
+use crate::sim::world::spotlight_object_coord;
 use crate::util::direction_tables::round_facing16_to_8;
 
 const RTTI_UNIT: i32 = 1;
@@ -354,7 +356,19 @@ impl Simulation {
         let kind = if particles.contains_key(&stable_id) {
             Some(ObjectKind::Particle)
         } else {
-            self.classify_object(stable_id)
+            classify_object(
+                &self.substrate.logic,
+                &self.substrate.entities,
+                &self.substrate.anims,
+                &self.substrate.voxel_anims,
+                &self.substrate.spotlights,
+                &self.substrate.particle_systems,
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.smudge_grid.as_ref(),
+                stable_id,
+            )
         };
         let object = match kind.ok_or(missing)? {
             ObjectKind::Entity => {
@@ -373,7 +387,8 @@ impl Simulation {
                 )
             }
             ObjectKind::Spotlight => {
-                let [x, y, _] = self.spotlight_object_coord(stable_id).ok_or(missing)?;
+                let [x, y, _] =
+                    spotlight_object_coord(&self.substrate.spotlights, stable_id).ok_or(missing)?;
                 //64DAB0 folds raw XY and RTTI19 (original4370B0).
                 ChecksumObject::new(x, y, 19, 0)
             }
@@ -765,10 +780,19 @@ mod tests {
         // The empty frame draws nothing else, so the single-player stream is
         // exactly the multiplayer stream minus the two checksum draws.
         assert_eq!(
-            single.rng_state().scenario,
+            crate::sim::world::rng_state(
+                &single.scenario_rng,
+                &single.main_rng,
+                &single.mapgen_rng
+            )
+            .scenario,
             Simulation::with_seed(0x6476).rng_state().scenario
         );
-        assert_eq!(multi.rng_state().scenario, expected_rng.logical_state());
+        assert_eq!(
+            crate::sim::world::rng_state(&multi.scenario_rng, &multi.main_rng, &multi.mapgen_rng)
+                .scenario,
+            expected_rng.logical_state()
+        );
     }
 
     /// The retail fold misses a client whose wallet, unit health or trigger
@@ -838,7 +862,7 @@ mod tests {
                     3,
                     true,
                 );
-                assert!(sim.global_variables()[3]);
+                assert!(crate::sim::trigger_runtime::global_variables(&sim.trigger_runtime)[3]);
             },
         ];
         let baseline = stored(&mut world(|_| {}));

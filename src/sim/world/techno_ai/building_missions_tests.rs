@@ -18,6 +18,9 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::rng::SimRng;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::world_spawn::building_enter_idle_mode;
 
 #[path = "building_wall_target_tests.rs"]
 mod wall_targets;
@@ -104,7 +107,17 @@ pub(super) fn fixture(
     target_cell: (u16, u16),
 ) -> (Simulation, u64, u64) {
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(16),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let building = sim.spawn_object(kind, "Americans", 5, 5, 0, rules).unwrap();
     let target = sim
@@ -519,10 +532,34 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
         let enter = |sim: &mut Simulation| {
             if bypass {
                 sim.with_buildup_bypass(|sim| {
-                    sim.building_enter_idle_mode(building, initial, &rules)
+                    building_enter_idle_mode(
+                        &sim.substrate.occupancy,
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        *sim.object_placement_scope_depth,
+                        *sim.buildup_bypass,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.session.binary_frame(),
+                        building,
+                        initial,
+                        &rules,
+                    )
                 })
             } else {
-                sim.building_enter_idle_mode(building, initial, &rules)
+                building_enter_idle_mode(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    *sim.object_placement_scope_depth,
+                    *sim.buildup_bypass,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    building,
+                    initial,
+                    &rules,
+                )
             }
         };
         let returned = if input["scenario_init"] == 1 {
@@ -653,7 +690,19 @@ fn hidden_startup_matches_original_mission_and_rng() {
         let (mut sim, building, _) = fixture(&rules, "DEF", (15, 5));
         set_mission(&mut sim, building, MissionId::NONE, 0);
         sim.with_object_placement_scope(|sim| {
-            sim.building_enter_idle_mode(building, true, &rules);
+            building_enter_idle_mode(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                *sim.object_placement_scope_depth,
+                *sim.buildup_bypass,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                building,
+                true,
+                &rules,
+            );
         });
         let entity = sim.substrate.entities.get_mut(building).unwrap();
         // The existing startup adapter applies ScenarioInit's immediate Idle
@@ -765,7 +814,17 @@ fn building_dispatch_cadence_matches_the_original() {
         assert_eq!(input["start"], "map");
         let rules = rules(".016", input["rof"].as_u64().unwrap() as u32);
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            test_flat_ground_grid(16),
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let building = sim
             .spawn_object("DEF", "Americans", 5, 5, 0, &rules)
@@ -1015,7 +1074,17 @@ fn retail_bunker_and_airfield_guard_answer_a_contact_without_a_draw() {
     ] {
         for in_enter in [true, false] {
             let mut sim = Simulation::new();
-            sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+            install_resolved_terrain_for_new_map(
+                &mut sim.terrain_objects,
+                &mut sim.houses,
+                &mut sim.movement_pass_cache,
+                &mut sim.resolved_terrain,
+                &mut sim.shared_cell_dummy,
+                &mut sim.real_cell_bridge_flags_0x1180,
+                &mut sim.dynamic_terrain_cells,
+                &mut sim.ice_cracks,
+                test_flat_ground_grid(16),
+            );
             crate::sim::arena_fixture::supply_native_map(&mut sim);
             let building = sim.spawn_object(kind, owner, 5, 5, 0, &rules).unwrap();
             let unit = sim
@@ -1154,7 +1223,17 @@ fn retail_airfield_guard_requeues_repair_for_a_contact_that_needs_reloading() {
     ];
     for (name, slot, mission, target, ammo, sent, repair) in rows {
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            test_flat_ground_grid(16),
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let airfield = sim
             .spawn_object("GAAIRC", "Americans", 5, 5, 0, &rules)
@@ -1249,7 +1328,17 @@ fn retail_airfield_alternates_guard_and_repair_for_a_stopped_contact_in_enter() 
     };
     let rules = RuleSet::from_ini(&rules_ini).unwrap();
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(16),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let airfield = sim
         .spawn_object("GAAIRC", "Americans", 5, 5, 0, &rules)
@@ -1453,7 +1542,7 @@ pub(super) fn retail_dustbowl_defence(
             .or_default()
             .insert(ally.to_string());
     }
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     (scenario, defence, truck, (x, y))
 }
 
@@ -1496,7 +1585,7 @@ fn retail_spawn(
             resources.rules.overlay_registry(),
         )
         .expect("spawns");
-    sim.resolve_type_handles(&resources.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     id
 }
 
@@ -1799,7 +1888,7 @@ fn retail_dustbowl_prism_towers_forward_their_charge() {
                 )
             })
             .expect("room for a second GAPOWR");
-        sim.resolve_type_handles(&resources.rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     }
     assert!(retail_distance(&scenario, near, mcv) > 2048);
     assert!(retail_distance(&scenario, far, mcv) > 2048);

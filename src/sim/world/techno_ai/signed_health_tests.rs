@@ -1,6 +1,8 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::game_entity::GameEntity;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
 // The stock pulse these executions record; Ares 3.0 hooks 0x70BE80
 // (1004B2F0) and 0x6FA743 (1004B820) replace it with GetSelfHealAmount
@@ -161,7 +163,14 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     sim.substrate.entities.insert(entity);
     sim.session
         .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-    sim.set_logic_order_for_test(vec![1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1],
+    );
     (sim, rules)
 }
 

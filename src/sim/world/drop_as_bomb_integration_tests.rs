@@ -5,6 +5,12 @@
 use super::{FrameEffects, LifecycleTestEvent, Simulation};
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, terrain_rules::LandType};
 use crate::sim::world::bridge_orchestrator::blow_up_bridge_cell_fallout;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_state_access::rng_state;
 use crate::sim::{
     command::Command,
     components::DriveCoord,
@@ -67,7 +73,7 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
         )),
         crate::sim::passenger::can_enter_transport(sim, rules, passenger, carrier)
     );
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..240 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 33);
         if sim
@@ -193,7 +199,7 @@ fn a_bridge_drop_plays_voice_falling_once_through_foot_ai() {
         // The app consumes this retained channel between frames; observe
         // only the new turn's emissions here.
         sim.sound_events.clear_for_test();
-        let grid = sim.path_grid_snapshot().unwrap();
+        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
         assert!(
             sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33)
                 .frame_committed
@@ -285,7 +291,7 @@ fn run_drop(sim: &mut Simulation, rules: &RuleSet, carrier: u64, passenger: u64,
         ground_pose::position_world_xy(&sim.substrate.entities.get(carrier).unwrap().position);
     let losses = sim.houses[&owner].stats().units_lost();
     let existing = sim.substrate.entities.keys_sorted();
-    sim.clear_lifecycle_test_events_for_test();
+    clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
     remove_deck(sim);
     blow_up_bridge_cell_fallout(
         sim,
@@ -322,7 +328,7 @@ fn run_drop(sim: &mut Simulation, rules: &RuleSet, carrier: u64, passenger: u64,
             .entities
             .get(carrier)
             .map(|e| ground_pose::position_world_coord(&e.position).z);
-        let grid = sim.path_grid_snapshot().unwrap();
+        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
         let before_anims = sim
             .substrate
             .anims
@@ -446,7 +452,7 @@ fn vanished_structural_deck_per_cell_arms_the_same_object_fall() {
         .spawn_object("TRANSPORT", "Americans", CELL.0, CELL.1, 0, &rules)
         .unwrap();
     put_on_deck(&mut sim, &rules, id, false);
-    let before = sim.rng_state();
+    let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     remove_deck(&mut sim);
     sim.per_cell_process(
         id,
@@ -471,7 +477,10 @@ fn vanished_structural_deck_per_cell_arms_the_same_object_fall() {
         BRIDGE_DECK_HEIGHT_LEPTONS
     );
     assert_eq!(entity.health.current(), 200);
-    assert_eq!(sim.rng_state(), before);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        before
+    );
     assert_eq!(
         sim.substrate.occupancy.listed_layer(CELL.0, CELL.1, id),
         Some(MovementLayer::Ground)
@@ -511,7 +520,7 @@ fn a_transport_shot_mid_fall_kills_its_passenger_without_the_landing_force_flags
             .unwrap()
             .is_falling_down()
     );
-    sim.clear_lifecycle_test_events_for_test();
+    clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
     // Fixture SA has full Verses: this is a normal hit, unlike the zero-
     // Verses FORCEDC4 landing control. The byte itself selects KillPassengers.
     let warhead = sim.interner.intern("SA");
@@ -569,8 +578,8 @@ fn retail_ifv_bridge_fall_uses_retail_c4_and_water_splash_rules() {
     retail.rules.bind_anim_frame_count_for_test(&wake, 100);
     retail.rules.bind_anim_frame_count_for_test(&splash, 100);
     let (mut sim, _, _) = super::entry_test_fixture::fixture();
-    sim.intern_rule_type_ids(&retail.rules);
-    sim.resolve_type_handles(&retail.rules);
+    intern_rule_type_ids(&mut sim.interner, &retail.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &retail.rules);
     let (carrier, passenger) = boarded_transport(&mut sim, &retail.rules, "FV");
     run_drop(&mut sim, &retail.rules, carrier, passenger, true);
 }
@@ -612,7 +621,7 @@ fn attached_animation_retirement_releases_a_landed_paratrooper() {
         .parachute_animation()
         .expect("retail canopy is bound");
     for _ in 0..512 {
-        let grid = sim.path_grid_snapshot().unwrap();
+        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
         assert!(
             sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33)
                 .frame_committed
@@ -647,7 +656,7 @@ fn attached_animation_retirement_releases_a_landed_paratrooper() {
         None,
         &mut FrameEffects::default(),
     );
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
     let entity = sim.substrate.entities.get(infantry).unwrap();
     assert!(entity.is_falling_down());

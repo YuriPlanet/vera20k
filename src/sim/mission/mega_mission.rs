@@ -19,10 +19,19 @@
 //! slots; a Building holds TechnoClass's stubs (`0x0070F000..0x0070F110`),
 //! which store nothing.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_target_before;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::resolve_event_token;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
 
 /// `FootClass +0x5C4` MegaMission, `+0x5C8` MegaDestination, `+0x5CC`
@@ -129,95 +138,116 @@ impl MegaMission {
     }
 }
 
-impl Simulation {
-    /// The object's MegaMission (a Building has none).
-    pub(crate) fn mega_mission(&self, id: u64) -> MegaMission {
-        self.substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.seldom.mega_mission)
-            .unwrap_or_default()
-    }
+/// The object's MegaMission (a Building has none).
+pub(crate) fn mega_mission(entities: &EntityStore, id: u64) -> MegaMission {
+    entities
+        .get(id)
+        .map(|entity| entity.seldom.mega_mission)
+        .unwrap_or_default()
+}
 
+impl Simulation {
     /// `Can_Attack_Move` (vt+0x4C0): Infantry `0x005228C0` and Unit
     /// `0x00746CC0` jump to `TechnoClass::Can_Attack_Move @ 0x0070F090`, which
     /// asks the type ([`crate::rules::object_type::ObjectType::can_attack_move`]).
     pub fn techno_can_attack_move(&self, id: u64, rules: &RuleSet) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .and_then(|entity| self.object_type(entity.type_ref(), rules))
-            .is_some_and(|object| object.can_attack_move())
+        techno_can_attack_move(&self.substrate.entities, &self.interner, id, rules)
     }
+}
 
-    /// `Assign_Target_Command` (vt+0x4A4), which the MEGAMISSION event asks
-    /// for the mission to queue (`0x004C73AA`). `FootClass` `0x004DF0E0`:
-    /// - any mission but 29 runs Clear_All_TarCom and answers itself;
-    /// - mission 29 from an object that cannot attack-move answers Attack
-    ///   with an event target, else Move, and stores nothing
-    ///   (`0x004DF10B..0x004DF122`);
-    /// - otherwise HaveAttackMoveTarget = 0 and MegaMission = 29, then the
-    ///   event destination becomes MegaDestination and the answer is Move, or
-    ///   else the event target becomes MegaTarget and the answer is Attack;
-    ///   the other field keeps its value. With neither it runs
-    ///   Clear_All_TarCom and answers 29 (`0x004DF12A..0x004DF186`).
-    ///
-    /// A token decides by its tag (`0x004DF0F7..0x004DF108`), and the field
-    /// takes what it resolves to (TargetClass `0x006E6E20`,
-    /// [`Simulation::resolve_event_token`]): an object deleted before the
-    /// event runs still answers Move or Attack, with a NULL field.
-    ///
-    /// A Building's slot (`0x0070F000`) answers the event mission and stores
-    /// nothing.
-    pub(crate) fn foot_assign_target_command(
-        &mut self,
-        id: u64,
-        mission: MissionType,
-        target: Option<TargetKind>,
-        destination: Option<TargetKind>,
-        rules: &RuleSet,
-    ) -> MissionType {
-        let foot = self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.category() != crate::map::entities::EntityCategory::Structure
-        });
-        if !foot {
-            return mission;
-        }
-        if mission != MissionType::AttackMove {
-            self.substrate.foot_clear_all_tarcom(id);
-            return mission;
-        }
-        if !self.techno_can_attack_move(id, rules) {
-            return if target.is_some() {
-                MissionType::Attack
-            } else {
-                MissionType::Move
-            };
-        }
-        // Only the token stored is converted: the destination
-        // (`0x004DF141`), else the target (`0x004DF15F`).
-        let resolved = self.resolve_event_token(destination.or(target));
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return mission;
+/// `Can_Attack_Move` (vt+0x4C0): Infantry `0x005228C0` and Unit
+/// `0x00746CC0` jump to `TechnoClass::Can_Attack_Move @ 0x0070F090`, which
+/// asks the type ([`crate::rules::object_type::ObjectType::can_attack_move`]).
+pub fn techno_can_attack_move(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities
+        .get(id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .is_some_and(|object| object.can_attack_move())
+}
+
+/// `Assign_Target_Command` (vt+0x4A4), which the MEGAMISSION event asks
+/// for the mission to queue (`0x004C73AA`). `FootClass` `0x004DF0E0`:
+/// - any mission but 29 runs Clear_All_TarCom and answers itself;
+/// - mission 29 from an object that cannot attack-move answers Attack
+///   with an event target, else Move, and stores nothing
+///   (`0x004DF10B..0x004DF122`);
+/// - otherwise HaveAttackMoveTarget = 0 and MegaMission = 29, then the
+///   event destination becomes MegaDestination and the answer is Move, or
+///   else the event target becomes MegaTarget and the answer is Attack;
+///   the other field keeps its value. With neither it runs
+///   Clear_All_TarCom and answers 29 (`0x004DF12A..0x004DF186`).
+///
+/// A token decides by its tag (`0x004DF0F7..0x004DF108`), and the field
+/// takes what it resolves to (TargetClass `0x006E6E20`,
+/// [`Simulation::resolve_event_token`]): an object deleted before the
+/// event runs still answers Move or Attack, with a NULL field.
+///
+/// A Building's slot (`0x0070F000`) answers the event mission and stores
+/// nothing.
+pub(crate) fn foot_assign_target_command(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    mission: MissionType,
+    target: Option<TargetKind>,
+    destination: Option<TargetKind>,
+    rules: &RuleSet,
+) -> MissionType {
+    let foot = substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| entity.category() != crate::map::entities::EntityCategory::Structure);
+    if !foot {
+        return mission;
+    }
+    if mission != MissionType::AttackMove {
+        substrate.foot_clear_all_tarcom(id);
+        return mission;
+    }
+    if !techno_can_attack_move(&substrate.entities, interner, id, rules) {
+        return if target.is_some() {
+            MissionType::Attack
+        } else {
+            MissionType::Move
         };
-        // MegaDestination and MegaTarget are names the pointer-expiry index
-        // reads.
-        let _ = entity.note_names();
-        let mega = &mut entity.seldom.mega_mission;
-        mega.have_attack_move_target = false;
-        mega.attack_move = true;
-        if destination.is_some() {
-            mega.destination = resolved;
-            return MissionType::Move;
-        }
-        if target.is_some() {
-            mega.target = resolved;
-            return MissionType::Attack;
-        }
-        self.substrate.foot_clear_all_tarcom(id);
-        MissionType::AttackMove
     }
+    // Only the token stored is converted: the destination
+    // (`0x004DF141`), else the target (`0x004DF15F`).
+    let resolved = resolve_event_token(
+        &substrate.entities,
+        terrain_objects,
+        terrain,
+        destination.or(target),
+    );
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return mission;
+    };
+    // MegaDestination and MegaTarget are names the pointer-expiry index
+    // reads.
+    let _ = entity.note_names();
+    let mega = &mut entity.seldom.mega_mission;
+    mega.have_attack_move_target = false;
+    mega.attack_move = true;
+    if destination.is_some() {
+        mega.destination = resolved;
+        return MissionType::Move;
+    }
+    if target.is_some() {
+        mega.target = resolved;
+        return MissionType::Attack;
+    }
+    substrate.foot_clear_all_tarcom(id);
+    MissionType::AttackMove
+}
 
+impl Simulation {
     /// `FootClass::ContinueMegaMission @ 0x004DF320` (vt+0x4C8):
     /// HaveAttackMoveTarget = 0, then `Queue_Mission(Move, 1)` and
     /// `Set_Destination(MegaDestination, 1)`, or `Queue_Mission(Attack, 1)`
@@ -239,7 +269,17 @@ impl Simulation {
             ..
         } = entity.seldom.mega_mission;
         if let Some(destination) = destination {
-            self.foot_queue_mission_now(id, MissionType::Move, rules);
+            foot_queue_mission_now(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                MissionType::Move,
+                rules,
+            );
             if let Err(cause) =
                 self.assign_destination_represented(id, Some(destination.into()), rules, effects)
             {
@@ -248,7 +288,17 @@ impl Simulation {
             return true;
         }
         if let Some(target) = target {
-            self.foot_queue_mission_now(id, MissionType::Attack, rules);
+            foot_queue_mission_now(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                MissionType::Attack,
+                rules,
+            );
             if let Err(cause) = self.assign_target_represented(id, Some(target), rules, effects) {
                 log::debug!("attack-move {id} resumes on {target:?}: {cause}");
             }
@@ -313,7 +363,7 @@ impl Simulation {
         // Wasm module `TargetChanged` after each bare write; the scan's own
         // write goes through the class setter, which raises it.
         if drop_tarcom {
-            let before = self.module_target_before(id);
+            let before = module_target_before(&self.substrate.entities, &self.trigger_runtime, id);
             let entity = self.substrate.entities.get_mut(id).unwrap();
             let note = entity.note_names();
             entity.attack_target.set(None, note);
@@ -328,7 +378,7 @@ impl Simulation {
             None,
         );
         if !found {
-            let before = self.module_target_before(id);
+            let before = module_target_before(&self.substrate.entities, &self.trigger_runtime, id);
             if let Some(target) = fallback
                 && let Some(entity) = self.substrate.entities.get_mut(id)
             {
@@ -339,7 +389,17 @@ impl Simulation {
             self.raise_module_target_changed(rules, &mut ctx.effects, id, before);
             return;
         }
-        self.foot_queue_mission_now(id, MissionType::Attack, rules);
+        foot_queue_mission_now(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            MissionType::Attack,
+            rules,
+        );
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.seldom.mega_mission.have_attack_move_target = true;
         }
@@ -379,15 +439,39 @@ impl Simulation {
             }
         })
     }
+}
 
-    /// `Queue_Mission(mission, 1)` (vt+0x1E8): queued, and committed at once
-    /// when the object is ready ([`Self::mission_queue_exact`]).
-    fn foot_queue_mission_now(&mut self, id: u64, mission: MissionType, rules: &RuleSet) {
-        let mission = MissionId::from_known(mission);
-        let now = self.session.binary_frame();
-        let _ = self.mission_queue_exact(id, mission, 1, now, &LiveReadyInputProvider { rules });
-    }
+/// `Queue_Mission(mission, 1)` (vt+0x1E8): queued, and committed at once
+/// when the object is ready ([`Self::mission_queue_exact`]).
+fn foot_queue_mission_now(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    mission: MissionType,
+    rules: &RuleSet,
+) {
+    let mission = MissionId::from_known(mission);
+    let now = binary_frame;
+    let _ = mission_queue_exact(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        mission,
+        1,
+        now,
+        &LiveReadyInputProvider { rules },
+    );
+}
 
+impl Simulation {
     /// `TechnoClass::InAuxiliarySearchRange @ 0x006F78D0` (vt+0x3B4), whose
     /// one caller is Arrival_Target_Handler: when the weapon in slot 1
     /// (vt+0x3E8, `0x0070DD90`) is `NeverUse=` (`+0x136`), CanFireAt with that
@@ -405,8 +489,14 @@ impl Simulation {
         let Some(target) = target else {
             return true;
         };
-        if crate::sim::world::weapon_at_index(self, rules, id, 1)
-            .is_some_and(|weapon| weapon.never_use)
+        if crate::sim::world::weapon_at_index(
+            &self.substrate.entities,
+            &self.interner,
+            rules,
+            id,
+            1,
+        )
+        .is_some_and(|weapon| weapon.never_use)
         {
             return crate::sim::world::can_fire_at(self, rules, id, target, 1);
         }

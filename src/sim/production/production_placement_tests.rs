@@ -32,6 +32,18 @@ use super::tests::{
     arm_build_via, build_catalog_rules, factory_rules, placement_radius_rules, sell_rules,
     spawn_structure, stamp_type_foundation,
 };
+use crate::sim::house_threat::refresh_spatial_threat;
+use crate::sim::world::cost_of;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::overlay_cell_mut_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::owned_object_counts;
+use crate::sim::world::path_grid_snapshot;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 
 fn stock_refinery_completion_rules() -> RuleSet {
     let ini = IniFile::from_str(
@@ -158,7 +170,14 @@ fn gap_operational_actual_placement_waits_for_build_up_and_next_building_turn() 
     let grid = PathGrid::new(64, 64);
     let id = ready_and_place(&mut sim, &rules, "Americans", "GAGAP", 12, 10);
     assert!(sim.substrate.entities.get(id).unwrap().building_up());
-    sim.set_logic_order_for_test(vec![1, id]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1, id],
+    );
     sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
     assert!(
         !sim.substrate
@@ -829,7 +848,7 @@ fn a_completed_building_waits_in_its_factory_for_placement() {
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
     let americans = sim.interner.intern("Americans");
     let gacnst = sim.interner.intern("GACNST");
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(50_000);
     let built_before = sim.houses[&americans].stats().built();
@@ -858,7 +877,7 @@ fn a_completed_building_waits_in_its_factory_for_placement() {
     assert!(held.complete_object().is_some());
     assert!(held.object.and_then(|object| object.entity_id).is_some());
     assert_eq!(
-        ready_buildings_for_owner(&sim, &rules, "Americans")
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans")
             .into_iter()
             .map(|item| item.type_id)
             .collect::<Vec<_>>(),
@@ -876,7 +895,7 @@ fn a_completed_building_waits_in_its_factory_for_placement() {
         held_id
     );
     assert_eq!(
-        ready_buildings_for_owner(&sim, &rules, "Americans")
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans")
             .into_iter()
             .map(|item| item.type_id)
             .collect::<Vec<_>>(),
@@ -981,7 +1000,9 @@ fn installed_upgrade_consumes_factory_product_but_keeps_host_and_placement_tail(
     );
     let consumed = sim.substrate.entities.get(held).unwrap();
     assert!(!consumed.is_object_alive() && consumed.lifecycle.in_limbo());
-    assert!(ready_buildings_for_owner(&sim, &rules, "Americans").is_empty());
+    assert!(
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty()
+    );
     assert_eq!(sim.houses[&owner].stats().built(), built + 1);
     assert_eq!(building_placed_owners(&sim), vec![owner]);
     assert_eq!(
@@ -1001,7 +1022,7 @@ fn an_unfinished_building_is_refused_until_its_factory_completes() {
     let rules = placement_radius_rules();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
     let americans = sim.interner.intern("Americans");
-    super::house_for_test(&mut sim, "Americans");
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans");
     arm_build_via(
         &mut sim,
         &rules,
@@ -1016,7 +1037,9 @@ fn an_unfinished_building_is_refused_until_its_factory_completes() {
 
     let preview = preview_at(&sim, &rules, "Americans", "GAPOWR", (12, 10), None);
     assert_eq!(preview.reason, Some(BuildingPlacementError::NotReady));
-    assert!(ready_buildings_for_owner(&sim, &rules, "Americans").is_empty());
+    assert!(
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty()
+    );
     assert!(!place(&mut sim));
     assert_eq!(
         super::lifecycle_tests::held_id(&sim, americans, ProductionCategory::Building),
@@ -1064,7 +1087,7 @@ fn a_place_executing_in_the_completion_frame_is_admitted() {
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
     let americans = sim.interner.intern("Americans");
     let gapowr = sim.interner.intern("GAPOWR");
-    super::house_for_test(&mut sim, "Americans");
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans");
     arm_build_via(
         &mut sim,
         &rules,
@@ -1085,7 +1108,9 @@ fn a_place_executing_in_the_completion_frame_is_admitted() {
     factory.set_balance_for_test(0);
     factory.set_step_rate_frames_for_test(1);
     factory.set_step_timer_for_test(crate::sim::timer::CdTimer::started(frame, 0));
-    assert!(ready_buildings_for_owner(&sim, &rules, "Americans").is_empty());
+    assert!(
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty()
+    );
 
     let place = place_event(americans, gapowr, (12, 10), sim.session.tick() + 1);
     let tick = sim.advance_tick(&[place], Some(&rules), Some(&grid), None, 67);
@@ -1095,7 +1120,9 @@ fn a_place_executing_in_the_completion_frame_is_admitted() {
     let placed = sim.substrate.entities.get(held).unwrap();
     assert_eq!((placed.position.rx(), placed.position.ry()), (12, 10));
     assert!(!placed.lifecycle.in_limbo());
-    assert!(ready_buildings_for_owner(&sim, &rules, "Americans").is_empty());
+    assert!(
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty()
+    );
 }
 
 #[test]
@@ -1106,7 +1133,7 @@ fn place_ready_building_spawns_and_consumes_ready_item() {
 
     let americans = sim.interner.intern("Americans");
     // The house whose Record_Last_Built counts the placement.
-    super::house_for_test(&mut sim, "Americans");
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans");
     ready_building(&mut sim, &rules, "Americans", "GACNST");
     let built_before = sim.houses[&americans].stats().built();
     let held_id = sim
@@ -1129,7 +1156,9 @@ fn place_ready_building_spawns_and_consumes_ready_item() {
     let admitted = place_building(&mut sim, &rules, "Americans", "GACNST", (20, 20), None);
     assert!(admitted);
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
-    assert!(ready_buildings_for_owner(&sim, &rules, "Americans").is_empty());
+    assert!(
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty()
+    );
     assert_eq!(sim.houses[&americans].stats().built(), built_before + 1);
 
     let structures = sim
@@ -1753,13 +1782,13 @@ fn free_unit_total_placement_failure_refunds_once_and_leaves_no_entity() {
             grid.set_blocked(rx, ry, true);
         }
     }
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(100);
     sim.spawn_object("NAINDP", "Americans", 40, 40, 0, &rules)
         .expect("the Industrial Plant unlimbos");
     let americans = sim.interner.get("Americans").expect("owner should exist");
-    let owned_units_before = sim.owned_object_counts(americans).1;
+    let owned_units_before = owned_object_counts(&sim.substrate.entities, americans).1;
     install_refinery_test_terrain(&mut sim);
     for ry in 0..64 {
         for rx in 0..64 {
@@ -1789,7 +1818,7 @@ fn free_unit_total_placement_failure_refunds_once_and_leaves_no_entity() {
     );
     assert_eq!(credits_for_owner(&sim, "Americans"), 1150);
     assert_eq!(
-        sim.owned_object_counts(americans).1,
+        owned_object_counts(&sim.substrate.entities, americans).1,
         owned_units_before,
         "the discarded FreeUnit must not stay counted"
     );
@@ -1873,12 +1902,14 @@ fn place_ready_building_rejects_blocked_or_overlapping_cells() {
     assert!(!place(&mut sim, (31, 31)));
     assert!(!place(&mut sim, (40, 40)));
     assert_eq!(
-        ready_buildings_for_owner(&sim, &rules, "Americans").len(),
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").len(),
         1,
         "invalid placement must not consume the ready building"
     );
     assert!(place(&mut sim, (32, 32)), "a clear cell takes it");
-    assert!(ready_buildings_for_owner(&sim, &rules, "Americans").is_empty());
+    assert!(
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty()
+    );
 }
 
 #[test]
@@ -1960,7 +1991,7 @@ fn placement_command_rejects_marked_ground_mobiles_until_they_are_unmarked() {
             "rejected placement must not mutate CellClass-style membership"
         );
         assert_eq!(
-            ready_buildings_for_owner(&sim, &rules, "Americans").len(),
+            ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").len(),
             1,
             "rejected placement must preserve the ready building"
         );
@@ -1982,7 +2013,10 @@ fn placement_command_rejects_marked_ground_mobiles_until_they_are_unmarked() {
         let accepted = place_event(americans, gapowr, (12, 10), sim.session.tick() + 1);
         let tick = sim.advance_tick(&[accepted], Some(&rules), Some(&grid), None, 67);
         assert!(tick.spawned_entities);
-        assert!(ready_buildings_for_owner(&sim, &rules, "Americans").is_empty());
+        assert!(
+            ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans")
+                .is_empty()
+        );
         assert!(sim.substrate.entities.values().any(|entity| {
             entity.type_ref() == gapowr
                 && entity.position.rx() == 12
@@ -2032,7 +2066,7 @@ fn placement_command_rejects_nonblocking_overlay_and_preserves_ready_building() 
         occupancy_generation_before
     );
     assert_eq!(
-        ready_buildings_for_owner(&sim, &rules, "Americans").len(),
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").len(),
         1,
         "rejected overlay placement must preserve the ready building"
     );
@@ -2056,7 +2090,9 @@ fn placement_command_rejects_nonblocking_overlay_and_preserves_ready_building() 
     let accepted = place_event(americans, gapowr, (12, 10), sim.session.tick() + 1);
     let tick = sim.advance_tick(&[accepted], Some(&rules), Some(&grid), None, 67);
     assert!(tick.spawned_entities);
-    assert!(ready_buildings_for_owner(&sim, &rules, "Americans").is_empty());
+    assert!(
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty()
+    );
 }
 
 #[test]
@@ -2101,9 +2137,13 @@ fn empty_cell_wall_placement_still_works_but_wall_on_overlay_rejects() {
     *overlay_sim.overlay_grid = Some(overlay_grid);
     ready_building(&mut overlay_sim, &rules, "Americans", "GAWALL");
     let placement_credits = 1_337;
-    super::house_for_test(&mut overlay_sim, "Americans")
-        .economy_mut()
-        .set_credits_for_test(placement_credits);
+    super::house_for_test(
+        &mut overlay_sim.interner,
+        &mut overlay_sim.houses,
+        "Americans",
+    )
+    .economy_mut()
+    .set_credits_for_test(placement_credits);
     assert!(overlay_sim.rebuild_dynamic_navigation(&rules));
     let owner = overlay_sim.interner.get("Americans").expect("owner");
     let wall = rules.object("GAWALL").expect("wall rules");
@@ -2129,7 +2169,7 @@ fn empty_cell_wall_placement_still_works_but_wall_on_overlay_rejects() {
         .and_then(|object| object.entity_id)
         .expect("completed wall retains Factory+0x58 identity");
     let ready_types = |sim: &Simulation| {
-        ready_buildings_for_owner(sim, &rules, "Americans")
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans")
             .into_iter()
             .map(|item| item.type_id)
             .collect::<Vec<_>>()
@@ -2145,8 +2185,7 @@ fn empty_cell_wall_placement_still_works_but_wall_on_overlay_rejects() {
         .as_ref()
         .expect("overlay grid")
         .cell(12, 10);
-    let navigation_before = overlay_sim
-        .path_grid_snapshot()
+    let navigation_before = path_grid_snapshot(&overlay_sim.path_grid)
         .expect("published navigation before rejected placement");
     let preview = preview_at(
         &overlay_sim,
@@ -2208,7 +2247,7 @@ fn empty_cell_wall_placement_still_works_but_wall_on_overlay_rejects() {
         "rejection must preserve the occupied overlay cell"
     );
     assert_eq!(
-        overlay_sim.path_grid_snapshot().as_deref(),
+        path_grid_snapshot(&overlay_sim.path_grid).as_deref(),
         Some(navigation_before.as_ref()),
         "rejection must preserve the complete published navigation grid"
     );
@@ -2230,7 +2269,7 @@ fn gsi_04_07_command_places_authoritative_owned_wall_without_entity() {
     let path_grid = PathGrid::new(64, 64);
     let mut sim = placement_sim();
     sim.hash_state_every(std::num::NonZeroU64::MIN);
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(50_000);
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
@@ -2287,7 +2326,9 @@ fn gsi_04_07_command_places_authoritative_owned_wall_without_entity() {
         entities_before - 1,
         "BuildCat0 consumes the held wall without a successor constructor"
     );
-    assert!(ready_buildings_for_owner(&sim, &rules, "Americans").is_empty());
+    assert!(
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty()
+    );
     let cell = sim.overlay_grid.as_ref().unwrap().cell(12, 10);
     assert_eq!(cell.overlay_id, Some(2));
     assert_eq!(cell.overlay_data, 0);
@@ -2378,7 +2419,7 @@ fn gsi_04_07_regular_wall_autofill_is_cardinal_ordered_bounded_and_consumes_once
     *sim.resolved_terrain = Some(resolved_clear_grid_with_override(64, 64, |_| {}));
     ready_building(&mut sim, &rules, "Americans", "GAWALL");
     let placement_credits = 1_337;
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(placement_credits);
     let owner = sim.interner.get("Americans").expect("owner");
@@ -2395,7 +2436,7 @@ fn gsi_04_07_regular_wall_autofill_is_cardinal_ordered_bounded_and_consumes_once
         .and_then(|object| object.entity_id)
         .expect("completed wall retains Factory+0x58 identity");
     assert_eq!(
-        ready_buildings_for_owner(&sim, &rules, "Americans").len(),
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").len(),
         1,
         "fixture must begin with one authoritative completed wall"
     );
@@ -2452,7 +2493,7 @@ fn gsi_04_07_regular_wall_autofill_is_cardinal_ordered_bounded_and_consumes_once
     );
     assert!(placed);
     assert!(
-        ready_buildings_for_owner(&sim, &rules, "Americans").is_empty(),
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Americans").is_empty(),
         "the primary plus all fillers consume the one ready product"
     );
     let retained = sim.production.factories().view(owner, category).unwrap();
@@ -2768,9 +2809,7 @@ fn gsi_04_07_wall_placement_publishes_connectivity_neighbor_auto_destruction() {
         5,
         "each first-unique native radar callback is published at its inline visit"
     );
-    let live_path = sim
-        .path_grid_snapshot()
-        .expect("hosted placement path authority");
+    let live_path = path_grid_snapshot(&sim.path_grid).expect("hosted placement path authority");
     assert!(
         live_path.is_walkable(13, 10),
         "removed neighbor must be passable before placement returns"
@@ -2827,7 +2866,7 @@ fn gsi_04_07_placement_command_places_only_its_own_houses_production() {
         None
     );
     assert_eq!(
-        ready_buildings_for_owner(&sim, &rules, "Russians").len(),
+        ready_buildings_for_owner(&sim.interner, &sim.production, &rules, "Russians").len(),
         1,
         "another house's event must not consume production"
     );
@@ -3286,7 +3325,8 @@ fn place_ready_building_rejects_destroyed_bridge_over_blocked_ground() {
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(&resolved, true, 5),
     );
     *sim.resolved_terrain = Some(resolved);
-    let deck = sim.overlay_cell_mut_for_test(12, 10);
+    let deck =
+        overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 12, 10);
     deck.overlay_id = Some(0x18);
     deck.overlay_data = 0;
 
@@ -3359,7 +3399,13 @@ fn cycle_active_producer_rotates_matching_factories() {
     spawn_structure(&mut sim, &rules, 9, "Americans", "GAWEAP", 20, 20);
 
     assert!(cycle_active_producer_for_owner_category(
-        &mut sim,
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &sim.session,
+        &mut sim.sound_events,
+        &mut sim.houses,
         &rules,
         "Americans",
         ProductionCategory::Vehicle,
@@ -3369,7 +3415,13 @@ fn cycle_active_producer_rotates_matching_factories() {
         [true, false, false]
     );
     assert!(cycle_active_producer_for_owner_category(
-        &mut sim,
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &sim.session,
+        &mut sim.sound_events,
+        &mut sim.houses,
         &rules,
         "Americans",
         ProductionCategory::Vehicle,
@@ -3392,7 +3444,7 @@ fn blocked_active_war_factory_does_not_spawn_from_second_factory() {
     sim.production.set_primary_factory_for_test(1);
 
     grid.set_blocked(12, 11, true);
-    sim.install_fixture_path_grid(Some(&grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
 
     arm_build_via(
         &mut sim,
@@ -3437,7 +3489,7 @@ fn spawn_routing_prefers_active_producer_when_available() {
     let mut sim = placement_sim();
     let rules = factory_rules();
     let grid = PathGrid::new(64, 64);
-    sim.install_fixture_path_grid(Some(&grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
 
     spawn_structure(&mut sim, &rules, 3, "Americans", "GAWEAP", 10, 10);
     spawn_structure(&mut sim, &rules, 5, "Americans", "GAWEAP", 30, 30);
@@ -3474,7 +3526,7 @@ fn a_sale_refunds_regardless_of_health_and_clears_peer_contacts() {
             .register(crate::sim::house_state::HouseState::new(
                 owner, 0, None, true, 0, 10,
             ));
-        super::house_for_test(&mut sim, "Americans")
+        super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
             .economy_mut()
             .set_credits_for_test(1000);
         spawn_structure(&mut sim, &rules, 1, "Americans", "GAPOWR", 20, 20);
@@ -3536,7 +3588,7 @@ fn sell_back_admits_by_control_buildup_and_firestorm_wall() {
             .register(crate::sim::house_state::HouseState::new(
                 owner, 0, None, true, 0, 10,
             ));
-        super::house_for_test(&mut sim, "Americans")
+        super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
             .economy_mut()
             .set_credits_for_test(1000);
         spawn_structure(&mut sim, rules, 1, "Americans", type_id, 20, 20);
@@ -3692,7 +3744,7 @@ fn sell_player_built_garrisoned_building_demolishes_and_ejects_alive() {
     use crate::sim::passenger::PassengerRole;
     let mut sim = placement_sim();
     let rules = sell_rules();
-    super::house_for_test(&mut sim, "Americans")
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans")
         .economy_mut()
         .set_credits_for_test(0);
 
@@ -3736,7 +3788,16 @@ fn sell_player_built_garrisoned_building_demolishes_and_ejects_alive() {
             .add_for_test(31);
     }
     // Accepted Building AddOccupant52298D refreshes after the append.
-    sim.refresh_spatial_threat(30, &rules, None);
+    refresh_spatial_threat(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        30,
+        &rules,
+        None,
+    );
 
     assert!(super::sell_building_now_for_test(&mut sim, &rules, 30));
 
@@ -3961,7 +4022,7 @@ fn stock_infantry_fallback_unit_ready_uses_producer_getcoords() {
     let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let rules = retail.rules;
     let mut sim = Simulation::with_seed(2);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     super::tests::install_infantry_delivery_fixture_map(&mut sim);
     let owner = sim.interner.intern("Americans");
@@ -4013,7 +4074,13 @@ fn stock_infantry_fallback_unit_ready_uses_producer_getcoords() {
     );
     let category = ProductionCategory::Infantry;
     let held = super::lifecycle_tests::held_id(&sim, owner, category);
-    let cost = sim.cost_of(owner, rules.object("E1").unwrap(), &rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("E1").unwrap(),
+        &rules,
+    );
     let economy = sim.houses.get_mut(&owner).unwrap().economy_mut();
     assert!(
         economy.available_money() >= cost,
@@ -4119,7 +4186,7 @@ fn stock_yuri_cloning_world_with_scenario(
     let mut rules = RuleSet::from_processed_rules(&processed).expect("stock Yuri Battle rules");
     rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&fixed_art));
     let mut sim = Simulation::with_seed(2);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     super::tests::install_infantry_delivery_fixture_map(&mut sim);
 
@@ -4212,7 +4279,13 @@ fn stock_yuri_cloning_vat_duplicates_a_successfully_placed_infantry() {
     );
     let category = ProductionCategory::Infantry;
     let held = super::lifecycle_tests::held_id(&sim, owner, category);
-    let cost = sim.cost_of(owner, rules.object("E1").unwrap(), &rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("E1").unwrap(),
+        &rules,
+    );
     assert!(sim.houses.get(&owner).unwrap().economy().available_money() >= cost);
     sim.houses
         .get_mut(&owner)
@@ -4329,7 +4402,13 @@ fn cloning_vat_keeps_a_refused_copy_in_limbo() {
     );
     let category = ProductionCategory::Infantry;
     let held = super::lifecycle_tests::held_id(&sim, owner, category);
-    let cost = sim.cost_of(owner, rules.object("E1").unwrap(), &rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("E1").unwrap(),
+        &rules,
+    );
     sim.houses
         .get_mut(&owner)
         .unwrap()
@@ -4414,7 +4493,13 @@ fn cloning_vats_do_not_duplicate_yuri_vehicle_factory_output() {
         .is_ok()
     );
     let category = ProductionCategory::Vehicle;
-    let cost = sim.cost_of(owner, rules.object("YTNK").unwrap(), &rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("YTNK").unwrap(),
+        &rules,
+    );
     sim.houses
         .get_mut(&owner)
         .unwrap()
@@ -4488,7 +4573,13 @@ fn cloning_vat_copies_wait_for_the_source_dock_cell() {
     );
     let category = ProductionCategory::Infantry;
     let held = super::lifecycle_tests::held_id(&sim, owner, category);
-    let cost = sim.cost_of(owner, rules.object("E1").unwrap(), &rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("E1").unwrap(),
+        &rules,
+    );
     sim.houses
         .get_mut(&owner)
         .unwrap()
@@ -4547,7 +4638,7 @@ fn successful_placement_requests_building_slam_once() {
     let rules = build_catalog_rules();
     let mut sim = placement_sim();
     spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 18, 18);
-    super::house_for_test(&mut sim, "Americans");
+    super::house_for_test(&mut sim.interner, &mut sim.houses, "Americans");
     ready_building(&mut sim, &rules, "Americans", "GACNST");
     let americans = sim.interner.intern("Americans");
 
@@ -4628,7 +4719,13 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
             .is_ok()
         );
         let built = super::lifecycle_tests::held_id(&sim, owner, ProductionCategory::Aircraft);
-        let cost = sim.cost_of(owner, rules.object("ORCA").unwrap(), &rules);
+        let cost = cost_of(
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules.object("ORCA").unwrap(),
+            &rules,
+        );
         sim.houses
             .get_mut(&owner)
             .unwrap()
@@ -4724,7 +4821,13 @@ fn ares_kick_out_clones_follow_cloneable_cloned_as_and_delete_refusals() {
             .is_ok()
         );
         let category = ProductionCategory::Infantry;
-        let cost = sim.cost_of(owner, rules.object("E1").unwrap(), &rules);
+        let cost = cost_of(
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules.object("E1").unwrap(),
+            &rules,
+        );
         sim.houses
             .get_mut(&owner)
             .unwrap()

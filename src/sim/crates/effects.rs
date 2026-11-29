@@ -23,6 +23,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -373,7 +374,7 @@ pub(super) fn apply_gas_crate(
         let receiver = sim.resolved_terrain.as_ref().map(|terrain| {
             crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(target)
         });
-        let centre = super::pickup::crate_center(sim, target, receiver);
+        let centre = super::pickup::crate_center(sim.resolved_terrain.as_ref(), target, receiver);
         // CellClass::PickupCrate481A00 passes affectsTiberium=false at
         // 481E19/481E71 (original gamemd.exe); ordinary receivers still run.
         crate::sim::combat::world_receiver::apply_area_damage(
@@ -685,7 +686,15 @@ pub(super) fn apply_napalm_crate(
 /// (`0x00482CC9..0x00482D07`; the matched index is discarded), then
 /// `Grant(1, 0, 0)` runs on the found type's own Super (`+0x98`,
 /// `0x00482D0D..0x00482D20`). No RNG and no sound.
-pub(super) fn apply_icbm_crate(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
+pub(super) fn apply_icbm_crate(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &mut SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+) {
     // The House constructor holds one Super per registered type, so a
     // registered MultiMissile type is the scan's admission.
     if crate::sim::superweapon::super_types_with_type(rules, 0)
@@ -699,15 +708,15 @@ pub(super) fn apply_icbm_crate(sim: &mut Simulation, rules: &RuleSet, owner: Int
         // Unpinned: native dereferences the null type here (`0x00482D0D`).
         return;
     };
-    let Some(type_id) = sim.interner.get(type_name) else {
+    let Some(type_id) = interner.get(type_name) else {
         return;
     };
     crate::sim::superweapon::trigger_grant_super(
-        &sim.interner,
-        &sim.session,
-        &mut sim.substrate,
-        &sim.houses,
-        &mut sim.super_weapons,
+        interner,
+        session,
+        &mut *substrate,
+        houses,
+        &mut *super_weapons,
         rules,
         owner,
         type_id,

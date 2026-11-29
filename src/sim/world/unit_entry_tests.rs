@@ -3,6 +3,8 @@ use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::occupancy::CellListInsertion;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::overlay_cell_mut_for_test;
 use crate::util::fixed_math::SimFixed;
 
 /// The numeric results and repair projection, the playfield boundary
@@ -303,7 +305,7 @@ fn an_unarmed_train_answers_five_where_an_unarmed_unit_answers_seven() {
                 .unwrap()
                 .native_cell_identity((11, 10));
             // A path batch's kept facts walk the infantryman's list too.
-            let kept = EntryFacts::fitted(&sim);
+            let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
             for facts in [None, Some(&kept)] {
                 let live = EntryReadContext {
                     sim: &sim,
@@ -369,7 +371,7 @@ fn a_crusher_meets_a_terrain_object_with_its_weapon() {
             .as_ref()
             .unwrap()
             .native_cell_identity((11, 10));
-        let kept = EntryFacts::fitted(&sim);
+        let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
         for facts in [None, Some(&kept)] {
             let live = EntryReadContext {
                 sim: &sim,
@@ -512,7 +514,13 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
             cell.final_sub_tile = input["subtile"].as_u64().unwrap_or(0) as u8;
         }
         if let Some(overlay) = input["overlay"].as_u64() {
-            sim.overlay_cell_mut_for_test(11, 10).overlay_id = Some(overlay as u8);
+            overlay_cell_mut_for_test(
+                sim.resolved_terrain.as_ref(),
+                &mut sim.overlay_grid,
+                11,
+                10,
+            )
+            .overlay_id = Some(overlay as u8);
         }
         sim.session.set_binary_frame_for_test(100);
         // The legacy corpus name seeds A8E7AC, not A8B238.
@@ -826,7 +834,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         // kept facts, read from this row's world.
         let query = |sim: &mut Simulation| {
             let sim: &Simulation = sim;
-            let kept = EntryFacts::fitted(sim);
+            let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
             [None, Some(&kept)].map(|facts| {
                 let live = EntryReadContext {
                     sim,

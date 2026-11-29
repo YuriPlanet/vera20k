@@ -3,6 +3,7 @@
 //! reconstructs the history from the path or a changed terrain layer.
 use super::ground_pose;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::{
     components::DriveCoord,
     intern::InternedId,
@@ -175,7 +176,7 @@ impl crate::sim::world::Simulation {
         {
             return self.mech_set_head(id, request, rules, registry, frame_effects);
         }
-        let grid = self.path_grid_snapshot();
+        let grid = path_grid_snapshot(&self.path_grid);
         let selection = select_step_head_at(
             &mut self.substrate.entities,
             id,

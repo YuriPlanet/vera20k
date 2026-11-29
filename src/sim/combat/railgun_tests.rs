@@ -8,6 +8,8 @@ use crate::sim::command::Command;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 use crate::util::fixed_math::SimFixed;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -47,7 +49,7 @@ fn a_railgun_shot_strikes_the_line_and_holds_its_particle_system() {
     *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("MTNK", "Americans", 16, 16, 64, rules)
@@ -73,7 +75,7 @@ fn a_railgun_shot_strikes_the_line_and_holds_its_particle_system() {
     let health = |sim: &crate::sim::world::Simulation, id| {
         sim.substrate.entities.get(id).unwrap().health.current()
     };
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     let fired = (0..64).find(|_| {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         sim.fire_events
@@ -159,7 +161,7 @@ fn railgun_line_damage_matches_native_hits_and_ground_stop() {
             rules.combat_damage.railgun_damage_radius
         );
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 64);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         let source = xyz(&case["source"]);
         // Native's firer is in no cell list; the source is passed explicitly.
@@ -283,7 +285,7 @@ fn a_detached_railgun_never_holds_its_particle_system() {
     *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("MTNK", "Americans", 16, 16, 64, rules)
@@ -300,7 +302,7 @@ fn a_detached_railgun_never_holds_its_particle_system() {
         },
         Some(rules),
     ));
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     let mut shots = 0;
     for _ in 0..64 {
         sim.fire_events.clear_for_test();

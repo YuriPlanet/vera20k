@@ -10,10 +10,14 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::DeliveryType;
 use crate::sim::components::DriveCoord;
 use crate::sim::conversion_health::ConversionHealth;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::modifiers::set_body_rot;
 use crate::sim::house_tracking::HouseTracking;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
 use crate::sim::world::entity_object_type;
+use crate::sim::world::house_added_to_game;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// Only the live type store can request a fresh projection for a registered actor.
@@ -63,41 +67,50 @@ impl Simulation {
         let target = target.clone();
         self.convert_techno_type(id, &target, rules, effects);
     }
+}
 
-    /// A bare Type store (Unit `+0x6C4`), unlike [`Self::convert_techno_type`]:
-    /// team script actions 44 and 45 (`0x006E94AA`, `0x006E9511`) write
-    /// nothing else, and Ares' visceroid merge
-    /// (`UnitClass_UpdatePosition_Visceroid @ 1004C530`) only Health besides.
-    /// The Type facts VERA caches, which native reads from the Type, follow
-    /// ([`Self::replace_live_type`]), the locomotor's included; the locomotor
-    /// object itself, house tracking and Health are left as native leaves
-    /// them.
-    pub(crate) fn store_techno_type(&mut self, id: u64, destination: &ObjectType, rules: &RuleSet) {
-        self.replace_live_type(id, destination, rules);
+/// A bare Type store (Unit `+0x6C4`), unlike [`Self::convert_techno_type`]:
+/// team script actions 44 and 45 (`0x006E94AA`, `0x006E9511`) write
+/// nothing else, and Ares' visceroid merge
+/// (`UnitClass_UpdatePosition_Visceroid @ 1004C530`) only Health besides.
+/// The Type facts VERA caches, which native reads from the Type, follow
+/// ([`Self::replace_live_type`]), the locomotor's included; the locomotor
+/// object itself, house tracking and Health are left as native leaves
+/// them.
+pub(crate) fn store_techno_type(
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
+    id: u64,
+    destination: &ObjectType,
+    rules: &RuleSet,
+) {
+    replace_live_type(entities, interner, id, destination, rules);
+}
+
+/// Publish a registered actor's new type and refresh the facts read from
+/// it, the locomotor's type caches included
+/// ([`LocomotorState::rebind_type_caches`]).
+fn replace_live_type<'w>(
+    entities: &'w mut EntityStore,
+    interner: &'w mut StringInterner,
+    id: u64,
+    destination: &ObjectType,
+    rules: &RuleSet,
+) -> Option<&'w mut GameEntity> {
+    let new_type = interner.intern(&destination.id);
+    // The new type is a new look for the presentation's atlas check.
+    entities.note_look(id);
+    let actor = entities.get_mut(id)?;
+    actor.type_ref = new_type;
+    actor.is_voxel = GameEntity::object_uses_voxel(&destination.id, destination, rules);
+    actor.refresh_after_type_store(LiveTypeStore(()), destination, rules);
+    if let Some(locomotor) = actor.locomotor.as_mut() {
+        locomotor.rebind_type_caches(destination);
     }
+    Some(actor)
+}
 
-    /// Publish a registered actor's new type and refresh the facts read from
-    /// it, the locomotor's type caches included
-    /// ([`LocomotorState::rebind_type_caches`]).
-    fn replace_live_type(
-        &mut self,
-        id: u64,
-        destination: &ObjectType,
-        rules: &RuleSet,
-    ) -> Option<&mut GameEntity> {
-        let new_type = self.interner.intern(&destination.id);
-        // The new type is a new look for the presentation's atlas check.
-        self.substrate.entities.note_look(id);
-        let actor = self.substrate.entities.get_mut(id)?;
-        actor.type_ref = new_type;
-        actor.is_voxel = GameEntity::object_uses_voxel(&destination.id, destination, rules);
-        actor.refresh_after_type_store(LiveTypeStore(()), destination, rules);
-        if let Some(locomotor) = actor.locomotor.as_mut() {
-            locomotor.rebind_type_caches(destination);
-        }
-        Some(actor)
-    }
-
+impl Simulation {
     pub(crate) fn convert_techno_type(
         &mut self,
         id: u64,
@@ -142,9 +155,14 @@ impl Simulation {
             return false;
         };
         let health = ConversionHealth::capture_in_place(actor, source, destination);
-        let actor = self
-            .replace_live_type(id, destination, rules)
-            .expect("retained conversion actor");
+        let actor = replace_live_type(
+            &mut self.substrate.entities,
+            &mut self.interner,
+            id,
+            destination,
+            rules,
+        )
+        .expect("retained conversion actor");
         // RESIDUAL: construction alone builds some Type-derived state, and
         // nothing here refreshes it: passenger capacity (PassengerCargo from
         // Passengers=/SizeLimit=), the SHP vehicle Animation component, the
@@ -162,7 +180,14 @@ impl Simulation {
             .get(id)
             .is_some_and(|actor| !actor.lifecycle.in_limbo())
         {
-            self.house_added_to_game(id, rules);
+            house_added_to_game(
+                &mut self.substrate.entities,
+                &self.interner,
+                &mut self.houses,
+                &mut self.power_states,
+                id,
+                rules,
+            );
         }
         if let Some(owner) = self.substrate.entities.owner_of(id)
             && let Some(house) = self.houses.get_mut(&owner)
@@ -182,7 +207,12 @@ impl Simulation {
         // Conversion writes both native FacingClass rates, even on Infantry;
         // the constructor's special Infantry ROT127 does not run here. The
         // body's goes through a module `ROTMultiplier`.
-        self.set_body_rot(id, destination.turret_rot);
+        set_body_rot(
+            &mut self.substrate.entities,
+            &mut self.ext_modules,
+            id,
+            destination.turret_rot,
+        );
         let Some(actor) = self.substrate.entities.get_mut(id) else {
             return false;
         };

@@ -7,7 +7,14 @@
 use super::{FrameEffects, SimFireEvent, SimSoundEvent, Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::effect_anim_constructor;
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
+#[cfg(all(test, tests_sim_world_c_o))]
+use crate::sim::intern::StringInterner;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::world::sim_combat_commit::dispatch_unit_lost_events;
+use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
 
 enum DamageDelivery {
     Immediate,
@@ -185,7 +192,9 @@ impl DamageConsequences {
         // A commit that carries nothing, with no navigation receipt or smudge
         // dirt pending, writes nothing (VERA-only, results unchanged); most
         // fire visits fire nothing.
-        if self.carries_nothing() && !world.commit_work_pending() {
+        if self.carries_nothing()
+            && !commit_work_pending(world.overlay_grid.as_ref(), world.smudge_grid.as_ref())
+        {
             return DamageCommitReceipt::default();
         }
         let Self {
@@ -218,7 +227,21 @@ impl DamageConsequences {
             );
         }
 
-        world.finish_terrain_navigation_changes(rules, &terrain_navigation_changed_cells);
+        finish_terrain_navigation_changes(
+            world.playfield_bounds(),
+            &world.substrate.entities,
+            &world.interner,
+            *world.object_placement_scope_depth,
+            &mut world.zone_grid,
+            &mut world.path_grid,
+            &mut world.structure_navigation_cells,
+            world.resolved_terrain.as_ref(),
+            world.bridge_state.as_ref(),
+            &mut world.overlay_grid,
+            &mut world.dirty_cells,
+            rules,
+            &terrain_navigation_changed_cells,
+        );
 
         world.admit_death_debris(std::mem::take(&mut effects.voxel_debris), rules);
         // Explicit callback-disabled fixtures retain their effect packets;
@@ -262,7 +285,13 @@ impl DamageConsequences {
             &effects.under_attack_events,
             rules,
         );
-        world.dispatch_unit_lost_events(&effects.unit_lost_events);
+        dispatch_unit_lost_events(
+            &mut world.interner,
+            &world.session,
+            &mut world.sound_events,
+            &world.houses,
+            &effects.unit_lost_events,
+        );
         debug_assert!(effects.smudge_spawn_requests.is_empty());
         if ordinary {
             Simulation::flush_smudge_dirty(&mut world.smudge_grid, &mut world.dirty_cells);
@@ -275,19 +304,15 @@ impl DamageConsequences {
     }
 }
 
-impl Simulation {
-    /// Whether a commit that carries nothing still has work: every commit
-    /// publishes the overlay grid's pending navigation receipts, and an
-    /// ordinary one the smudge grid's dirty cells.
-    pub(super) fn commit_work_pending(&self) -> bool {
-        self.overlay_grid
-            .as_ref()
-            .is_some_and(|grid| grid.has_synchronous_navigation_cells())
-            || self
-                .smudge_grid
-                .as_ref()
-                .is_some_and(|grid| grid.has_dirty())
-    }
+/// Whether a commit that carries nothing still has work: every commit
+/// publishes the overlay grid's pending navigation receipts, and an
+/// ordinary one the smudge grid's dirty cells.
+pub(super) fn commit_work_pending(
+    overlays: Option<&OverlayGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+) -> bool {
+    overlays.is_some_and(|grid| grid.has_synchronous_navigation_cells())
+        || smudge_grid.is_some_and(|grid| grid.has_dirty())
 }
 
 /// One constructor authority for immediate native tails and deferred receiver
@@ -365,7 +390,8 @@ pub(crate) fn admit_muzzle_anim(world: &mut Simulation, rules: &RuleSet, event: 
             type_name, rx, ry, sub_x, sub_y, level,
         )
     };
-    let constructor = world.effect_anim_constructor(rules, type_name);
+    let constructor =
+        effect_anim_constructor(&world.interner, &world.effect_anims, rules, type_name);
     if let Err(error) = world.spawn_anim_at_world_with_constructor(
         rules,
         descriptor,
@@ -435,10 +461,14 @@ mod muzzle_anim_tests {
         (sim, rules, id)
     }
 
-    fn shot(sim: &mut Simulation, attacker_id: u64, category: EntityCategory) -> SimFireEvent {
+    fn shot(
+        interner: &mut StringInterner,
+        attacker_id: u64,
+        category: EntityCategory,
+    ) -> SimFireEvent {
         let mut event = SimFireEvent::for_test(attacker_id);
         event.firer_category = category;
-        event.muzzle_anim = Some(sim.interner.intern("GUNFIRE"));
+        event.muzzle_anim = Some(interner.intern("GUNFIRE"));
         event.fire_coord = ProjectileCoord::new(10 * 256 + 200, 10 * 256 + 60, 105);
         event
     }
@@ -451,7 +481,7 @@ mod muzzle_anim_tests {
     fn firer_expiry_hides_the_flash_without_converting_its_relative_coordinate() {
         let (mut sim, rules, tank) = fixture(EntityCategory::Unit);
         sim.reveal(tank);
-        let event = shot(&mut sim, tank, EntityCategory::Unit);
+        let event = shot(&mut sim.interner, tank, EntityCategory::Unit);
         admit_muzzle_anim(&mut sim, &rules, &event);
         let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
         let relative = sim.anim(id).unwrap().world_coord();
@@ -466,7 +496,12 @@ mod muzzle_anim_tests {
         );
         assert!(!sim.substrate.pending_delete.contains_object(&id));
         assert_eq!(
-            sim.anim_absolute_coord(id),
+            crate::sim::anim_class::anim_absolute_coord(
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                sim.resolved_terrain.as_ref(),
+                id
+            ),
             Some(relative),
             "expiry preserves the stored delta after clearing the owner"
         );
@@ -479,10 +514,11 @@ mod muzzle_anim_tests {
     #[test]
     fn a_presentation_flash_rides_its_firer_outside_display_and_ends_with_it() {
         let (mut sim, rules, tank) = fixture(EntityCategory::Unit);
-        sim.present_effect_anims();
+        crate::sim::anim_class::present_effect_anims(&mut sim.effect_anims);
         sim.reveal(tank);
-        let unique_before = sim.next_native_runtime_id();
-        let mut event = shot(&mut sim, tank, EntityCategory::Unit);
+        let unique_before =
+            crate::sim::native_identity::next_native_runtime_id(&mut sim.native_unique_ids);
+        let mut event = shot(&mut sim.interner, tank, EntityCategory::Unit);
         event.muzzle_anim = Some(sim.interner.intern("FLASH"));
         admit_muzzle_anim(&mut sim, &rules, &event);
 
@@ -491,7 +527,8 @@ mod muzzle_anim_tests {
             0,
             "not in the Anim array"
         );
-        let drawn: Vec<_> = sim.presentation_anims().collect();
+        let drawn: Vec<_> =
+            crate::sim::anim_class::presentation_anims(&sim.substrate.anims).collect();
         assert_eq!(drawn.len(), 1);
         let (id, layer) = drawn[0];
         assert_eq!(
@@ -502,10 +539,21 @@ mod muzzle_anim_tests {
         assert_eq!(sim.substrate.display.layer_of(id), None);
         assert_eq!(sim.anim(id).unwrap().owner_entity(), Some(tank));
         assert!(!sim.substrate.entities.get(tank).unwrap().is_parachuted());
-        assert_eq!(sim.next_native_runtime_id(), unique_before + 1);
-        assert!(!sim.presentation_anim_orphaned(id));
+        assert_eq!(
+            crate::sim::native_identity::next_native_runtime_id(&mut sim.native_unique_ids),
+            unique_before + 1
+        );
+        assert!(!crate::sim::anim_class::presentation_anim_orphaned(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            id
+        ));
 
         sim.uninit_with_rules(tank, &rules);
-        assert!(sim.presentation_anim_orphaned(id));
+        assert!(crate::sim::anim_class::presentation_anim_orphaned(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            id
+        ));
     }
 }

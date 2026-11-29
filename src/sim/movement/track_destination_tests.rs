@@ -3,6 +3,8 @@
 //! receipts; additional radio/docking class branches remain required ports.
 use super::*;
 use crate::sim::components::FootPathQueue;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::foot_speed::current_speed_for_test;
 use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
@@ -541,7 +543,13 @@ fn repeated_move_orders_sample_live_native_speed() {
             );
             let native_speed = step["current_speed"].as_i64().unwrap() as i32;
             assert_eq!(
-                sim.current_speed_for_test(1, &rules),
+                current_speed_for_test(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    1,
+                    &rules
+                ),
                 native_speed,
                 "{step}"
             );

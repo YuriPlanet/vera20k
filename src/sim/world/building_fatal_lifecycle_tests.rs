@@ -19,6 +19,8 @@ use crate::sim::movement::ground_pose;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::power_system::{self, PowerState};
 use crate::sim::rng::SimRng;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -258,7 +260,18 @@ impl Fixture {
             off_104: 32,
             off_108: 32,
         });
-        assert!(sim.rebuild_dynamic_navigation(&rules));
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules
+        ));
         // Both native routes retain the real full-constructor ID1.
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&prior["id"]).wrapping_sub(1) as u32,
@@ -803,7 +816,7 @@ impl Fixture {
             "{boundary}: pending retirement"
         );
         assert!(
-            !self.sim.object_placement_scope_active(),
+            !object_placement_scope_active(*self.sim.object_placement_scope_depth),
             "{boundary}: escape bracket cleared"
         );
         assert_eq!(

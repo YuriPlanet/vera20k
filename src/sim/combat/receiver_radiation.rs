@@ -4,6 +4,8 @@
 //! itself still commits through the parent's receivers.
 
 use super::*;
+#[cfg(not(feature = "phobos"))]
+use crate::sim::radiation::RadiationState;
 
 /// FootClass::AI `0x004DA554..0x004DA635`: after the whole Techno AI and
 /// before locomotor Process, read this Foot's current cell and synchronously
@@ -25,10 +27,10 @@ pub(crate) fn apply_foot_radiation(
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> Option<crate::sim::world::damage_consequences::DamageCommitReceipt> {
-    if !radiation_enabled(world) {
+    if !radiation_enabled(&world.receiver_fixture) {
         return None;
     }
-    if !radiation_delay_admits(world, rules) {
+    if !radiation_delay_admits(world.session.binary_frame(), rules) {
         return None;
     }
     let entity = world.substrate.entities.get(stable_id)?;
@@ -66,7 +68,7 @@ pub(crate) fn apply_foot_radiation(
         // FootClass::AI @ 0x004DA5EB..0x004DA629 reads the retained
         // Cell487CB0 total once and makes one direct receiver call. Site
         // membership is irrelevant, including residual F0 after site deletion.
-        let level = cell_radiation_level(world, rules, cell);
+        let level = cell_radiation_level(&world.radiation, rules, cell);
         if level <= 0 {
             return None;
         }
@@ -241,7 +243,15 @@ pub(crate) fn apply_foot_radiation(
                             }
                         } else if let Some(selection) = selection {
                             for effect in crate::sim::combat::detonation_anim::bullet_effects(
-                                world,
+                                world.playfield_bounds(),
+                                world.playfield_size_height(),
+                                &mut world.substrate.entities,
+                                &mut world.interner,
+                                &mut world.scenario_rng,
+                                &mut world.warhead_anim_runtime,
+                                &mut world.houses,
+                                world.resolved_terrain.as_ref(),
+                                &world.shared_cell_dummy,
                                 rules,
                                 warhead,
                                 warhead_id,
@@ -336,7 +346,7 @@ pub(crate) fn apply_building_radiation(
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> Option<crate::sim::world::damage_consequences::DamageCommitReceipt> {
-    if !radiation_enabled(world) {
+    if !radiation_enabled(&world.receiver_fixture) {
         return None;
     }
     let (origin, foundation, exempt) = {
@@ -461,11 +471,8 @@ pub(crate) fn apply_building_radiation(
 /// `UseGlobalRadApplicationDelay`: when false, each bound type's own
 /// `RadApplicationDelay` gates its sites instead, so the shared gate is
 /// skipped entirely (native's `!UseGlobalRadApplicationDelay` arm).
-fn radiation_delay_admits(world: &Simulation, rules: &RuleSet) -> bool {
-    let shared = world
-        .session
-        .binary_frame()
-        .is_multiple_of(rules.radiation.application_delay as u32);
+fn radiation_delay_admits(binary_frame: u32, rules: &RuleSet) -> bool {
+    let shared = binary_frame.is_multiple_of(rules.radiation.application_delay as u32);
     #[cfg(feature = "phobos")]
     return !rules.radiation.use_global_rad_application_delay || shared;
     #[cfg(not(feature = "phobos"))]
@@ -491,13 +498,11 @@ fn foot_radiation_cell(
 /// (`0x004DA5EB..0x004DA629`); site membership is irrelevant.
 #[cfg(not(feature = "phobos"))]
 fn cell_radiation_level(
-    world: &Simulation,
+    radiation: &RadiationState,
     rules: &RuleSet,
     cell: &crate::map::resolved_terrain::ResolvedTerrainCell,
 ) -> i32 {
-    world
-        .radiation
-        .damaging_level((cell.rx, cell.ry), rules.radiation.level_max)
+    radiation.damaging_level((cell.rx, cell.ry), rules.radiation.level_max)
 }
 
 /// Whether [`apply_foot_radiation`] would find radiation at `stable_id` on
@@ -507,11 +512,11 @@ fn cell_radiation_level(
 /// that would have ignored it.
 #[cfg(not(feature = "phobos"))]
 pub(crate) fn radiation_reaches_foot(world: &Simulation, rules: &RuleSet, stable_id: u64) -> bool {
-    radiation_enabled(world)
-        && radiation_delay_admits(world, rules)
+    radiation_enabled(&world.receiver_fixture)
+        && radiation_delay_admits(world.session.binary_frame(), rules)
         && matches!(
             foot_radiation_cell(world, stable_id),
             Some(crate::sim::cell_rect::CellRef::Real(cell))
-                if cell_radiation_level(world, rules, cell) > 0
+                if cell_radiation_level(&world.radiation, rules, cell) > 0
         )
 }

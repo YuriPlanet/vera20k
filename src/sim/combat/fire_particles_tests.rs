@@ -9,6 +9,8 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::vision::FogState;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 /// Retail arms no type with `FireballLauncher`, so a map that does allocates
 /// the weapon in its own pass and must carry the section. This layer copies
@@ -29,7 +31,7 @@ fn flame_attack(rules: &RuleSet) -> (Simulation, u64, u64) {
     *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("MTNK", "Americans", 16, 16, 64, rules)
@@ -71,7 +73,7 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
     let rules = &patched.rules;
     assert!(rules.weapon("FireballLauncher").unwrap().use_fire_particles);
     let (mut sim, source, target) = flame_attack(rules);
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     let full = sim.substrate.entities.get(target).unwrap().health.current();
     let fired = (0..64).find(|_| {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
@@ -128,7 +130,7 @@ fn a_move_order_releases_the_fire_system_link() {
     };
     let rules = &patched.rules;
     let (mut sim, source, _) = flame_attack(rules);
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     let system = (0..64)
         .find_map(|_| {
             sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
@@ -190,7 +192,7 @@ fn a_dying_target_stops_the_fire_sweep() {
     };
     let rules = &retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0xF1A3_E001);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim
         .spawn_object("MTNK", "Americans", 16, 16, 64, rules)

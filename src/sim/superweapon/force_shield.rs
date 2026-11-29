@@ -63,7 +63,8 @@ pub fn launch(
     let frame = sim.session.binary_frame();
 
     // `0x006CD07D..0x006CD130`: the anim 5 leptons over the deck coordinate.
-    let deck @ [x, y, z] = super::deck_coords(sim, (target_rx, target_ry));
+    let deck @ [x, y, z] =
+        super::deck_coords(sim.resolved_terrain.as_ref(), (target_rx, target_ry));
     let _ = super::spawn_super_anim(
         sim,
         rules,

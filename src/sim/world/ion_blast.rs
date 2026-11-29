@@ -25,14 +25,22 @@
 use super::{FrameEffects, Simulation};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::{overlay_types::OverlayTypeRegistry, ruleset::RuleSet};
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim, world_receiver};
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::ion_blast_ripple::{RippleFrames, spiral_point};
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rocking::ion_blast;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
+use crate::sim::world::trigger_camera::trigger_waypoint_ground_coord;
 use crate::util::forked::Forked;
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -110,37 +118,78 @@ pub(super) fn load<'de, D: serde::Deserializer<'de>>(
 impl Simulation {
     /// MindControlArea53B087..53B0D4 sets skip-forces after construction.
     pub(crate) fn add_dominator_ion_blast(&mut self, coord: [i32; 3]) {
-        self.ion_blasts.push(IonBlast {
-            coord,
-            frame: 0,
-            skip_forces: true,
-            ares_warhead: None,
-        });
+        add_dominator_ion_blast(&mut self.ion_blasts, coord)
     }
+}
 
+/// MindControlArea53B087..53B0D4 sets skip-forces after construction.
+pub(crate) fn add_dominator_ion_blast(
+    ion_blasts: &mut Vec<crate::sim::world::ion_blast::IonBlast>,
+    coord: [i32; 3],
+) {
+    ion_blasts.push(IonBlast {
+        coord,
+        frame: 0,
+        skip_forces: true,
+        ares_warhead: None,
+    });
+}
+
+impl Simulation {
     /// Execute94 ignores the scalar and all House/actor context. Missing Rust
     /// waypoint/terrain input safely refuses the original unchecked access.
     pub(crate) fn trigger_ion_blast(&mut self, waypoint: i32) -> bool {
-        let Some(coord) = self.trigger_waypoint_ground_coord(waypoint) else {
-            return false;
-        };
-        self.add_ion_cannon_blast(coord);
-        true
+        trigger_ion_blast(
+            &self.session,
+            self.resolved_terrain.as_ref(),
+            &mut self.ion_blasts,
+            waypoint,
+        )
     }
+}
 
+/// Execute94 ignores the scalar and all House/actor context. Missing Rust
+/// waypoint/terrain input safely refuses the original unchecked access.
+pub(crate) fn trigger_ion_blast(
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ion_blasts: &mut Vec<crate::sim::world::ion_blast::IonBlast>,
+    waypoint: i32,
+) -> bool {
+    let Some(coord) = trigger_waypoint_ground_coord(session, terrain, waypoint) else {
+        return false;
+    };
+    add_ion_cannon_blast(ion_blasts, coord);
+    true
+}
+
+impl Simulation {
     /// A damaging blast at `coord` (leptons): the constructor appends it at
     /// frame 0 with its forces on. TAction94 and the Tiberian Sun Ion Cannon
     /// (Firestorm 2.0 SuperClass::Place case 3, `new IonBlast` 0x60BEC6) build
     /// one this way.
     pub(crate) fn add_ion_cannon_blast(&mut self, coord: [i32; 3]) {
-        self.ion_blasts.push(IonBlast {
-            coord,
-            frame: 0,
-            skip_forces: false,
-            ares_warhead: None,
-        });
+        add_ion_cannon_blast(&mut self.ion_blasts, coord)
     }
+}
 
+/// A damaging blast at `coord` (leptons): the constructor appends it at
+/// frame 0 with its forces on. TAction94 and the Tiberian Sun Ion Cannon
+/// (Firestorm 2.0 SuperClass::Place case 3, `new IonBlast` 0x60BEC6) build
+/// one this way.
+pub(crate) fn add_ion_cannon_blast(
+    ion_blasts: &mut Vec<crate::sim::world::ion_blast::IonBlast>,
+    coord: [i32; 3],
+) {
+    ion_blasts.push(IonBlast {
+        coord,
+        frame: 0,
+        skip_forces: false,
+        ares_warhead: None,
+    });
+}
+
+impl Simulation {
     /// Ares WarheadTypeExt::applyRipples (installed 10051AE0), first in
     /// BulletClass_Detonate (100536E0) at its effect coordinate: an
     /// `IonCannon` or positive `Ripple.Radius` warhead constructs a blast,
@@ -151,56 +200,74 @@ impl Simulation {
         coord: [i32; 3],
         warhead: &crate::rules::warhead_type::WarheadType,
     ) {
-        let Some(ion) = warhead
-            .ares_combat()
-            .map(|combat| combat.ion_cannon())
-            .filter(|ion| ion.raises_blast())
-        else {
-            return;
-        };
-        let skip_forces = !ion.enabled();
-        let ares_warhead = Some(self.interner.intern(&warhead.id));
-        self.ion_blasts.push(IonBlast {
-            coord,
-            frame: 0,
-            skip_forces,
-            ares_warhead,
-        });
+        ares_apply_ripples(&mut self.interner, &mut self.ion_blasts, coord, warhead)
     }
+}
 
-    /// The Lifetime below which a blast lives (`0x0053CBF5`: 79). Ares
-    /// IonBlastClass_Update_Duration (hook 0x53CBF5, installed 100541B0)
-    /// takes a mapped warhead's `Ripple.Radius + 1` when lower.
-    fn ion_blast_lifetime(&self, blast: &IonBlast, rules: &RuleSet) -> i32 {
-        if rules.ares()
-            && let Some(ion) = self.ares_ion_cannon(blast, rules)
-        {
-            return ion.blast_lifetime();
-        }
-        LAST_FRAME
+/// Ares WarheadTypeExt::applyRipples (installed 10051AE0), first in
+/// BulletClass_Detonate (100536E0) at its effect coordinate: an
+/// `IonCannon` or positive `Ripple.Radius` warhead constructs a blast,
+/// with DisableIonBeam (+0x10, the flag that skips the beam and the
+/// ripple forces) set unless `IonCannon=yes`, and maps it to the warhead.
+pub(crate) fn ares_apply_ripples(
+    interner: &mut StringInterner,
+    ion_blasts: &mut Vec<crate::sim::world::ion_blast::IonBlast>,
+    coord: [i32; 3],
+    warhead: &crate::rules::warhead_type::WarheadType,
+) {
+    let Some(ion) = warhead
+        .ares_combat()
+        .map(|combat| combat.ion_cannon())
+        .filter(|ion| ion.raises_blast())
+    else {
+        return;
+    };
+    let skip_forces = !ion.enabled();
+    let ares_warhead = Some(interner.intern(&warhead.id));
+    ion_blasts.push(IonBlast {
+        coord,
+        frame: 0,
+        skip_forces,
+        ares_warhead,
+    });
+}
+
+/// The Lifetime below which a blast lives (`0x0053CBF5`: 79). Ares
+/// IonBlastClass_Update_Duration (hook 0x53CBF5, installed 100541B0)
+/// takes a mapped warhead's `Ripple.Radius + 1` when lower.
+fn ion_blast_lifetime(interner: &StringInterner, blast: &IonBlast, rules: &RuleSet) -> i32 {
+    if rules.ares()
+        && let Some(ion) = ares_ion_cannon(interner, blast, rules)
+    {
+        return ion.blast_lifetime();
     }
+    LAST_FRAME
+}
 
-    fn ares_ion_cannon<'r>(
-        &self,
-        blast: &IonBlast,
-        rules: &'r RuleSet,
-    ) -> Option<&'r crate::rules::ares_warhead::IonCannonRules> {
-        let warhead = self.interner.warhead_type(blast.ares_warhead?, rules)?;
-        Some(warhead.ares_combat()?.ion_cannon())
+fn ares_ion_cannon<'r>(
+    interner: &StringInterner,
+    blast: &IonBlast,
+    rules: &'r RuleSet,
+) -> Option<&'r crate::rules::ares_warhead::IonCannonRules> {
+    let warhead = interner.warhead_type(blast.ares_warhead?, rules)?;
+    Some(warhead.ares_combat()?.ion_cannon())
+}
+
+pub(super) fn hash_ion_blasts(
+    ion_blasts: &Vec<crate::sim::world::ion_blast::IonBlast>,
+    hasher: &mut impl Hasher,
+) {
+    let blasts: Vec<_> = ion_blasts
+        .iter()
+        .filter(|blast| !blast.skip_forces)
+        .collect();
+    if !blasts.is_empty() {
+        b"ion-blast-pending-forces-v1".hash(hasher);
+        blasts.hash(hasher);
     }
+}
 
-    pub(super) fn hash_ion_blasts(&self, hasher: &mut impl Hasher) {
-        let blasts: Vec<_> = self
-            .ion_blasts
-            .iter()
-            .filter(|blast| !blast.skip_forces)
-            .collect();
-        if !blasts.is_empty() {
-            b"ion-blast-pending-forces-v1".hash(hasher);
-            blasts.hash(hasher);
-        }
-    }
-
+impl Simulation {
     ///53D310 captures the initial last index; callbacks can append another
     ///blast, which is visible immediately but waits until the next update.
     pub(super) fn update_ion_blasts(
@@ -212,7 +279,7 @@ impl Simulation {
         let mut bridge_changed = false;
         for index in (0..self.ion_blasts.len()).rev() {
             let blast = self.ion_blasts[index];
-            if blast.frame >= self.ion_blast_lifetime(&blast, rules) {
+            if blast.frame >= ion_blast_lifetime(&self.interner, &blast, rules) {
                 self.ion_blasts.remove(index);
                 continue;
             }
@@ -224,7 +291,16 @@ impl Simulation {
                     rock = rocks;
                 }
                 if rock {
-                    self.apply_ion_blast_forces(blast, rules);
+                    apply_ion_blast_forces(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        self.resolved_terrain.as_ref(),
+                        &self.shared_cell_dummy,
+                        self.session.binary_frame(),
+                        blast,
+                        rules,
+                    );
                 }
             }
             self.ion_blasts[index].frame += 1;
@@ -250,7 +326,7 @@ impl Simulation {
         let general = &rules.general;
         let ion_cannon_warhead = rules.bridge_warheads.ion_cannon_name.as_str();
         let ares = if rules.ares() {
-            self.ares_ion_cannon(blast, rules)
+            ares_ion_cannon(&self.interner, blast, rules)
         } else {
             None
         };
@@ -307,7 +383,10 @@ impl Simulation {
             (query.flags(cell) & 0x100 != 0)
                 .then(|| crate::sim::movement::ground_pose::deck_surface_z(&query, cell, coord[2]))
         } else {
-            let dummy = self.effective_shared_cell_dummy();
+            let dummy = effective_shared_cell_dummy(
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+            );
             dummy.stamp_coord(
                 (coord[0] / 256) as i16 as i32,
                 (coord[1] / 256) as i16 as i32,
@@ -356,93 +435,103 @@ impl Simulation {
         });
         (bridge_changed, rock)
     }
+}
 
-    fn apply_ion_blast_forces(&mut self, blast: IonBlast, rules: &RuleSet) {
-        let center = (
-            crate::util::lepton::lepton_to_cell_packed(blast.coord[0]),
-            crate::util::lepton::lepton_to_cell_packed(blast.coord[1]),
-        );
-        for dx in -3..=3i16 {
-            for dy in -3..=3i16 {
-                let requested = (center.0.wrapping_add(dx), center.1.wrapping_add(dy));
-                let cell = if let Some(terrain) = self.resolved_terrain.as_ref() {
-                    let query = NativeCellQuery::canonical(terrain);
-                    let identity = query.lookup(requested);
-                    if identity == NativeCellIdentity::Dummy {
-                        continue;
-                    }
-                    query.coord(identity)
-                } else {
-                    self.effective_shared_cell_dummy()
-                        .stamp_coord(i32::from(requested.0), i32::from(requested.1));
+fn apply_ion_blast_forces(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    blast: IonBlast,
+    rules: &RuleSet,
+) {
+    let center = (
+        crate::util::lepton::lepton_to_cell_packed(blast.coord[0]),
+        crate::util::lepton::lepton_to_cell_packed(blast.coord[1]),
+    );
+    for dx in -3..=3i16 {
+        for dy in -3..=3i16 {
+            let requested = (center.0.wrapping_add(dx), center.1.wrapping_add(dy));
+            let cell = if let Some(terrain) = resolved_terrain {
+                let query = NativeCellQuery::canonical(terrain);
+                let identity = query.lookup(requested);
+                if identity == NativeCellIdentity::Dummy {
                     continue;
-                };
-                let cell = (cell.0 as u16, cell.1 as u16);
-                let mut current = self
-                    .substrate
-                    .occupancy
-                    .get(cell.0, cell.1)
-                    .and_then(|list| list.first_on_layer(MovementLayer::Ground));
-                while let Some(id) = current {
-                    //53CE85/53CE91 tests WhatAmI: Infantry523340=15,
-                    //Unit746E20=1; Aircraft41C180=2 is excluded.
-                    if let Some(entity) = self.substrate.entities.get(id)
-                        && matches!(
-                            entity.category(),
-                            crate::map::entities::EntityCategory::Unit
-                                | crate::map::entities::EntityCategory::Infantry
-                        )
-                    {
-                        let p =
-                            ground_pose::object_location(entity, self.resolved_terrain.as_ref());
-                        let position = [p.x, p.y, p.z];
-                        let radius = ion_blast::projected_radius(blast.coord, position);
-                        if radius < 256 {
-                            let sample = RippleFrames::shared().force_sample(blast.frame, radius);
-                            let facing = entity.body_facing_current(self.session.binary_frame());
-                            let loaded = self
-                                .interner
-                                .type_handle(entity.type_ref(), rules)
-                                .is_some_and(|handle| rules.object_has_loaded_voxel(handle));
-                            let entity = self.substrate.entities.get_mut(id).unwrap();
-                            //53CF56..53CF7F occurs BEFORE the loaded-VXL gate.
-                            if sample > 0 {
-                                entity
-                                    .foot_speed
-                                    .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
-                                entity.lift_by_ion_blast(
-                                    (spiral_point(i32::from(sample)).1 as i8).wrapping_mul(2),
-                                );
-                            }
-                            if sample >= 0 && loaded {
-                                ion_blast::apply(
-                                    &mut entity.rocking,
-                                    blast.coord,
-                                    position,
-                                    facing,
-                                    blast.frame,
-                                );
-                            }
+                }
+                query.coord(identity)
+            } else {
+                effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy)
+                    .stamp_coord(i32::from(requested.0), i32::from(requested.1));
+                continue;
+            };
+            let cell = (cell.0 as u16, cell.1 as u16);
+            let mut current = occupancy
+                .get(cell.0, cell.1)
+                .and_then(|list| list.first_on_layer(MovementLayer::Ground));
+            while let Some(id) = current {
+                //53CE85/53CE91 tests WhatAmI: Infantry523340=15,
+                //Unit746E20=1; Aircraft41C180=2 is excluded.
+                if let Some(entity) = entities.get(id)
+                    && matches!(
+                        entity.category(),
+                        crate::map::entities::EntityCategory::Unit
+                            | crate::map::entities::EntityCategory::Infantry
+                    )
+                {
+                    let p = ground_pose::object_location(entity, resolved_terrain);
+                    let position = [p.x, p.y, p.z];
+                    let radius = ion_blast::projected_radius(blast.coord, position);
+                    if radius < 256 {
+                        let sample = RippleFrames::shared().force_sample(blast.frame, radius);
+                        let facing = entity.body_facing_current(binary_frame);
+                        let loaded = interner
+                            .type_handle(entity.type_ref(), rules)
+                            .is_some_and(|handle| rules.object_has_loaded_voxel(handle));
+                        let entity = entities.get_mut(id).unwrap();
+                        //53CF56..53CF7F occurs BEFORE the loaded-VXL gate.
+                        if sample > 0 {
+                            entity
+                                .foot_speed
+                                .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
+                            entity.lift_by_ion_blast(
+                                (spiral_point(i32::from(sample)).1 as i8).wrapping_mul(2),
+                            );
+                        }
+                        if sample >= 0 && loaded {
+                            ion_blast::apply(
+                                &mut entity.rocking,
+                                blast.coord,
+                                position,
+                                facing,
+                                blast.frame,
+                            );
                         }
                     }
-                    current = self
-                        .substrate
-                        .occupancy
-                        .get(cell.0, cell.1)
-                        .and_then(|list| list.next_on_layer(MovementLayer::Ground, id));
                 }
+                current = occupancy
+                    .get(cell.0, cell.1)
+                    .and_then(|list| list.next_on_layer(MovementLayer::Ground, id));
             }
         }
-        // RESIDUAL: the shared Dummy has no native E4 object-list storage;
-        // like other area walkers, a nonempty Dummy list is outside coverage.
     }
+    // RESIDUAL: the shared Dummy has no native E4 object-list storage;
+    // like other area walkers, a nonempty Dummy list is outside coverage.
+}
 
+impl Simulation {
     /// Vector order; DrawAll visits last to first.
     pub fn ion_blasts(&self) -> impl DoubleEndedIterator<Item = ([i32; 3], i32)> + '_ {
-        self.ion_blasts
-            .iter()
-            .map(|blast| (blast.coord, blast.frame))
+        ion_blasts(&self.ion_blasts)
     }
+}
+
+/// Vector order; DrawAll visits last to first.
+pub fn ion_blasts(
+    ion_blasts: &Vec<crate::sim::world::ion_blast::IonBlast>,
+) -> impl DoubleEndedIterator<Item = ([i32; 3], i32)> + '_ {
+    ion_blasts.iter().map(|blast| (blast.coord, blast.frame))
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]

@@ -12,6 +12,7 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::rng::SimRng;
 use crate::sim::world::entry_test_fixture;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::util::fixed_math::SimFixed;
 
 #[test]
@@ -161,7 +162,7 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
             .native_cell_identity((11, 10));
         // Asked from the world and again through a path batch's kept facts.
         let probe = |sim: &mut Simulation| {
-            let kept = EntryFacts::fitted(sim);
+            let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
             let [world, batched] = [None, Some(&kept)].map(|facts| {
                 sim.foot_entry_receiver(90, &rules, facts)
                     .unwrap()
@@ -193,7 +194,7 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
             "{input}"
         );
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(*sim.object_placement_scope_depth),
             "{input}: bracket cleanup"
         );
         for (name, rng) in [

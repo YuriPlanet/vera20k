@@ -9,11 +9,13 @@ use super::{EntityDamageEvent, ReceiverCallFlags, TargetKind};
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::ares_cell_spread_items;
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
     ProjectileTarget,
 };
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A firer and a Strength-1000 `TARGET` (with `target_ini`), the weapon `GUN`
@@ -36,7 +38,7 @@ fn rules(wh_ini: &str, target_ini: &str, extra: &str) -> RuleSet {
 
 fn scene(rules: &RuleSet) -> (Simulation, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x1C_AA);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let firer = sim
         .spawn_object("FIRER", "Americans", 20, 20, 0, rules)
@@ -459,7 +461,17 @@ fn cell_spread_items_collect_airborne_foot_objects() {
     // 137 leptons from both: halfway between the cells, 50 up.
     let impact = ProjectileCoord::new(ground.x, ground.y + 128, ground.z + 50);
     assert_eq!(
-        sim.ares_cell_spread_items(impact, 1.0, &rules),
+        ares_cell_spread_items(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            impact,
+            1.0,
+            &rules
+        ),
         vec![flying]
     );
 }

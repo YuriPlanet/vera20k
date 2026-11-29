@@ -9,6 +9,7 @@ use crate::sim::projectile::{
     ProjectileTarget,
 };
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 /// Two rival houses on the flat arena; `sections` appends further type bodies
 /// (`[CRITWH]`, ...) and `warheads` the extra `[Warheads]` registry rows.
@@ -43,7 +44,7 @@ fn scene_with_firer(
     )))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let firer = sim
         .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)

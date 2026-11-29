@@ -4,6 +4,7 @@
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_targeting::HouseMask;
 use crate::rules::superweapon_targeting::TargetReject;
@@ -11,9 +12,16 @@ use crate::rules::superweapon_targeting::{
     LaunchSite, TargetContent, TargetMask, TargetPreflightInput, evaluate_target,
 };
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::vision::FogState;
 use crate::sim::world::Simulation;
+use crate::sim::world::building_operational_state;
 
 /// One read-only TargetingData observation (Ares1006D1E0). The owning
 /// command/AI attempt drops it; entity positions, power and alliances remain
@@ -116,7 +124,14 @@ pub(super) fn prepare(
                 .is_allied(&sim.interner, owner, entity.owner())
             && (influence.any_inhibitor || matches(&influence.inhibitors))
             && (entity.category() != EntityCategory::Structure
-                || sim.building_operational_state(entity.stable_id(), rules) == Some(true));
+                || building_operational_state(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.power_states,
+                    sim.session.binary_frame(),
+                    entity.stable_id(),
+                    rules,
+                ) == Some(true));
         if !designator && !inhibitor {
             continue;
         }
@@ -145,15 +160,18 @@ pub(super) fn prepare(
 }
 
 /// Shared optional-SW target/placement bound, using the terrain owner.
-pub(super) fn on_map(sim: &Simulation, cell: (u16, u16)) -> bool {
-    sim.resolved_terrain
-        .as_ref()
+pub(super) fn on_map(
+    playfield_bounds: Option<PlayfieldBounds>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cell: (u16, u16),
+) -> bool {
+    resolved_terrain
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
         .is_some()
         && crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
             (i32::from(cell.0), i32::from(cell.1)),
-            sim.playfield_bounds(),
-            sim.resolved_terrain.as_ref(),
+            playfield_bounds,
+            resolved_terrain,
             None,
         )
 }
@@ -202,13 +220,31 @@ pub(super) fn check(
         return Ok(());
     }
     let data = prepare(sim, rules, owner, sw);
-    check_with_data(sim, rules, owner, sw, cell, automatic, &data)
+    check_with_data(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.fog,
+        &sim.house_alliances,
+        sim.resolved_terrain.as_ref(),
+        rules,
+        owner,
+        sw,
+        cell,
+        automatic,
+        &data,
+    )
 }
 
 /// AI prepares the launcher observation once per SW, not once per candidate.
 /// This is a borrowed query input, never a persistent cache or new authority.
 pub(super) fn check_with_data(
-    sim: &Simulation,
+    occupancy_grid: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
@@ -219,13 +255,11 @@ pub(super) fn check_with_data(
     let Some(policy) = rules.super_weapon_target_policy(&sw.id) else {
         return Ok(());
     };
-    if sw.generic_warhead.is_some() && !super::generic_warhead::can_launch(sim, rules, sw, cell) {
+    if sw.generic_warhead.is_some()
+        && !super::generic_warhead::can_launch(resolved_terrain, rules, sw, cell)
+    {
         return Err(
-            if sim
-                .resolved_terrain
-                .as_ref()
-                .is_some_and(|terrain| terrain.cell(cell.0, cell.1).is_some())
-            {
+            if resolved_terrain.is_some_and(|terrain| terrain.cell(cell.0, cell.1).is_some()) {
                 TargetReject::InvalidPayload
             } else {
                 TargetReject::TargetOutOfBounds
@@ -237,10 +271,7 @@ pub(super) fn check_with_data(
     } else {
         policy.manual()
     };
-    let terrain = sim
-        .resolved_terrain
-        .as_ref()
-        .ok_or(TargetReject::TargetOutOfBounds)?;
+    let terrain = resolved_terrain.ok_or(TargetReject::TargetOutOfBounds)?;
     let target = terrain
         .cell(cell.0, cell.1)
         .ok_or(TargetReject::TargetOutOfBounds)?;
@@ -250,13 +281,11 @@ pub(super) fn check_with_data(
         } else {
             MovementLayer::Ground
         };
-    let contents: Vec<_> = sim
-        .substrate
-        .occupancy
+    let contents: Vec<_> = occupancy_grid
         .get(cell.0, cell.1)
         .into_iter()
         .flat_map(|occupancy| occupancy.iter_layer(layer))
-        .filter_map(|occupant| sim.substrate.entities.get(occupant.entity_id))
+        .filter_map(|occupant| entities.get(occupant.entity_id))
         .filter(|entity| entity.is_object_alive() && !entity.lifecycle.in_limbo())
         .map(|entity| TargetContent {
             kind: match entity.category() {
@@ -264,19 +293,14 @@ pub(super) fn check_with_data(
                 EntityCategory::Structure => TargetMask::BUILDING,
                 EntityCategory::Unit | EntityCategory::Aircraft => TargetMask::UNIT,
             },
-            relation: sim.ares_house_relation(owner, entity.owner()),
+            relation: ares_house_relation(interner, alliances, owner, entity.owner()),
         })
         .collect();
     // Ares tests `SW.FireIntoShroud=` only in the player's cursor,
     // `SWTypeExt::ExtData::WhatAction` (Ares.dll `0x10033EB0`), on the
     // client's own map; the AI's `CanFireAt` path has no shroud test.
     let shrouded = (!automatic && !policy.fire_into_shroud()).then(|| {
-        crate::sim::vision::cell_is_shrouded(
-            &sim.fog,
-            &NativeCellQuery::isolated(terrain),
-            owner,
-            cell,
-        )
+        crate::sim::vision::cell_is_shrouded(fog, &NativeCellQuery::isolated(terrain), owner, cell)
     });
     evaluate_target(&TargetPreflightInput {
         target_cell: Some((i32::from(cell.0), i32::from(cell.1))),
@@ -347,13 +371,28 @@ pub(super) fn launch_site(
     }
     let coord =
         crate::sim::movement::ground_pose::object_get_coords(entity, sim.resolved_terrain.as_ref());
-    let range = emp_pulse.map(|metadata| emp_pulse_site_range(sim, rules, metadata, entity));
+    let range = emp_pulse.map(|metadata| {
+        emp_pulse_site_range(
+            &sim.substrate.entities,
+            &sim.interner,
+            rules,
+            metadata,
+            entity,
+        )
+    });
     Some(LaunchSite {
         center: (coord.x / 256, coord.y / 256),
         eligible: entity.owner() == owner
             && entity.is_object_alive()
             && !entity.lifecycle.in_limbo()
-            && sim.building_operational_state(id, rules) == Some(true),
+            && building_operational_state(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.power_states,
+                sim.session.binary_frame(),
+                id,
+                rules,
+            ) == Some(true),
         range_minimum_override: range.map(|range| range.0),
         range_maximum_override: range.map(|range| range.1),
     })
@@ -383,7 +422,8 @@ pub(super) fn launch_site_range(rules: &RuleSet, sw: &SuperWeaponType) -> (f64, 
 /// `MinimumRange=` in whole cells (`>> 8` unsigned, `0x100713D9`/`0x100713FB`);
 /// without one, NewSWType's type range.
 fn emp_pulse_site_range(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     metadata: &crate::rules::superweapon_type::AresSuperWeaponMetadata,
     building: &crate::sim::game_entity::GameEntity,
@@ -392,16 +432,11 @@ fn emp_pulse_site_range(
         return (-1.0, -1.0);
     }
     let (minimum, maximum) = metadata.targeting().range();
-    let weapon = sim
+    let weapon = interner
         .object_type(building.type_ref(), rules)
         .and_then(|object| {
             crate::sim::combat::combat_weapon::get_weapon(
-                building,
-                object,
-                0,
-                &sim.substrate.entities,
-                rules,
-                &sim.interner,
+                building, object, 0, entities, rules, interner,
             )
         });
     let Some(weapon) = weapon else {
@@ -422,17 +457,20 @@ fn emp_pulse_site_range(
     )
 }
 
-impl Simulation {
-    /// Ares's house relation (10021440): the same house is the owner, then
-    /// the owner's directed IsAlliedWith(other) makes an ally; any other
-    /// house, including an absent one, is an enemy.
-    pub(crate) fn ares_house_relation(&self, owner: InternedId, other: InternedId) -> HouseMask {
-        if owner == other {
-            HouseMask::OWNER
-        } else if self.house_alliances.is_allied(&self.interner, owner, other) {
-            HouseMask::ALLIES
-        } else {
-            HouseMask::ENEMIES
-        }
+/// Ares's house relation (10021440): the same house is the owner, then
+/// the owner's directed IsAlliedWith(other) makes an ally; any other
+/// house, including an absent one, is an enemy.
+pub(crate) fn ares_house_relation(
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    owner: InternedId,
+    other: InternedId,
+) -> HouseMask {
+    if owner == other {
+        HouseMask::OWNER
+    } else if alliances.is_allied(interner, owner, other) {
+        HouseMask::ALLIES
+    } else {
+        HouseMask::ENEMIES
     }
 }

@@ -22,6 +22,11 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_combat_commit::terrain_cell_level;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_house_ownership::remove_house_self_heal;
+use crate::sim::world::sim_house_ownership::remove_old_owner_self_heal;
 
 /// Stock shapes: a `[CAMACH]`-style machine shop and a `[CATHOSP]`-style
 /// hospital carry the gain keys; the four `[General]` keys hold the retail
@@ -60,7 +65,7 @@ fn scene() -> (Simulation, RuleSet, InternedId) {
     *sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
         64, 2, 2, 56, 52,
     ));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner.intern("Soviet");
     sim.houses
         .register(HouseState::new(owner, 0, None, false, 0, 10));
@@ -90,9 +95,21 @@ fn limbo_clamps_a_shortfall_at_zero() {
 
     // A capture or scenario path can leave the counter short of the type's
     // count; 0x004459C2 tests the result and 0x004459CA raises it to zero.
-    sim.remove_house_self_heal(shop, &rules);
+    remove_house_self_heal(
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.houses,
+        shop,
+        &rules,
+    );
     assert_eq!(sim.houses[&owner].self_heal_units(), 0);
-    sim.remove_house_self_heal(shop, &rules);
+    remove_house_self_heal(
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.houses,
+        shop,
+        &rules,
+    );
     assert_eq!(
         sim.houses[&owner].self_heal_units(),
         0,
@@ -114,7 +131,14 @@ fn the_old_owners_share_requires_the_placed_byte() {
         .unwrap()
         .building_art
         .set_actually_placed_for_test(false);
-    sim.remove_old_owner_self_heal(hospital, owner, &rules);
+    remove_old_owner_self_heal(
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.houses,
+        hospital,
+        owner,
+        &rules,
+    );
     assert_eq!(
         sim.houses[&owner].self_heal_infantry(),
         1,
@@ -477,7 +501,13 @@ fn the_production_ai_stage_consumes_the_hospital_count() {
         .find(|entity| entity.category() == crate::map::entities::EntityCategory::Structure)
         .map(|entity| entity.stable_id())
         .expect("hospital");
-    sim.remove_house_self_heal(hospital, &rules);
+    remove_house_self_heal(
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.houses,
+        hospital,
+        &rules,
+    );
     assert_eq!(sim.houses[&owner].self_heal_infantry(), 0);
     sim.session.set_binary_frame_for_test(100);
     sim.object_ai_stage(Some(&rules));
@@ -692,7 +722,7 @@ fn the_mechanism_runs_on_a_real_map() {
         (6i16..70)
             .flat_map(|ry| (6i16..70).map(move |rx| (rx, ry)))
             .find(|&(rx, ry)| {
-                sim.terrain_cell_level(rx as u16, ry as u16).is_some()
+                terrain_cell_level(sim.resolved_terrain.as_ref(), rx as u16, ry as u16).is_some()
                     && crate::sim::build_site::can_place_building_at(
                         sim,
                         rules,
@@ -706,10 +736,12 @@ fn the_mechanism_runs_on_a_real_map() {
             })
             .expect("a placeable hospital site on the retail map")
     };
-    let level = runtime
-        .simulation
-        .terrain_cell_level(site.0 as u16, site.1 as u16)
-        .unwrap();
+    let level = terrain_cell_level(
+        runtime.simulation.resolved_terrain.as_ref(),
+        site.0 as u16,
+        site.1 as u16,
+    )
+    .unwrap();
 
     let (hospital, infantry, strength) = {
         let rules = &runtime.resources.rules;
@@ -745,7 +777,12 @@ fn the_mechanism_runs_on_a_real_map() {
                 if rx <= 0 || ry <= 0 {
                     continue;
                 }
-                if runtime.simulation.terrain_cell_level(rx as u16, ry as u16) != Some(level) {
+                if terrain_cell_level(
+                    runtime.simulation.resolved_terrain.as_ref(),
+                    rx as u16,
+                    ry as u16,
+                ) != Some(level)
+                {
                     continue;
                 }
                 if let Some(id) = runtime.simulation.spawn_object(
@@ -786,7 +823,10 @@ fn the_mechanism_runs_on_a_real_map() {
     let mut previous = start;
     let mut heals: Vec<(u32, u32, i32)> = Vec::new();
     for _ in 0..(cadence as usize * 3) {
-        let due = runtime.simulation.take_due_commands();
+        let due = take_due_commands(
+            &runtime.simulation.session,
+            &mut runtime.simulation.pending_commands,
+        );
         let before = runtime.simulation.session.binary_frame();
         runtime
             .advance_frame(

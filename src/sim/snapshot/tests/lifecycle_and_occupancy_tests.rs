@@ -3,6 +3,11 @@
 //! authority, and the logic scheduler.
 
 use super::*;
+#[cfg(debug_assertions)]
+use crate::sim::world::debug_assert_lifecycle_consistent;
+use crate::sim::world::rebuild_logic_membership;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 
 #[test]
 fn gsi_04_12_raw_occupation_snapshot_roundtrip_preserves_both_planes() {
@@ -373,7 +378,14 @@ fn saveload_restores_live_object_order_verbatim() {
         sim.register_live_object(id);
     }
     // Force an order whose sequence differs from stable-id order.
-    sim.set_logic_order_for_test(vec![20, 10, 30]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![20, 10, 30],
+    );
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let restored = GameSnapshot::load(&bytes).expect("load should succeed").sim;
@@ -450,7 +462,13 @@ fn lifecycle_authority_logic_rebuild_does_not_rederive_limbo_or_mark() {
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("load should succeed").sim;
-    restored.rebuild_logic_membership();
+    rebuild_logic_membership(
+        &mut restored.substrate,
+        &mut restored.terrain_objects,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        restored.smudge_grid.as_ref(),
+    );
 
     let member = restored.substrate.entities.get(1).expect("member restored");
     assert!(member.seldom.in_logic_vector.is_member());
@@ -557,7 +575,12 @@ fn unlimbo_ge_places_into_logic_and_occupancy_atomically() {
         "must be registered in its foundation cell",
     );
     #[cfg(debug_assertions)]
-    sim.debug_assert_lifecycle_consistent();
+    debug_assert_lifecycle_consistent(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.pending_delete,
+        sim.resolved_terrain.as_ref(),
+    );
 }
 
 /// Slice 3: `create_limbo(ge)` stores the entity and its house tracks it

@@ -9,10 +9,20 @@ use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::house_state::HouseState;
-use crate::sim::world::Simulation;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 
 /// Find the one naval ready-Building site selected by the native fast path.
 ///
@@ -20,11 +30,23 @@ use crate::sim::world::Simulation;
 /// branch `0x005060E8..0x00506213`; type selection delegates to
 /// `HouseClass__FirstBuildableFromArray @ 0x005051E0`.
 pub(crate) fn find_naval_base_placement(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     owner: crate::sim::intern::InternedId,
 ) -> Option<(u16, u16)> {
-    let house = sim.houses.get(&owner)?;
+    let house = houses.get(&owner)?;
 
     // No buildable shipyard answers the empty cell, as Ares 3.0
     // HouseClass_FindPositionForBuilding_FixShipyard 100238A0 (hook
@@ -32,28 +54,28 @@ pub(crate) fn find_naval_base_placement(
     // Native invokes the source-ordered selector twice rather than retaining
     // the first pointer. Keep the two calls independent even though ordinary
     // immutable Rules yield the same type both times.
-    let width_type = first_buildable_shipyard(rules, sim, house)?;
+    let width_type = first_buildable_shipyard(rules, interner, session, house)?;
     let width = width_type.foundation.dimensions().0;
-    let height_type = first_buildable_shipyard(rules, sim, house)?;
+    let height_type = first_buildable_shipyard(rules, interner, session, house)?;
     let height = height_type.foundation.dimensions().1;
 
     // The native fallback is literal `(0,0)` and reaches normal FNPC/MapClass
     // admission rather than becoming an early Rust-side failure.
     let origin = house.base_origin();
 
-    let resolved_terrain = sim.resolved_terrain.as_ref()?;
+    let resolved_terrain = terrain?;
     let candidate = nearby_passable_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        session.binary_frame(),
         (i32::from(origin.0 as i16), i32::from(origin.1 as i16)),
         NearbyArgs::plain(
             PassabilityArgs {
@@ -72,27 +94,29 @@ pub(crate) fn find_naval_base_placement(
         return None;
     }
 
-    first_yard_distance_accepts(sim, rules, house, candidate, resolved_terrain).then_some(candidate)
+    first_yard_distance_accepts(entities, rules, house, candidate, resolved_terrain)
+        .then_some(candidate)
 }
 
 /// Exact `FirstBuildableFromArray` specialization used for `[General]
 /// Shipyard=`. No generic build-option eligibility is consulted.
 fn first_buildable_shipyard<'a>(
     rules: &'a RuleSet,
-    sim: &Simulation,
+    interner: &StringInterner,
+    session: &ScenarioSession,
     house: &HouseState,
 ) -> Option<&'a ObjectType> {
     // RESIDUAL (dormant): native reads the HouseType (`house_type_id`), so a
     // map house with no `Country=` would still get a shipyard; no retail map
     // has one.
     let country = house.country()?;
-    let country_name = sim.interner.resolve(country);
+    let country_name = interner.resolve(country);
     crate::sim::ai_buildable::first_buildable_from_array(
         rules,
         &rules.shipyard_types,
         country_name,
         house.side_index(),
-        sim.session.game_options().super_weapons,
+        session.game_options().super_weapons,
     )
 }
 
@@ -105,7 +129,7 @@ fn first_buildable_shipyard<'a>(
 /// `CellClass__Get_Center_Coords @ 0x00480A30`, and
 /// `CoordStruct__Distance3D @ 0x0041C380`.
 fn first_yard_distance_accepts(
-    sim: &Simulation,
+    entities: &EntityStore,
     rules: &RuleSet,
     house: &HouseState,
     candidate: (u16, u16),
@@ -114,7 +138,7 @@ fn first_yard_distance_accepts(
     let Some(&yard_id) = house.build_const_order().first() else {
         return true;
     };
-    let Some(yard) = sim.substrate.entities.get(yard_id) else {
+    let Some(yard) = entities.get(yard_id) else {
         return false;
     };
     if yard.category() != EntityCategory::Structure
@@ -174,7 +198,23 @@ mod tests {
         house.set_country_for_test(Some(owner));
         house.set_base_center_for_test(Some((16, 16)));
         assert_eq!(
-            find_naval_base_placement(&sim, &rules, owner),
+            find_naval_base_placement(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &rules,
+                owner
+            ),
             Some((16, 16))
         );
 
@@ -184,7 +224,23 @@ mod tests {
         // is the frame-0 pick.
         assert_eq!(sim.session.binary_frame(), 0);
         assert_eq!(
-            find_naval_base_placement(&sim, &rules, owner),
+            find_naval_base_placement(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &rules,
+                owner
+            ),
             Some((15, 15))
         );
     }

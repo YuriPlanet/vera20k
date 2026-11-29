@@ -10,6 +10,16 @@ use super::{
     AttachAnimState, AttachEffectInstance, AttachEffectWeaponShot, affects_house, cpp_i32,
     range_modifier_source, range_with_attach_effects, scale_i32,
 };
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+#[cfg(feature = "phobos")]
+use crate::sim::attach_effect::combat::attach_effect_weapon_detonation;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 
 /// The per-frame target facts `AttachEffectClass::ShouldBeDiscardedNow`
 /// reads.
@@ -216,361 +226,354 @@ struct AttachEffectAnimTarget {
 }
 
 #[cfg(feature = "phobos")]
-impl Simulation {
-    /// Phobos `TechnoExt::UpdateAttachEffects`
-    /// (`src/Ext/Techno/Body.Update.cpp:895..975`, reached from the
-    /// `TechnoClass_AI_0x6F9E50` early update): every effect runs one `AI()`
-    /// phase, expired effects are removed, and each surviving effect
-    /// reconciles its `AnimClass` with `CanShowAnim`.
-    ///
-    /// RESIDUALS: `DiscardOn` belongs to its own slice, so nothing is discarded
-    /// here yet; native `IsImmobilized` is approximated by the chrono-warp and
-    /// transport-interior gates VERA models; `CloakCheck` and the tunnel
-    /// animation state are not ported; a cumulative type's animation is
-    /// rebuilt when the layer count changes instead of going through
-    /// `AnimExt::ChangeAnimType`, so `CumulativeAnimations.RestartOnChange=no`
-    /// still restarts; `Animation.ResetOnReapply` does not restart a refreshed
-    /// effect's animation.
-    /// `ShouldBeDiscardedNow`'s target facts for one entity, read once per
-    /// frame before the AI walk. `needs_range` skips the weapon selection
-    /// when no effect on the object reads inrange/outofrange.
-    fn phobos_discard_facts(
-        &self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        needs_range: bool,
-    ) -> DiscardFacts {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return DiscardFacts::default();
-        };
-        use crate::map::entities::EntityCategory;
-        let category = entity.category();
-        let is_foot = matches!(
-            category,
-            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-        );
-        let is_building = category == EntityCategory::Structure;
-        let frame = self.session.binary_frame();
-        let (is_moving, is_really_moving) = if is_foot {
-            (
-                crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false),
-                crate::sim::movement::motion_query::is_really_moving_now(
-                    entity,
-                    crate::sim::movement::SpeedRules::new(rules, &self.interner, &self.houses),
-                    frame,
-                ),
-            )
-        } else {
-            (false, false)
-        };
-        // `InfantryClass::SequenceAnim` follows the current Doing; VERA maps
-        // the stored action id through the shared sequence table.
-        let sequence = (category == EntityCategory::Infantry)
-            .then(|| {
-                entity
-                    .mission_leaf
-                    .as_infantry()
-                    .and_then(|leaf| crate::rules::infantry_sequence::action_kind(leaf.doing()))
-            })
-            .flatten();
-        let target = if needs_range {
-            entity.attack_target.target().and_then(|target| {
-                let target_coords = match target {
-                    crate::sim::combat::TargetKind::Entity(id) => {
-                        let target = self.substrate.entities.get(id)?;
-                        let coord = crate::sim::movement::ground_pose::position_world_coord(
-                            &target.position,
-                        );
-                        [coord.x, coord.y, coord.z]
-                    }
-                    crate::sim::combat::TargetKind::Cell(rx, ry) => {
-                        let floor_z = self
-                            .resolved_terrain
-                            .as_ref()
-                            .and_then(|terrain| terrain.cell(rx, ry))
-                            .map_or(0, |cell| {
-                                i32::from(cell.level as i8)
-                                    .wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
-                            });
-                        let centre = crate::sim::cell_kernel::cell_center(
-                            crate::sim::cell_kernel::CellCoordinate {
-                                x: i32::from(rx),
-                                y: i32::from(ry),
-                            },
-                            floor_z,
-                        );
-                        [centre.x, centre.y, centre.z]
-                    }
-                };
-                let source =
-                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-                let distance = crate::util::native_x87::distance_3d_leptons(
-                    [source.x, source.y, source.z],
-                    target_coords,
-                );
-                let object = self.interner.object_type(entity.type_ref(), rules)?;
-                let (_, selected) = crate::sim::combat::combat_weapon::select_weapon_against(
-                    rules,
-                    entity,
-                    object,
-                    &crate::sim::combat::combat_weapon::attacker_facts(entity, object),
-                    Some(&target),
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &self.interner,
-                    self.resolved_terrain.as_ref(),
-                    Some(&self.house_alliances),
-                )?;
-                let range = selected.map_or(-1, |selected| {
-                    let source = range_modifier_source(
-                        entity,
-                        Some(&self.substrate.entities),
-                        rules,
-                        &self.interner,
+/// Phobos `TechnoExt::UpdateAttachEffects`
+/// (`src/Ext/Techno/Body.Update.cpp:895..975`, reached from the
+/// `TechnoClass_AI_0x6F9E50` early update): every effect runs one `AI()`
+/// phase, expired effects are removed, and each surviving effect
+/// reconciles its `AnimClass` with `CanShowAnim`.
+///
+/// RESIDUALS: `DiscardOn` belongs to its own slice, so nothing is discarded
+/// here yet; native `IsImmobilized` is approximated by the chrono-warp and
+/// transport-interior gates VERA models; `CloakCheck` and the tunnel
+/// animation state are not ported; a cumulative type's animation is
+/// rebuilt when the layer count changes instead of going through
+/// `AnimExt::ChangeAnimType`, so `CumulativeAnimations.RestartOnChange=no`
+/// still restarts; `Animation.ResetOnReapply` does not restart a refreshed
+/// effect's animation.
+/// `ShouldBeDiscardedNow`'s target facts for one entity, read once per
+/// frame before the AI walk. `needs_range` skips the weapon selection
+/// when no effect on the object reads inrange/outofrange.
+fn phobos_discard_facts(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+    needs_range: bool,
+) -> DiscardFacts {
+    let Some(entity) = entities.get(id) else {
+        return DiscardFacts::default();
+    };
+    use crate::map::entities::EntityCategory;
+    let category = entity.category();
+    let is_foot = matches!(
+        category,
+        EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+    );
+    let is_building = category == EntityCategory::Structure;
+    let frame = session.binary_frame();
+    let (is_moving, is_really_moving) = if is_foot {
+        (
+            crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false),
+            crate::sim::movement::motion_query::is_really_moving_now(
+                entity,
+                crate::sim::movement::SpeedRules::new(rules, interner, houses),
+                frame,
+            ),
+        )
+    } else {
+        (false, false)
+    };
+    // `InfantryClass::SequenceAnim` follows the current Doing; VERA maps
+    // the stored action id through the shared sequence table.
+    let sequence = (category == EntityCategory::Infantry)
+        .then(|| {
+            entity
+                .mission_leaf
+                .as_infantry()
+                .and_then(|leaf| crate::rules::infantry_sequence::action_kind(leaf.doing()))
+        })
+        .flatten();
+    let target = if needs_range {
+        entity.attack_target.target().and_then(|target| {
+            let target_coords = match target {
+                crate::sim::combat::TargetKind::Entity(id) => {
+                    let target = entities.get(id)?;
+                    let coord =
+                        crate::sim::movement::ground_pose::position_world_coord(&target.position);
+                    [coord.x, coord.y, coord.z]
+                }
+                crate::sim::combat::TargetKind::Cell(rx, ry) => {
+                    let floor_z = resolved_terrain
+                        .and_then(|terrain| terrain.cell(rx, ry))
+                        .map_or(0, |cell| {
+                            i32::from(cell.level as i8)
+                                .wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+                        });
+                    let centre = crate::sim::cell_kernel::cell_center(
+                        crate::sim::cell_kernel::CellCoordinate {
+                            x: i32::from(rx),
+                            y: i32::from(ry),
+                        },
+                        floor_z,
                     );
-                    range_with_attach_effects(
-                        source,
-                        &selected.weapon.id,
-                        selected.weapon.range_leptons,
-                        rules,
-                    )
-                });
-                Some((distance, range))
-            })
-        } else {
-            None
-        };
-        let land_type = self.resolved_terrain.as_ref().and_then(|terrain| {
-            terrain
-                .cell(entity.position.rx(), entity.position.ry())
-                .and_then(|cell| crate::rules::terrain_rules::LandType::from_index(cell.land_type))
-        });
-        let mission = entity.mission.current().known();
-        let harvesting = is_foot
-            && (entity
-                .miner
-                .as_ref()
-                .is_some_and(|miner| miner.is_harvesting())
-                || entity.animation.as_ref().is_some_and(|animation| {
-                    animation.sequence() == crate::rules::animation_sequence::SequenceKind::Shovel
-                }));
-        let mission_harvest_on_tiberium = mission
-            == Some(crate::rules::mission_data::MissionType::Harvest)
-            && land_type == Some(crate::rules::terrain_rules::LandType::Tiberium);
-        let selling =
-            is_building && mission == Some(crate::rules::mission_data::MissionType::Selling);
-        let strength = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .map_or(0, |object| object.strength);
-        let health = entity.health.current();
-        DiscardFacts {
-            is_foot,
-            is_building,
-            is_moving,
-            is_really_moving,
-            harvesting,
-            mission_harvest_on_tiberium,
-            selling,
-            undeploying: selling && entity.archive_target().is_some(),
-            // `TechnoClass+0x1D0 DrainingMe`, the Floating Disc victim side
-            // owned by [`crate::sim::credit_income::Drain`].
-            draining: entity.drain.draining_me().is_some(),
-            ammo: entity.ammo().map_or(0, |ammo| ammo.current()),
-            health,
-            strength,
-            land_type,
-            mission,
-            sequence,
-            target,
-            // `HouseClass::IsControlledByHuman @ 0x0050B730`, the predicate
-            // the mission list reads.
-            owner_human: self
-                .houses
-                .get(&entity.owner())
-                .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy())),
-        }
-    }
-
-    /// Phobos `TechnoClass_FireAt_BeforeTruelyFire` (`0x6FDDC0`, 6 bytes
-    /// replaced): every admitted shot counts towards `DiscardOn.Firing.Count`,
-    /// including spawner, drain and suicide weapons that launch no bullet.
-    pub(crate) fn record_phobos_attach_firing(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.phobos_attach_effects().is_empty() {
-            return;
-        }
-        let effects = rules.attach_effect_types().types();
-        let mut list = std::mem::take(
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("the gated firer still exists")
-                .phobos_attach_effects_mut(),
-        );
-        for instance in &mut list.instances {
-            let Some(effect) = effects.get(instance.type_index) else {
-                continue;
+                    [centre.x, centre.y, centre.z]
+                }
             };
-            if !effect.discard_on.contains(DiscardOn::FIRING) {
-                continue;
-            }
-            instance.firing_count += 1;
-            if instance.firing_count >= effect.discard_firing_count {
-                instance.should_be_discarded = true;
-            }
-        }
-        *self
-            .substrate
-            .entities
+            let source = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+            let distance = crate::util::native_x87::distance_3d_leptons(
+                [source.x, source.y, source.z],
+                target_coords,
+            );
+            let object = interner.object_type(entity.type_ref(), rules)?;
+            let (_, selected) = crate::sim::combat::combat_weapon::select_weapon_against(
+                rules,
+                entity,
+                object,
+                &crate::sim::combat::combat_weapon::attacker_facts(entity, object),
+                Some(&target),
+                entities,
+                terrain_objects,
+                overlays,
+                session.binary_frame(),
+                interner,
+                resolved_terrain,
+                Some(alliances),
+            )?;
+            let range = selected.map_or(-1, |selected| {
+                let source = range_modifier_source(entity, Some(entities), rules, interner);
+                range_with_attach_effects(
+                    source,
+                    &selected.weapon.id,
+                    selected.weapon.range_leptons,
+                    rules,
+                )
+            });
+            Some((distance, range))
+        })
+    } else {
+        None
+    };
+    let land_type = resolved_terrain.and_then(|terrain| {
+        terrain
+            .cell(entity.position.rx(), entity.position.ry())
+            .and_then(|cell| crate::rules::terrain_rules::LandType::from_index(cell.land_type))
+    });
+    let mission = entity.mission.current().known();
+    let harvesting = is_foot
+        && (entity
+            .miner
+            .as_ref()
+            .is_some_and(|miner| miner.is_harvesting())
+            || entity.animation.as_ref().is_some_and(|animation| {
+                animation.sequence() == crate::rules::animation_sequence::SequenceKind::Shovel
+            }));
+    let mission_harvest_on_tiberium = mission
+        == Some(crate::rules::mission_data::MissionType::Harvest)
+        && land_type == Some(crate::rules::terrain_rules::LandType::Tiberium);
+    let selling = is_building && mission == Some(crate::rules::mission_data::MissionType::Selling);
+    let strength = interner
+        .object_type(entity.type_ref(), rules)
+        .map_or(0, |object| object.strength);
+    let health = entity.health.current();
+    DiscardFacts {
+        is_foot,
+        is_building,
+        is_moving,
+        is_really_moving,
+        harvesting,
+        mission_harvest_on_tiberium,
+        selling,
+        undeploying: selling && entity.archive_target().is_some(),
+        // `TechnoClass+0x1D0 DrainingMe`, the Floating Disc victim side
+        // owned by [`crate::sim::credit_income::Drain`].
+        draining: entity.drain.draining_me().is_some(),
+        ammo: entity.ammo().map_or(0, |ammo| ammo.current()),
+        health,
+        strength,
+        land_type,
+        mission,
+        sequence,
+        target,
+        // `HouseClass::IsControlledByHuman @ 0x0050B730`, the predicate
+        // the mission list reads.
+        owner_human: houses
+            .get(&entity.owner())
+            .is_some_and(|house| house.is_controlled_by_human(session.rule_policy())),
+    }
+}
+
+#[cfg(feature = "phobos")]
+/// Phobos `TechnoClass_FireAt_BeforeTruelyFire` (`0x6FDDC0`, 6 bytes
+/// replaced): every admitted shot counts towards `DiscardOn.Firing.Count`,
+/// including spawner, drain and suicide weapons that launch no bullet.
+pub(crate) fn record_phobos_attach_firing(
+    entities: &mut EntityStore,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.phobos_attach_effects().is_empty() {
+        return;
+    }
+    let effects = rules.attach_effect_types().types();
+    let mut list = std::mem::take(
+        entities
             .get_mut(id)
             .expect("the gated firer still exists")
-            .phobos_attach_effects_mut() = list;
-    }
-
-    /// Phobos' ReceiveDamage wrapper: a hit whose source house passes
-    /// `DiscardOn.ReceivedDamage.AffectsHouse` counts towards the type's
-    /// `DiscardOn.ReceivedDamage.Count`.
-    pub(crate) fn record_phobos_attach_damage(
-        &mut self,
-        id: u64,
-        source_house: Option<crate::sim::intern::InternedId>,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
+            .phobos_attach_effects_mut(),
+    );
+    for instance in &mut list.instances {
+        let Some(effect) = effects.get(instance.type_index) else {
+            continue;
         };
-        if entity.phobos_attach_effects().is_empty() {
-            return;
+        if !effect.discard_on.contains(DiscardOn::FIRING) {
+            continue;
         }
-        let owner = entity.owner();
-        let effects = rules.attach_effect_types().types();
-        let mut list = std::mem::take(
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("the gated target still exists")
-                .phobos_attach_effects_mut(),
-        );
-        for instance in &mut list.instances {
-            let Some(effect) = effects.get(instance.type_index) else {
-                continue;
-            };
-            if !effect.discard_on.contains(DiscardOn::RECEIVED_DAMAGE) {
-                continue;
-            }
-            // `CanTargetHouse(flags, pThis->Owner, pSourceHouse)`: the target's
-            // owner is the "owner" argument and the source house the target.
-            let gated = match source_house {
-                Some(source) => affects_house(
-                    effect.discard_received_damage_affects_house,
-                    Some(owner),
-                    source,
-                    &self.houses,
-                    &self.house_alliances,
-                    &self.interner,
-                ),
-                None => effect
-                    .discard_received_damage_affects_house
-                    .contains(AffectedHouse::ENEMIES),
-            };
-            if !gated {
-                continue;
-            }
-            instance.received_damage_count += 1;
-            if instance.received_damage_count >= effect.discard_received_damage_count {
-                instance.should_be_discarded = true;
-            }
+        instance.firing_count += 1;
+        if instance.firing_count >= effect.discard_firing_count {
+            instance.should_be_discarded = true;
         }
-        *self
-            .substrate
-            .entities
+    }
+    *entities
+        .get_mut(id)
+        .expect("the gated firer still exists")
+        .phobos_attach_effects_mut() = list;
+}
+
+#[cfg(feature = "phobos")]
+/// Phobos' ReceiveDamage wrapper: a hit whose source house passes
+/// `DiscardOn.ReceivedDamage.AffectsHouse` counts towards the type's
+/// `DiscardOn.ReceivedDamage.Count`.
+pub(crate) fn record_phobos_attach_damage(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    id: u64,
+    source_house: Option<crate::sim::intern::InternedId>,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.phobos_attach_effects().is_empty() {
+        return;
+    }
+    let owner = entity.owner();
+    let effects = rules.attach_effect_types().types();
+    let mut list = std::mem::take(
+        entities
             .get_mut(id)
             .expect("the gated target still exists")
-            .phobos_attach_effects_mut() = list;
-    }
-
-    /// Phobos' House owner-change hook: every effect with
-    /// `DiscardOn=ownerchange` is flagged when the human/computer direction
-    /// and the two per-type switches admit it, except a revert driven by a
-    /// transport exit. RESIDUAL: VERA has no `Passengers.SyncOwner`
-    /// revert-on-exit caller, so `IgnoreRevertOnExit` is always false here.
-    pub(crate) fn phobos_attach_effects_on_owner_change(
-        &mut self,
-        id: u64,
-        old_owner: crate::sim::intern::InternedId,
-        new_owner: crate::sim::intern::InternedId,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
+            .phobos_attach_effects_mut(),
+    );
+    for instance in &mut list.instances {
+        let Some(effect) = effects.get(instance.type_index) else {
+            continue;
         };
-        if entity.phobos_attach_effects().is_empty() {
-            return;
+        if !effect.discard_on.contains(DiscardOn::RECEIVED_DAMAGE) {
+            continue;
         }
-        let old_human = self
-            .houses
-            .get(&old_owner)
-            .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy()));
-        let new_human = self
-            .houses
-            .get(&new_owner)
-            .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy()));
-        let human_and_computer = old_human != new_human;
-        let has_transporter = entity.passenger_role().inside_transport_id().is_some();
-        let effects = rules.attach_effect_types().types();
-        let mut list = std::mem::take(
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("the gated entity still exists")
-                .phobos_attach_effects_mut(),
-        );
-        for instance in &mut list.instances {
-            let Some(effect) = effects.get(instance.type_index) else {
-                continue;
-            };
-            if !effect.discard_on.contains(DiscardOn::OWNER_CHANGE) {
-                continue;
-            }
-            let human_to_computer = effect.discard_owner_change_human_to_computer;
-            let computer_to_human = effect.discard_owner_change_computer_to_human;
-            let ignore_revert = false;
-            let mut discard = false;
-            if effect.discard_owner_change_ignore_revert_on_exit && ignore_revert {
-                discard = false;
-            } else if human_to_computer && computer_to_human {
-                discard = true;
-            } else if human_to_computer || computer_to_human {
-                if human_and_computer
-                    && ((old_human && human_to_computer) || (!old_human && computer_to_human))
-                {
-                    discard = true;
-                }
-            }
-            if discard && has_transporter && !ignore_revert {
-                discard = false;
-            }
-            if discard {
-                instance.should_be_discarded = true;
-            }
+        // `CanTargetHouse(flags, pThis->Owner, pSourceHouse)`: the target's
+        // owner is the "owner" argument and the source house the target.
+        let gated = match source_house {
+            Some(source) => affects_house(
+                effect.discard_received_damage_affects_house,
+                Some(owner),
+                source,
+                houses,
+                alliances,
+                interner,
+            ),
+            None => effect
+                .discard_received_damage_affects_house
+                .contains(AffectedHouse::ENEMIES),
+        };
+        if !gated {
+            continue;
         }
-        *self
-            .substrate
-            .entities
+        instance.received_damage_count += 1;
+        if instance.received_damage_count >= effect.discard_received_damage_count {
+            instance.should_be_discarded = true;
+        }
+    }
+    *entities
+        .get_mut(id)
+        .expect("the gated target still exists")
+        .phobos_attach_effects_mut() = list;
+}
+
+#[cfg(feature = "phobos")]
+/// Phobos' House owner-change hook: every effect with
+/// `DiscardOn=ownerchange` is flagged when the human/computer direction
+/// and the two per-type switches admit it, except a revert driven by a
+/// transport exit. RESIDUAL: VERA has no `Passengers.SyncOwner`
+/// revert-on-exit caller, so `IgnoreRevertOnExit` is always false here.
+pub(crate) fn phobos_attach_effects_on_owner_change(
+    entities: &mut EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    id: u64,
+    old_owner: crate::sim::intern::InternedId,
+    new_owner: crate::sim::intern::InternedId,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.phobos_attach_effects().is_empty() {
+        return;
+    }
+    let old_human = houses
+        .get(&old_owner)
+        .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+    let new_human = houses
+        .get(&new_owner)
+        .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+    let human_and_computer = old_human != new_human;
+    let has_transporter = entity.passenger_role().inside_transport_id().is_some();
+    let effects = rules.attach_effect_types().types();
+    let mut list = std::mem::take(
+        entities
             .get_mut(id)
             .expect("the gated entity still exists")
-            .phobos_attach_effects_mut() = list;
+            .phobos_attach_effects_mut(),
+    );
+    for instance in &mut list.instances {
+        let Some(effect) = effects.get(instance.type_index) else {
+            continue;
+        };
+        if !effect.discard_on.contains(DiscardOn::OWNER_CHANGE) {
+            continue;
+        }
+        let human_to_computer = effect.discard_owner_change_human_to_computer;
+        let computer_to_human = effect.discard_owner_change_computer_to_human;
+        let ignore_revert = false;
+        let mut discard = false;
+        if effect.discard_owner_change_ignore_revert_on_exit && ignore_revert {
+            discard = false;
+        } else if human_to_computer && computer_to_human {
+            discard = true;
+        } else if human_to_computer || computer_to_human {
+            if human_and_computer
+                && ((old_human && human_to_computer) || (!old_human && computer_to_human))
+            {
+                discard = true;
+            }
+        }
+        if discard && has_transporter && !ignore_revert {
+            discard = false;
+        }
+        if discard {
+            instance.should_be_discarded = true;
+        }
     }
+    *entities
+        .get_mut(id)
+        .expect("the gated entity still exists")
+        .phobos_attach_effects_mut() = list;
+}
 
+#[cfg(feature = "phobos")]
+impl Simulation {
     /// Phobos `TechnoClass_Limbo_Wrapper` (`Ext/Techno/Hooks.cpp:400..472`,
     /// call/vtable replacements): every effect with `DiscardOn=Entry` is reset
     /// or removed when the object enters limbo, except on an undeploying
@@ -654,7 +657,16 @@ impl Simulation {
         if !expire_shots.is_empty() {
             let detonations: Vec<_> = expire_shots
                 .iter()
-                .filter_map(|shot| self.attach_effect_weapon_detonation(shot, id, rules))
+                .filter_map(|shot| {
+                    attach_effect_weapon_detonation(
+                        &self.substrate.entities,
+                        &mut self.interner,
+                        self.resolved_terrain.as_ref(),
+                        shot,
+                        id,
+                        rules,
+                    )
+                })
                 .collect();
             self.commit_attach_effect_detonations(
                 &detonations,
@@ -728,7 +740,19 @@ impl Simulation {
                     || effect.discard_on.contains(DiscardOn::OUT_OF_RANGE)
             })
         });
-        let facts = self.phobos_discard_facts(id, rules, needs_range);
+        let facts = phobos_discard_facts(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+            needs_range,
+        );
         list.online_check_all(effects, owner_active);
         // `PointerGotInvalid` flags an `InvokerDie` effect whose invoker is
         // gone. VERA checks the store each frame instead of the native
@@ -971,7 +995,16 @@ impl Simulation {
         if !expire_shots.is_empty() {
             let detonations: Vec<_> = expire_shots
                 .iter()
-                .filter_map(|shot| self.attach_effect_weapon_detonation(shot, id, rules))
+                .filter_map(|shot| {
+                    attach_effect_weapon_detonation(
+                        &self.substrate.entities,
+                        &mut self.interner,
+                        self.resolved_terrain.as_ref(),
+                        shot,
+                        id,
+                        rules,
+                    )
+                })
                 .collect();
             self.commit_attach_effect_detonations(
                 &detonations,

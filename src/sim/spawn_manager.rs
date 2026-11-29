@@ -66,11 +66,13 @@
 use crate::sim::world::FrameEffects;
 use serde::{Deserialize, Serialize};
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::missile_spawn::MissileFamily;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::{PlacementEvidence, RevealRequest, Simulation, UninitContext};
 use crate::util::direction::DIRECTION_DELTAS;
@@ -1238,7 +1240,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
 
     fn pool_is_cmisl(&self) -> bool {
         let rules = self.context.rules();
-        cmisl_pool(self.sim, rules, self.manager_ref().spawn_type)
+        cmisl_pool(&self.sim.interner, rules, self.manager_ref().spawn_type)
     }
 
     fn pool_is_spawn_missile(&self) -> bool {
@@ -1334,7 +1336,10 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         };
         let sim = &*self.sim;
         crate::sim::combat::can_fire_at_target(
-            sim,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             rules,
             &sim.interner,
             self.owner_id,
@@ -1416,7 +1421,16 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         // The Unlimbo direction: the owner's PrimaryFacing `Current()` rounded
         // to a DirType (`0x006B74E9..0x006B74FC`).
         let launch_dir = owner.body_facing_dir(frame);
-        let Some(launch) = launch_coordinate(self.sim, rules, self.owner_id, burst_parity) else {
+        let Some(launch) = launch_coordinate(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.session.binary_frame(),
+            rules,
+            self.owner_id,
+            burst_parity,
+        ) else {
             return;
         };
         // The child's Unlimbo (vt+0xD8, `0x006B7505`) at that coordinate and
@@ -1658,21 +1672,23 @@ fn adjacent_cell(rx: u16, ry: u16, direction: u8) -> (u16, u16) {
 /// flat-ground FLH, a lepton or two off. Frequency: launches from slopes.
 /// Risk: the launch coordinate seeds the missile's hashed Location.
 fn launch_coordinate(
-    sim: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     owner_id: u64,
     burst_parity: Option<i32>,
 ) -> Option<crate::sim::components::DriveCoord> {
     use crate::sim::combat::fire_coord;
 
-    let spawn_type = sim
-        .substrate
-        .entities
+    let spawn_type = entities
         .get(owner_id)
         .and_then(|owner| owner.spawn_manager.as_ref())?
         .spawn_type;
-    let owner = sim.substrate.entities.get(owner_id)?;
-    let obj = sim.object_type(owner.type_ref(), rules)?;
+    let owner = entities.get(owner_id)?;
+    let obj = interner.object_type(owner.type_ref(), rules)?;
     let weapon = crate::sim::combat::combat_weapon::primary_for_tier(obj, owner.veterancy.rank())
         .and_then(|id| rules.weapon(id));
     let burst = burst_parity.unwrap_or_else(|| owner.seldom.weapon_burst.index());
@@ -1683,7 +1699,11 @@ fn launch_coordinate(
             .map_or_else(Default::default, |art| art.second_spawn_offset)
     };
     let fire = fire_coord::fire_coordinate(
-        sim,
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
         rules,
         &fire_coord::FireSource::of_entity(owner),
         obj,
@@ -1700,7 +1720,7 @@ fn launch_coordinate(
         y: fire.coord.y,
         z: fire.coord.z.wrapping_add(LAUNCH_Z_LIFT_LEPTONS),
     };
-    if cmisl_pool(sim, rules, spawn_type) {
+    if cmisl_pool(interner, rules, spawn_type) {
         coord.x = coord.x.wrapping_sub(CMISL_LAUNCH_OFFSET_LEPTONS[0]);
         coord.y = coord.y.wrapping_sub(CMISL_LAUNCH_OFFSET_LEPTONS[1]);
     }
@@ -1712,8 +1732,12 @@ fn launch_coordinate(
 /// (`0x006B7513`); a type name names one type, so the name compare is that
 /// test. It stays separate from the family the pool's flag and kamikaze wait
 /// read, so a mod whose CMislType is also its V3 or DMisl type keeps both.
-fn cmisl_pool(sim: &Simulation, rules: &RuleSet, spawn_type: InternedId) -> bool {
-    sim.interner
+fn cmisl_pool(
+    interner: &crate::sim::intern::StringInterner,
+    rules: &RuleSet,
+    spawn_type: InternedId,
+) -> bool {
+    interner
         .resolve(spawn_type)
         .eq_ignore_ascii_case(&rules.missile_spawn.cmisl.type_name)
 }

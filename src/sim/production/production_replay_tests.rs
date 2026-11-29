@@ -34,6 +34,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 const TICK_MS: u32 = 67;
 const START_CREDITS: i32 = 50_000;
@@ -47,7 +48,7 @@ const START_CREDITS: i32 = 50_000;
 fn scenario() -> (Simulation, RuleSet) {
     let mut sim = Simulation::new();
     let rules = build_catalog_rules();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
 
     // Both bases sit inside the delivery fixture map's In_Bounds diamond.
@@ -251,7 +252,7 @@ fn retail_builds_step_at_the_native_frames() {
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -334,7 +335,14 @@ fn retail_builds_step_at_the_native_frames() {
         }
         let (start_frame, rate) = start.expect("the build started");
         let obj = sim.object_type(type_id, &rules).expect("retail type");
-        let inputs = super::factory::time_to_build_inputs(&sim, &rules, owner, obj);
+        let inputs = super::factory::time_to_build_inputs(
+            &sim.interner,
+            &sim.houses,
+            &sim.power_states,
+            &rules,
+            owner,
+            obj,
+        );
         let row = cadence["builds"]
             .as_array()
             .unwrap()

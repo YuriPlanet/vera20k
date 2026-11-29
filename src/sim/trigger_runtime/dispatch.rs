@@ -10,9 +10,13 @@ use super::{
     TriggerActionContext, TriggerEffect, TriggerRuntime, resolve_trigger_house,
 };
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+#[cfg(any(test, feature = "dev-overlays"))]
+use crate::sim::trigger_runtime::trace::trace_spring;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -388,30 +392,39 @@ impl Simulation {
         );
         self.publish_trigger_effects(effects);
     }
+}
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn tag_dispatch_trace_for_test(&self) -> &[(usize, i32)] {
-        &self.trigger_runtime.dispatch_trace
-    }
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn tag_dispatch_trace_for_test(
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+) -> &[(usize, i32)] {
+    &triggers.dispatch_trace
+}
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn clear_tag_dispatch_trace_for_test(&mut self) {
-        self.trigger_runtime.dispatch_trace.clear();
-    }
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn clear_tag_dispatch_trace_for_test(
+    triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+) {
+    triggers.dispatch_trace.clear();
+}
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn trigger_local_is_set_for_test(&self, index: u32) -> bool {
-        self.trigger_runtime.locals_set.contains(&index)
-    }
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn trigger_local_is_set_for_test(
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    index: u32,
+) -> bool {
+    triggers.locals_set.contains(&index)
+}
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn cell_trigger_tag_for_test(
-        &self,
-        cell: crate::map::cell_index::NativeCellIdentity,
-    ) -> Option<usize> {
-        self.trigger_runtime.cell_tags.get(&cell).copied()
-    }
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn cell_trigger_tag_for_test(
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    cell: crate::map::cell_index::NativeCellIdentity,
+) -> Option<usize> {
+    triggers.cell_tags.get(&cell).copied()
+}
 
+impl Simulation {
     /// Foot4D8978..4D8A6B, reached from the unique Arrival per-cell owner.
     /// Cell5657A0 and its Tag pointer are retained before the first callback;
     /// each raise re-reads the actor's packed Location cell. Bridge100/400
@@ -671,27 +684,32 @@ impl Simulation {
         }
         // Ordinary Fly ingress remains unproven.
     }
+}
 
-    pub(super) fn trigger_action_context(
-        &self,
-        type_index: usize,
-        live_index: Option<usize>,
-        input: TagEventInput,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> TriggerActionContext {
-        TriggerActionContext {
-            live_index,
-            input,
-            incoming_house: resolve_trigger_house(
-                self,
-                self.trigger_runtime.definitions.trigger_types[type_index]
-                    .owner
-                    .as_deref(),
-                rules,
-            ),
-        }
+pub(super) fn trigger_action_context(
+    interner: &StringInterner,
+    houses: &Houses,
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    type_index: usize,
+    live_index: Option<usize>,
+    input: TagEventInput,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> TriggerActionContext {
+    TriggerActionContext {
+        live_index,
+        input,
+        incoming_house: resolve_trigger_house(
+            interner,
+            houses,
+            triggers.definitions.trigger_types[type_index]
+                .owner
+                .as_deref(),
+            rules,
+        ),
     }
+}
 
+impl Simulation {
     pub(super) fn spring_live_trigger(
         &mut self,
         index: usize,
@@ -721,7 +739,15 @@ impl Simulation {
         }
         self.trigger_runtime.spring_depth += 1;
         #[cfg(any(test, feature = "dev-overlays"))]
-        let record = self.trace_spring(index, type_index, input);
+        let record = trace_spring(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.trigger_runtime,
+            self.session.binary_frame(),
+            index,
+            type_index,
+            input,
+        );
         let mut result = false;
         for ordinal in 0..count {
             if self.trigger_runtime.spring_actions_left == 0 {
@@ -730,7 +756,15 @@ impl Simulation {
             self.trigger_runtime.spring_actions_left -= 1;
             //7265E7..726602 repeats the authored Country lookup for every
             //action and preserves Spring's incoming actor and packed Cell.
-            let context = self.trigger_action_context(type_index, Some(index), input, rules);
+            let context = trigger_action_context(
+                &self.interner,
+                &self.houses,
+                &self.trigger_runtime,
+                type_index,
+                Some(index),
+                input,
+                rules,
+            );
             // An owned copy: the action runs through `&mut self`, and the
             // Tag events it raises write the same definitions (each event's
             // retained House, Event+54), so it cannot stay borrowed. Dropping
@@ -931,25 +965,50 @@ impl Simulation {
     /// The 50 Scenario global values, read as the campaign carry-over record
     /// copies their bytes (`0x004C6187..0x004C61A1`).
     pub fn global_variables(&self) -> [bool; SCENARIO_GLOBAL_COUNT] {
-        self.trigger_runtime.check_attached();
-        std::array::from_fn(|index| self.trigger_runtime.globals_set.contains(&(index as u32)))
+        global_variables(&self.trigger_runtime)
     }
+}
 
+/// The 50 Scenario global values, read as the campaign carry-over record
+/// copies their bytes (`0x004C6187..0x004C61A1`).
+pub fn global_variables(
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+) -> [bool; SCENARIO_GLOBAL_COUNT] {
+    triggers.check_attached();
+    std::array::from_fn(|index| triggers.globals_set.contains(&(index as u32)))
+}
+
+impl Simulation {
     /// Controlled campaign capture input through SetGlobal689670, including
     /// its ordinary Tag timer resets. This does not replace the incoming
     /// carry-over record; Victory4C6180 must capture it normally.
     #[cfg(feature = "dev-overlays")]
     pub fn dev_set_scenario_global(&mut self, index: i32, set: bool) {
-        Self::set_trigger_variable(
+        dev_set_scenario_global(
             &self.session,
             &mut self.scenario_rng,
             &mut self.trigger_runtime,
-            true,
             index,
             set,
-        );
+        )
     }
+}
 
+/// Controlled campaign capture input through SetGlobal689670, including
+/// its ordinary Tag timer resets. This does not replace the incoming
+/// carry-over record; Victory4C6180 must capture it normally.
+#[cfg(feature = "dev-overlays")]
+pub fn dev_set_scenario_global(
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+    index: i32,
+    set: bool,
+) {
+    Simulation::set_trigger_variable(session, &mut *rng, &mut *triggers, true, index, set);
+}
+
+impl Simulation {
     /// Shared Scenario SetGlobal689670/SetLocal689910 mutation, including
     /// Tag timer resets. Trigger and Team scripts use this same owner.
     pub(crate) fn set_trigger_variable(

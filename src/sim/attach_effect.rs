@@ -27,9 +27,17 @@ mod stats;
 mod update;
 
 #[cfg(feature = "phobos")]
+pub(crate) use combat::weapon_attach_effects_allow;
+#[cfg(feature = "phobos")]
 pub(crate) use stats::PhobosStatMultipliers;
 #[cfg(all(test, tests_sim_a_b, feature = "phobos"))]
 pub(crate) use update::DiscardFacts;
+#[cfg(feature = "phobos")]
+pub(crate) use update::phobos_attach_effects_on_owner_change;
+#[cfg(feature = "phobos")]
+pub(crate) use update::record_phobos_attach_damage;
+#[cfg(feature = "phobos")]
+pub(crate) use update::record_phobos_attach_firing;
 
 /// `AttachEffectClass`'s constructor arguments, as the attach sites supply
 /// them (`AEAttachParams`).

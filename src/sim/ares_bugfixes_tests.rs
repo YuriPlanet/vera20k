@@ -7,6 +7,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
 use crate::sim::components::DriveCoord;
+use crate::sim::crew_survival::building_survivor_count;
+use crate::sim::deploy::can_deploy_slash_unload;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
@@ -204,7 +206,12 @@ fn a_sale_past_its_survivors_leaves_none_for_its_death() {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x44A8A2);
     let shed = spawn(&mut sim, &rules, "SHED", "Russians", 10, 10);
     crate::sim::production::begin_selling(
-        &mut sim,
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         &rules,
         shed,
         crate::sim::building_construction::BuildingDown::commenced(0, false),
@@ -226,7 +233,17 @@ fn a_sale_past_its_survivors_leaves_none_for_its_death() {
             .no_survivor
             .is_set()
     );
-    assert_eq!(sim.building_survivor_count(&rules, shed), 0);
+    assert_eq!(
+        building_survivor_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            shed
+        ),
+        0
+    );
 }
 
 /// BulletClass_Fire_Overpower (1005C650, hook 0x4693B0): a vehicle's
@@ -377,13 +394,31 @@ fn a_falling_unit_cannot_deploy() {
     let rules = rules();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x700E47);
     let unit = spawn(&mut sim, &rules, "SIMPLE", "Americans", 10, 10);
-    assert!(sim.can_deploy_slash_unload(unit, &rules));
+    assert!(can_deploy_slash_unload(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        unit,
+        &rules
+    ));
     sim.substrate
         .entities
         .get_mut(unit)
         .unwrap()
         .set_falling_down_for_test(true);
-    assert!(!sim.can_deploy_slash_unload(unit, &rules));
+    assert!(!can_deploy_slash_unload(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        unit,
+        &rules
+    ));
 }
 
 /// AbstractClass_Distance2DSquared_1/2 (1005C1A0, hook 0x5F6515; 1005C240,

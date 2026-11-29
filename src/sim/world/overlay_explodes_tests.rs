@@ -4,6 +4,11 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{TargetKind, world_receiver};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::voxel_anim_effects::voxel_type_damage;
 
 fn scene() -> Option<(Simulation, RuleSet)> {
     // Ares 3.0 1002C8E0 (hook 0x48A2D9) keeps an Explodes overlay below
@@ -29,9 +34,14 @@ fn scene_with(patch: &str) -> Option<(Simulation, RuleSet)> {
     rules.bind_anim_class_assets(&roots, &assets, ".tem", "TEMPERATE");
     rules.bind_effect_assets(&assets, ".tem", "TEMPERATE");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.resolve_rule_animation_lists(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    resolve_rule_animation_lists(
+        &mut sim.interner,
+        &mut sim.bridge_explosions,
+        &mut sim.metallic_debris,
+        &rules,
+    );
     *sim.overlay_grid_mut_for_test() = Some(OverlayGrid::new(32, 32));
     Some((sim, rules))
 }
@@ -76,15 +86,23 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
     sim.session.set_current_house_for_test(Some(owner));
     // Forced Cell orders bypass Overlay.LegalTarget (Techno700926/7009B0).
     // Ordinary Unit736E3A -> GetFireError740FD0 must still admit real FireAt.
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        1,
-        Command::ForceAttackCell {
-            attacker_id: tank,
-            target_rx: 12,
-            target_ry: 12,
-        },
-    ));
+    queue_command(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        CommandEnvelope::new(
+            owner,
+            1,
+            Command::ForceAttackCell {
+                attacker_id: tank,
+                target_rx: 12,
+                target_ry: 12,
+            },
+        ),
+    );
     let (mut commanded, mut fired, mut bullet) = (false, false, false);
     for _ in 0..120 {
         let tick = sim.advance_tick(&[], Some(&rules), None, Some(registry), 22);
@@ -170,7 +188,7 @@ fn retail_exploding_overlay_clears_only_identity_and_recurses_with_the_original_
         sim.resolved_terrain.as_ref(),
     );
     let impact = ProjectileCoord::new(location.x, location.y, location.z);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     world_receiver::apply_area_damage(
         &mut sim,
         &rules,
@@ -183,7 +201,7 @@ fn retail_exploding_overlay_clears_only_identity_and_recurses_with_the_original_
         &mut FrameEffects::default(),
     );
     assert_eq!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng,
         "damage zero returns before the suffix"
     );
@@ -305,9 +323,14 @@ fn a_tire_bouncing_onto_an_ammo_crate_hits_without_a_warhead() {
     };
     let rules = battle.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.resolve_rule_animation_lists(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    resolve_rule_animation_lists(
+        &mut sim.interner,
+        &mut sim.bridge_explosions,
+        &mut sim.metallic_debris,
+        &rules,
+    );
     let ammo = sim
         .spawn_object_with_overlay_registry(
             "AMMOCRAT",
@@ -370,7 +393,7 @@ fn a_tire_bouncing_onto_an_ammo_crate_hits_without_a_warhead() {
         "the crate's BarrelExplosion"
     );
     assert_eq!(
-        sim.voxel_type_damage(tire, &rules),
+        voxel_type_damage(&sim.voxel_type_damage, tire, &rules),
         i32::from(!rules.ares())
     );
 }
@@ -432,7 +455,10 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
         &mut FrameEffects::default(),
     );
     assert_eq!(sim.entities().get(victim).unwrap().health.current(), 0);
-    assert_eq!(sim.voxel_type_damage(type_id, &rules), 3);
+    assert_eq!(
+        voxel_type_damage(&sim.voxel_type_damage, type_id, &rules),
+        3
+    );
     sim.uninit_with_context(piece, UninitContext::new(&rules));
     sim.process_pending_delete_with(
         &rules,
@@ -449,17 +475,27 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     *restored.scenario_rng = rng;
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         sim.resolved_terrain().unwrap().clone(),
         (*sim.terrain_speed_config).clone(),
         &rules,
     );
-    restored.resolve_type_handles(&rules);
+    resolve_type_handles(&mut restored.interner, &mut restored.rule_handles, &rules);
     restored
         .restore_map_authority_after_snapshot_load(&rules, rules.overlay_registry(), None)
         .unwrap();
     assert!(restored.voxel_anims().is_empty());
-    assert_eq!(restored.voxel_type_damage(type_id, &rules), 3);
+    assert_eq!(
+        voxel_type_damage(&restored.voxel_type_damage, type_id, &rules),
+        3
+    );
     assert_eq!(
         restored.state_hash(),
         expected_hash,
@@ -473,7 +509,10 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
         restored.retire_voxel_type_damage(),
         vec![("GASTANK".to_owned(), 3)]
     );
-    assert_eq!(restored.voxel_type_damage(type_id, &rules), 20);
+    assert_eq!(
+        voxel_type_damage(&restored.voxel_type_damage, type_id, &rules),
+        20
+    );
     assert_ne!(restored.state_hash(), expected_hash);
 }
 

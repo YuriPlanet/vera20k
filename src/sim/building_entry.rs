@@ -72,17 +72,27 @@
 //! Infantry51973C..519948 and Unit739F7D..73A234 share the Eaten arrival
 //! transaction below; Unit additionally consumes cargo and releases parasites.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::docking::bunker_link::can_auto_deploy_here;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::house_absorbers;
+use crate::sim::world::house_bunkers;
+use crate::sim::world::house_grinders;
+use crate::sim::world::house_is_human_player;
+use crate::sim::world::house_occupiables;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::object_distance;
 
@@ -207,7 +217,18 @@ impl Simulation {
         let Some(foot) = self.substrate.entities.get(id) else {
             return false;
         };
-        let walk = self.walk_from_last(foot, self.house_grinders(foot.owner(), rules));
+        let walk = walk_from_last(
+            &self.substrate.entities,
+            self.resolved_terrain.as_ref(),
+            foot,
+            house_grinders(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                foot.owner(),
+                rules,
+            ),
+        );
         let Some(best) = pick_nearest_admitted(walk, |_| true) else {
             return false;
         };
@@ -275,7 +296,7 @@ impl Simulation {
         for voice in [true, false] {
             if let Some(foot) = self.substrate.entities.get(id)
                 && let Some(object) = self.object_type(foot.type_ref(), rules)
-                && (!voice || self.house_is_human_player(foot.owner()))
+                && (!voice || house_is_human_player(&self.session, &self.houses, foot.owner()))
                 && let Some(sound_id) = crate::sim::combat::select_death_sound(
                     if voice {
                         &object.voice_die
@@ -293,7 +314,15 @@ impl Simulation {
             }
         }
         // Infantry51986A / Unit73A0A5: the actor's refund comes first.
-        self.credit_grinder_refund(id, building_id, rules);
+        credit_grinder_refund(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &mut self.houses,
+            id,
+            building_id,
+            rules,
+        );
         if unit {
             //73A0BC..73A13C explicitly pops two cargo levels through Foot's
             //RemoveFirstPassenger (including RemoveGunner), child before parent.
@@ -305,7 +334,15 @@ impl Simulation {
                 .get(id)
                 .and_then(|v| v.parasite.eater())
             {
-                self.credit_grinder_refund(eater, building_id, rules);
+                credit_grinder_refund(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &mut self.houses,
+                    eater,
+                    building_id,
+                    rules,
+                );
                 self.parasite_force_release(
                     eater,
                     crate::sim::combat::parasite::FORCED_RELEASE_SUPPRESSION_FRAMES,
@@ -361,17 +398,28 @@ impl Simulation {
         self.uninit_with_context(id, context);
         true
     }
+}
 
-    /// Refund reads the victim's current house; income goes to the building's
-    /// current house (51986A..519874 /73A0A5..73A0B7). Re-read after callbacks.
-    fn credit_grinder_refund(&mut self, victim: u64, building: u64, rules: &RuleSet) {
-        if let Some(refund) = crate::sim::production::techno_refund(self, rules, victim)
-            && let Some(owner) = self.substrate.entities.get(building).map(GameEntity::owner)
-        {
-            crate::sim::credit_income::add_credits(&mut self.houses, owner, refund);
-        }
+/// Refund reads the victim's current house; income goes to the building's
+/// current house (51986A..519874 /73A0A5..73A0B7). Re-read after callbacks.
+fn credit_grinder_refund(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    victim: u64,
+    building: u64,
+    rules: &RuleSet,
+) {
+    if let Some(refund) =
+        crate::sim::production::techno_refund(entities, interner, session, &*houses, rules, victim)
+        && let Some(owner) = entities.get(building).map(GameEntity::owner)
+    {
+        crate::sim::credit_income::add_credits(&mut *houses, owner, refund);
     }
+}
 
+impl Simulation {
     fn grind_cargo(
         &mut self,
         transport: u64,
@@ -398,7 +446,15 @@ impl Simulation {
                     if include_nested {
                         sim.grind_cargo(passenger, building, false, rules, registry, effects);
                     }
-                    sim.credit_grinder_refund(passenger, building, rules);
+                    credit_grinder_refund(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.session,
+                        &mut sim.houses,
+                        passenger,
+                        building,
+                        rules,
+                    );
                     sim.uninit_with_context(
                         passenger,
                         crate::sim::world::UninitContext::new(rules).with_effects(effects),
@@ -447,7 +503,13 @@ impl Simulation {
         let Some(owner) = self.substrate.entities.get(id).map(GameEntity::owner) else {
             return false;
         };
-        let absorbers = self.house_absorbers(owner, rules);
+        let absorbers = house_absorbers(
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            owner,
+            rules,
+        );
         let mut candidates = Vec::with_capacity(absorbers.len());
         for &absorber in absorbers.iter().rev() {
             let roger = transmit(
@@ -491,7 +553,13 @@ impl Simulation {
             return true;
         }
         let now = self.session.binary_frame();
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Enter),
             0,
@@ -526,7 +594,18 @@ impl Simulation {
         let Some(foot) = self.substrate.entities.get(id) else {
             return false;
         };
-        let walk = self.walk_from_last(foot, self.house_occupiables(foot.owner(), rules));
+        let walk = walk_from_last(
+            &self.substrate.entities,
+            self.resolved_terrain.as_ref(),
+            foot,
+            house_occupiables(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                foot.owner(),
+                rules,
+            ),
+        );
         let best = pick_nearest_admitted(walk, |building| {
             crate::sim::passenger::building_can_be_occupied_by(self, rules, building, id)
         });
@@ -547,7 +626,13 @@ impl Simulation {
             effects,
         );
         let now = self.session.binary_frame();
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Capture),
             1,
@@ -617,7 +702,13 @@ impl Simulation {
             effects,
         );
         let now = self.session.binary_frame();
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Capture),
             1,
@@ -643,13 +734,24 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if !can_auto_deploy_here(self, id, rules) {
+        if !can_auto_deploy_here(&self.substrate.entities, &self.interner, id, rules) {
             return false;
         }
         let Some(foot) = self.substrate.entities.get(id) else {
             return false;
         };
-        let walk = self.walk_from_last(foot, self.house_bunkers(foot.owner(), rules));
+        let walk = walk_from_last(
+            &self.substrate.entities,
+            self.resolved_terrain.as_ref(),
+            foot,
+            house_bunkers(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                foot.owner(),
+                rules,
+            ),
+        );
         let best = pick_nearest_admitted(walk, |bunker| {
             self.substrate.entities.get(bunker).is_some_and(|bunker| {
                 bunker.seldom.radio_contacts.slot(0).is_none() && bunker.bunker.occupant().is_none()
@@ -674,7 +776,13 @@ impl Simulation {
             effects,
         );
         let now = self.session.binary_frame();
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Enter),
             1,
@@ -683,30 +791,31 @@ impl Simulation {
         );
         true
     }
+}
 
-    /// The walk of EnterBattleBunker and EnterTankBunker: `buildings` from
-    /// the last entry, each with Distance's arithmetic between the two
-    /// GetCoords (vt+0x48), inlined without its building trim
-    /// (`0x004DFCF2..0x004DFD62`, `0x004DFF94..0x004E0003`).
-    fn walk_from_last(&self, foot: &GameEntity, buildings: Vec<u64>) -> Vec<(u64, i32)> {
-        let terrain = self.resolved_terrain.as_ref();
-        let from = object_get_coords(foot, terrain);
-        buildings
-            .into_iter()
-            .rev()
-            .map(|building| {
-                let distance = self
-                    .substrate
-                    .entities
-                    .get(building)
-                    .map_or(i32::MAX, |entity| {
-                        let to = object_get_coords(entity, terrain);
-                        object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
-                    });
-                (building, distance)
-            })
-            .collect()
-    }
+/// The walk of EnterBattleBunker and EnterTankBunker: `buildings` from
+/// the last entry, each with Distance's arithmetic between the two
+/// GetCoords (vt+0x48), inlined without its building trim
+/// (`0x004DFCF2..0x004DFD62`, `0x004DFF94..0x004E0003`).
+fn walk_from_last(
+    entities: &EntityStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    foot: &GameEntity,
+    buildings: Vec<u64>,
+) -> Vec<(u64, i32)> {
+    let terrain = resolved_terrain;
+    let from = object_get_coords(foot, terrain);
+    buildings
+        .into_iter()
+        .rev()
+        .map(|building| {
+            let distance = entities.get(building).map_or(i32::MAX, |entity| {
+                let to = object_get_coords(entity, terrain);
+                object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
+            });
+            (building, distance)
+        })
+        .collect()
 }
 
 /// Sets `+0x68F` as a seek that found an absorber would.

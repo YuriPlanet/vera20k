@@ -13,6 +13,9 @@ use crate::sim::combat::combat_weapon::is_armed;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::motion_query::is_moving;
+use crate::sim::team_script_vm::actions::canonical_team_cell;
+use crate::sim::team_script_vm::orders::team_member_queue_mission;
+use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::distance_3d_leptons;
 
@@ -31,7 +34,13 @@ impl Simulation {
         let Some(head) = team.members().next() else {
             return (None, None);
         };
-        let Some(from) = self.team_target_coord(TeamTarget::Object(head)) else {
+        let Some(from) = team_target_coord(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            TeamTarget::Object(head),
+        ) else {
             return (None, None);
         };
         let mut best = None;
@@ -48,8 +57,13 @@ impl Simulation {
                 {
                     continue;
                 }
-                let Some(to) = self.team_target_coord(TeamTarget::Object(candidate.stable_id()))
-                else {
+                let Some(to) = team_target_coord(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    TeamTarget::Object(candidate.stable_id()),
+                ) else {
                     continue;
                 };
                 // Coord magnitude41C380 and its inline Infantry equivalent
@@ -69,7 +83,10 @@ impl Simulation {
             .and_then(|state| self.resolved_terrain.as_ref()?.tube(state.tube_id()))
             .map_or(TeamTarget::Object(friendly.stable_id()), |tube| {
                 // CalcCenter's Script10 arm resolves the exit at6EB17E.
-                self.canonical_team_cell((tube.exit.0 as i16, tube.exit.1 as i16))
+                canonical_team_cell(
+                    self.resolved_terrain.as_ref(),
+                    (tube.exit.0 as i16, tube.exit.1 as i16),
+                )
             });
         (Some(zone), Some(head))
     }
@@ -163,7 +180,17 @@ impl Simulation {
             {
                 // Queue only, not Commence: the ordinary mission owner
                 // decides when this queued Attack becomes current.
-                self.team_member_queue_mission(id, MissionType::Attack, rules);
+                team_member_queue_mission(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    id,
+                    MissionType::Attack,
+                    rules,
+                );
                 self.team_member_assign_target(id, target.into(), rules, frame_effects);
             }
         }

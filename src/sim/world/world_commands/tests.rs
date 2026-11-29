@@ -4,8 +4,33 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::global_variables;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::world::command_schedule::admit_native_command_record;
+use crate::sim::world::command_schedule::issue_local_command;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::command_schedule::take_frame_commands_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::register_live_object;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::planning::has_planning_path_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::planning::start_empty_planning_path_for_test;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_control_grants;
+use crate::sim::world::sim_state_access::install_session_mode;
+use crate::sim::world::sim_state_access::register_house;
+use crate::sim::world::world_commands::admission::network_command_actor_foreign;
+use crate::sim::world::world_commands::records::encode_scatter_record;
+use crate::sim::world::world_commands::selection::can_select_object;
+use crate::sim::world::world_commands::selection::object_is_selectable;
 
 pub(super) fn amcv_move_rules() -> RuleSet {
     let ini = IniFile::from_str(
@@ -26,13 +51,15 @@ pub(super) fn amcv_move_rules() -> RuleSet {
 }
 
 pub(super) fn spawn_rule_backed_unit(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
+    binary_frame: u32,
     sid: u64,
     type_id: &str,
     rules: &RuleSet,
 ) {
-    let owner = sim.interner.intern("Americans");
-    let type_ref = sim.interner.intern(type_id);
+    let owner = interner.intern("Americans");
+    let type_ref = interner.intern(type_id);
     let obj = rules.object(type_id).expect("object type");
     let health = obj.strength;
     let mut entity = GameEntity::new_at_frame_zero_for_test(
@@ -49,10 +76,7 @@ pub(super) fn spawn_rule_backed_unit(
         obj.sight.max(0) as u16,
         true,
     );
-    entity.locomotor = Some(LocomotorState::from_object_type(
-        obj,
-        sim.session.binary_frame(),
-    ));
+    entity.locomotor = Some(LocomotorState::from_object_type(obj, binary_frame));
     entity.mover_facts.set_regular_crusher_for_test(obj.crusher);
     entity
         .mover_facts
@@ -64,7 +88,7 @@ pub(super) fn spawn_rule_backed_unit(
     // byte; production spawns clear it through Reveal. Order admission
     // reads that byte, so the fixture must model a revealed object.
     entity.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(entity);
+    entities.insert(entity);
 }
 
 /// NPSE 2.0 keeps `Spawned=yes` aircraft selectable; NPExt ext173's
@@ -83,10 +107,26 @@ fn npse_keeps_a_spawned_aircraft_selectable() {
     entity.set_category_for_test(EntityCategory::Aircraft);
     entity.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(entity);
-    assert!(sim.object_is_selectable(101, &rules));
+    assert!(object_is_selectable(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        101,
+        &rules
+    ));
     let mut npatch = rules.clone();
     npatch.set_npatch_for_test(true);
-    assert!(sim.object_is_selectable(101, &npatch));
+    assert!(object_is_selectable(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        101,
+        &npatch
+    ));
 }
 
 #[test]
@@ -99,18 +139,41 @@ fn delegated_mission_only_unit_cannot_be_selected() {
     let mut sim = Simulation::new();
     let local = sim.interner.intern("Local");
     let delegated = sim.interner.intern("Americans");
-    sim.register_house(HouseState::new(local, 0, None, true, 0, 1));
-    sim.register_house(HouseState::new(delegated, 1, None, false, 0, 1));
-    sim.install_session_mode(ScenarioGameMode::Lan);
+    register_house(&mut sim.houses, HouseState::new(local, 0, None, true, 0, 1));
+    register_house(
+        &mut sim.houses,
+        HouseState::new(delegated, 1, None, false, 0, 1),
+    );
+    install_session_mode(&mut sim.session, &mut sim.mapgen_rng, ScenarioGameMode::Lan);
     sim.session.set_current_house_for_test(Some(local));
-    sim.install_control_grants(vec![ControlGrant {
-        source: 0,
-        house: 1,
-        level: ControlGrantLevel::UnitsOnly,
-    }])
+    install_control_grants(
+        &mut sim.session,
+        &sim.houses,
+        vec![ControlGrant {
+            source: 0,
+            house: 1,
+            level: ControlGrantLevel::UnitsOnly,
+        }],
+    )
     .unwrap();
-    spawn_rule_backed_unit(&mut sim, 101, "AMCV", &rules);
-    assert!(sim.can_select_object(101, &rules));
+    spawn_rule_backed_unit(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        sim.session.binary_frame(),
+        101,
+        "AMCV",
+        &rules,
+    );
+    assert!(can_select_object(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.houses,
+        101,
+        &rules
+    ));
     sim.substrate
         .entities
         .get_mut(101)
@@ -118,7 +181,16 @@ fn delegated_mission_only_unit_cannot_be_selected() {
         .seldom
         .mission_only
         .mark();
-    assert!(!sim.can_select_object(101, &rules));
+    assert!(!can_select_object(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.houses,
+        101,
+        &rules
+    ));
 }
 
 /// Event IDLE's terrain exit (`0x004C752A..0x004C7577`): a harvesting
@@ -144,7 +216,14 @@ fn stop_leaves_a_miner_on_a_hidden_flat_cell_harvesting() {
             }
             cell
         }));
-        spawn_rule_backed_unit(&mut sim, 42, "HARV", &rules);
+        spawn_rule_backed_unit(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            sim.session.binary_frame(),
+            42,
+            "HARV",
+            &rules,
+        );
         sim.substrate.entities.get_mut(42).unwrap().miner =
             Some(Box::new(crate::sim::miner::Miner::new(
                 crate::sim::miner::MinerKind::War,
@@ -175,7 +254,15 @@ fn lockstep_subject_gate_refuses_an_unrecognized_native_opcode() {
     let command = Command::SynchronizedRecord {
         record: CommandRecord::encode(0xff, 0, 0, &[]).unwrap(),
     };
-    assert!(sim.network_command_actor_foreign(
+    assert!(network_command_actor_foreign(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         "Americans".into(),
         None,
         &command,
@@ -203,7 +290,14 @@ fn stop_admits_a_live_actor_at_zero_strength() {
         32,
         crate::map::resolved_terrain::test_flat_cell,
     ));
-    spawn_rule_backed_unit(&mut sim, 42, "HARV", &rules);
+    spawn_rule_backed_unit(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        sim.session.binary_frame(),
+        42,
+        "HARV",
+        &rules,
+    );
     let miner = sim.substrate.entities.get_mut(42).unwrap();
     miner.miner = Some(Box::new(crate::sim::miner::Miner::new(
         crate::sim::miner::MinerKind::War,
@@ -245,7 +339,14 @@ fn network_match_refuses_orders_for_another_houses_object() {
                 .register(HouseState::new(owner, index, None, true, 0, 10));
         }
         sim.session.set_game_mode(mode);
-        spawn_rule_backed_unit(&mut sim, 42, "AMCV", &rules);
+        spawn_rule_backed_unit(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            sim.session.binary_frame(),
+            42,
+            "AMCV",
+            &rules,
+        );
         sim
     };
     let move_order = Command::Move {
@@ -285,8 +386,15 @@ fn network_detonate_on_a_bombless_carrier_answers_to_its_owner() {
             .register(HouseState::new(owner, index, None, true, 0, 10));
     }
     sim.session.set_game_mode(ScenarioGameMode::Wol);
-    spawn_rule_backed_unit(&mut sim, 42, "AMCV", &rules);
-    sim.start_empty_planning_path_for_test(42);
+    spawn_rule_backed_unit(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        sim.session.binary_frame(),
+        42,
+        "AMCV",
+        &rules,
+    );
+    start_empty_planning_path_for_test(&mut sim.planning, 42);
     let mut record = CommandRecord::decode_exact(&[0; COMMAND_RECORD_LEN]).unwrap();
     crate::sim::command::DetonateRecord {
         house_id: 1,
@@ -297,9 +405,9 @@ fn network_detonate_on_a_bombless_carrier_answers_to_its_owner() {
     let detonate = Command::SynchronizedRecord { record };
 
     assert!(!sim.apply_command("British", &detonate, Some(&rules)));
-    assert!(sim.has_planning_path_for_test(42));
+    assert!(has_planning_path_for_test(&sim.planning, 42));
     assert!(!sim.apply_command("Americans", &detonate, Some(&rules)));
-    assert!(!sim.has_planning_path_for_test(42));
+    assert!(!has_planning_path_for_test(&sim.planning, 42));
 }
 
 /// `TechnoClass::Select @ 0x006FBFA0` raises event 33 (`0x006FBFE4`) for
@@ -325,16 +433,38 @@ fn network_match_selection_raises_no_selected_tag_event() {
         sim.houses
             .register(HouseState::new(owner, 0, None, true, 0, 10));
         sim.session.set_game_mode(mode);
-        spawn_rule_backed_unit(&mut sim, 42, "AMCV", &rules);
-        sim.initialize_trigger_definitions(
+        spawn_rule_backed_unit(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            sim.session.binary_frame(),
+            42,
+            "AMCV",
+            &rules,
+        );
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
             &map,
             &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
             None,
             None,
             None,
         );
-        sim.classify_map_triggers(&rules);
-        sim.attach_object_trigger_tag(42, Some("SEL_TAG"));
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            42,
+            Some("SEL_TAG"),
+        );
         let select = Command::Select {
             entity_ids: vec![42],
             additive: false,
@@ -349,7 +479,7 @@ fn network_match_selection_raises_no_selected_tag_event() {
                 .selection
                 .is_selected()
         );
-        sim.global_variables()[9]
+        global_variables(&sim.trigger_runtime)[9]
     };
     assert!(!global_after_select(ScenarioGameMode::Lan));
     assert!(global_after_select(ScenarioGameMode::Skirmish));
@@ -401,21 +531,45 @@ fn accepted_archive_keeps_its_tokens_after_capture_and_resolves_missing_target_t
         sim.houses
             .register(HouseState::new(owner, 0, None, true, 0, 10));
     }
-    spawn_rule_backed_unit(&mut sim, 42, "AMCV", &rules);
-    spawn_rule_backed_unit(&mut sim, 43, "AMCV", &rules);
+    spawn_rule_backed_unit(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        sim.session.binary_frame(),
+        42,
+        "AMCV",
+        &rules,
+    );
+    spawn_rule_backed_unit(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        sim.session.binary_frame(),
+        43,
+        "AMCV",
+        &rules,
+    );
     sim.substrate
         .entities
         .get_mut(42)
         .unwrap()
         .set_archive_target(Some(combat::TargetKind::Cell(5, 6)));
-    assert!(sim.issue_local_command(CommandEnvelope::new(
-        old_owner,
-        0,
-        Command::ArchiveObject {
-            entity_id: 42,
-            target_id: 43,
-        }
-    )));
+    assert!(issue_local_command(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        CommandEnvelope::new(
+            old_owner,
+            0,
+            Command::ArchiveObject {
+                entity_id: 42,
+                target_id: 43,
+            }
+        )
+    ));
     let record = sim.network_command_queues().local_records().unwrap()[0].clone();
     assert_eq!(
         ArchiveRecord::decode(&record).unwrap().target,
@@ -423,7 +577,16 @@ fn accepted_archive_keeps_its_tokens_after_capture_and_resolves_missing_target_t
     );
     sim.change_owner_with_rules(42, new_owner, &rules, None, &mut FrameEffects::default());
     sim.substrate.entities.remove(43);
-    let queued = sim.take_frame_commands_for_test();
+    let queued = take_frame_commands_for_test(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    );
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].owner, old_owner);
     assert!(sim.apply_command("Americans", &queued[0].payload, Some(&rules)));
@@ -441,7 +604,9 @@ fn accepted_archive_keeps_its_tokens_after_capture_and_resolves_missing_target_t
         .set_archive_target(Some(combat::TargetKind::Cell(7, 8)));
     let mut null = record;
     null.payload_mut()[9] = 0xff;
-    let command = sim.decode_native_command_record(&null, 0).unwrap();
+    let command =
+        decode_native_command_record(&sim.substrate.entities, &sim.session, &sim.houses, &null, 0)
+            .unwrap();
     assert!(sim.apply_command("Americans", &command.payload, Some(&rules)));
     assert_eq!(
         sim.substrate.entities.get(42).unwrap().archive_target(),
@@ -471,15 +636,23 @@ fn queued_sale_retains_issuer_across_capture_and_does_not_readmit_can_sell() {
     let building = sim
         .spawn_object("GAPILE", "Americans", 8, 8, 0, &rules)
         .unwrap();
-    let record = sim
-        .encode_object_action_record(
-            old_owner,
-            &Command::SellBuilding {
-                entity_id: building,
-            },
-        )
-        .unwrap();
-    assert!(sim.admit_native_command_record(record.clone()));
+    let record = encode_object_action_record(
+        &sim.session,
+        &sim.houses,
+        old_owner,
+        &Command::SellBuilding {
+            entity_id: building,
+        },
+    )
+    .unwrap();
+    assert!(admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        record.clone()
+    ));
     sim.change_owner_with_rules(
         building,
         new_owner,
@@ -492,7 +665,16 @@ fn queued_sale_retains_issuer_across_capture_and_does_not_readmit_can_sell() {
         .unwrap()
         .sim;
     sim.restore_after_snapshot_load().unwrap();
-    let admitted = sim.take_frame_commands_for_test();
+    let admitted = take_frame_commands_for_test(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    );
     assert_eq!(admitted.len(), 1);
     assert_eq!(admitted[0].owner, old_owner);
     assert!(!sim.apply_command("Americans", &admitted[0].payload, Some(&rules)));
@@ -506,15 +688,23 @@ fn queued_sale_retains_issuer_across_capture_and_does_not_readmit_can_sell() {
 
     // A double click can admit two events before the first starts Selling.
     // The second still reaches SellBack(-1), even though CanSell now refuses.
-    let current = sim
-        .encode_object_action_record(
-            new_owner,
-            &Command::SellBuilding {
-                entity_id: building,
-            },
-        )
-        .unwrap();
-    let envelope = sim.decode_native_command_record(&current, 0).unwrap();
+    let current = encode_object_action_record(
+        &sim.session,
+        &sim.houses,
+        new_owner,
+        &Command::SellBuilding {
+            entity_id: building,
+        },
+    )
+    .unwrap();
+    let envelope = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &current,
+        0,
+    )
+    .unwrap();
     let credits = sim.houses[&new_owner].economy().credits();
     let (accepted, draws) = crate::sim::rng::trace_draws(|| {
         sim.apply_command("Russians", &envelope.payload, Some(&rules))
@@ -543,7 +733,14 @@ fn queued_sale_retains_issuer_across_capture_and_does_not_readmit_can_sell() {
     assert!(!sim.apply_command("Russians", &envelope.payload, Some(&rules)));
     assert!(sim.sound_events.iter().next().is_none());
     sim.substrate.entities.remove(building);
-    let stale = sim.decode_native_command_record(&record, 0).unwrap();
+    let stale = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        0,
+    )
+    .unwrap();
     assert!(!sim.apply_command("Americans", &stale.payload, Some(&rules)));
 }
 
@@ -565,8 +762,15 @@ fn accepted_repair_resolves_the_captured_building_and_stale_target_at_dispatch()
         .unwrap()
         .health
         .set(300);
-    let record = sim.encode_repair_record(old_owner, building).unwrap();
-    assert!(sim.admit_native_command_record(record.clone()));
+    let record = encode_repair_record(&sim.session, &sim.houses, old_owner, building).unwrap();
+    assert!(admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        record.clone()
+    ));
     sim.change_owner_with_rules(
         building,
         new_owner,
@@ -588,7 +792,16 @@ fn accepted_repair_resolves_the_captured_building_and_stale_target_at_dispatch()
         .unwrap()
         .sim;
     sim.restore_after_snapshot_load().unwrap();
-    let admitted = sim.take_frame_commands_for_test();
+    let admitted = take_frame_commands_for_test(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    );
     assert_eq!(admitted.len(), 1);
     assert_eq!(admitted[0].owner, old_owner);
     let (accepted, draws) = crate::sim::rng::trace_draws(|| {
@@ -615,7 +828,14 @@ fn accepted_repair_resolves_the_captured_building_and_stale_target_at_dispatch()
         300
     );
     sim.substrate.entities.remove(building);
-    let stale = sim.decode_native_command_record(&record, 0).unwrap();
+    let stale = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        0,
+    )
+    .unwrap();
     assert!(!sim.apply_command("Americans", &stale.payload, Some(&rules)));
 }
 
@@ -636,20 +856,52 @@ fn idle_record_preserves_unresolved_token_and_decodes_at_execution() {
 
     // Encoding must not resolve a stale identifier. The native token is
     // retained until4C74CE, independently of the issuer's House.
-    let record = sim.encode_stop_record(issuer, 42).unwrap();
+    let record = encode_stop_record(&sim.session, &sim.houses, issuer, 42).unwrap();
     assert_eq!(record.house_id(), 1);
     assert_eq!(record.frame_stamp(), -4);
     assert_eq!(StopRecord::decode(&record).unwrap().entity_id, 42);
-    assert!(sim.decode_native_command_record(&record, 123).is_none());
-    assert!(sim.encode_scatter_record(issuer, 42).is_none());
+    assert!(
+        decode_native_command_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &record,
+            123
+        )
+        .is_none()
+    );
+    assert!(
+        encode_scatter_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            issuer,
+            42
+        )
+        .is_none()
+    );
 
-    spawn_rule_backed_unit(&mut sim, 42, "AMCV", &rules);
+    spawn_rule_backed_unit(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        sim.session.binary_frame(),
+        42,
+        "AMCV",
+        &rules,
+    );
     let actor = sim.substrate.entities.get_mut(42).unwrap();
     actor.navigation.set_nav_list_for_test(
         vec![crate::sim::components::NavTargetRef::cell(12, 13)],
         false,
     );
-    let command = sim.decode_native_command_record(&record, 123).unwrap();
+    let command = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        123,
+    )
+    .unwrap();
     assert_eq!(command.owner, issuer);
     assert_eq!(command.execute_tick, 123);
     assert_eq!(command.payload, Command::Stop { entity_id: 42 });
@@ -671,14 +923,11 @@ fn idle_record_rejects_unmapped_issuer_and_out_of_range_identifier() {
 
     let mut sim = Simulation::new();
     let issuer = sim.interner.intern("British");
-    assert!(sim.encode_stop_record(issuer, 1).is_none());
+    assert!(encode_stop_record(&sim.session, &sim.houses, issuer, 1).is_none());
     sim.houses
         .register(HouseState::new(issuer, 0, None, true, 0, 10));
-    assert!(sim.encode_stop_record(issuer, i32::MAX as u64).is_some());
-    assert!(
-        sim.encode_stop_record(issuer, i32::MAX as u64 + 1)
-            .is_none()
-    );
+    assert!(encode_stop_record(&sim.session, &sim.houses, issuer, i32::MAX as u64).is_some());
+    assert!(encode_stop_record(&sim.session, &sim.houses, issuer, i32::MAX as u64 + 1).is_none());
 }
 
 // ===== Order admission (GSI-07.01): liveness, strength and limbo =====
@@ -702,8 +951,22 @@ fn area_guard_clears_suspended_references_and_keeps_the_ordered_post() {
         let rules = amcv_move_rules();
         let mut sim = Simulation::new();
         crate::sim::arena_fixture::supply_native_map(&mut sim);
-        spawn_rule_backed_unit(&mut sim, 1, "AMCV", &rules);
-        spawn_rule_backed_unit(&mut sim, 2, "AMCV", &rules);
+        spawn_rule_backed_unit(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            sim.session.binary_frame(),
+            1,
+            "AMCV",
+            &rules,
+        );
+        spawn_rule_backed_unit(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            sim.session.binary_frame(),
+            2,
+            "AMCV",
+            &rules,
+        );
         let before_timer = MissionDispatchTimer::from_raw(4, 45);
         let actor = sim.substrate.entities.get_mut(1).unwrap();
         actor.mission.apply_test_fixture(MissionTestFixture {
@@ -776,9 +1039,16 @@ fn bunker_rules() -> RuleSet {
     .expect("bunker rules")
 }
 
-fn spawn_bunker_struct(sim: &mut Simulation, sid: u64, owner: &str, rx: u16, ry: u16) {
-    let owner_id = sim.interner.intern(owner);
-    let type_id = sim.interner.intern("NATBNK");
+fn spawn_bunker_struct(
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
+    sid: u64,
+    owner: &str,
+    rx: u16,
+    ry: u16,
+) {
+    let owner_id = interner.intern(owner);
+    let type_id = interner.intern("NATBNK");
     let mut ge = GameEntity::new_at_frame_zero_for_test(
         sid,
         rx,
@@ -796,19 +1066,20 @@ fn spawn_bunker_struct(sim: &mut Simulation, sid: u64, owner: &str, rx: u16, ry:
     ge.building.bunker_runtime = Some(crate::sim::docking::bunker_install::BunkerRuntime::idle());
     // Revealed object: order admission reads the limbo byte.
     ge.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(ge);
+    entities.insert(ge);
 }
 
 fn spawn_bunkerable(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
     sid: u64,
     owner: &str,
     type_name: &str,
     rx: u16,
     ry: u16,
 ) {
-    let owner_id = sim.interner.intern(owner);
-    let type_id = sim.interner.intern(type_name);
+    let owner_id = interner.intern(owner);
+    let type_id = interner.intern(type_name);
     let mut ge = GameEntity::new_at_frame_zero_for_test(
         sid,
         rx,
@@ -837,7 +1108,7 @@ fn spawn_bunkerable(
     // would have published its threat (`0x006F6ED2`); TANK poses none.
     ge.lifecycle.set_in_limbo_for_test(false);
     ge.cached_spatial_threat.publish(0);
-    sim.substrate.entities.insert(ge);
+    entities.insert(ge);
 }
 
 /// The MEGAMISSION arm tests neither friendship nor the actor's weapon,
@@ -876,9 +1147,33 @@ fn attack_event_runs_whatever_the_relation_weapon_or_token() {
         ),
     ] {
         let mut sim = Simulation::new();
-        spawn_bunkerable(&mut sim, 1, "Americans", "TANK", 14, 14);
-        spawn_bunkerable(&mut sim, 2, "Americans", "TANK", 16, 14);
-        spawn_bunkerable(&mut sim, 3, "Americans", "NOGUN", 18, 14);
+        spawn_bunkerable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+            "TANK",
+            14,
+            14,
+        );
+        spawn_bunkerable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            "TANK",
+            16,
+            14,
+        );
+        spawn_bunkerable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            3,
+            "Americans",
+            "NOGUN",
+            18,
+            14,
+        );
 
         assert!(
             sim.apply_command("Americans", &command, Some(&rules)),
@@ -904,11 +1199,35 @@ fn bunker_click_query_rejects_an_unarmed_unit_or_an_enemy_bunker() {
     let rules = bunker_rules();
     for (bunker_owner, unit_type) in [("Americans", "NOGUN"), ("Soviets", "TANK")] {
         let mut sim = Simulation::new();
-        spawn_bunker_struct(&mut sim, 2, bunker_owner, 10, 10);
-        spawn_bunkerable(&mut sim, 1, "Americans", unit_type, 14, 14);
+        spawn_bunker_struct(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            bunker_owner,
+            10,
+            10,
+        );
+        spawn_bunkerable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+            unit_type,
+            14,
+            14,
+        );
 
         assert_ne!(
-            crate::sim::radio::receive::can_load_query(&sim, 2, 1, &rules),
+            crate::sim::radio::receive::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                2,
+                1,
+                &rules
+            ),
             crate::sim::radio::RadioResponse::Roger,
             "{bunker_owner} bunker, {unit_type}"
         );
@@ -942,9 +1261,31 @@ fn bunker_click_query_preserves_seek_while_target_builds_up_or_is_sold() {
     for mission in [MissionType::Construction, MissionType::Selling] {
         let mut sim = Simulation::new();
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        spawn_bunker_struct(&mut sim, 2, "Americans", 10, 10);
-        spawn_bunker_struct(&mut sim, 3, "Americans", 16, 10);
-        spawn_bunkerable(&mut sim, 1, "Americans", "TANK", 13, 14);
+        spawn_bunker_struct(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+            10,
+            10,
+        );
+        spawn_bunker_struct(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            3,
+            "Americans",
+            16,
+            10,
+        );
+        spawn_bunkerable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Americans",
+            "TANK",
+            13,
+            14,
+        );
         assert!(sim.apply_command(
             "Americans",
             &Command::clicked_mission(1, MissionType::Enter, combat::TargetKind::Entity(3)),
@@ -958,7 +1299,16 @@ fn bunker_click_query_preserves_seek_while_target_builds_up_or_is_sold() {
             .set_current_for_test(MissionId::from_known(mission), 1);
 
         assert_eq!(
-            crate::sim::radio::receive::can_load_query(&sim, 2, 1, &rules),
+            crate::sim::radio::receive::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                2,
+                1,
+                &rules
+            ),
             crate::sim::radio::RadioResponse::Negatory,
             "{mission:?}"
         );
@@ -1002,8 +1352,23 @@ fn installed_bunker_fixture() -> (Simulation, RuleSet) {
     let rules = bunker_rules();
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    spawn_bunker_struct(&mut sim, 2, "Americans", 10, 10);
-    spawn_bunkerable(&mut sim, 1, "Americans", "TANK", 10, 10);
+    spawn_bunker_struct(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        2,
+        "Americans",
+        10,
+        10,
+    );
+    spawn_bunkerable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        "Americans",
+        "TANK",
+        10,
+        10,
+    );
     crate::sim::docking::bunker_link::install_bunker_link(&mut sim, 2, 1, &rules);
     let unit = sim.substrate.entities.get_mut(1).unwrap();
     unit.seldom.radio_contacts.set_slot(0, 2);
@@ -1047,13 +1412,13 @@ fn eject_bunker_record_queues_unload_instead_of_releasing_at_command_time() {
 #[test]
 fn eject_bunker_record_detaches_the_occupants_planning() {
     let (mut sim, rules) = installed_bunker_fixture();
-    sim.start_empty_planning_path_for_test(1);
+    start_empty_planning_path_for_test(&mut sim.planning, 1);
     assert!(sim.apply_command(
         "Americans",
         &Command::EjectBunker { bunker_id: 2 },
         Some(&rules),
     ));
-    assert!(!sim.has_planning_path_for_test(1));
+    assert!(!has_planning_path_for_test(&sim.planning, 1));
 }
 
 /// The command-time release only checked ownership and an occupant.
@@ -1110,7 +1475,15 @@ fn eject_bunker_record_releases_on_the_unload_logic_visit() {
             crate::sim::occupancy::CellListInsertion::AppendBuilding,
         );
     }
-    assert!(sim.register_live_object(1));
+    assert!(register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        1
+    ));
     assert!(sim.apply_command(
         "Americans",
         &Command::EjectBunker { bunker_id: 2 },
@@ -1155,7 +1528,14 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
     };
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    spawn_bunker_struct(&mut sim, 2, "Americans", 10, 10);
+    spawn_bunker_struct(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        2,
+        "Americans",
+        10,
+        10,
+    );
     // Keep this component fixture's declared TANK rules, but use the
     // production ART reader's retail 2x2 foundation and LTNK turn rate.
     // This exercises the same-cell case that must slide away from the
@@ -1195,7 +1575,15 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
     );
     // The tank stands in the bunker's cell, where it stops after its
     // approach.
-    spawn_bunkerable(&mut sim, 1, "Americans", "TANK", 10, 10);
+    spawn_bunkerable(
+        &mut sim.substrate.entities,
+        &mut sim.interner,
+        1,
+        "Americans",
+        "TANK",
+        10,
+        10,
+    );
     let unit = sim.substrate.entities.get_mut(1).unwrap();
     unit.body_facing
         .set_rot(retail.rules.object("LTNK").unwrap().turret_rot);
@@ -1433,14 +1821,13 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
     );
 }
 
-
 /// NPatch (NPExt bug-fix changelog item 10, issue #2955): the guard
-    /// hotkey's miner fallback (Guard730D60) must not retask a foreign ore
-    /// miner onto area guard; the player's own harvester keeps it.
-    #[test]
-    fn npatch_guard_hotkey_refuses_a_foreign_harvester() {
-        let ini = IniFile::from_str(
-            "[InfantryTypes]\n\
+/// hotkey's miner fallback (Guard730D60) must not retask a foreign ore
+/// miner onto area guard; the player's own harvester keeps it.
+#[test]
+fn npatch_guard_hotkey_refuses_a_foreign_harvester() {
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n\
              [VehicleTypes]\n\
              0=HARV\n\
              [AircraftTypes]\n\
@@ -1451,32 +1838,61 @@ fn bunker_full_lifecycle_enter_install_then_eject() {
              Sight=8\n\
              Harvester=yes\n\
              Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
-        );
-        let mut rules = RuleSet::from_ini(&ini).expect("harvester rules");
-        rules.set_npatch_for_test(true);
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 77);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        let foreign = sim
-            .spawn_object("HARV", "Russians", 16, 16, 0, &rules)
-            .expect("foreign harvester");
-        let owned = sim
-            .spawn_object("HARV", "Americans", 18, 16, 0, &rules)
-            .expect("owned harvester");
-        let americans = sim.interner.intern("Americans");
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(americans));
-        assert!(
-            sim.substrate.entities.get(foreign).unwrap().is_harvester(),
-            "the fixture's HARV carries the native Harvester flag"
-        );
-        assert_eq!(
-            sim.area_guard_key_command(foreign, &rules),
-            None,
-            "the G hotkey's miner fallback must not admit a foreign harvester"
-        );
-        assert!(
-            sim.area_guard_key_command(owned, &rules).is_some(),
-            "the player's own harvester keeps its miner fallback"
-        );
-    }
+    );
+    let mut rules = RuleSet::from_ini(&ini).expect("harvester rules");
+    rules.set_npatch_for_test(true);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 77);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    let foreign = sim
+        .spawn_object("HARV", "Russians", 16, 16, 0, &rules)
+        .expect("foreign harvester");
+    let owned = sim
+        .spawn_object("HARV", "Americans", 18, 16, 0, &rules)
+        .expect("owned harvester");
+    let americans = sim.interner.intern("Americans");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(americans));
+    assert!(
+        sim.substrate.entities.get(foreign).unwrap().is_harvester(),
+        "the fixture's HARV carries the native Harvester flag"
+    );
+    assert_eq!(
+        area_guard_key_command(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            foreign,
+            &rules
+        ),
+        None,
+        "the G hotkey's miner fallback must not admit a foreign harvester"
+    );
+    assert!(
+        area_guard_key_command(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            owned,
+            &rules
+        )
+        .is_some(),
+        "the player's own harvester keeps its miner fallback"
+    );
+}

@@ -939,7 +939,10 @@ fn an_illegal_shot_is_still_in_range() {
     assert_eq!(code, crate::sim::combat::fire_error::FireError::Illegal);
 
     assert!(can_fire_at_target(
-        &sim,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
         &rules,
         &sim.interner,
         1,

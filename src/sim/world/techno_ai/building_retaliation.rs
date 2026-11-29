@@ -65,6 +65,7 @@ use crate::sim::combat::combat_weapon::is_ally_by_object;
 use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{TargetKind, UnderAttackEvent, resolve_target_coords};
 use crate::sim::mission::MissionType;
+use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -178,9 +179,20 @@ impl Simulation {
                 building.owner(),
                 source_owner,
             )
-            || !building_weapon0_aims(self, rules, id)
+            || !building_weapon0_aims(&self.substrate.entities, &self.interner, rules, id)
             || building.attack_target.target().is_some_and(|attack| {
-                let weapon = select_weapon(self, rules, id, Some(attack));
+                let weapon = select_weapon(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.house_alliances,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    rules,
+                    id,
+                    Some(attack),
+                );
                 can_fire_at(self, rules, id, attack, weapon)
             })
         {
@@ -192,7 +204,16 @@ impl Simulation {
         {
             let frame = self.session.binary_frame();
             let rotating = building.body_facing.is_rotating(frame);
-            if !rotating && self.building_operational_state(id, rules) == Some(true) {
+            if !rotating
+                && building_operational_state(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.power_states,
+                    self.session.binary_frame(),
+                    id,
+                    rules,
+                ) == Some(true)
+            {
                 let direction = ((self.scenario_rng.next_u32() & 0xFF) as u16) << 8;
                 if let Some(building) = self.substrate.entities.get_mut(id) {
                     building.body_facing.set(direction, frame);

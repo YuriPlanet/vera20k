@@ -7,6 +7,7 @@ use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::superweapon::{construct_house_supers, trigger_grant_super};
+use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "[Countries]\n0=Americans\n1=Russians\n2=Neutral\n3=Special\n4=CIVONE\n5=CIVTWO\n\
  [Sides]\nAllied=Americans\nSoviet=Russians\nCivilian=CIVONE,CIVTWO\n\
@@ -43,7 +44,7 @@ fn rules_with_art(extra: &str, art: &str) -> RuleSet {
 
 fn world(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     for (name, human) in [
         ("Americans", true),
@@ -56,7 +57,15 @@ fn world(rules: &RuleSet) -> Simulation {
         let id = sim.interner.intern(name);
         sim.houses
             .register(HouseState::new(id, 0, Some(id), human, 2000, 10));
-        construct_house_supers(&mut sim, rules, id, false);
+        construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            id,
+            false,
+        );
     }
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));

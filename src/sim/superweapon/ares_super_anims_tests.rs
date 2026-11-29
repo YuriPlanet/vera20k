@@ -5,6 +5,7 @@ use super::*;
 use crate::map::resolved_terrain::{test_flat_cell, test_grid};
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn oracle() -> &'static Value {
@@ -40,12 +41,20 @@ fn fixture(extra: &str) -> (Simulation, RuleSet, InternedId, u64) {
         rules.bind_anim_frame_count_for_test(name, 1);
     }
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("C0");
     sim.houses
         .register(HouseState::new(owner, 0, Some(owner), true, 0, 10));
-    construct_house_supers(&mut sim, &rules, owner, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        owner,
+        false,
+    );
     *sim.resolved_terrain = Some(test_grid(16, 16, test_flat_cell));
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     sim.session.set_binary_frame_for_test(9000);

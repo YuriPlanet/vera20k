@@ -6,7 +6,15 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::command_schedule::take_frame_commands_for_test;
 use crate::sim::world::common_raw_test_terrain_cell;
+use crate::sim::world::planning::encode_plan_commit_record;
+use crate::sim::world::planning::encode_planning_order_record;
+use crate::sim::world::planning::planning_draw_graph;
+use crate::sim::world::planning::publish_planning_commands;
+use crate::sim::world::world_commands::decode_native_command_record;
+use crate::sim::world::world_commands::encode_megamission_record;
 
 /// `0x0064CDA0` returns at once unless the destination token is a Cell
 /// (`0x0064CDCA..0x0064CDDC`): a Move onto an object and an attack-move with a
@@ -117,16 +125,18 @@ fn a_run_on_coordinates_no_cell_token_expresses_keeps_its_records() {
                     &registry,
                 )
                 .unwrap();
-            let mut record = sim
-                .encode_megamission_record(
-                    owner,
-                    &Command::Move {
-                        entity_id,
-                        target_rx: 19,
-                        target_ry: 17,
-                    },
-                )
-                .unwrap();
+            let mut record = encode_megamission_record(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                owner,
+                &Command::Move {
+                    entity_id,
+                    target_rx: 19,
+                    target_ry: 17,
+                },
+            )
+            .unwrap();
             record.payload_mut()[12..16].copy_from_slice(&(-65_518_493_i32).to_le_bytes());
             CommandEnvelope::synchronized(record, 0)
         })
@@ -273,9 +283,14 @@ fn planning_flags_use_the_production_group_destination_distributor() {
     let mut distinct: Vec<_> = commands[..2]
         .iter()
         .map(|command| {
-            let record = sim
-                .encode_megamission_record(owner, &command.payload)
-                .unwrap();
+            let record = encode_megamission_record(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                owner,
+                &command.payload,
+            )
+            .unwrap();
             super::QueuedCommand::from_envelope(CommandEnvelope::synchronized(record, 1))
         })
         .collect();
@@ -292,9 +307,15 @@ fn planning_flags_use_the_production_group_destination_distributor() {
         let mut planned: Vec<_> = commands
             .iter()
             .map(|command| {
-                let mut record = sim
-                    .encode_planning_order_record(owner, &command.payload, None)
-                    .unwrap();
+                let mut record = encode_planning_order_record(
+                    &sim.substrate.entities,
+                    &sim.session,
+                    &sim.houses,
+                    owner,
+                    &command.payload,
+                    None,
+                )
+                .unwrap();
                 record.payload_mut()[22] = flag;
                 CommandEnvelope::new(owner, 1, Command::PlanningRecord { record })
             })
@@ -330,8 +351,15 @@ fn planning_flags_use_the_production_group_destination_distributor() {
         .iter()
         .map(|command| {
             CommandEnvelope::synchronized(
-                sim.encode_planning_order_record(owner, &command.payload, None)
-                    .unwrap(),
+                encode_planning_order_record(
+                    &sim.substrate.entities,
+                    &sim.session,
+                    &sim.houses,
+                    owner,
+                    &command.payload,
+                    None,
+                )
+                .unwrap(),
                 0,
             )
         })
@@ -342,7 +370,21 @@ fn planning_flags_use_the_production_group_destination_distributor() {
         0,
         &mut crate::sim::world::FrameEffects::empty(),
     );
-    let graph = sim.planning_draw_graph(owner, None, None);
+    let graph = planning_draw_graph(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &sim.planning,
+        owner,
+        None,
+        None,
+    );
     assert_eq!(graph.nodes.len(), 1, "one click is one shared waypoint");
     assert_eq!(graph.nodes[0].members, actors);
     assert_eq!(
@@ -354,7 +396,10 @@ fn planning_flags_use_the_production_group_destination_distributor() {
             .iter()
             .map(|&actor| {
                 CommandEnvelope::synchronized(
-                    sim.encode_planning_order_record(
+                    encode_planning_order_record(
+                        &sim.substrate.entities,
+                        &sim.session,
+                        &sim.houses,
                         owner,
                         &Command::Move {
                             entity_id: actor,
@@ -370,7 +415,21 @@ fn planning_flags_use_the_production_group_destination_distributor() {
             .collect();
         sim.apply_due_commands(&batch, &rules, 0, &mut Default::default());
     }
-    let graph = sim.planning_draw_graph(owner, None, None);
+    let graph = planning_draw_graph(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &sim.planning,
+        owner,
+        None,
+        None,
+    );
     assert_eq!(graph.nodes.len(), 3);
     assert_eq!(graph.nodes[1].incoming.len(), 1);
     assert_eq!(graph.nodes[2].incoming.len(), 1);
@@ -383,12 +442,35 @@ fn planning_flags_use_the_production_group_destination_distributor() {
 
     // Default rate 5 makes frame 5 the plan events' send boundary.
     sim.session.set_binary_frame_for_test(4);
-    let commit = sim.encode_plan_commit_record(owner).unwrap();
-    let command = sim.decode_native_command_record(&commit, 0).unwrap();
+    let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
+    let command = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &commit,
+        0,
+    )
+    .unwrap();
     assert!(sim.apply_command("Americans", &command.payload, Some(&rules)));
     // This component fixture closes the post-DoList publication rung.
-    sim.publish_planning_commands();
-    let due = sim.take_frame_commands_for_test();
+    publish_planning_commands(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        &mut sim.planning,
+    );
+    let due = take_frame_commands_for_test(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    );
     sim.session.set_binary_frame_for_test(5);
     sim.apply_due_commands(&due, &rules, 2, &mut Default::default());
     for actor in actors {

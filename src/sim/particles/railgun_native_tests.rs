@@ -5,6 +5,9 @@
 
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::rng::SimRng;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 use crate::sim::world::{LifecycleOutput, Simulation};
 use glam::IVec3;
 use serde_json::{Value, json};
@@ -53,9 +56,16 @@ fn railgun_system_matches_native_lay_laser_and_particles_to_expiry() {
             64,
             crate::map::resolved_terrain::test_clear_cell,
         ));
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
-        sim.set_logic_order_for_test(Vec::new());
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            Vec::new(),
+        );
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
         *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(case["initial_scenario_rng"].as_str().unwrap());

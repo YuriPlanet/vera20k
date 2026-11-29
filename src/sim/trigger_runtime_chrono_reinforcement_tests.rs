@@ -9,6 +9,7 @@ use crate::rules::terrain_rules::TerrainRules;
 use crate::sim::components::DriveCoord;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
 use crate::sim::team_script_vm::reinforcements_tests::reinforcement_world;
 use crate::sim::world::ObjectAiCtx;
@@ -305,7 +306,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
         }
         assert_streams(&sim, &corpus, &row["rng_before"]);
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(number(&row["id_before"]) as u32)
         );
         sim.session
@@ -374,7 +375,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
             expected_ids
         );
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(number(&row["id_after"]) as u32)
         );
         for (&id, native) in ids.iter().zip(row["members"].as_array().unwrap()) {

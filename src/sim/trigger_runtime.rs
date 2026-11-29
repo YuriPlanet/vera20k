@@ -23,6 +23,7 @@ use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 #[cfg(test)]
 use crate::sim::world::SimSoundEvent;
+#[cfg(all(test, tests_sim_trigger))]
 use crate::sim::world::Simulation;
 use crate::util::state_hasher::hash_indices;
 
@@ -342,12 +343,45 @@ pub(crate) use module_triggers::{
     ModuleTriggers, TriggerScope,
 };
 
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::world::house_by_country_index;
 #[cfg(test)]
 use definitions::event_classification;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use dispatch::cell_trigger_tag_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use dispatch::clear_tag_dispatch_trace_for_test;
+pub(crate) use dispatch::global_variables;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use dispatch::tag_dispatch_trace_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use dispatch::trigger_local_is_set_for_test;
+pub(crate) use lifecycle::attach_object_trigger_tag;
+pub(crate) use lifecycle::attach_team_trigger_tag;
+pub(crate) use lifecycle::classify_map_triggers;
+pub(crate) use lifecycle::delete_live_tag;
+#[cfg(test)]
+pub(crate) use lifecycle::inherit_local_variables_for_fresh_load;
+pub(crate) use lifecycle::initialize_trigger_definitions;
+pub(crate) use lifecycle::install_authored_cell_trigger_tags;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use lifecycle::install_team_ai_registry;
+pub(crate) use lifecycle::object_has_trigger_tag;
+#[cfg(test)]
+pub(crate) use lifecycle::retain_local_variables_for_fresh_load;
+pub(crate) use lifecycle::trigger_definitions_prepared;
+pub(crate) use lifecycle::trigger_difficulty;
+pub(crate) use module_events::module_stock_event_holds;
 #[cfg(any(test, feature = "dev-overlays"))]
 use trace::TriggerTrace;
 #[cfg(any(test, feature = "dev-overlays"))]
+pub(crate) use trace::trace_placement_refused;
+#[cfg(any(test, feature = "dev-overlays"))]
 pub use trace::{TraceTag, TriggerSpringRecord, TriggerTraceEvent};
+pub(crate) use untriggered::stock_definition;
+pub(crate) use untriggered::stock_team_type_name;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 struct LiveTrigger {
@@ -712,7 +746,8 @@ impl TriggerRuntime {
         &self,
         condition: &EventCondition,
         current_frame: u32,
-        simulation: &Simulation,
+        entities: &EntityStore,
+        interner: &StringInterner,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> bool {
         match condition.kind {
@@ -752,11 +787,11 @@ impl TriggerRuntime {
                 else {
                     return false;
                 };
-                let count = count_techtype(simulation, object);
+                let count = count_techtype(entities, interner, object);
                 if condition.kind == EVENT_TECHTYPE_EXISTS {
                     // 71EA19 checks the signed threshold inside the scan:
                     // zero/negative still requires a nonempty Techno vector.
-                    !simulation.entities().is_empty() && count as i64 >= i64::from(condition.value)
+                    !entities.is_empty() && count as i64 >= i64::from(condition.value)
                 } else {
                     count == 0
                 }
@@ -1011,12 +1046,13 @@ fn validate_live_registry<T>(
 /// 0x00502D30`, whose global House-array scan returns the first matching
 /// registration.
 fn resolve_trigger_house(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     trigger_owner: Option<&str>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Option<crate::sim::intern::InternedId> {
     let trigger_house_type = rules.trigger_house_type_index(trigger_owner?)?;
-    sim.house_by_country_index(trigger_house_type, rules)
+    house_by_country_index(interner, houses, trigger_house_type, rules)
 }
 
 fn parse_visible_map_area(fields: &[String]) -> Option<[i32; 4]> {
@@ -1028,16 +1064,19 @@ fn parse_visible_map_area(fields: &[String]) -> Option<[i32; 4]> {
     Some([atoi(2)?, atoi(3)?, atoi(4)?, atoi(5)?])
 }
 
-fn count_techtype(sim: &Simulation, object: &crate::rules::object_type::ObjectType) -> usize {
+fn count_techtype(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    object: &crate::rules::object_type::ObjectType,
+) -> usize {
     // HasOccurred71EA03/71EAC0 walks all stored Technos, including Limbo
     // and Health0, comparing virtual84's concrete type pointer. Category
     // plus interned ID preserves that identity for representable types.
-    let Some(type_id) = sim.interner.get(&object.id) else {
+    let Some(type_id) = interner.get(&object.id) else {
         return 0;
     };
     let category = crate::map::entities::EntityCategory::from(object.category);
-    sim.substrate
-        .entities
+    entities
         .values()
         .filter(|e| e.category() == category && e.type_ref() == type_id)
         .count()

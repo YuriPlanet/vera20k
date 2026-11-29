@@ -3,9 +3,11 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
+use crate::sim::deploy::can_deploy_slash_unload;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::movement::FacingClass;
 use crate::sim::world::TickResult;
+use crate::sim::world::install_session_admission;
 
 fn fixture(kind: &str, facing: u8, rot: u8, deploy_facing: u8) -> (Simulation, RuleSet, u64) {
     fixture_with_sound(kind, facing, rot, deploy_facing, None)
@@ -919,7 +921,20 @@ fn deploy_admission_matches_the_original_rows() {
         unit.unit_death_counter
             .set_for_test(int(&row["death_frame"]));
         let allowed = row["result"]["allowed"].as_bool().unwrap();
-        assert_eq!(sim.can_deploy_slash_unload(id, &rules), allowed, "{row}");
+        assert_eq!(
+            can_deploy_slash_unload(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                &rules
+            ),
+            allowed,
+            "{row}"
+        );
         if row["entry"] == "unit_deploy" && !allowed {
             let unit = sim.substrate.entities.get_mut(id).unwrap();
             unit.seldom.mcv_deploy_pending.set_for_test(true);
@@ -1051,7 +1066,7 @@ fn mcv_deploy_hunt_follows_admitted_rules_and_house_control() {
         (campaign, campaign_managed_base, true, false),
     ] {
         let (mut sim, rules, id) = house_fixture(false, BUILDABLE);
-        sim.install_session_admission(mode, None, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
         let owner = sim.interner.get("Americans").unwrap();
         sim.houses
             .get_mut(&owner)
@@ -1250,7 +1265,15 @@ fn a_computer_mcv_on_guard_unloads_when_its_house_has_a_yard() {
         .unwrap();
     let owner = sim.interner.get("Americans").unwrap();
     assert_eq!(sim.houses[&owner].build_const_order().len(), 1);
-    assert!(guard_queues_unload(&sim, id, &rules));
+    assert!(guard_queues_unload(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.ext_modules,
+        id,
+        &rules
+    ));
     for _ in 0..8 {
         tick(&mut sim, &rules, None);
     }

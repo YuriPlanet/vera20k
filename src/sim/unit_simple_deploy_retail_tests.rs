@@ -5,9 +5,11 @@ use super::*;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, test_grid};
 use crate::rules::terrain_rules::LandType;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::house_state::HouseState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::intern_rule_type_ids;
 
 const START: (u16, u16) = (48, 56);
 
@@ -107,7 +109,7 @@ fn scene(extra_clear: bool) -> Option<(Simulation, RuleSet, u64)> {
     );
     assert!(!clear.speed_costs.hover.unwrap().is_zero());
     let mut sim = Simulation::with_seed(0x739d62);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(ScenarioGameMode::from_legacy_nonzero(true));
@@ -276,7 +278,23 @@ fn deployed(extra_clear: bool) -> Option<(Simulation, RuleSet, u64, u64)> {
     );
     assert_eq!(e.navigation.nav_com(), None);
     assert_eq!(e.attack_target.target(), None);
-    let nearby = sim.techno_nearby_location(id, Some(id), &rules);
+    let nearby = techno_nearby_location(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        Some(id),
+        &rules,
+    );
     assert_eq!(
         nearby.is_some(),
         extra_clear,

@@ -7,7 +7,11 @@
 use std::collections::BTreeMap;
 
 use crate::map::lighting::{PointLight, point_light_from_object};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::scenario_session::{ScenarioLightingProfile, ScenarioLightingState};
 use crate::sim::world::Simulation;
 
@@ -147,113 +151,147 @@ impl LightingSources {
     }
 }
 
-impl Simulation {
-    pub(crate) fn publish_cell_lighting_levels(
-        &mut self,
-        cells: impl IntoIterator<Item = (u16, u16)>,
-    ) {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return;
-        };
-        let cells = cells
-            .into_iter()
-            .filter_map(|coord| {
-                terrain
-                    .cell(coord.0, coord.1)
-                    .map(|cell| (coord, cell.level))
-            })
-            .collect();
-        self.lighting_sources
-            .publish(LightingEvent::CellLevels { cells });
-    }
+pub(crate) fn publish_cell_lighting_levels(
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cells: impl IntoIterator<Item = (u16, u16)>,
+) {
+    let Some(terrain) = resolved_terrain else {
+        return;
+    };
+    let cells = cells
+        .into_iter()
+        .filter_map(|coord| {
+            terrain
+                .cell(coord.0, coord.1)
+                .map(|cell| (coord, cell.level))
+        })
+        .collect();
+    lighting_sources.publish(LightingEvent::CellLevels { cells });
+}
 
+impl Simulation {
     /// Transfer the lighting transaction once, including fresh map creation.
     pub fn take_lighting_events(&mut self) -> Vec<LightingEvent> {
         self.lighting_sources.take_pending()
     }
+}
 
-    pub(crate) fn retain_anim_cell_light(&mut self, anim: u64, cell: Option<(u16, u16)>) {
-        self.lighting_sources
-            .publish(LightingEvent::RetainAnimIntensity { anim, cell });
-    }
+pub(crate) fn retain_anim_cell_light(
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    anim: u64,
+    cell: Option<(u16, u16)>,
+) {
+    lighting_sources.publish(LightingEvent::RetainAnimIntensity { anim, cell });
+}
 
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn rebuild_lighting_sources_for_test(&mut self, rules: &RuleSet) {
-        self.rebuild_lighting_sources_after_load(rules);
+        rebuild_lighting_sources_for_test(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &mut self.lighting_sources,
+            rules,
+        )
     }
+}
 
-    /// VERA-only, as [`LightingSources`] records: the lights of the alive
-    /// (`+0x90`), unlimboed (`+0x81`), Marked (`+0x74`), undying buildings
-    /// with Health above 0 that have one by now: each that has opened
-    /// (`+0x6E4`, [`Self::light_building`] at Grand_Opening) and, in a
-    /// campaign, each other, which its Unlimbo lit (`0x00440D4D`). The
-    /// outgoing timeline restarts empty.
-    pub(crate) fn rebuild_lighting_sources_after_load(&mut self, rules: &RuleSet) {
-        *self.lighting_sources = LightingSources::default();
-        let uses_local_shroud = self.session.uses_local_player_shroud();
-        let ids: Vec<_> = self
-            .entities()
-            .values()
-            .filter(|entity| {
-                entity.lifecycle.object_alive()
-                    && !entity.lifecycle.in_limbo()
-                    && entity.lifecycle.cell_marked()
-                    && !entity.death.is_dying()
-                    && entity.health.current() > 0
-                    && (uses_local_shroud || entity.building_art.actually_placed())
-            })
-            .map(|entity| entity.stable_id())
-            .collect();
-        for id in ids {
-            self.light_building(id, rules);
-            // This eager compatibility projection must retain saved6EA.
-            // Temporal660 alone does not disable614; DisableStuff does.
-            if self
-                .entities()
-                .get(id)
-                .is_some_and(|entity| !entity.building_art.stuff_enabled())
-            {
-                self.lighting_sources.set_building_light_active(id, false);
-            }
+#[cfg(any(test, feature = "test-support"))]
+pub fn rebuild_lighting_sources_for_test(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    rules: &RuleSet,
+) {
+    rebuild_lighting_sources_after_load(entities, interner, session, lighting_sources, rules);
+}
+
+/// VERA-only, as [`LightingSources`] records: the lights of the alive
+/// (`+0x90`), unlimboed (`+0x81`), Marked (`+0x74`), undying buildings
+/// with Health above 0 that have one by now: each that has opened
+/// (`+0x6E4`, [`Self::light_building`] at Grand_Opening) and, in a
+/// campaign, each other, which its Unlimbo lit (`0x00440D4D`). The
+/// outgoing timeline restarts empty.
+pub(crate) fn rebuild_lighting_sources_after_load(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    rules: &RuleSet,
+) {
+    *lighting_sources = LightingSources::default();
+    let uses_local_shroud = session.uses_local_player_shroud();
+    let ids: Vec<_> = entities
+        .values()
+        .filter(|entity| {
+            entity.lifecycle.object_alive()
+                && !entity.lifecycle.in_limbo()
+                && entity.lifecycle.cell_marked()
+                && !entity.death.is_dying()
+                && entity.health.current() > 0
+                && (uses_local_shroud || entity.building_art.actually_placed())
+        })
+        .map(|entity| entity.stable_id())
+        .collect();
+    for id in ids {
+        light_building(entities, interner, lighting_sources, id, rules);
+        // This eager compatibility projection must retain saved6EA.
+        // Temporal660 alone does not disable614; DisableStuff does.
+        if entities
+            .get(id)
+            .is_some_and(|entity| !entity.building_art.stuff_enabled())
+        {
+            lighting_sources.set_building_light_active(id, false);
         }
-        self.lighting_sources.pending.clear();
     }
+    lighting_sources.pending.clear();
+}
 
-    /// The light block BuildingClass::Unlimbo (`0x00440D6C..0x00440E02`) and
-    /// Grand_Opening's first opening (`0x004466D5..0x0044676C`) share: a type
-    /// with `LightIntensity=` (`+0xE34`) creates its LightSource at GetCoords
-    /// (vt+0x48 = `0x00447AC0`) when `+0x614` is null, then Enables it
-    /// (`0x00554A60`), which turns an existing, disabled light back on.
-    pub(crate) fn light_building(&mut self, id: u64, rules: &RuleSet) {
-        if self.lighting_sources.buildings.contains_key(&id) {
-            self.lighting_sources.set_building_light_active(id, true);
-            return;
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.category() != crate::map::entities::EntityCategory::Structure {
-            return;
-        }
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let light = object.building_light();
-        let Some(source) = point_light_from_object(
-            crate::sim::movement::ground_pose::object_center_xy(entity),
-            light.visibility_leptons(),
-            light.intensity_units(),
-            light.tint_units(),
-        ) else {
-            return;
-        };
-        self.lighting_sources.buildings.insert(id, source.clone());
-        self.lighting_sources.pending.push(LightingEvent::Building {
-            id,
-            source: Some(source),
-        });
+/// The light block BuildingClass::Unlimbo (`0x00440D6C..0x00440E02`) and
+/// Grand_Opening's first opening (`0x004466D5..0x0044676C`) share: a type
+/// with `LightIntensity=` (`+0xE34`) creates its LightSource at GetCoords
+/// (vt+0x48 = `0x00447AC0`) when `+0x614` is null, then Enables it
+/// (`0x00554A60`), which turns an existing, disabled light back on.
+pub(crate) fn light_building(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if lighting_sources.buildings.contains_key(&id) {
+        lighting_sources.set_building_light_active(id, true);
+        return;
     }
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.category() != crate::map::entities::EntityCategory::Structure {
+        return;
+    }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let light = object.building_light();
+    let Some(source) = point_light_from_object(
+        crate::sim::movement::ground_pose::object_center_xy(entity),
+        light.visibility_leptons(),
+        light.intensity_units(),
+        light.tint_units(),
+    ) else {
+        return;
+    };
+    lighting_sources.buildings.insert(id, source.clone());
+    lighting_sources.pending.push(LightingEvent::Building {
+        id,
+        source: Some(source),
+    });
+}
 
+impl Simulation {
     /// Logic55B4C6 and profile53C280->53AD00 must remain in order with source
     /// invalidations. A final-frame fingerprint cannot recover that history.
     pub fn publish_global_lighting(&mut self, palette: PaletteUpdate) {
@@ -286,7 +324,7 @@ impl Simulation {
     /// then fading-in Nuke/Chrono, then active Dominator. This differs from
     /// both UpdateLighting's selection and a Cell's Ground/Level reader.
     pub fn palette_constructor_rgb(&self) -> Option<[i32; 3]> {
-        let profile = if crate::sim::superweapon::lightning_storm::raging(self) {
+        let profile = if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
             ScenarioLightingProfile::Ion
         } else if self.session.lighting().nuke_flash_fading_in()
             || self.session.chrono_screen().active()
@@ -310,7 +348,7 @@ impl Simulation {
     /// its flash fades in (`NukeFlash::IsFadingIn @ 0x0053A110`, `0x0048450F`),
     /// else the ordinary one.
     pub fn lighting_cell_profile(&self) -> ScenarioLightingProfile {
-        if crate::sim::superweapon::lightning_storm::raging(self) {
+        if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
             ScenarioLightingProfile::Ion
         } else if crate::sim::superweapon::psychic_dominator::active(self) {
             ScenarioLightingProfile::Dominator
@@ -334,9 +372,11 @@ impl Simulation {
             || self.session.chrono_screen().active()
         {
             ScenarioLightingProfile::Nuke
-        } else if crate::sim::superweapon::lightning_storm::raging(self) {
+        } else if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
             ScenarioLightingProfile::Ion
-        } else if crate::sim::superweapon::psychic_dominator::tints_scenario(self) {
+        } else if crate::sim::superweapon::psychic_dominator::tints_scenario(
+            &self.psychic_dominator,
+        ) {
             ScenarioLightingProfile::Dominator
         } else {
             ScenarioLightingProfile::Normal

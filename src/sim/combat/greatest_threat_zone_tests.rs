@@ -7,6 +7,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::retail_ini_fixture::{RetailBattleRules, retail_battle_rules_with_map_patch};
 use crate::sim::combat::threat_range::ScanMission;
+use crate::sim::world::intern_rule_type_ids;
 
 /// Retail rules with a map that gives the Rhino `any` and the Grizzly
 /// `inrange`, which turns Phobos on.
@@ -29,7 +30,7 @@ fn hunt_takes_ship(rules: &RuleSet, hunter: &str, ship_x: u16) -> bool {
         48,
         (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
     );
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let hunter = sim
         .spawn_object(hunter, "Russians", 20, 24, 64, rules)

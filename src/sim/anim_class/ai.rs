@@ -10,14 +10,21 @@ use super::{
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::overlay_types::TiberiumImageError;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::lifecycle::anim_absolute_coord;
+use crate::sim::anim_class::spawn::anim_cell_overlay_fields;
+use crate::sim::anim_class::spawn::anim_cell_tiberium_value;
+use crate::sim::anim_class::spawn::effect_anim_constructor;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::intern::InternedId;
+use crate::sim::light_sources::retain_anim_cell_light;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectKind;
+use crate::sim::world::civilian_side_house;
+use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 
@@ -118,7 +125,14 @@ impl Simulation {
         if config.hide_if_no_ore
             && let Some(overlay_registry) = overlay_registry
         {
-            let value = self.anim_cell_tiberium_value(location, rules, overlay_registry)?;
+            let value = anim_cell_tiberium_value(
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                location,
+                rules,
+                overlay_registry,
+            )?;
             // Phobos' `AnimClass_AI_Early @ 0x423B95` replacement keeps the same
             // gate and compares instead: `GetContainedTiberiumValue() <=
             // abs(HideIfNoOre.Threshold)`. `wrapping_abs` keeps the native
@@ -170,7 +184,12 @@ impl Simulation {
             && rules.art().anim_runtime_config(trailer_name).is_some()
         {
             // The trailer spawns at GetCoords after the body moved the anim.
-            let Some(world_coord) = self.anim_absolute_coord(id) else {
+            let Some(world_coord) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                id,
+            ) else {
                 return Ok(false);
             };
             // Interned here, at the emission, not when the config is read:
@@ -199,7 +218,8 @@ impl Simulation {
             // The strict binder binds the parent's whole `TrailerAnim=`
             // closure; the tolerant one stops on a malformed image header, so
             // a mod's trailer can be unbindable here. It is then not spawned.
-            let constructor = self.effect_anim_constructor(rules, trailer_type);
+            let constructor =
+                effect_anim_constructor(&self.interner, &self.effect_anims, rules, trailer_type);
             match self.spawn_anim_at_world_with_constructor(
                 rules,
                 descriptor,
@@ -227,7 +247,13 @@ impl Simulation {
         //The type compare is by config handle: the same answer as the names'
         //case-insensitive compare for this type, which has a config.
         if self.interner.is_drop_zone_anim(config_handle, rules)
-            && self.anim_absolute_coord(id).is_some_and(|world| {
+            && anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                id,
+            )
+            .is_some_and(|world| {
                 Self::map_coord_cell(&self.resolved_terrain, world.x, world.y)
                     .and_then(|(x, y)| {
                         self.substrate.occupancy.first_building_on_layer(
@@ -296,12 +322,22 @@ impl Simulation {
         // GetCoords minus384 in XY. A mismatch writes inactive but falls
         // through this visit's frame/damage work; retirement is next visit.
         if config.is_animated_tiberium {
-            let Some(mut location) = self.anim_absolute_coord(id) else {
+            let Some(mut location) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                id,
+            ) else {
                 return Ok(false);
             };
             location.x = location.x.wrapping_sub(384);
             location.y = location.y.wrapping_sub(384);
-            let (overlay, _) = self.anim_cell_overlay_fields(location);
+            let (overlay, _) = anim_cell_overlay_fields(
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                location,
+            );
             let matches = if let Some(overlay) = overlay {
                 let registry = overlay_registry.unwrap_or_else(|| rules.overlay_registry());
                 registry
@@ -554,7 +590,12 @@ impl Simulation {
         else {
             return false;
         };
-        let Some(coord) = self.anim_absolute_coord(id) else {
+        let Some(coord) = anim_absolute_coord(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            self.resolved_terrain.as_ref(),
+            id,
+        ) else {
             return false;
         };
         let warhead_ref = self.interner.intern(name);
@@ -592,9 +633,15 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let (Some(warhead), Some(coord)) =
-            (weapon.warhead.as_deref(), self.anim_absolute_coord(id))
-        else {
+        let (Some(warhead), Some(coord)) = (
+            weapon.warhead.as_deref(),
+            anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                id,
+            ),
+        ) else {
             return false;
         };
         let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
@@ -699,7 +746,7 @@ impl Simulation {
                 .is_some_and(|state| state.is_defeated())
         };
         let owner = if owner.is_none_or(|house| defeated(self, house)) {
-            match self.civilian_side_house(rules) {
+            match civilian_side_house(&self.interner, &self.houses, rules) {
                 Some(civilian) => {
                     self.substrate.set_anim_owner_house(id, civilian);
                     Some(civilian)
@@ -771,7 +818,13 @@ impl Simulation {
             }
             return false;
         }
-        let at = self.anim_absolute_coord(id).unwrap_or(location);
+        let at = anim_absolute_coord(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            self.resolved_terrain.as_ref(),
+            id,
+        )
+        .unwrap_or(location);
         let lift = self.resolved_terrain.as_ref().is_some_and(|terrain| {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             let cell = cells.lookup_world(at.x, at.y);
@@ -866,7 +919,12 @@ impl Simulation {
                 .map(|name| rules.sound_name(name))
         });
         if let Some(sound_name) = sound_name
-            && let Some(world) = self.anim_absolute_coord(id)
+            && let Some(world) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                id,
+            )
         {
             if let Some(anim) = self.substrate.anims.get_mut(id) {
                 anim.start_sound_active = true;
@@ -880,7 +938,12 @@ impl Simulation {
             // Start424D32 clears the prior start handle when NoEffects is
             // set or the new type has no StartSound. A late TAction41 flag
             // never cancels the constructor's sound before this later Start.
-            if let Some(world) = self.anim_absolute_coord(id) {
+            if let Some(world) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                id,
+            ) {
                 self.sound_events.emit(SimSoundEvent::AnimationStopped {
                     anim_id: id,
                     stop_sound_id: None,
@@ -914,7 +977,12 @@ impl Simulation {
         {
             return Ok(());
         }
-        let Some(coord) = self.anim_absolute_coord(id) else {
+        let Some(coord) = anim_absolute_coord(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            self.resolved_terrain.as_ref(),
+            id,
+        ) else {
             return Ok(());
         };
         let registry = rules.overlay_registry();
@@ -1001,7 +1069,12 @@ impl Simulation {
             !debris.is_empty() && self.scenario_rng.next_raw_abs_modulo(3) == 0
         };
         if throw_debris {
-            if let Some(mut child_coord) = self.anim_absolute_coord(id) {
+            if let Some(mut child_coord) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                id,
+            ) {
                 child_coord.z = child_coord.z.wrapping_add(10);
                 let selected = self
                     .scenario_rng
@@ -1031,7 +1104,7 @@ impl Simulation {
                                 ),
                             );
                         }
-                        self.retain_anim_cell_light(child, Some(cell));
+                        retain_anim_cell_light(&mut self.lighting_sources, child, Some(cell));
                     }
                     Err(error @ AnimSpawnError::Tiberium(_)) => return Err(error),
                     Err(error) => {
@@ -1131,14 +1204,19 @@ impl Simulation {
         }
         let (Some(stored), Some(coord)) = (
             self.anim(id).map(|anim| anim.world_coord),
-            self.anim_absolute_coord(id),
+            anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                id,
+            ),
         ) else {
             return;
         };
         let stored = crate::sim::projectile::ProjectileCoord::new(stored.x, stored.y, stored.z);
         let ground = crate::sim::projectile::projectile_ground_z(
             self.resolved_terrain.as_ref(),
-            &self.effective_shared_cell_dummy(),
+            &effective_shared_cell_dummy(self.resolved_terrain.as_ref(), &self.shared_cell_dummy),
             stored,
         );
         if stored.z.wrapping_sub(ground) >= ANIM_MIDDLE_MAX_HEIGHT {
@@ -1186,13 +1264,18 @@ impl Simulation {
         rules: &RuleSet,
     ) {
         use crate::util::native_x87::NativeF64Bits as Bits;
-        let Some(coord) = self.anim_absolute_coord(id) else {
+        let Some(coord) = anim_absolute_coord(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            self.resolved_terrain.as_ref(),
+            id,
+        ) else {
             return;
         };
         let floor = |sim: &Self, x: i32, y: i32, z: i32| {
             crate::sim::projectile::projectile_ground_z(
                 sim.resolved_terrain.as_ref(),
-                &sim.effective_shared_cell_dummy(),
+                &effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy),
                 crate::sim::projectile::ProjectileCoord::new(x, y, z),
             )
         };

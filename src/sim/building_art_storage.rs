@@ -1,6 +1,9 @@
 //! Building storage-derived animation callers; original6C9650/445FE4/450CCB.
 use super::{RuleSet, Simulation, requested_damage_state};
 use crate::sim::ares_tiberium_storage::TiberiumStore;
+use crate::sim::ares_tiberium_storage::ares_ledger_store;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, NativeF64Bits};
 
 /// Four retained Techno StorageClass float slots and Building's last refinery
@@ -81,20 +84,21 @@ fn active_slot(tier: i32) -> Option<u8> {
         _ => Some(6),
     }
 }
-impl Simulation {
-    /// The building's storage as the art reads it: a store its House holds
-    /// in game (only while the money takes its Ares form) comes from that
-    /// House ([`Simulation::ares_ledger_store`]).
-    fn storage_view(&self, id: u64) -> Option<BuildingStorage> {
-        let storage = self.entities().get(id)?.building_art.storage;
-        if let Some(store) = self.ares_ledger_store(id) {
-            return Some(BuildingStorage {
-                amounts: store.amounts(),
-                ..storage
-            });
-        }
-        Some(storage)
+/// The building's storage as the art reads it: a store its House holds
+/// in game (only while the money takes its Ares form) comes from that
+/// House ([`Simulation::ares_ledger_store`]).
+fn storage_view(entities: &EntityStore, houses: &Houses, id: u64) -> Option<BuildingStorage> {
+    let storage = entities.get(id)?.building_art.storage;
+    if let Some(store) = ares_ledger_store(entities, houses, id) {
+        return Some(BuildingStorage {
+            amounts: store.amounts(),
+            ..storage
+        });
     }
+    Some(storage)
+}
+
+impl Simulation {
     /// `GetHealthRatio <= ConditionYellow` picks the slot's name and flag for `0x00451890`:
     /// OnConstructionComplete `0x00446021..0x0044605A`, UpdateAnimation `0x00450D2B..0x00450D5E`.
     fn allocate_storage_slot(&mut self, id: u64, slot: u8, rules: &RuleSet) {
@@ -121,7 +125,7 @@ impl Simulation {
             return;
         };
         let capacity = object.storage;
-        let Some(storage) = self.storage_view(id) else {
+        let Some(storage) = storage_view(&self.substrate.entities, &self.houses, id) else {
             return;
         };
         let tier = storage.tier(capacity);
@@ -152,8 +156,7 @@ impl Simulation {
         // The type's ART resolved from its own ID, which names it as the
         // entity's type reference does.
         if object.silo_damage(rules) {
-            let frame = self
-                .storage_view(id)
+            let frame = storage_view(&self.substrate.entities, &self.houses, id)
                 .map_or(0, |storage| storage.silo_frame(capacity));
             if frame == 0 {
                 self.clear_building_anim_slot(id, 10);
@@ -187,8 +190,7 @@ impl Simulation {
         if !refinery {
             return;
         }
-        let storage = self
-            .storage_view(id)
+        let storage = storage_view(&self.substrate.entities, &self.houses, id)
             .expect("building checked live at the top of this update");
         let tier = storage.tier(capacity);
         if tier == storage.refinery_tier {
@@ -198,8 +200,7 @@ impl Simulation {
             self.clear_building_anim_slot(id, slot);
         }
         //450E12 re-reads storage after the synchronous old Anim destructor.
-        let tier = self
-            .storage_view(id)
+        let tier = storage_view(&self.substrate.entities, &self.houses, id)
             .expect("building checked live at the top of this update")
             .tier(capacity);
         self.substrate

@@ -12,6 +12,8 @@ use crate::sim::superweapon::chronosphere_tests::{
     charge_super, click, retail_rules_binding, step, world_with,
 };
 use crate::sim::superweapon::invulnerability::InvulnKind;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::assess_power_for_test;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::Value;
 
@@ -263,7 +265,13 @@ fn retail_force_shield_shields_allied_buildings_and_fades() {
         let far = spawn(&mut sim, "GAPOWR", "Russians", (44, 40));
         // Supply settled power before the launch-only charged fixture.
         // Building registration already counts the lab's native drain.
-        sim.assess_power_for_test(&rules);
+        assess_power_for_test(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &mut sim.power_states,
+            sim.session.binary_frame(),
+            &rules,
+        );
         assert!(!sim.power_states[&russians].is_low_power());
         charge_super(&mut sim, russians, FORCE_SHIELD);
         let launch_frame = sim.session.binary_frame();
@@ -337,7 +345,13 @@ fn a_bridge_cell_walks_from_the_ground_centre() {
         .spawn_object_at_height("GAPOWR", "Russians", 43, 41, 0, 0, &rules)
         .unwrap();
     // This sparse geometry fixture supplies assessed power, then charge.
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     assert!(!sim.power_states[&russians].is_low_power());
     let sw_type = charge_super(&mut sim, russians, FORCE_SHIELD);
     click(&mut sim, &rules, russians, FORCE_SHIELD, (40, 40));
@@ -447,7 +461,7 @@ mod sound_reference_history {
         assert_eq!(sw.start_sound.as_deref(), Some(expected_start));
         assert_eq!(sw.special_sound.as_deref(), Some(expected_fade));
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 23);
-        sim.intern_rule_type_ids(rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         sim.session.set_game_mode(ScenarioGameMode::Skirmish);
         sim.session.game_options_mut_for_test().super_weapons = true;
@@ -456,7 +470,15 @@ mod sound_reference_history {
             let house = sim.houses.get_mut(&owner).unwrap();
             house.set_is_human_for_test(true);
             house.set_player_control_for_test(true);
-            construct_house_supers(&mut sim, rules, owner, false);
+            construct_house_supers(
+                &mut sim.interner,
+                &mut sim.native_unique_ids,
+                &mut sim.super_weapons,
+                sim.session.binary_frame(),
+                rules,
+                owner,
+                false,
+            );
         }
         let owner = sim.interner.get(OWNER).unwrap();
         sim.session.set_current_house_for_test(Some(owner));
@@ -479,18 +501,21 @@ mod sound_reference_history {
                 .any(|view| view.type_id == type_id && view.can_fire)
         );
         sim.sound_events.clear_for_test();
-        assert!((sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            OWNER,
-            &Command::LaunchSuperWeapon {
-                sw_type_id: type_id,
-                target_rx: 10,
-                target_ry: 10
-            },
-            rules,
-            None,
-            &mut FrameEffects::default(),
-        )).is_ok());
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                OWNER,
+                &Command::LaunchSuperWeapon {
+                    sw_type_id: type_id,
+                    target_rx: 10,
+                    target_ry: 10
+                },
+                rules,
+                None,
+                &mut FrameEffects::default(),
+            ))
+            .is_ok()
+        );
         // StartSound is expanded by the app from this actual Launch fact and
         // the bound type. Its cue consumer is tested in sound_dispatch; core
         // owns the real delayed SpecialSound producer6CBCA8..6CBCCF below.

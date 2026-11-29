@@ -8,6 +8,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::production::{FactoryHolder, ProductionCategory, construct_active_factory_fixture};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn category(family: &str) -> ObjectCategory {
@@ -96,7 +97,7 @@ fn record_and_both_lifetime_limit_queries_match_original_retained_histories() {
             let initial_index = int(&spec["type_index"]);
             let mut rules = rules_for(case, int(&spec["limit"]));
             let mut sim = Simulation::new();
-            sim.intern_rule_type_ids(&rules);
+            intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             sim.session.set_game_mode(
                 crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),

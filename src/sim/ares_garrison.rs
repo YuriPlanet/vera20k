@@ -29,10 +29,18 @@
 //! occupant carrier link (`PassengerRole::set_inside_transport`) follows
 //! the occupant instead.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{AresTrenchRedirectRecord, MegaMissionTarget};
 use crate::sim::control_authority::CommandCapability;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::announce_building_capture;
+use crate::sim::world::control_scope_for_source;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A building's `OwnerBeforeRaid` (BuildingExt `+0x8`): the house it
@@ -98,7 +106,16 @@ impl Simulation {
         if let Some(building) = self.substrate.entities.get_mut(building_id) {
             building.seldom.ares.ares_raid.owner_before_raid = Some(owner);
         }
-        self.announce_building_capture(building_id, occupier_owner, rules);
+        announce_building_capture(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            building_id,
+            occupier_owner,
+            rules,
+        );
         self.change_owner_with_rules(building_id, occupier_owner, rules, registry, effects);
     }
 
@@ -144,60 +161,88 @@ impl Simulation {
     /// most 256 leptons apart (a straight neighbour for 1x1 pieces). Ares
     /// tests no owner.
     pub fn ares_can_traverse_to(&self, source_id: u64, target_id: u64, rules: &RuleSet) -> bool {
-        self.ares_traversing_occupants(source_id, target_id, rules)
-            .is_some()
+        ares_can_traverse_to(
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            source_id,
+            target_id,
+            rules,
+        )
     }
+}
 
-    /// The same leading occupants are offered by the cursor and moved by the
-    /// receiver. VERA refuses an order that would move an attached slave.
-    fn ares_traversing_occupants(
-        &self,
-        source_id: u64,
-        target_id: u64,
-        rules: &RuleSet,
-    ) -> Option<&[u64]> {
-        if source_id == target_id {
-            return None;
-        }
-        let entities = &self.substrate.entities;
-        let source = entities.get(source_id)?;
-        let target = entities.get(target_id)?;
-        let structure = crate::map::entities::EntityCategory::Structure;
-        if source.category() != structure || target.category() != structure {
-            return None;
-        }
-        let source_type = self.object_type(source.type_ref(), rules)?;
-        let target_type = self.object_type(target.type_ref(), rules)?;
-        let occupants = source.passenger_role().occupants().ids();
-        let free = i64::from(target_type.max_number_occupants)
-            - i64::from(target.passenger_role().occupants().count());
-        if free <= 0
-            || occupants.is_empty()
-            || !target_type.can_be_occupied
-            || !source_type
-                .building_type_ext()
-                .same_trench(target_type.building_type_ext())
-        {
-            return None;
-        }
-        // CoordStruct::DistanceFrom (sqrt of the squared sum) <= 256.0: the
-        // integer square compares the same.
-        let terrain = self.resolved_terrain.as_ref();
-        let from = crate::sim::movement::ground_pose::object_location(source, terrain);
-        let to = crate::sim::movement::ground_pose::object_location(target, terrain);
-        let [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z].map(i64::from);
-        if dx * dx + dy * dy + dz * dz > 256 * 256 {
-            return None;
-        }
-        let moving = &occupants[..occupants.len().min(free as usize)];
-        (!moving.iter().any(|&id| {
-            entities
-                .get(id)
-                .is_some_and(|occupant| occupant.seldom.slave.owner().is_some())
-        }))
-        .then_some(moving)
+/// `BuildingExt::ExtData::canTraverseTo @ 10011690`: the occupants of
+/// `source_id` may move into `target_id` when it is another building
+/// whose type is `CanBeOccupied=` (`+0x157B`) with fewer occupants than
+/// `MaxNumberOccupants=` (`+0x1580`), the source holds any, both types
+/// are trenches of one kind (sameTrench), and their Locations lie at
+/// most 256 leptons apart (a straight neighbour for 1x1 pieces). Ares
+/// tests no owner.
+pub fn ares_can_traverse_to(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    source_id: u64,
+    target_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    ares_traversing_occupants(entities, interner, terrain, source_id, target_id, rules).is_some()
+}
+
+/// The same leading occupants are offered by the cursor and moved by the
+/// receiver. VERA refuses an order that would move an attached slave.
+fn ares_traversing_occupants<'w>(
+    entity_store: &'w EntityStore,
+    interner: &'w StringInterner,
+    resolved_terrain: Option<&'w ResolvedTerrainGrid>,
+    source_id: u64,
+    target_id: u64,
+    rules: &RuleSet,
+) -> Option<&'w [u64]> {
+    if source_id == target_id {
+        return None;
     }
+    let entities = entity_store;
+    let source = entities.get(source_id)?;
+    let target = entities.get(target_id)?;
+    let structure = crate::map::entities::EntityCategory::Structure;
+    if source.category() != structure || target.category() != structure {
+        return None;
+    }
+    let source_type = interner.object_type(source.type_ref(), rules)?;
+    let target_type = interner.object_type(target.type_ref(), rules)?;
+    let occupants = source.passenger_role().occupants().ids();
+    let free = i64::from(target_type.max_number_occupants)
+        - i64::from(target.passenger_role().occupants().count());
+    if free <= 0
+        || occupants.is_empty()
+        || !target_type.can_be_occupied
+        || !source_type
+            .building_type_ext()
+            .same_trench(target_type.building_type_ext())
+    {
+        return None;
+    }
+    // CoordStruct::DistanceFrom (sqrt of the squared sum) <= 256.0: the
+    // integer square compares the same.
+    let terrain = resolved_terrain;
+    let from = crate::sim::movement::ground_pose::object_location(source, terrain);
+    let to = crate::sim::movement::ground_pose::object_location(target, terrain);
+    let [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z].map(i64::from);
+    if dx * dx + dy * dy + dz * dz > 256 * 256 {
+        return None;
+    }
+    let moving = &occupants[..occupants.len().min(free as usize)];
+    (!moving.iter().any(|&id| {
+        entities
+            .get(id)
+            .is_some_and(|occupant| occupant.seldom.slave.owner().is_some())
+    }))
+    .then_some(moving)
+}
 
+impl Simulation {
     /// `BuildingExt::ExtData::doTraverseTo @ 100130E0`, past
     /// [`Self::ares_can_traverse_to`]: `min(free slots, occupants)` heads of
     /// `source_id`'s occupants move, in order, to the end of `target_id`'s;
@@ -229,58 +274,72 @@ impl Simulation {
         self.ares_eval_raid_status(source_id, rules, registry, effects);
         true
     }
+}
 
-    /// The TrenchRedirectClick (0x60) arm of Networking_RespondToEvent
-    /// (`1006A540`): the event's Cell (`TargetClass::As_Cell`) and source
-    /// Building (`As_Building`), then the building on that Cell
-    /// (`CellClass::GetBuilding`); canTraverseTo is asked again before
-    /// doTraverseTo. The event's House is not consulted. Answers whether
-    /// the occupants moved.
-    fn ares_trench_redirect_transfer(
-        &self,
-        sender: Option<i8>,
-        event: &AresTrenchRedirectRecord,
-        rules: &RuleSet,
-    ) -> Option<(u64, u64, usize)> {
-        let (MegaMissionTarget::Cell { x, y }, MegaMissionTarget::Object { id }) =
-            (event.target, event.source)
-        else {
+/// The TrenchRedirectClick (0x60) arm of Networking_RespondToEvent
+/// (`1006A540`): the event's Cell (`TargetClass::As_Cell`) and source
+/// Building (`As_Building`), then the building on that Cell
+/// (`CellClass::GetBuilding`); canTraverseTo is asked again before
+/// doTraverseTo. The event's House is not consulted. Answers whether
+/// the occupants moved.
+fn ares_trench_redirect_transfer(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    sender: Option<i8>,
+    event: &AresTrenchRedirectRecord,
+    rules: &RuleSet,
+) -> Option<(u64, u64, usize)> {
+    let (MegaMissionTarget::Cell { x, y }, MegaMissionTarget::Object { id }) =
+        (event.target, event.source)
+    else {
+        return None;
+    };
+    let source_id = u64::try_from(id).ok()?;
+    let target_id = occupancy.first_building_on_layer(
+        u16::try_from(x).ok()?,
+        u16::try_from(y).ok()?,
+        crate::sim::movement::locomotor::MovementLayer::Ground,
+    )?;
+    let moving =
+        ares_traversing_occupants(entities, interner, terrain, source_id, target_id, rules)?;
+    if session.has_custom_control_grants() {
+        let sender = sender?;
+        // The same head prefix is admitted and moved. A retained pointer
+        // awaiting expiry has no live actor to authorize.
+        if moving.iter().any(|&id| {
+            entities.get(id).is_some_and(|occupant| {
+                !control_scope_for_source(session, houses, sender, occupant.owner())
+                    .permits(CommandCapability::Tactical)
+            })
+        }) {
             return None;
-        };
-        let source_id = u64::try_from(id).ok()?;
-        let target_id = self.substrate.occupancy.first_building_on_layer(
-            u16::try_from(x).ok()?,
-            u16::try_from(y).ok()?,
-            crate::sim::movement::locomotor::MovementLayer::Ground,
-        )?;
-        let moving = self.ares_traversing_occupants(source_id, target_id, rules)?;
-        if self.session.has_custom_control_grants() {
-            let sender = sender?;
-            // The same head prefix is admitted and moved. A retained pointer
-            // awaiting expiry has no live actor to authorize.
-            if moving.iter().any(|&id| {
-                self.substrate.entities.get(id).is_some_and(|occupant| {
-                    !self
-                        .control_scope_for_source(sender, occupant.owner())
-                        .permits(CommandCapability::Tactical)
-                })
-            }) {
-                return None;
-            }
         }
-        Some((source_id, target_id, moving.len()))
     }
+    Some((source_id, target_id, moving.len()))
+}
 
-    pub(crate) fn ares_trench_redirect_admits(
-        &self,
-        sender: Option<i8>,
-        event: &AresTrenchRedirectRecord,
-        rules: &RuleSet,
-    ) -> bool {
-        self.ares_trench_redirect_transfer(sender, event, rules)
-            .is_some()
-    }
+pub(crate) fn ares_trench_redirect_admits(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    sender: Option<i8>,
+    event: &AresTrenchRedirectRecord,
+    rules: &RuleSet,
+) -> bool {
+    ares_trench_redirect_transfer(
+        occupancy, entities, interner, session, houses, terrain, sender, event, rules,
+    )
+    .is_some()
+}
 
+impl Simulation {
     pub(crate) fn ares_respond_to_trench_redirect(
         &mut self,
         sender: Option<i8>,
@@ -289,9 +348,17 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some((source, target, moved)) =
-            self.ares_trench_redirect_transfer(sender, event, rules)
-        else {
+        let Some((source, target, moved)) = ares_trench_redirect_transfer(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            sender,
+            event,
+            rules,
+        ) else {
             return false;
         };
         self.ares_do_traverse_to(source, target, moved, rules, registry, effects)

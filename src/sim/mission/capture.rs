@@ -14,6 +14,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{TargetKind, veterancy};
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -121,7 +122,13 @@ pub(crate) fn mission_capture(
         let _ = sim.assign_target_represented(id, None, rules, effects);
         sim.assign_null_destination(id, rules, registry, effects);
         let now = sim.session.binary_frame();
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Hunt),
             0,

@@ -494,12 +494,23 @@ impl Simulation {
     /// gamemd's unique ids, Logic order and anim rows holds; real matches,
     /// replays of them and sim-bench turn it on.
     pub fn present_effect_anims(&mut self) {
-        self.effect_anims.presentation = true;
+        present_effect_anims(&mut self.effect_anims)
     }
+}
 
-    /// Whether picture-only effect anims and particle systems run as
-    /// presentation objects ([`Self::present_effect_anims`]).
-    pub(crate) fn effect_anims_presented(&self) -> bool {
-        self.effect_anims.presentation
-    }
+/// Run the effect anims that change nothing but their picture as
+/// presentation anims from now on ([`AnimConstructorInput::Presentation`]),
+/// and such particle systems as presentation systems
+/// ([`Self::spawn_effect_particle_system`]).
+/// Simulations start without, in native order, so a comparison with
+/// gamemd's unique ids, Logic order and anim rows holds; real matches,
+/// replays of them and sim-bench turn it on.
+pub fn present_effect_anims(effect_anims: &mut crate::sim::anim_class::EffectAnims) {
+    effect_anims.presentation = true;
+}
+
+/// Whether picture-only effect anims and particle systems run as
+/// presentation objects ([`Self::present_effect_anims`]).
+pub(crate) fn effect_anims_presented(effect_anims: &crate::sim::anim_class::EffectAnims) -> bool {
+    effect_anims.presentation
 }

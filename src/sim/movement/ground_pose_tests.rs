@@ -10,6 +10,8 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
 use crate::sim::world::next_cell_object;
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 
@@ -262,7 +264,7 @@ fn walk_tick(sim: &mut Simulation, terrain: &ResolvedTerrainGrid, grid: &PathGri
         .into(),
     );
     crate::sim::arena_fixture::supply_native_map(sim);
-    sim.install_fixture_path_grid(Some(grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(grid));
     sim.session.set_tick_for_test(u64::from(frame));
     sim.session.set_binary_frame_for_test(frame);
     sim.process_ground_locomotor_stats_for_test(1, Some(&rules), None)
@@ -281,7 +283,7 @@ fn tick_with_rules(
     rules: Option<&RuleSet>,
 ) {
     *sim.resolved_terrain = Some(terrain.clone());
-    sim.install_fixture_path_grid(Some(grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(grid));
     sim.session.set_tick_for_test(u64::from(frame));
     sim.session.set_binary_frame_for_test(frame);
     sim.process_ground_locomotor_stats_for_test(1, rules, None)

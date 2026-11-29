@@ -258,7 +258,7 @@ mod tests {
         sim.houses
             .register(HouseState::new(enemy, 0, Some(country), false, 0, 10));
         crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let hunter = sim
             .spawn_object("HUNTER", "Americans", 16, 16, 64, &rules)

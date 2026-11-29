@@ -126,7 +126,8 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     if rules.ares_form() {
         assert_eq!(
             super::ares_owned_build_limit_count(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
                 &rules,
                 &sim.houses[&owner],
                 rules.object("THIEF").unwrap(),
@@ -157,7 +158,8 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     if rules.ares_form() {
         assert_eq!(
             super::ares_owned_build_limit_count(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
                 &rules,
                 &sim.houses[&owner],
                 rules.object("THIEF").unwrap(),

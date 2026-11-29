@@ -10,6 +10,7 @@ use crate::sim::movement::PerCellReason;
 use crate::sim::tiberium::test_support::{
     TEST_GRID_SIZE, flat_terrain, place_tiberium_on_map, tiberium_rules_text,
 };
+use crate::sim::world::rng_state;
 
 /// Ore on (5, 5) whose Riparius carries `riparius` keys, and `objects`
 /// (`(type, category)`) all standing on it.
@@ -124,11 +125,35 @@ fn tiberium_heal_steps_on_the_delay_cadence_up_to_strength() {
         .health
         .set_for_test(50);
     sim.session.set_binary_frame_for_test(30);
-    sim.ares_foot_tiberium_heal(unit, &rules);
+    ares_foot_tiberium_heal(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        unit,
+        &rules,
+    );
     assert_eq!(health(&sim, unit), 100, "off the 14-frame cadence");
     sim.session.set_binary_frame_for_test(28);
-    sim.ares_foot_tiberium_heal(unit, &rules);
-    sim.ares_foot_tiberium_heal(infantry, &rules);
+    ares_foot_tiberium_heal(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        unit,
+        &rules,
+    );
+    ares_foot_tiberium_heal(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        infantry,
+        &rules,
+    );
     assert_eq!(health(&sim, unit), 111);
     assert_eq!(health(&sim, infantry), 50, "no TiberiumHeal=");
     sim.substrate
@@ -137,7 +162,15 @@ fn tiberium_heal_steps_on_the_delay_cadence_up_to_strength() {
         .unwrap()
         .health
         .set_for_test(295);
-    sim.ares_foot_tiberium_heal(unit, &rules);
+    ares_foot_tiberium_heal(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        unit,
+        &rules,
+    );
     assert_eq!(health(&sim, unit), 300);
 }
 
@@ -210,11 +243,15 @@ fn dying_spill_and_remains_types_leave_ore_around_their_cell() {
     ] {
         let (mut sim, rules, _) = scene_with_harvester(keys);
         let id = harvester(&mut sim, &rules, "HARV", bales);
-        let before = sim.rng_state();
+        let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         kill(&mut sim, &rules, id);
         assert_eq!(ore_around(&sim) > 0, leaves_ore, "{keys:?}");
         if leaves_ore {
-            assert_ne!(sim.rng_state(), before, "{keys:?} draws RandomRanged(0, 2)");
+            assert_ne!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                before,
+                "{keys:?} draws RandomRanged(0, 2)"
+            );
         }
     }
 }
@@ -340,7 +377,7 @@ fn visceroid_needs_the_map_flag_and_a_cell_without_a_unit() {
     let registry = Some(rules.overlay_registry());
     sim.session
         .read_map_tiberium_death_to_visceroid(Some(false));
-    let before = sim.rng_state();
+    let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(!sim.ares_spawn_visceroid(
         coord,
         "VISC",
@@ -350,7 +387,11 @@ fn visceroid_needs_the_map_flag_and_a_cell_without_a_unit() {
         registry,
         &mut FrameEffects::default()
     ));
-    assert_eq!(sim.rng_state(), before, "no draw without the map flag");
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        before,
+        "no draw without the map flag"
+    );
 
     sim.session.read_map_tiberium_death_to_visceroid(None);
     sim.substrate.raw_cell_occupation.mark_ground(
@@ -367,7 +408,11 @@ fn visceroid_needs_the_map_flag_and_a_cell_without_a_unit() {
         registry,
         &mut FrameEffects::default()
     ));
-    assert_ne!(sim.rng_state(), before, "RandomRanged(0, 99)");
+    assert_ne!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        before,
+        "RandomRanged(0, 99)"
+    );
     assert!(visceroids(&sim).is_empty());
 }
 

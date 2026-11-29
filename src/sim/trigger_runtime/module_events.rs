@@ -20,8 +20,19 @@ use vera20k_wasm_ext::triggers::EventDef;
 
 use super::{AresEventSource, TagEventInput};
 use crate::map::events::EventCondition;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::world::Simulation;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::ares::ares_has_occurred;
+use crate::sim::trigger_runtime::events::house_event_holds;
+use crate::sim::trigger_runtime::events::near_waypoint;
+use crate::sim::trigger_runtime::untriggered::stock_team_type_name;
 
 /// How a stock event reaches module triggers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,135 +124,153 @@ pub(crate) struct StockReading<'a> {
     pub(crate) type_name: Option<&'a str>,
 }
 
-impl Simulation {
-    /// Whether stock event `reading.def` holds, and the house the record
-    /// carries for it (`Hs` in appendix 4.1; `None` keeps the trigger's
-    /// house). The caller has matched the raised kind.
-    pub(crate) fn module_stock_event_holds(
-        &self,
-        reading: &StockReading<'_>,
-        rules: &RuleSet,
-    ) -> (bool, Option<u32>) {
-        let def = reading.def;
-        let (kind, value) = (def.kind, i32::try_from(def.value).unwrap_or(i32::MIN));
-        let house_of = |object: u64| {
-            self.substrate
-                .entities
-                .get(object)
-                .and_then(|entity| self.houses.index_of(entity.owner()))
-                .map(|index| index as u32)
+/// Whether stock event `reading.def` holds, and the house the record
+/// carries for it (`Hs` in appendix 4.1; `None` keeps the trigger's
+/// house). The caller has matched the raised kind.
+pub(crate) fn module_stock_event_holds(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    triggers: &TriggerRuntime,
+    reading: &StockReading<'_>,
+    rules: &RuleSet,
+) -> (bool, Option<u32>) {
+    let def = reading.def;
+    let (kind, value) = (def.kind, i32::try_from(def.value).unwrap_or(i32::MIN));
+    let house_of = |object: u64| {
+        entities
+            .get(object)
+            .and_then(|entity| houses.index_of(entity.owner()))
+            .map(|index| index as u32)
+    };
+    let house_at = |index: i32| {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| houses.order().get(index).copied())
+    };
+    if value_filters_actor_house(kind) {
+        let actor = house_of(reading.other);
+        let admitted = actor.is_some() && (value == -1 || actor == u32::try_from(value).ok());
+        return (admitted, actor);
+    }
+    // Ares' kinds (62..88): TEventExt::HasOccured on the raise's own
+    // actor, source and Ares source, the trigger's house as the incoming
+    // House. A House event's record carries that house.
+    if (62..=88).contains(&kind) {
+        let condition = EventCondition {
+            kind,
+            value,
+            type_name: reading.type_name.map(str::to_owned),
+            team_name: None,
         };
-        let house_at = |index: i32| {
-            usize::try_from(index)
-                .ok()
-                .and_then(|index| self.houses.order().get(index).copied())
+        let input = TagEventInput {
+            kind,
+            actor: reading.input.actor,
+            source: reading.input.source,
+            ares_source: reading.input.ares_source,
+            ..TagEventInput::default()
         };
-        if value_filters_actor_house(kind) {
-            let actor = house_of(reading.other);
-            let admitted = actor.is_some() && (value == -1 || actor == u32::try_from(value).ok());
-            return (admitted, actor);
+        let incoming = reading
+            .trigger_house
+            .and_then(|index| house_at(index as i32));
+        let holds = ares_has_occurred(
+            entities, interner, session, houses, &condition, input, incoming, rules,
+        ) == Some(true);
+        let carried = match stock_class(kind) {
+            Some(StockClass::House) => reading.trigger_house,
+            _ => None,
+        };
+        return (holds, carried);
+    }
+    match kind {
+        // `ThievedBy` (VERA's module raise, `ext_modules::events`): the
+        // thief's House, which the record carries.
+        3 => {
+            let thief = house_of(reading.other);
+            (thief.is_some() && thief == u32::try_from(value).ok(), thief)
         }
-        // Ares' kinds (62..88): TEventExt::HasOccured on the raise's own
-        // actor, source and Ares source, the trigger's house as the incoming
-        // House. A House event's record carries that house.
-        if (62..=88).contains(&kind) {
+        // HasOccurred71EE57: the source Techno's House at predicate time.
+        44 => (
+            house_of(reading.other).is_some_and(|index| Ok(index) == u32::try_from(value)),
+            None,
+        ),
+        34 => (
+            near_waypoint(entities, session, terrain, value, reading.subject),
+            None,
+        ),
+        // HasOccurred71EEA9's scan: a Team of TeamType `id`, empty and
+        // leaving the map (the raise precedes its destruction).
+        23 => {
+            let team_type = usize::try_from(def.id)
+                .ok()
+                .and_then(|index| stock_team_type_name(triggers, index))
+                .and_then(|name| interner.get(name));
+            (
+                team_type.is_some_and(|team_type| teams.has_empty_leaving_team(Some(team_type))),
+                None,
+            )
+        }
+        // The crate pickup itself is the condition (the logic poll of
+        // the Scenario crate byte, which is cleared before the module
+        // phase).
+        50 => (true, None),
+        8 => (true, reading.trigger_house),
+        _ if stock_class(kind) == Some(StockClass::Object) => (true, None),
+        _ if stock_class(kind) == Some(StockClass::House) => {
+            let index = if value_names_house(kind) {
+                u32::try_from(value).ok()
+            } else {
+                reading.trigger_house
+            };
+            let holds = index
+                .and_then(|index| house_at(index as i32))
+                .is_some_and(|owner| {
+                    house_event_holds(
+                        entities,
+                        interner,
+                        houses,
+                        power_states,
+                        kind,
+                        value,
+                        owner,
+                        rules,
+                    )
+                });
+            (holds, index)
+        }
+        // Event 13 counts from the trigger's poll start, as a map
+        // trigger's timer counts from its own start (Value seconds of
+        // 15 frames, `0x0071E9E6`).
+        13 => {
+            let frame = session.binary_frame();
+            let interval = value.max(0).saturating_mul(15).max(1) as u32;
+            let due = frame > reading.poll_start && (frame - reading.poll_start) % interval == 0;
+            (due, None)
+        }
+        14 => (session.scenario_timer_elapsed(), None),
+        // HasOccurred71EAE7/71EB06.
+        45 => (session.lighting().current_ambient() <= value, None),
+        46 => (session.lighting().current_ambient() >= value, None),
+        27 | 28 | 36 | 37 | 47 | 60 | 61 => {
             let condition = EventCondition {
                 kind,
                 value,
                 type_name: reading.type_name.map(str::to_owned),
                 team_name: None,
             };
-            let input = TagEventInput {
-                kind,
-                actor: reading.input.actor,
-                source: reading.input.source,
-                ares_source: reading.input.ares_source,
-                ..TagEventInput::default()
-            };
-            let incoming = reading
-                .trigger_house
-                .and_then(|index| house_at(index as i32));
-            let holds = self.ares_has_occurred(&condition, input, incoming, rules) == Some(true);
-            let carried = match stock_class(kind) {
-                Some(StockClass::House) => reading.trigger_house,
-                _ => None,
-            };
-            return (holds, carried);
+            let holds = triggers.evaluate_event(
+                &condition,
+                session.binary_frame(),
+                entities,
+                interner,
+                rules,
+            );
+            (holds, None)
         }
-        match kind {
-            // `ThievedBy` (VERA's module raise, `ext_modules::events`): the
-            // thief's House, which the record carries.
-            3 => {
-                let thief = house_of(reading.other);
-                (thief.is_some() && thief == u32::try_from(value).ok(), thief)
-            }
-            // HasOccurred71EE57: the source Techno's House at predicate time.
-            44 => (
-                house_of(reading.other).is_some_and(|index| Ok(index) == u32::try_from(value)),
-                None,
-            ),
-            34 => (self.near_waypoint(value, reading.subject), None),
-            // HasOccurred71EEA9's scan: a Team of TeamType `id`, empty and
-            // leaving the map (the raise precedes its destruction).
-            23 => {
-                let team_type = usize::try_from(def.id)
-                    .ok()
-                    .and_then(|index| self.stock_team_type_name(index))
-                    .and_then(|name| self.interner.get(name));
-                (
-                    team_type.is_some_and(|team_type| {
-                        self.team_script_vm.has_empty_leaving_team(Some(team_type))
-                    }),
-                    None,
-                )
-            }
-            // The crate pickup itself is the condition (the logic poll of
-            // the Scenario crate byte, which is cleared before the module
-            // phase).
-            50 => (true, None),
-            8 => (true, reading.trigger_house),
-            _ if stock_class(kind) == Some(StockClass::Object) => (true, None),
-            _ if stock_class(kind) == Some(StockClass::House) => {
-                let index = if value_names_house(kind) {
-                    u32::try_from(value).ok()
-                } else {
-                    reading.trigger_house
-                };
-                let holds = index
-                    .and_then(|index| house_at(index as i32))
-                    .is_some_and(|owner| self.house_event_holds(kind, value, owner, rules));
-                (holds, index)
-            }
-            // Event 13 counts from the trigger's poll start, as a map
-            // trigger's timer counts from its own start (Value seconds of
-            // 15 frames, `0x0071E9E6`).
-            13 => {
-                let frame = self.session.binary_frame();
-                let interval = value.max(0).saturating_mul(15).max(1) as u32;
-                let due =
-                    frame > reading.poll_start && (frame - reading.poll_start) % interval == 0;
-                (due, None)
-            }
-            14 => (self.session.scenario_timer_elapsed(), None),
-            // HasOccurred71EAE7/71EB06.
-            45 => (self.session.lighting().current_ambient() <= value, None),
-            46 => (self.session.lighting().current_ambient() >= value, None),
-            27 | 28 | 36 | 37 | 47 | 60 | 61 => {
-                let condition = EventCondition {
-                    kind,
-                    value,
-                    type_name: reading.type_name.map(str::to_owned),
-                    team_name: None,
-                };
-                let holds = self.trigger_runtime.evaluate_event(
-                    &condition,
-                    self.session.binary_frame(),
-                    self,
-                    rules,
-                );
-                (holds, None)
-            }
-            _ => (false, None),
-        }
+        _ => (false, None),
     }
 }

@@ -126,7 +126,20 @@ use crate::sim::rng::SimRng;
 use crate::sim::world::{FrameEffects, Simulation};
 
 mod triggers;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::stock_definition;
+use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::world::entity_object_type;
+pub(crate) use claims::module_claims;
+pub(crate) use claims::seat_mod_ai_houses;
+pub(crate) use control::module_target_before;
+pub(crate) use decide::module_refuses_production;
+pub(crate) use held::ext_module_forbids;
+pub(crate) use messages::receive_module_message;
+pub(crate) use motion::module_motion_active;
 pub(crate) use triggers::ModuleEvent;
 
 /// The frame budget B at most and the mod module's default (RFC 15.4,
@@ -673,14 +686,20 @@ impl ExtModules {
     /// A declared variable's value for `holder` (`0` global, else a house
     /// or object reference); `None` for an unknown variable, a wrong scope
     /// or a gone holder.
-    pub fn declared_var(&self, sim: &Simulation, scope: i64, var: i32) -> Option<i64> {
+    pub fn declared_var(
+        &self,
+        entities: &EntityStore,
+        houses: &Houses,
+        scope: i64,
+        var: i32,
+    ) -> Option<i64> {
         let holder = self
             .vars
             .holder(
                 scope,
                 var,
-                |index| index < sim.houses.order().len(),
-                |id| sim.entities().get(id).is_some(),
+                |index| index < houses.order().len(),
+                |id| entities.get(id).is_some(),
             )
             .ok()??;
         Some(self.vars.get(var, holder))
@@ -912,13 +931,13 @@ pub(crate) fn decode_ref(reference: i64) -> Result<Option<Ref>, Invalid> {
 /// cell, or a waypoint's cell (`NotFound` for a waypoint the map does not
 /// set). Any other reference is invalid.
 pub fn client_cell(
-    sim: &Simulation,
+    session: &ScenarioSession,
     reference: i64,
 ) -> Result<Result<(u16, u16), Status>, Invalid> {
     match decode_ref(reference)? {
         Some(Ref::Cell { x, y }) => Ok(Ok((x, y))),
         Some(Ref::Waypoint(number)) => {
-            Ok(orders::waypoint_cell(sim, number).ok_or(Status::NotFound))
+            Ok(orders::waypoint_cell(session, number).ok_or(Status::NotFound))
         }
         _ => Err(Invalid(format!("{reference:#x} is not a cell"))),
     }
@@ -1165,9 +1184,12 @@ pub(crate) fn lookup_name(
     name: &str,
 ) -> (i32, Status) {
     let id = match kind {
-        NAME_TEAM_TYPE => sim
-            .stock_definition(crate::sim::trigger_runtime::StockReferenceKind::Team, name)
-            .map(|index| index as i32),
+        NAME_TEAM_TYPE => stock_definition(
+            &sim.trigger_runtime,
+            crate::sim::trigger_runtime::StockReferenceKind::Team,
+            name,
+        )
+        .map(|index| index as i32),
         NAME_VARIABLE => sim.ext_modules.vars.lookup(source, name),
         NAME_STRING => sim.ext_modules.ini.string_id(name),
         NAME_MODULE_EVENT => sim.ext_modules.ini.event_id(name),
@@ -1193,7 +1215,7 @@ pub(crate) fn name_of_id(
         }
         NAME_TEAM_TYPE => usize::try_from(id)
             .ok()
-            .and_then(|id| sim.stock_team_type_name(id)),
+            .and_then(|id| stock_team_type_name(&sim.trigger_runtime, id)),
         _ => match rules_id_name(rules, kind, id) {
             Some(name) => name,
             None => return Ok((String::new(), Status::Unsupported)),
@@ -1404,7 +1426,17 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn var_set(&mut self, scope: i64, var: i32, value: i64) -> Result<Status, Invalid> {
-        self.sim.write_module_var(scope, var, value)
+        write_module_var(
+            &self.sim.substrate.entities,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &self.sim.houses,
+            &mut self.sim.trigger_runtime,
+            &mut self.sim.ext_modules,
+            scope,
+            var,
+            value,
+        )
     }
 
     fn action(
@@ -1784,7 +1816,13 @@ impl Reader<'_> {
     /// A variable, as `var_get` reads it.
     pub(crate) fn read_var(&self, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
         if var >= FIRST_DECLARED_VAR {
-            let holder = self.sim.module_var_holder(scope, var)?;
+            let holder = module_var_holder(
+                &self.sim.substrate.entities,
+                &self.sim.houses,
+                &self.sim.ext_modules,
+                scope,
+                var,
+            )?;
             return Ok(self.sim.ext_modules.vars.read(var, holder));
         }
         let (global, index) = stock_variable(scope, var)?;
@@ -2265,56 +2303,68 @@ fn stock_variable(scope: i64, var: i32) -> Result<(bool, u32), Invalid> {
     }
 }
 
-impl Simulation {
-    /// The holder of declared variable `var` that `scope` names (`None`
-    /// when gone); a wrong scope or unknown variable is invalid.
-    fn module_var_holder(&self, scope: i64, var: i32) -> Result<Option<vars::Holder>, Invalid> {
-        self.ext_modules.vars.holder(
-            scope,
-            var,
-            |index| index < self.houses.order().len(),
-            |id| self.entities().get(id).is_some(),
-        )
-    }
+/// The holder of declared variable `var` that `scope` names (`None`
+/// when gone); a wrong scope or unknown variable is invalid.
+fn module_var_holder(
+    entities: &EntityStore,
+    houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    scope: i64,
+    var: i32,
+) -> Result<Option<vars::Holder>, Invalid> {
+    ext_modules.vars.holder(
+        scope,
+        var,
+        |index| index < houses.order().len(),
+        |id| entities.get(id).is_some(),
+    )
+}
 
-    /// The one variable writer for modules: `var_set` and the `SetVar`
-    /// action. Declared variables go to [`VarStore`]; Red Alert 2 variables
-    /// go through the trigger runtime's writer, which also resets the timers
-    /// of triggers waiting on the variable (events 27, 28, 36, 37), as map
-    /// actions do.
-    fn write_module_var(&mut self, scope: i64, var: i32, value: i64) -> Result<Status, Invalid> {
-        if var >= FIRST_DECLARED_VAR {
-            let Some(holder) = self.module_var_holder(scope, var)? else {
-                return Ok(Status::Gone);
-            };
-            let changed = self.ext_modules.vars.get(var, holder) != value;
-            self.ext_modules.vars.set(var, holder, value);
-            // A change resets the `VariablePoll` timers waiting on it, as a
-            // stock variable's change resets Tag timers (appendix 4.4).
-            if changed
-                && self
-                    .trigger_runtime
-                    .module_listens(vera20k_wasm_ext::triggers::EVENT_VARIABLE_POLL)
-            {
-                let frame = self.session.binary_frame();
-                self.trigger_runtime
-                    .module_triggers_mut()
-                    .reset_variable_polls(var, frame);
-            }
-            return Ok(Status::Ok);
+/// The one variable writer for modules: `var_set` and the `SetVar`
+/// action. Declared variables go to [`VarStore`]; Red Alert 2 variables
+/// go through the trigger runtime's writer, which also resets the timers
+/// of triggers waiting on the variable (events 27, 28, 36, 37), as map
+/// actions do.
+fn write_module_var(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    houses: &Houses,
+    triggers: &mut TriggerRuntime,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    scope: i64,
+    var: i32,
+    value: i64,
+) -> Result<Status, Invalid> {
+    if var >= FIRST_DECLARED_VAR {
+        let Some(holder) = module_var_holder(entities, houses, &*ext_modules, scope, var)? else {
+            return Ok(Status::Gone);
+        };
+        let changed = ext_modules.vars.get(var, holder) != value;
+        ext_modules.vars.set(var, holder, value);
+        // A change resets the `VariablePoll` timers waiting on it, as a
+        // stock variable's change resets Tag timers (appendix 4.4).
+        if changed && triggers.module_listens(vera20k_wasm_ext::triggers::EVENT_VARIABLE_POLL) {
+            let frame = session.binary_frame();
+            triggers
+                .module_triggers_mut()
+                .reset_variable_polls(var, frame);
         }
-        let (global, index) = stock_variable(scope, var)?;
-        Simulation::set_trigger_variable(
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.trigger_runtime,
-            global,
-            index as i32,
-            value != 0,
-        );
-        Ok(Status::Ok)
+        return Ok(Status::Ok);
     }
+    let (global, index) = stock_variable(scope, var)?;
+    Simulation::set_trigger_variable(
+        session,
+        &mut *rng,
+        &mut *triggers,
+        global,
+        index as i32,
+        value != 0,
+    );
+    Ok(Status::Ok)
+}
 
+impl Simulation {
     /// Loads a module and runs its `vera_init`. An error means the module
     /// cannot run and the match should not start (RFC section 3).
     pub fn install_ext_module(
@@ -2331,54 +2381,62 @@ impl Simulation {
             };
             check_notify_collision(first, second)?;
         }
-        let position = self.insert_ext_slot(source, module, FRAME_BUDGET, SEAT_BUDGET, 0);
+        let position = insert_ext_slot(
+            &self.session,
+            &mut self.ext_modules,
+            source,
+            module,
+            FRAME_BUDGET,
+            SEAT_BUDGET,
+            0,
+        );
         self.trigger_runtime.set_client_forwarding(true);
         self.init_ext_slot(rules, position)
     }
+}
 
-    /// Puts a loaded module in its run-order slot and takes its variable
-    /// declarations; returns the slot index.
-    fn insert_ext_slot(
-        &mut self,
-        source: ModuleSource,
-        module: SimModule,
-        frame_budget: u64,
-        seat_budget: u64,
-        memory_seats: usize,
-    ) -> usize {
-        // The module's own stream (RFC section 4): from the scenario seed and
-        // the slot, so module draws never move a native stream.
-        let rng = SimRng::new(self.session.seed() ^ (0x5645_5241_0000_0000 | source as u64));
-        let position = self
-            .ext_modules
-            .slots
-            .partition_point(|s| s.source <= source);
-        self.ext_modules.slots.insert(
-            position,
-            Slot {
-                source,
-                module,
-                rng,
-                started: false,
-                disabled: None,
-                last_frame_ops: 0,
-                frame_budget,
-                base_budget: frame_budget,
-                seat_budget,
-                memory_seats,
-                budget_frame: 0,
-                frame_ops_used: 0,
-                decide_ops_used: 0,
-                defeat_ops_used: 0,
-                orders: Vec::new(),
-                // Each page is digested when its turn comes.
-                digests: PageDigests::default(),
-            },
-        );
-        self.ext_modules.declare_vars();
-        position
-    }
+/// Puts a loaded module in its run-order slot and takes its variable
+/// declarations; returns the slot index.
+fn insert_ext_slot(
+    session: &ScenarioSession,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    source: ModuleSource,
+    module: SimModule,
+    frame_budget: u64,
+    seat_budget: u64,
+    memory_seats: usize,
+) -> usize {
+    // The module's own stream (RFC section 4): from the scenario seed and
+    // the slot, so module draws never move a native stream.
+    let rng = SimRng::new(session.seed() ^ (0x5645_5241_0000_0000 | source as u64));
+    let position = ext_modules.slots.partition_point(|s| s.source <= source);
+    ext_modules.slots.insert(
+        position,
+        Slot {
+            source,
+            module,
+            rng,
+            started: false,
+            disabled: None,
+            last_frame_ops: 0,
+            frame_budget,
+            base_budget: frame_budget,
+            seat_budget,
+            memory_seats,
+            budget_frame: 0,
+            frame_ops_used: 0,
+            decide_ops_used: 0,
+            defeat_ops_used: 0,
+            orders: Vec::new(),
+            // Each page is digested when its turn comes.
+            digests: PageDigests::default(),
+        },
+    );
+    ext_modules.declare_vars();
+    position
+}
 
+impl Simulation {
     /// Runs a new slot's `vera_init`; a fault removes the slot.
     fn init_ext_slot(&mut self, rules: &RuleSet, position: usize) -> Result<(), String> {
         let result = self.call_ext_module(
@@ -2447,7 +2505,9 @@ impl Simulation {
         let mut uninitialized = Vec::new();
         for prepared in modules {
             let source = prepared.source;
-            self.insert_ext_slot(
+            insert_ext_slot(
+                &self.session,
+                &mut self.ext_modules,
                 source,
                 prepared.module,
                 policy.budget_of(source),
@@ -2472,57 +2532,64 @@ impl Simulation {
         self.install_ini_triggers(rules, &ini_triggers)
             .map_err(|e| format!("the mod's rulesmd.ini: {e}"))
     }
+}
 
-    /// Instantiates the modules a save carried and puts back their state.
-    /// An error means this game cannot continue the save.
-    pub(crate) fn restore_ext_modules(&mut self) -> Result<(), String> {
-        for saved in std::mem::take(&mut self.ext_modules.pending) {
-            let limits = saved.source.limits().with_seats(saved.memory_seats);
-            let module = SimModule::restore(&saved.bytes, limits, &saved.state)
-                .map_err(|e| format!("{:?} module: {e}", saved.source))?;
-            self.ext_modules.slots.push(Slot {
-                source: saved.source,
-                module,
-                rng: saved.rng,
-                started: saved.started,
-                disabled: saved.disabled,
-                last_frame_ops: saved.last_frame_ops,
-                frame_budget: saved.frame_budget.clamp(1, FRAME_BUDGET),
-                base_budget: saved.frame_budget.clamp(1, FRAME_BUDGET),
-                seat_budget: saved.seat_budget.min(SEAT_BUDGET),
-                memory_seats: saved.memory_seats,
-                budget_frame: 0,
-                frame_ops_used: 0,
-                decide_ops_used: 0,
-                defeat_ops_used: 0,
-                orders: saved.orders,
-                // As saved, also none before the first module phase: what
-                // the running game has.
-                digests: saved.digests,
-            });
-        }
-        self.ext_modules.declare_vars();
-        self.ext_modules
-            .modifiers
-            .refresh_all(&mut self.substrate.entities);
-        if !self.ext_modules.slots.is_empty() {
-            self.trigger_runtime.set_client_forwarding(true);
-        }
-        Ok(())
+/// Instantiates the modules a save carried and puts back their state.
+/// An error means this game cannot continue the save.
+pub(crate) fn restore_ext_modules(
+    entities: &mut EntityStore,
+    triggers: &mut TriggerRuntime,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+) -> Result<(), String> {
+    for saved in std::mem::take(&mut ext_modules.pending) {
+        let limits = saved.source.limits().with_seats(saved.memory_seats);
+        let module = SimModule::restore(&saved.bytes, limits, &saved.state)
+            .map_err(|e| format!("{:?} module: {e}", saved.source))?;
+        ext_modules.slots.push(Slot {
+            source: saved.source,
+            module,
+            rng: saved.rng,
+            started: saved.started,
+            disabled: saved.disabled,
+            last_frame_ops: saved.last_frame_ops,
+            frame_budget: saved.frame_budget.clamp(1, FRAME_BUDGET),
+            base_budget: saved.frame_budget.clamp(1, FRAME_BUDGET),
+            seat_budget: saved.seat_budget.min(SEAT_BUDGET),
+            memory_seats: saved.memory_seats,
+            budget_frame: 0,
+            frame_ops_used: 0,
+            decide_ops_used: 0,
+            defeat_ops_used: 0,
+            orders: saved.orders,
+            // As saved, also none before the first module phase: what
+            // the running game has.
+            digests: saved.digests,
+        });
     }
-
-    /// Drops what modules hold on an object that leaves the game: its
-    /// modifiers and object-scope variables.
-    pub(crate) fn forget_ext_module_object(&mut self, stable_id: u64) {
-        if !self.ext_modules.modifiers.is_empty() {
-            self.ext_modules.modifiers.forget_object(stable_id);
-        }
-        self.ext_modules.vars.forget_object(stable_id);
-        self.ext_modules.held.forget_object(stable_id);
-        self.ext_modules.projectiles.forget(stable_id);
-        self.ext_modules.motions.end_push(stable_id);
+    ext_modules.declare_vars();
+    ext_modules.modifiers.refresh_all(&mut *entities);
+    if !ext_modules.slots.is_empty() {
+        triggers.set_client_forwarding(true);
     }
+    Ok(())
+}
 
+/// Drops what modules hold on an object that leaves the game: its
+/// modifiers and object-scope variables.
+pub(crate) fn forget_ext_module_object(
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    stable_id: u64,
+) {
+    if !ext_modules.modifiers.is_empty() {
+        ext_modules.modifiers.forget_object(stable_id);
+    }
+    ext_modules.vars.forget_object(stable_id);
+    ext_modules.held.forget_object(stable_id);
+    ext_modules.projectiles.forget(stable_id);
+    ext_modules.motions.end_push(stable_id);
+}
+
+impl Simulation {
     pub fn ext_modules(&self) -> &ExtModules {
         &self.ext_modules
     }

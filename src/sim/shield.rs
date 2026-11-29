@@ -20,6 +20,9 @@ use crate::rules::phobos_shields::ShieldType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::combat::damage::DefenceDivisors;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
 
@@ -503,12 +506,12 @@ fn shield_stage(
 /// cannot penetrate it, else the TechnoType's.
 #[cfg(feature = "phobos")]
 pub(crate) fn warhead_armor_for_target(
-    sim: &Simulation,
+    interner: &StringInterner,
     rules: &crate::rules::ruleset::RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
     warhead: &crate::rules::warhead_type::WarheadType,
 ) -> crate::rules::armor::ArmorId {
-    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return crate::rules::armor::ArmorId::NONE;
     };
     let Some(state) = entity.seldom.shield.as_ref() else {
@@ -705,9 +708,16 @@ pub(crate) fn enter_temporal(
 
 /// One `TechnoExt::OnEarlyUpdate -> ShieldClass::AI` visit, in the object's
 /// own AI turn.
-pub(crate) fn tick(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    let frame = sim.session.binary_frame() as i32;
-    let Some(entity) = sim.substrate.entities.get(id) else {
+pub(crate) fn tick(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let frame = binary_frame as i32;
+    let Some(entity) = entities.get(id) else {
         return;
     };
     let Some(mut state) = entity.seldom.shield.clone() else {
@@ -726,7 +736,7 @@ pub(crate) fn tick(sim: &mut Simulation, id: u64, rules: &RuleSet) {
         || !entity.lifecycle.object_alive()
         || entity.sinking.is_active()
     {
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        if let Some(entity) = entities.get_mut(id) {
             entity.seldom.shield = None;
         }
         return;
@@ -740,10 +750,10 @@ pub(crate) fn tick(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     if ty.powered() {
         let active = !entity.deactivated.is_offline()
             && crate::sim::power_system::is_building_powered(
-                sim.power_states.as_map(),
+                power_states.as_map(),
                 rules,
                 entity,
-                &sim.interner,
+                interner,
             );
         if !active {
             if state.online {
@@ -773,7 +783,7 @@ pub(crate) fn tick(sim: &mut Simulation, id: u64, rules: &RuleSet) {
         }
     }
 
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = entities.get_mut(id) {
         entity.seldom.shield = Some(state);
     }
 }

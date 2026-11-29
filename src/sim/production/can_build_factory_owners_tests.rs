@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::world::intern_rule_type_ids;
 
 fn fixture(
     factory_fields: &str,
@@ -17,7 +18,7 @@ fn fixture(
     )))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("HUMAN");
     let country = sim.interner.intern("BUYER");
@@ -131,7 +132,7 @@ fn ares_build_limit_matches_executed_signed_capacity_and_held_object_controls() 
         )))
         .unwrap();
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
@@ -210,7 +211,7 @@ fn ares_owned_count_matches_executed_conversion_and_installed_slot_controls() {
     ))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("HUMAN");
     let country = sim.interner.intern("COUNTRY");
@@ -261,7 +262,8 @@ fn ares_owned_count_matches_executed_conversion_and_installed_slot_controls() {
             .set_tracking_for_test(tracking);
         assert_eq!(
             i64::from(ares_owned_build_limit_count(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
                 &rules,
                 &sim.houses[&owner],
                 rules.object(target).unwrap()

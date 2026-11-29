@@ -6,6 +6,7 @@
 use super::super::*;
 use super::*;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::batch_target_scans;
 
 /// An arena with `teams` teams of one `kind` infantryman each, formed on
 /// `script` and about to start its first line. A `SOLDIER`'s only weapon
@@ -81,7 +82,7 @@ fn a_guard_lasts_as_long_with_own_turns() {
         let ends = [false, true].map(|turns| {
             let (mut sim, rules, teams) = scene("SOLDIER", 1, &[(5, 1), (2, 0)]);
             if turns {
-                sim.batch_target_scans();
+                batch_target_scans(&mut sim.scan_batch);
             }
             first_frame(&mut sim, &rules, start..start + 40, |sim| {
                 sim.team_script_vm.teams[&teams[0]].cursor == 1
@@ -100,7 +101,7 @@ fn a_suspension_ends_on_the_same_frame_with_own_turns() {
         let ends = [false, true].map(|turns| {
             let (mut sim, rules, teams) = scene("SOLDIER", 1, &[(2, 0)]);
             if turns {
-                sim.batch_target_scans();
+                batch_target_scans(&mut sim.scan_batch);
             }
             // The first update starts the line.
             first_frame(&mut sim, &rules, 90..91, |_| true);
@@ -125,7 +126,7 @@ fn a_reinforced_team_recruits_on_the_same_frame_with_own_turns() {
         let joins = [false, true].map(|turns| {
             let (mut sim, rules, _) = scene("SOLDIER", 0, &[(2, 0)]);
             if turns {
-                sim.batch_target_scans();
+                batch_target_scans(&mut sim.scan_batch);
             }
             let members: Vec<u64> = (0..3)
                 .map(|index| {
@@ -201,7 +202,7 @@ fn a_team_takes_up_its_mission_target_on_the_next_frame_with_own_turns() {
         let ends = [false, true].map(|turns| {
             let (mut sim, rules, teams) = scene("GI", 1, &[(1, 11)]);
             if turns {
-                sim.batch_target_scans();
+                batch_target_scans(&mut sim.scan_batch);
             }
             let team = teams[0];
             first_frame(&mut sim, &rules, 90..91, |_| true);
@@ -234,7 +235,7 @@ fn the_attack_check_runs_once_every_eight_frames_with_own_turns() {
     let checks = [false, true].map(|turns| {
         let (mut sim, rules, teams) = scene("SOLDIER", 4, &[(1, 11)]);
         if turns {
-            sim.batch_target_scans();
+            batch_target_scans(&mut sim.scan_batch);
         }
         let mut checks = vec![Vec::new(); teams.len()];
         for frame in 100..132 {

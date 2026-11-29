@@ -541,13 +541,13 @@ blocker_facts! { |b, frame|
 #[cfg(any(test, feature = "test-support"))]
 impl EntryFacts {
     /// An empty table fitted to `sim`, as a batch starts.
-    pub(crate) fn fitted(sim: &Simulation) -> Self {
+    pub(crate) fn fitted(
+        entities: &crate::sim::entity_store::EntityStore,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> Self {
         let mut facts = Self::default();
-        let cells = sim
-            .resolved_terrain
-            .as_ref()
-            .map_or(0, |terrain| terrain.cells().len());
-        facts.reset(cells, sim.substrate.entities.slot_count());
+        let cells = resolved_terrain.map_or(0, |terrain| terrain.cells().len());
+        facts.reset(cells, entities.slot_count());
         facts.reset_chains(cells);
         facts
     }

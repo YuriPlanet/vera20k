@@ -26,7 +26,17 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::house_by_trigger_selector;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::register_house;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::save_codec;
 
@@ -48,8 +58,14 @@ fn player_at_thirtieth_slot_resolves_team_owner_through_start_mapping() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     *sim.team_script_vm = vm;
     let team_type = sim.interner.get("TT").unwrap();
-    assert_eq!(sim.house_by_trigger_selector(0x1198, &rules), Some(owner));
-    assert_eq!(sim.house_by_trigger_selector(0x1199, &rules), None);
+    assert_eq!(
+        house_by_trigger_selector(&sim.interner, &sim.session, &sim.houses, 0x1198, &rules),
+        Some(owner)
+    );
+    assert_eq!(
+        house_by_trigger_selector(&sim.interner, &sim.session, &sim.houses, 0x1199, &rules),
+        None
+    );
     let team = sim
         .create_team(team_type, None, &rules)
         .expect("slot 30 team");
@@ -74,12 +90,23 @@ fn team_limit_scope_can_be_overridden_in_the_same_skirmish() {
     let first = sim.interner.intern("First");
     let second = sim.interner.intern("Second");
     for (index, house) in [first, second].into_iter().enumerate() {
-        sim.register_house(HouseState::new(house, index as u8, None, true, 0, 1));
+        register_house(
+            &mut sim.houses,
+            HouseState::new(house, index as u8, None, true, 0, 1),
+        );
     }
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let team_type = sim.interner.get("TT").unwrap();
 
-    sim.install_session_admission(
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
         mode,
         None,
         stock.with_team_creation_limit_scope(TeamLimitScope::AllHouses),
@@ -87,7 +114,7 @@ fn team_limit_scope_can_be_overridden_in_the_same_skirmish() {
     assert!(sim.create_team(team_type, Some(first), &rules).is_some());
     assert!(sim.create_team(team_type, Some(second), &rules).is_none());
 
-    sim.install_session_admission(mode, None, stock);
+    install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, stock);
     assert!(sim.create_team(team_type, Some(second), &rules).is_some());
 }
 
@@ -493,7 +520,7 @@ pub(crate) fn reinforcement_world(
     input: &Value,
 ) -> Simulation {
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     // Native crop's selected ordinary cells are level4/slope0/Road1.
     // Allocation/bounds are declared prior inputs, not a full map-load claim.
@@ -521,7 +548,7 @@ pub(crate) fn reinforcement_world(
         assert_eq!(terrain.shared_cell_dummy().snapshot().level, 0);
     }
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
-    sim.install_fixture_path_grid(Some(&path));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
     sim.install_resolved_terrain_for_new_map(terrain);
     sim.session.set_map_width_for_test(80);
     sim.session.set_map_height_for_test(85);
@@ -647,7 +674,13 @@ pub(crate) fn reinforcement_world(
         &IniFile::from_str(""),
         RulePolicy::stock_multiplayer(),
     );
-    sim.install_team_ai_registry(&registry, rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        rules,
+    );
     let mut waypoints = HashMap::from([(
         4,
         Waypoint {
@@ -839,7 +872,7 @@ fn infantry_reinforcement_building_exits_release_contacts_and_skip_the_review_ri
                 }
             }
             let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
-            sim.install_fixture_path_grid(Some(&path));
+            install_fixture_path_grid(&mut sim.path_grid, Some(&path));
         }
         let building = sim
             .spawn_object_at_height(kind, owner, 86, 50, 4, 0, &rules)
@@ -1481,7 +1514,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
         );
         assert!(!sim.object_placement_scope_active(), "{input}");
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(int(&row["id_after"]) as u32),
             "{input}"
         );
@@ -1617,9 +1650,15 @@ fn all01_full_transport_inputs_fit_the_selected_retail_cargo_chain() {
     let registry =
         TeamAiIniRegistry::from_sources(&aimd.ini, &map.ini, RulePolicy::stock_campaign());
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     // Literal identities/counts below come from the bound physical map,
     // not from a replicated native transport-selection implementation.
     for (name, expected) in [
@@ -1857,7 +1896,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             "{input}"
         );
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(int(&row["id_after"]) as u32),
             "{input}"
         );
@@ -1994,7 +2033,7 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
             "{input}: no fake or retained rejected members"
         );
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(int(&row["id_after"]) as u32),
             "{input}"
         );
@@ -2042,7 +2081,7 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
             int(&prior[0]["rating"]),int(&prior[1]["rating"]),
         ))).unwrap();
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("OWNER");
         let script = sim.interner.intern("SCRIPT");
@@ -2410,7 +2449,7 @@ fn place_full_team(
 ) -> (Simulation, crate::sim::intern::InternedId, Vec<u64>) {
     use crate::sim::world::TickLane;
     let mut sim = Simulation::with_seed(seed);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
@@ -2431,10 +2470,31 @@ fn place_full_team(
     let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
     let teams =
         TeamAiIniRegistry::load_retail(&assets, &map.ini, RulePolicy::stock_multiplayer()).unwrap();
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
-    sim.install_team_ai_registry(&teams, rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        rules,
+    );
     sim.session.install_waypoints(&map.waypoints);
-    sim.classify_map_triggers(rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        rules,
+    );
     let team_type = sim.interner.get("FULL_MINER").unwrap();
     for _ in 0..32 {
         let result = sim

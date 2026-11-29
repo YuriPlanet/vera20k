@@ -1,6 +1,7 @@
 //! Original executable state continuations, separate from the ordinary shot test.
 
 use super::*;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn corpus() -> &'static Value {
@@ -369,7 +370,7 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
     for row in corpus()["birth_rows"].as_array().unwrap() {
         let input = &row["input"];
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 0x1269, 64);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         let source = sim
             .spawn_object("TELE", "Americans", 44, 48, 0, rules)
@@ -401,7 +402,11 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
         let firer = sim.substrate.entities.get(source).unwrap();
         let object = sim.interner.object_type(firer.type_ref(), rules).unwrap();
         let fire = crate::sim::combat::fire_coord::fire_coordinate(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             rules,
             &crate::sim::combat::fire_coord::FireSource::of_entity(firer),
             object,
@@ -463,7 +468,6 @@ fn vera_only_wave_construction_uses_the_true_square() {
     assert!(!wave.constructor_distance_is_live(false));
     assert!(wave.constructor_distance_is_live(true));
 }
-
 
 /// NPatch (NPExt bug-fix changelog item 85, issue #2986): a magnetic wave
 /// decays once its held target leaves its owner's weapon range — native

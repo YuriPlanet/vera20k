@@ -7,6 +7,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::rng::trace_draws;
 use crate::sim::temporal::TemporalState;
+use crate::sim::world::intern_rule_type_ids;
 use std::fmt::Write;
 
 /// One Allied yard, a type with a prerequisite, and a type at `BuildLimit=1`.
@@ -22,7 +23,7 @@ fn draw_state_world() -> (Simulation, RuleSet, InternedId, u64) {
     ))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let country = sim.interner.intern("C0");
@@ -149,7 +150,7 @@ fn house_pass_carries_stored_building_order_before_recalculation() {
     ))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let country = sim.interner.intern("C0");
@@ -265,7 +266,7 @@ fn construction_options_match_original_gates_type_order_limit_and_warp_grant() {
             ini.merge(&IniFile::from_str(&text));
             let rules = RuleSet::from_ini(&ini).unwrap();
             let mut sim = Simulation::new();
-            sim.intern_rule_type_ids(&rules);
+            intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
             let country = sim.interner.intern("C0");

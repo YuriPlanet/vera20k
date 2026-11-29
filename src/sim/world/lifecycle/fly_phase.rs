@@ -7,6 +7,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::display_registry::entity_display_layer;
+use crate::sim::world::fly_landing::foot_land_zone_clear;
 use crate::sim::world::{FrameEffects, ObjectSubstrate, Simulation};
 
 impl Simulation {
@@ -54,7 +56,15 @@ impl Simulation {
                     .as_ref()
                     .is_some_and(|l| l.active_kind() == LocomotorKind::Jumpjet)
             })
-            .and_then(|_| self.entity_display_layer(stable_id, rules));
+            .and_then(|_| {
+                entity_display_layer(
+                    &self.substrate.entities,
+                    &self.interner,
+                    self.resolved_terrain.as_ref(),
+                    stable_id,
+                    rules,
+                )
+            });
         // A cruising Jumpjet runs the native Update/State3 body
         // (`world::jumpjet_cruise`).
         let stats = match self.tick_jumpjet_cruise_one(stable_id, rules, effects)? {
@@ -131,7 +141,13 @@ impl Simulation {
         {
             return false;
         }
-        let before = self.entity_display_layer(id, rules);
+        let before = entity_display_layer(
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
         self.foot_mark_remove(id, rules, registry, effects);
         self.substrate.display.remove(id);
         if self
@@ -161,7 +177,13 @@ impl Simulation {
                 rules,
             );
         }
-        let after = self.entity_display_layer(id, rules);
+        let after = entity_display_layer(
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
         if before != after {
             // `0x004CD3B6` asks about the cell under the aircraft (MapAtCoord).
             let coord = crate::sim::movement::ground_pose::position_world_coord(
@@ -176,7 +198,22 @@ impl Simulation {
                     .and_then(|e| e.locomotor.as_ref())
                     .and_then(|l| l.fly_runtime())
                     .is_some_and(|s| s.taking_off())
-                && !self.foot_land_zone_clear(id, below, rules, None)
+                && !foot_land_zone_clear(
+                    self.playfield_bounds(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    self.zone_grid.as_ref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    id,
+                    below,
+                    rules,
+                    None,
+                )
             {
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
                     entity

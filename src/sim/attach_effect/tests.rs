@@ -1,4 +1,11 @@
 use super::*;
+use crate::sim::anim_class::anim_absolute_coord;
+#[cfg(feature = "phobos")]
+use crate::sim::attach_effect::update::record_phobos_attach_damage;
+#[cfg(feature = "phobos")]
+use crate::sim::attach_effect::update::record_phobos_attach_firing;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::world::intern_rule_type_ids;
 
 fn effect(duration: i32) -> AttachEffectType {
     let mut effect = AttachEffectType::default();
@@ -179,7 +186,7 @@ fn the_effect_animation_is_created_attached_and_retired() {
     registry.bind_anim_frame_count_for_test("PULSE", 4);
     rules.install_art_data(registry);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -225,7 +232,12 @@ fn the_effect_animation_is_created_attached_and_retired() {
         &sim.entities().get(target).unwrap().position,
     );
     assert_eq!(
-        sim.anim_absolute_coord(anim),
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            anim
+        ),
         Some(crate::sim::anim_class::AnimWorldCoord {
             x: position.x,
             y: position.y,
@@ -285,7 +297,7 @@ fn hide_if_attached_with_hides_and_restores_the_animation() {
     registry.bind_anim_frame_count_for_test("PULSE", 4);
     rules.install_art_data(registry);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -346,7 +358,7 @@ fn rof_multiplier_scales_the_running_rearm_timer_on_initialization() {
         )))
         .expect("rules");
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let target = sim
             .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -412,7 +424,7 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
         registry.bind_anim_frame_count_for_test("PULSE", 4);
         rules.install_art_data(registry);
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let target = sim
             .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -524,7 +536,7 @@ fn unkillable_clamps_a_lethal_receive() {
     ))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -600,7 +612,7 @@ fn attach_effect_range_multiplies_then_adds_extra_cells() {
     ))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -671,7 +683,7 @@ fn an_open_topped_transport_lends_its_range_modifiers_to_riders() {
         )))
         .expect("rules");
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let truck = sim
             .spawn_object("TRUCK", "Americans", 20, 20, 0, &rules)
@@ -956,7 +968,7 @@ fn event_discards_remove_after_their_counts() {
     ))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -971,15 +983,23 @@ fn event_discards_remove_after_their_counts() {
     };
     assert_eq!(count(&sim), 3);
 
-    sim.record_phobos_attach_firing(target, &rules);
+    record_phobos_attach_firing(&mut sim.substrate.entities, target, &rules);
     sim.update_phobos_attach_effects(target, &rules);
     assert_eq!(count(&sim), 3, "one shot is below Firing.Count=2");
-    sim.record_phobos_attach_firing(target, &rules);
+    record_phobos_attach_firing(&mut sim.substrate.entities, target, &rules);
     sim.update_phobos_attach_effects(target, &rules);
     assert_eq!(count(&sim), 2, "the second shot discards FIRE");
 
     let owner = sim.entities().get(target).unwrap().owner();
-    sim.record_phobos_attach_damage(target, Some(owner), &rules);
+    record_phobos_attach_damage(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        target,
+        Some(owner),
+        &rules,
+    );
     sim.update_phobos_attach_effects(target, &rules);
     assert_eq!(count(&sim), 1, "one hit discards RECEIVE");
 
@@ -1005,7 +1025,7 @@ fn owner_change_and_invoker_death_flag_the_effect() {
     ))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -1087,7 +1107,7 @@ fn sequence_discard_reads_the_infantry_doing() {
         )))
         .expect("rules");
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let target = sim
             .spawn_object("E1", "Americans", 20, 20, 0, &rules)
@@ -1154,7 +1174,7 @@ fn out_of_range_discard_reads_the_held_target() {
     ))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -1194,7 +1214,7 @@ fn an_ammo_discard_removes_the_effect() {
     ))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -1233,7 +1253,7 @@ fn a_drain_link_discards_the_effect() {
     ))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -1281,7 +1301,7 @@ fn active_effects_fold_into_the_receiver_armor_divider() {
     ))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
@@ -1343,7 +1363,7 @@ fn the_damage_estimate_divides_by_the_targets_effect_armor() {
     ))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let firer = sim
         .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
@@ -1355,7 +1375,10 @@ fn the_damage_estimate_divides_by_the_targets_effect_armor() {
     sim.update_phobos_attach_effects(target, &rules);
     assert_eq!(
         crate::sim::combat::estimated_damage_on(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
             &rules,
             firer,
             target,
@@ -1991,7 +2014,7 @@ fn arena_scene(text: &str, seed: u64) -> (Simulation, crate::rules::ruleset::Rul
     let ini = crate::sim::arena_fixture::clear_ground_ini(text);
     let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules parse");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, seed);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     (sim, rules)
 }
@@ -2017,9 +2040,8 @@ fn health(sim: &Simulation, id: u64) -> i32 {
         .current()
 }
 
-fn attach_count(sim: &Simulation, id: u64) -> usize {
-    sim.substrate
-        .entities
+fn attach_count(entities: &EntityStore, id: u64) -> usize {
+    entities
         .get(id)
         .expect("live entity")
         .phobos_attach_effects()
@@ -2076,7 +2098,11 @@ fn an_expiring_effect_fires_its_expire_weapon_at_its_owner() {
     assert_eq!(health(&sim, target), 1000);
 
     sim.update_phobos_attach_effects(target, &rules);
-    assert_eq!(attach_count(&sim, target), 0, "the effect ended");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        0,
+        "the effect ended"
+    );
     assert_eq!(
         health(&sim, target),
         995,
@@ -2119,12 +2145,20 @@ fn an_expired_invokers_shot_keeps_the_attaching_house() {
             &mut crate::sim::world::FrameEffects::empty(),
             None,
         );
-        assert_eq!(attach_count(&sim, target), 1, "{attacker_house}: attached");
+        assert_eq!(
+            attach_count(&sim.substrate.entities, target),
+            1,
+            "{attacker_house}: attached"
+        );
         if remove_attacker {
             sim.substrate.entities.remove(attacker);
         }
         sim.update_phobos_attach_effects(target, &rules);
-        assert_eq!(attach_count(&sim, target), 0, "{attacker_house}: expired");
+        assert_eq!(
+            attach_count(&sim.substrate.entities, target),
+            0,
+            "{attacker_house}: expired"
+        );
         health(&sim, target)
     };
 
@@ -2159,7 +2193,7 @@ fn a_dying_effect_owner_fires_its_revenge_weapon_at_the_killer() {
     let attacker = spawn(&mut sim, &rules, "ATTACKER", "Russians", 20, 20);
     let victim = spawn(&mut sim, &rules, "TARGET", "Americans", 21, 20);
     sim.update_phobos_attach_effects(victim, &rules);
-    assert_eq!(attach_count(&sim, victim), 1);
+    assert_eq!(attach_count(&sim.substrate.entities, victim), 1);
 
     let warhead = sim.interner.intern("HIT");
     let event = direct_hit(victim, 100, attacker, warhead);
@@ -2210,7 +2244,7 @@ fn a_dying_effect_owner_fires_its_death_expire_weapon_once() {
     let victim = spawn(&mut sim, &rules, "TARGET", "Americans", 21, 20);
     let bystander = spawn(&mut sim, &rules, "BYSTANDER", "Americans", 21, 21);
     sim.update_phobos_attach_effects(victim, &rules);
-    assert_eq!(attach_count(&sim, victim), 3);
+    assert_eq!(attach_count(&sim.substrate.entities, victim), 3);
     assert_eq!(health(&sim, bystander), 1000);
 
     let warhead = sim.interner.intern("KHIT");
@@ -2462,7 +2496,7 @@ fn received_damage_discard_counts_positive_hits_with_ignore_defenses() {
             &mut crate::sim::world::FrameEffects::empty(),
         );
         sim.update_phobos_attach_effects(victim, &rules);
-        attach_count(sim, victim)
+        attach_count(&sim.substrate.entities, victim)
     };
     assert_eq!(hit(&mut sim, -10, false), 1, "a heal is not damage");
     assert_eq!(hit(&mut sim, 10, true), 0, "IgnoreDefenses still counts");
@@ -2503,7 +2537,7 @@ fn limbo_entry_discard_recalculates_and_fires_the_discard_weapon() {
         None,
         &mut crate::sim::world::FrameEffects::empty(),
     );
-    assert_eq!(attach_count(&sim, target), 0);
+    assert_eq!(attach_count(&sim.substrate.entities, target), 0);
     assert_eq!(firepower(&sim), 1.0, "the effect's factor is gone");
     assert_eq!(health(&sim, target), 995, "the discard weapon detonated");
 }
@@ -2647,7 +2681,11 @@ fn warhead_removal_boundaries_follow_min_max_counts_and_groups() {
     );
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     sim.update_phobos_attach_effects(target, &rules);
-    assert_eq!(attach_count(&sim, target), 3, "three stacked instances");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        3,
+        "three stacked instances"
+    );
 
     let detonate = |sim: &mut Simulation, warhead: &str| {
         let warhead_ref = sim.interner.intern(warhead);
@@ -2675,16 +2713,32 @@ fn warhead_removal_boundaries_follow_min_max_counts_and_groups() {
     };
 
     detonate(&mut sim, "KEEPMIN");
-    assert_eq!(attach_count(&sim, target), 3, "min 4 keeps the stack of 3");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        3,
+        "min 4 keeps the stack of 3"
+    );
 
     detonate(&mut sim, "LIMITMAX");
-    assert_eq!(attach_count(&sim, target), 1, "max 2 removed two");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        1,
+        "max 2 removed two"
+    );
 
     detonate(&mut sim, "LATERMIN");
-    assert_eq!(attach_count(&sim, target), 1, "min 3 keeps the last one");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        1,
+        "min 3 keeps the last one"
+    );
 
     detonate(&mut sim, "GROUPOFF");
-    assert_eq!(attach_count(&sim, target), 0, "the group removed the last");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        0,
+        "the group removed the last"
+    );
 }
 
 /// Phobos `ExpireWeapon.TriggerOn=remove`: the weapon fires when a
@@ -2708,7 +2762,7 @@ fn a_removed_effect_fires_its_remove_weapon() {
     );
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     sim.update_phobos_attach_effects(target, &rules);
-    assert_eq!(attach_count(&sim, target), 1);
+    assert_eq!(attach_count(&sim.substrate.entities, target), 1);
 
     let warhead_ref = sim.interner.intern("REMWH");
     let impact = {
@@ -2729,7 +2783,11 @@ fn a_removed_effect_fires_its_remove_weapon() {
         None,
         &mut crate::sim::world::FrameEffects::empty(),
     );
-    assert_eq!(attach_count(&sim, target), 0, "the warhead removed it");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        0,
+        "the warhead removed it"
+    );
     assert_eq!(
         health(&sim, target),
         994,
@@ -2775,7 +2833,7 @@ fn attach_effect_crit_modifiers_fold_into_the_warhead_chance() {
         )))
         .expect("rules");
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let firer = sim
             .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)

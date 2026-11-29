@@ -18,10 +18,16 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::{AnimConstructorInput, AnimId, AnimSpawnError, AnimWorldCoord};
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::cell_rect::{CellPassabilityArgs, canonical_cell_ref, check_cell_passability};
+use crate::sim::light_sources::LightingSources;
+use crate::sim::light_sources::retain_anim_cell_light;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{Simulation, SimulationWallRuntimeHost};
 use crate::util::fixed_math::SimFixed;
 
@@ -139,7 +145,11 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
     }
 
     fn in_bounds(&mut self, coord: (i16, i16)) -> Result<bool, RuntimeOverlayError> {
-        Ok(self.sim.map_cell_in_bounds(coord))
+        Ok(map_cell_in_bounds(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            coord,
+        ))
     }
 
     fn slope(&self, cell: NativeCellIdentity) -> u8 {
@@ -231,7 +241,15 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         speed: SpeedType,
         ignore_occupants: bool,
     ) -> Result<bool, RuntimeOverlayError> {
-        Ok(mark_cell_passable(self.sim, cell, speed, ignore_occupants))
+        Ok(mark_cell_passable(
+            &self.sim.substrate.raw_cell_occupation,
+            self.sim.zone_grid.as_ref(),
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            cell,
+            speed,
+            ignore_occupants,
+        ))
     }
 
     fn set_bridge_direction(
@@ -364,7 +382,13 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         anim: Self::CellAnim,
         tiberium: crate::rules::tiberium_type::TiberiumTypeId,
     ) {
-        self.sim.tint_overlay_cell_anim(self.rules, anim, tiberium);
+        tint_overlay_cell_anim(
+            &mut self.sim.substrate.anims,
+            &mut self.sim.lighting_sources,
+            self.rules,
+            anim,
+            tiberium,
+        );
     }
 
     fn recalc(&mut self, cell: NativeCellIdentity) -> Result<(), RuntimeOverlayError> {
@@ -398,24 +422,20 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
 /// `OverlayClass::Mark`'s `CellClass::CheckCellPassability @ 0x004834A0`
 /// on a live Simulation cell.
 pub(crate) fn mark_cell_passable(
-    sim: &Simulation,
+    raw_occupation: &RawCellOccupationGrid,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     cell: NativeCellIdentity,
     speed: SpeedType,
     ignore_occupants: bool,
 ) -> bool {
-    let terrain = sim
-        .resolved_terrain
-        .as_ref()
-        .expect("runtime OverlayClass::Mark reveals on the live CellClass array");
+    let terrain =
+        resolved_terrain.expect("runtime OverlayClass::Mark reveals on the live CellClass array");
     check_cell_passability(
         &canonical_cell_ref(terrain, cell),
         mark_passability_args(speed, ignore_occupants),
-        &cell_passability_map(
-            &sim.substrate.raw_cell_occupation,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-        ),
+        &cell_passability_map(raw_occupation, zone_grid, resolved_terrain, overlays),
     )
     .admits()
 }
@@ -524,30 +544,31 @@ impl Simulation {
             cell: ground.cell,
         })
     }
+}
 
-    /// Mark5FD1C5..5FD1F4: apply the post-Start class's Color and the original
-    /// cell's retained intensity, independently of depth. The shared Mark
-    /// owner has already classified the current cell after construction.
-    pub(crate) fn tint_overlay_cell_anim(
-        &mut self,
-        rules: &RuleSet,
-        anim: OverlayCellAnimHandle,
-        tiberium: crate::rules::tiberium_type::TiberiumTypeId,
-    ) {
-        let Some(tiberium) = rules.tiberium_types.get(tiberium) else {
-            return;
-        };
-        let remap_color = u8::try_from(tiberium.color_scheme() / 2)
-            .ok()
-            .map(crate::rules::house_colors::HouseColorIndex);
-        if let Some(color) = remap_color {
-            assert!(self.substrate.anims.set_anim_remap(
-                anim.id,
-                crate::sim::anim_class::AnimRemap::ColorScheme(color),
-            ));
-        }
-        self.retain_anim_cell_light(anim.id, anim.cell);
+/// Mark5FD1C5..5FD1F4: apply the post-Start class's Color and the original
+/// cell's retained intensity, independently of depth. The shared Mark
+/// owner has already classified the current cell after construction.
+pub(crate) fn tint_overlay_cell_anim(
+    anims: &mut AnimStore,
+    lighting_sources: &mut LightingSources,
+    rules: &RuleSet,
+    anim: OverlayCellAnimHandle,
+    tiberium: crate::rules::tiberium_type::TiberiumTypeId,
+) {
+    let Some(tiberium) = rules.tiberium_types.get(tiberium) else {
+        return;
+    };
+    let remap_color = u8::try_from(tiberium.color_scheme() / 2)
+        .ok()
+        .map(crate::rules::house_colors::HouseColorIndex);
+    if let Some(color) = remap_color {
+        assert!(anims.set_anim_remap(
+            anim.id,
+            crate::sim::anim_class::AnimRemap::ColorScheme(color),
+        ));
     }
+    retain_anim_cell_light(lighting_sources, anim.id, anim.cell);
 }
 
 #[cfg(any(test, feature = "test-support"))]

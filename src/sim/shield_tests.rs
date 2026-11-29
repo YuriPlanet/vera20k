@@ -210,10 +210,24 @@ fn self_healing_restores_points_on_its_rate() {
         .hp = 40;
     sim.session.set_binary_frame_for_test(0);
 
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 40, "the first visit starts the timer");
     sim.session.set_binary_frame_for_test(180);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 65, "0.2 minutes = 180 frames adds 25");
 }
 
@@ -225,10 +239,24 @@ fn broken_shield_respawns_after_its_rate() {
     hit(&mut sim, &rules, 150);
     assert_eq!(shield(&sim).hp(), 0);
 
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 0, "the respawn timer is still running");
     sim.session.set_binary_frame_for_test(90);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(
         shield(&sim).hp(),
         50,
@@ -282,7 +310,14 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
         .as_mut()
         .unwrap()
         .hp = 40;
-    super::tick(&mut sim, target, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        target,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(30);
     sim.temporal_initiate_warp(
         warper,
@@ -309,10 +344,24 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
     );
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     sim.session.set_binary_frame_for_test(359);
-    super::tick(&mut sim, target, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        target,
+        &rules,
+    );
     assert_eq!(points(&sim), 40, "the saved recovery time has not elapsed");
     sim.session.set_binary_frame_for_test(360);
-    super::tick(&mut sim, target, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        target,
+        &rules,
+    );
     assert_eq!(points(&sim), 65, "recovery resumes at the saved deadline");
 }
 
@@ -320,7 +369,14 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
 fn thawed_target_resumes_shield_recovery_under_a_living_erase_head() {
     let (rules, mut sim, target, warper) = temporal_shield_scene();
     hit(&mut sim, &rules, 60);
-    super::tick(&mut sim, target, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        target,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(30);
     sim.temporal_initiate_warp(
         warper,
@@ -391,12 +447,26 @@ fn chronosphere_launch_latch_suppresses_due_recovery_before_warp_out() {
         .as_mut()
         .unwrap()
         .hp = 40;
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(90);
     arm_chrono_warp(&mut sim);
     assert!(sim.substrate.entities.get(1).unwrap().chrono_warp_latch());
     assert!(!sim.substrate.entities.get(1).unwrap().is_warped_out());
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 40, "IsImmobilized gates the due heal");
 }
 
@@ -415,22 +485,50 @@ fn chronosphere_skips_recovery_but_keeps_the_original_countdown() {
         .as_mut()
         .unwrap()
         .hp = 40;
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(30);
     arm_chrono_warp(&mut sim);
     sim.process_chrono_warp(1, &rules, &mut ObjectAiCtx::default())
         .unwrap();
     assert!(sim.substrate.entities.get(1).unwrap().is_warped_out());
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(90);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 40, "a frozen leaf cannot heal yet");
     // State 2 (0x7198DA..0x7198EE) clears the latch and warp-out byte,
     // keeping WarpingIn set: normal Shield AI may now run.
     let mut ctx = ObjectAiCtx::default();
     sim.process_chrono_warp(1, &rules, &mut ctx).unwrap(); // state 1 timer expires
     sim.process_chrono_warp(1, &rules, &mut ctx).unwrap(); // state 2 clears +270
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 65, "the pre-warp deadline remains due");
 }
 
@@ -653,16 +751,37 @@ fn absorbed_psychedelic_damage_restarts_both_combat_delays() {
         7,
     );
     sim.session.set_binary_frame_for_test(40);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(129);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(
         shield(&sim).hp(),
         40,
         "the restarted healing rate is not due"
     );
     sim.session.set_binary_frame_for_test(130);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 65);
 }
 

@@ -19,6 +19,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::cell_objects;
+use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::{NativeF32Bits, X87Chop53 as Fpu, X87Ordering, X87Value};
 
@@ -143,7 +144,7 @@ pub(crate) fn line_damage(
         // perhaps collapsing a destroyable cliff, and damages nothing.
         let ground = crate::sim::projectile::projectile_ground_z(
             world.resolved_terrain.as_ref(),
-            &world.effective_shared_cell_dummy(),
+            &effective_shared_cell_dummy(world.resolved_terrain.as_ref(), &world.shared_cell_dummy),
             point,
         );
         if ground > point.z {

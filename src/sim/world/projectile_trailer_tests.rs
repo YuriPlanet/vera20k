@@ -13,6 +13,7 @@ use crate::sim::projectile::{
     TargetExpiryPolicy,
 };
 use crate::sim::rng::SimRng;
+use crate::sim::world::sim_object_admission::admit_projectile;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -185,7 +186,20 @@ fn scene(row: &Value, terminal: bool, rules: &RuleSet) -> (Simulation, u64) {
         collision: ProjectileCollisionPolicy::NONE,
     };
     let id = sim.substrate.allocate_stable_id();
-    sim.admit_projectile(id, spawn);
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        spawn,
+    );
     (sim, id)
 }
 

@@ -4,14 +4,18 @@
 use super::{FrameEffects, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::aircraft_nearest_friendly_airfield_cell;
+use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::aircraft::enter_mission::{self, EnterHost, EnterNav};
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::{air_movement, ground_pose};
 use crate::sim::radio::{self, RadioMessage, RadioResponse};
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::display_registry::entity_display_layer;
 
 /// How far a descending aircraft steps toward its dock per visit, in leptons
 /// along X and along Y (`0x00419F99..0x00419FC4`).
@@ -115,7 +119,13 @@ impl EnterHost for WorldEnter<'_> {
 
     fn queue(&mut self, mission: MissionType, start: bool) {
         let now = self.sim.session.binary_frame();
-        let _ = self.sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.sim.substrate.occupancy,
+            &mut self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.session.binary_frame(),
             self.id,
             MissionId::from_known(mission),
             i32::from(start),
@@ -125,7 +135,13 @@ impl EnterHost for WorldEnter<'_> {
     }
 
     fn on_ground_layer(&mut self) -> bool {
-        self.sim.entity_display_layer(self.id, self.rules) == Some(DisplayLayer::GROUND)
+        entity_display_layer(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            self.sim.resolved_terrain.as_ref(),
+            self.id,
+            self.rules,
+        ) == Some(DisplayLayer::GROUND)
     }
 
     fn docking(&mut self) -> bool {
@@ -262,7 +278,12 @@ impl EnterHost for WorldEnter<'_> {
     /// loaded Carryall docking with a building whose HELLO refuses the
     /// cargo.
     fn deliver_cargo(&mut self) -> bool {
-        if !self.sim.is_carryall(self.id, self.rules) {
+        if !is_carryall(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            self.id,
+            self.rules,
+        ) {
             return false;
         }
         let contact = self.entity().seldom.radio_contacts.slot(0);
@@ -313,9 +334,23 @@ impl EnterHost for WorldEnter<'_> {
                 &mut self.effects,
             );
         } else {
-            let airfield = self
-                .sim
-                .aircraft_nearest_friendly_airfield_cell(self.id, self.rules);
+            let airfield = aircraft_nearest_friendly_airfield_cell(
+                self.sim.playfield_bounds(),
+                self.sim.playfield_size_height(),
+                &self.sim.substrate.occupancy,
+                &self.sim.substrate.raw_cell_occupation,
+                &self.sim.substrate.entities,
+                &self.sim.interner,
+                &self.sim.terrain_objects,
+                &self.sim.houses,
+                self.sim.zone_grid.as_ref(),
+                self.sim.path_grid.as_deref(),
+                self.sim.resolved_terrain.as_ref(),
+                self.sim.overlay_grid.as_ref(),
+                self.sim.session.binary_frame(),
+                self.id,
+                self.rules,
+            );
             self.sim.assign_aircraft_destination(
                 self.id,
                 Some(airfield),

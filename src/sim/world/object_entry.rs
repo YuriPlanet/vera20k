@@ -22,9 +22,15 @@ use crate::sim::{movement::locomotor::MovementLayer, occupancy::CellObjectMember
 
 #[path = "entry_facts.rs"]
 mod entry_facts;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::movement::foot_allows_outside_playfield;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::vision::FogState;
 use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::world_spawn::entity_object_type;
 pub(crate) use entry_facts::EntryFacts;
@@ -528,78 +534,103 @@ impl Simulation {
         self.foot_entry_receiver(id, rules, None)?
             .can_enter(cell, args)
     }
+}
 
-    /// `AircraftClass::Can_Enter_Cell` (`0x004196B0`) for a live aircraft,
-    /// as its native code: 0 admits, 7 refuses. Fly landing (`0x004CE840`)
-    /// consumes it, and so does [`Self::mover_can_enter`]'s Aircraft arm.
-    /// The body reads only its cell argument (`0x004196B5`; it returns with
-    /// `RET 0x14`).
-    /// - The occupant arm tests Winged passability (SpeedType 4 at
-    ///   `0x0041974D`), which always succeeds, so it never refuses.
-    /// - In game mode 0, an aircraft owned by the current house that is not
-    ///   mission-only (`+0x41A`, `+0x3D4`) refuses a cell whose ground is
-    ///   shrouded: `MapClass::IsShrouded` (`0x00586360`, the one port
-    ///   `vision::coordinate_is_shrouded`) at the cell's centre
-    ///   (`0x00419764..0x004197A7`). A Cell is open when the owner has mapped
-    ///   its ground (not current sight); the shared dummy never is.
-    ///
-    /// Native executions: tools/spatial_oracle/fly_can_enter.{py,json,meta.json}.
-    /// The Team arm (`0x004196BC..0x004196DE`) uses the single Team6EC300
-    /// port before the shroud test; its executable controls are in
-    /// tools/spatial_oracle/team_creation.
-    pub(crate) fn aircraft_can_enter(&self, id: u64, cell: (i16, i16)) -> u8 {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return 0;
-        };
-        let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(cell);
-        self.aircraft_can_enter_cell(id, cell)
-    }
+/// `AircraftClass::Can_Enter_Cell` (`0x004196B0`) for a live aircraft,
+/// as its native code: 0 admits, 7 refuses. Fly landing (`0x004CE840`)
+/// consumes it, and so does [`Self::mover_can_enter`]'s Aircraft arm.
+/// The body reads only its cell argument (`0x004196B5`; it returns with
+/// `RET 0x14`).
+/// - The occupant arm tests Winged passability (SpeedType 4 at
+///   `0x0041974D`), which always succeeds, so it never refuses.
+/// - In game mode 0, an aircraft owned by the current house that is not
+///   mission-only (`+0x41A`, `+0x3D4`) refuses a cell whose ground is
+///   shrouded: `MapClass::IsShrouded` (`0x00586360`, the one port
+///   `vision::coordinate_is_shrouded`) at the cell's centre
+///   (`0x00419764..0x004197A7`). A Cell is open when the owner has mapped
+///   its ground (not current sight); the shared dummy never is.
+///
+/// Native executions: tools/spatial_oracle/fly_can_enter.{py,json,meta.json}.
+/// The Team arm (`0x004196BC..0x004196DE`) uses the single Team6EC300
+/// port before the shroud test; its executable controls are in
+/// tools/spatial_oracle/team_creation.
+pub(crate) fn aircraft_can_enter(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    teams: &TeamScriptVm,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    cell: (i16, i16),
+) -> u8 {
+    let Some(terrain) = resolved_terrain else {
+        return 0;
+    };
+    let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(cell);
+    aircraft_can_enter_cell(
+        playfield_bounds,
+        entities,
+        session,
+        fog,
+        teams,
+        resolved_terrain,
+        id,
+        cell,
+    )
+}
 
-    /// [`Self::aircraft_can_enter`] on a cell its caller has already looked
-    /// up (the native argument is the `CellClass`).
-    pub(crate) fn aircraft_can_enter_cell(&self, id: u64, cell: Cell) -> u8 {
-        let e = self.substrate.entities.get(id).unwrap();
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return 0;
-        };
-        // AircraftClass::Can_Enter_Cell @ 0x004196B0 calls
-        // IsMovingToWaypointOutsidePlayfield @ 0x006EC300; when true, it
-        // checks the candidate retained Cell with
-        // MapClass::Is_Cell_In_Playfield_CellClass @ 0x00578540 (mode 1).
-        // Only an outside cell returns before the owner checks.
-        if member_team_is_moving_outside_playfield(
-            self.playfield_bounds(),
-            &self.session,
-            &self.team_script_vm,
-            self.resolved_terrain.as_ref(),
-            id,
-        ) {
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            if !crate::sim::cell_rect::retained_cell_is_in_playfield(
-                cell,
-                *self.playfield_bounds,
-                &cells,
-            ) {
-                return 0;
-            }
-        }
-        if !self.session.uses_local_player_shroud()
-            || !e.seldom.discovery.owned_by_current_house()
-            || e.is_mission_only()
-        {
-            return 0;
-        }
+/// [`Self::aircraft_can_enter`] on a cell its caller has already looked
+/// up (the native argument is the `CellClass`).
+pub(crate) fn aircraft_can_enter_cell(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    teams: &TeamScriptVm,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    cell: Cell,
+) -> u8 {
+    let e = entities.get(id).unwrap();
+    let Some(terrain) = resolved_terrain else {
+        return 0;
+    };
+    // AircraftClass::Can_Enter_Cell @ 0x004196B0 calls
+    // IsMovingToWaypointOutsidePlayfield @ 0x006EC300; when true, it
+    // checks the candidate retained Cell with
+    // MapClass::Is_Cell_In_Playfield_CellClass @ 0x00578540 (mode 1).
+    // Only an outside cell returns before the owner checks.
+    if member_team_is_moving_outside_playfield(
+        playfield_bounds,
+        session,
+        teams,
+        resolved_terrain,
+        id,
+    ) {
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let coord = terrain.native_cell_coord(cell);
-        let shrouded = crate::sim::vision::cell_is_shrouded(
-            &self.fog,
-            &cells,
-            e.owner(),
-            (coord.0 as u16, coord.1 as u16),
-        );
-        if shrouded { 7 } else { 0 }
+        if !crate::sim::cell_rect::retained_cell_is_in_playfield(cell, playfield_bounds, &cells) {
+            return 0;
+        }
     }
+    if !session.uses_local_player_shroud()
+        || !e.seldom.discovery.owned_by_current_house()
+        || e.is_mission_only()
+    {
+        return 0;
+    }
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let coord = terrain.native_cell_coord(cell);
+    let shrouded = crate::sim::vision::cell_is_shrouded(
+        fog,
+        &cells,
+        e.owner(),
+        (coord.0 as u16, coord.1 as u16),
+    );
+    if shrouded { 7 } else { 0 }
+}
 
+impl Simulation {
     /// The live Building `id`'s own `Can_Enter_Cell` (vtable `+0x1AC`,
     /// `BuildingClass::Can_Enter_Cell @ 0x00449440`) at `cell`, for input: 0
     /// or 7. It reads no argument but the cell, as Techno What_Action
@@ -671,7 +702,16 @@ impl Simulation {
             .get(id)
             .ok_or("Can_Enter_Cell of a retired mover")?;
         if mover.category() == EntityCategory::Aircraft {
-            return Ok(self.aircraft_can_enter(id, cell));
+            return Ok(aircraft_can_enter(
+                self.playfield_bounds(),
+                &self.substrate.entities,
+                &self.session,
+                &self.fog,
+                &self.team_script_vm,
+                self.resolved_terrain.as_ref(),
+                id,
+                cell,
+            ));
         }
         if mode == crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor
             && args.direction != 8
@@ -817,9 +857,12 @@ impl FootEntryReceiver<'_> {
     /// Shared56BCD0 read for this Foot's House. The map lookup and retained
     /// grid remain with their owners; path consumers carry no second census.
     pub(crate) fn house_threat(&self, coord: (i16, i16)) -> Result<i32, String> {
-        self.live
-            .sim
-            .house_threat_at_cell(self.mover.e.owner(), coord)
+        house_threat_at_cell(
+            &self.live.sim.houses,
+            self.live.sim.resolved_terrain.as_ref(),
+            self.mover.e.owner(),
+            coord,
+        )
     }
     pub(crate) fn hierarchy_house_threat(&self, index: i32) -> Result<i32, String> {
         self.live
@@ -1122,7 +1165,7 @@ fn full_foot_entry<'a>(
     //Unit73F34C / Infantry51C13A read A8E7AC, independent of GameMode.
     //Unit still performs the read/+320 when3D5 is false; Infantry skips it.
     //578540 consumes the pointer directly, without578460's extra lookup.
-    let boundary_refused = !live.sim.object_placement_scope_active()
+    let boundary_refused = !object_placement_scope_active(*live.sim.object_placement_scope_depth)
         && (!infantry || e.in_playfield())
         && !target.in_playfield(live)
         && !foot_allows_outside_playfield(
@@ -1544,7 +1587,8 @@ fn full_foot_entry<'a>(
         //Infantry51C579..58D's occupant-list alliance override is local to
         //this gate. Earlier Building/wall checks and the later raw-owner
         //query use actual House alliances, including during crew escape.
-        let allied = allied || (infantry && live.sim.object_placement_scope_active());
+        let allied = allied
+            || (infantry && object_placement_scope_active(*live.sim.object_placement_scope_depth));
         if !allied {
             if b.fully_cloaked() {
                 entry_result = entry_result.max(1);
@@ -1870,7 +1914,16 @@ fn aircraft_entry(
     }) {
         return Err("repair Aircraft requires a proved constant-false AtCoord family".into());
     }
-    Ok(live.sim.aircraft_can_enter_cell(entity.stable_id(), cell))
+    Ok(aircraft_can_enter_cell(
+        live.sim.playfield_bounds(),
+        &live.sim.substrate.entities,
+        &live.sim.session,
+        &live.sim.fog,
+        &live.sim.team_script_vm,
+        live.sim.resolved_terrain.as_ref(),
+        entity.stable_id(),
+        cell,
+    ))
 }
 
 fn terrain_impassable(
@@ -2015,7 +2068,16 @@ mod tests {
             );
             assert_eq!(
                 probe(&sim, Cell::Dummy),
-                Ok(sim.aircraft_can_enter_cell(id, Cell::Dummy))
+                Ok(aircraft_can_enter_cell(
+                    sim.playfield_bounds(),
+                    &sim.substrate.entities,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.team_script_vm,
+                    sim.resolved_terrain.as_ref(),
+                    id,
+                    Cell::Dummy
+                ))
             );
             sim.session.set_game_mode(
                 crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
@@ -2156,7 +2218,13 @@ mod tests {
 
         let policy = sim.session.rule_policy().with_uses_match_crates(false);
         assert_eq!(policy.crates(), AuthoredCratePolicy::Skip);
-        sim.install_session_admission(skirmish, None, policy);
+        crate::sim::world::sim_state_access::install_session_admission(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            skirmish,
+            None,
+            policy,
+        );
         assert_eq!(probe(&sim, truck), Ok(7));
     }
 

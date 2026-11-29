@@ -105,6 +105,7 @@
 mod ares_survivors;
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::FactoryType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -113,9 +114,12 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::occupancy::RawCellKey;
+use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::owner_is_human;
+use crate::sim::world::terrain_cell_level;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
     UninitContext,
@@ -336,52 +340,76 @@ impl Simulation {
     /// three sides; otherwise the refund over the side's divisor (doubled once
     /// captured), clamped to 1..5.
     pub fn building_survivor_count(&self, rules: &RuleSet, building_id: u64) -> i32 {
-        let Some(entity) = self.substrate.entities.get(building_id) else {
-            return 0;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return 0;
-        };
-        if entity.building.no_survivor.is_set() || !object.crewed {
-            return 0;
-        }
-        let Some(house) = self.houses.get(&entity.owner()) else {
-            return 0;
-        };
-        let side_divisor = rules.side_survivor_divisor(house.side_index());
-        let divisor = match side_divisor {
-            Some(divisor) => divisor,
-            None => match house.side_index() {
-                0 => rules.general.allied_survivor_divisor,
-                1 => rules.general.soviet_survivor_divisor,
-                2 => rules.general.third_survivor_divisor,
-                _ => return 0,
-            },
-        };
-        // The Ares 3.0 building hook (`0x1004C6E0`) treats every non-positive
-        // divisor as no survivors; the stock path keeps its zero-only gate.
-        if divisor == 0 || (side_divisor.is_some() && divisor < 0) {
-            return 0;
-        }
-        let divisor = if entity.building.has_been_captured.is_set() {
-            divisor.wrapping_add(divisor)
-        } else {
-            divisor
-        };
-        let Some(factors) = Self::house_cost_factors(&self.houses, entity.owner()) else {
-            return 0;
-        };
-        let refund = crate::sim::production::type_refund(
+        building_survivor_count(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
             rules,
-            object,
-            house,
-            &factors,
-            self.session.rule_policy(),
-            false,
-        );
-        refund.checked_div(divisor).unwrap_or(0).clamp(1, 5)
+            building_id,
+        )
     }
+}
 
+/// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
+/// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+/// three sides; otherwise the refund over the side's divisor (doubled once
+/// captured), clamped to 1..5.
+pub fn building_survivor_count(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    building_id: u64,
+) -> i32 {
+    let Some(entity) = entities.get(building_id) else {
+        return 0;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return 0;
+    };
+    if entity.building.no_survivor.is_set() || !object.crewed {
+        return 0;
+    }
+    let Some(house) = houses.get(&entity.owner()) else {
+        return 0;
+    };
+    let side_divisor = rules.side_survivor_divisor(house.side_index());
+    let divisor = match side_divisor {
+        Some(divisor) => divisor,
+        None => match house.side_index() {
+            0 => rules.general.allied_survivor_divisor,
+            1 => rules.general.soviet_survivor_divisor,
+            2 => rules.general.third_survivor_divisor,
+            _ => return 0,
+        },
+    };
+    // The Ares 3.0 building hook (`0x1004C6E0`) treats every non-positive
+    // divisor as no survivors; the stock path keeps its zero-only gate.
+    if divisor == 0 || (side_divisor.is_some() && divisor < 0) {
+        return 0;
+    }
+    let divisor = if entity.building.has_been_captured.is_set() {
+        divisor.wrapping_add(divisor)
+    } else {
+        divisor
+    };
+    let Some(factors) = Simulation::house_cost_factors(houses, entity.owner()) else {
+        return 0;
+    };
+    let refund = crate::sim::production::type_refund(
+        rules,
+        object,
+        house,
+        &factors,
+        session.rule_policy(),
+        false,
+    );
+    refund.checked_div(divisor).unwrap_or(0).clamp(1, 5)
+}
+
+impl Simulation {
     /// `BuildingClass::SpawnSurvivors @ 0x00442D90`: from DestructionEffects
     /// for a dying building still on the map, and again from Update after
     /// the Limbo of one that outlived its killing blow (`0x004400D4`). Its
@@ -415,7 +443,14 @@ impl Simulation {
             .pending()
             .and_then(|pending| pending.source_entity_id());
         let chance_max = if c4_source.is_some() { 1 } else { 2 } + if captured { 6 } else { 0 };
-        let mut count = self.building_survivor_count(rules, building_id);
+        let mut count = building_survivor_count(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            rules,
+            building_id,
+        );
 
         // Ares 3.0 10017350 (hook 0x442DF2), ahead of Phase A: the last
         // entrance of a tunnel kills its owner's network, credited to the C4
@@ -497,7 +532,7 @@ impl Simulation {
         //443111..443127: the immutable fresh-match Buildup binding is the
         //existing owner of Building+6E9. This is not AI-sellable+6DC.
         let has_buildup = rules.has_buildup(self.interner.resolve(building.type_ref()));
-        let unlimbo = self.survivor_unlimbo(cell);
+        let unlimbo = survivor_unlimbo(self.resolved_terrain.as_ref(), cell);
         let (_, _, z) = unlimbo.cell_level();
         let Some(id) = self.construct_crew_limbo(rules, crew, owner, cell, z, effects) else {
             return false;
@@ -901,7 +936,7 @@ impl Simulation {
         // UnitClass::ReceiveDamage737F80..737F92 runs this before any
         // passenger kill/escape callback, even when Crashable exits below.
         if open_topped {
-            self.clear_all_in_open_transport(unit_id);
+            clear_all_in_open_transport(&mut self.substrate.entities, unit_id);
         }
         if height > 0xD0 {
             self.kill_passengers(
@@ -1245,23 +1280,25 @@ impl Simulation {
         );
         matches!(outcome, RevealOutcome::Revealed { .. })
     }
+}
 
-    /// A survivor's placement in a foundation cell: its request
-    /// (`0x80`, `0xA4`) on the cell's floor.
-    fn survivor_unlimbo(&self, cell: (u16, u16)) -> CrewUnlimbo {
-        let z = self.terrain_cell_level(cell.0, cell.1).unwrap_or(0);
-        CrewUnlimbo::Place {
-            cell,
-            z,
-            raw_z: None,
-            request: (
-                SimFixed::from_num(SURVIVOR_REQUEST_X),
-                SimFixed::from_num(SURVIVOR_REQUEST_Y),
-            ),
-            caller_places_first: true,
-        }
+/// A survivor's placement in a foundation cell: its request
+/// (`0x80`, `0xA4`) on the cell's floor.
+fn survivor_unlimbo(terrain: Option<&ResolvedTerrainGrid>, cell: (u16, u16)) -> CrewUnlimbo {
+    let z = terrain_cell_level(terrain, cell.0, cell.1).unwrap_or(0);
+    CrewUnlimbo::Place {
+        cell,
+        z,
+        raw_z: None,
+        request: (
+            SimFixed::from_num(SURVIVOR_REQUEST_X),
+            SimFixed::from_num(SURVIVOR_REQUEST_Y),
+        ),
+        caller_places_first: true,
     }
+}
 
+impl Simulation {
     /// Sell's stage-1 crew (`0x0044A5CF..0x0044A7A3`): `count` survivors
     /// (How_Many_Survivors, counted before the passengers left). Each takes
     /// the building's crew type (`vt+0x30C`: the Engineer roll, then
@@ -1374,7 +1411,13 @@ impl Simulation {
             let escaped = self.with_object_placement_scope(|sim| {
                 let pick = sim.scenario_rng.next_range_i32_inclusive(0, last);
                 let cell = cells[pick as usize];
-                if !sim.unlimbo_crew(rules, id, sim.survivor_unlimbo(cell), None, effects) {
+                if !sim.unlimbo_crew(
+                    rules,
+                    id,
+                    survivor_unlimbo(sim.resolved_terrain.as_ref(), cell),
+                    None,
+                    effects,
+                ) {
                     sim.discard_constructed_limbo(id, rules, effects);
                     return false;
                 }

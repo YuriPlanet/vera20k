@@ -18,6 +18,10 @@ use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::rng_state;
+use crate::sim::world::rng_views;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 
 fn oracle() -> &'static [Value] {
     let rows = crate::test_fixture::json("tools/spatial_oracle/infantry_water_action.json")["rows"]
@@ -242,7 +246,7 @@ fn fixture(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
 }
 
 fn full_rng(sim: &Simulation) -> Value {
-    let views = sim.rng_views();
+    let views = rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let stream = |rng: crate::sim::rng::SimRngLogicalView<'_>| {
         json!({"disabled": rng.disabled, "index_a": rng.index_a,
             "index_b": rng.index_b, "state": rng.words})
@@ -259,7 +263,7 @@ fn full_rng(sim: &Simulation) -> Value {
 
 fn compare(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
     let (mut sim, id) = fixture(row, rules, type_name);
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let input = &row["input"];
     let accepted = sim
         .infantry_do_action(
@@ -354,7 +358,7 @@ fn compare(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
         );
     }
     assert_eq!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng_before,
         "{input}: all three RNG objects"
     );
@@ -523,7 +527,14 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
                 .cached_spatial_threat()
                 .is_some()
         );
-        sim.set_logic_order_for_test(vec![id]);
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            vec![id],
+        );
         sim.begin_infantry_death_sequence(
             id,
             if row["input"]["request"] == 11 {

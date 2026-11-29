@@ -23,10 +23,14 @@ use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, FootPathQueue, NavTargetRef};
 use crate::sim::mission::MissionId;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
+use crate::sim::movement::path_batch::batch_path_searches;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::{FindPathResult, FootPathOutcome};
 use crate::sim::world::Simulation;
 use crate::sim::world::entry_test_fixture::fixture_with_rules_and_fixed_art;
+use crate::sim::world::sim_state_access::rng_state;
 use serde_json::{Value, json};
 
 /// Observe the authoritative depot contact, Building mission state and the
@@ -410,7 +414,7 @@ fn post_warp_rows_refuse_the_own_cell_search() {
             &mut crate::sim::world::FrameEffects::default()
         ));
         sim.session.set_binary_frame_for_test(101);
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let grid = sim.path_grid.clone();
         sim.process_ground_locomotor_for_test(id, Some(&rules), grid.as_deref(), Some(&registry))
             .unwrap();
@@ -418,7 +422,11 @@ fn post_warp_rows_refuse_the_own_cell_search() {
         // The rows observe Random 0x65C780 and RandomRanged 0x65C7E0: no draw.
         let events = row["events"].as_array().unwrap();
         assert!(!events.iter().any(|e| e == "random" || e == "random_ranged"));
-        assert_eq!(sim.rng_state(), rng, "{row}");
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng,
+            "{row}"
+        );
         checked += 1;
     }
     assert_eq!(checked, 4);
@@ -724,7 +732,7 @@ fn a_teleporter_its_redirect_stops_waits_behind_a_moving_tank_without_a_destinat
 #[test]
 fn batched_the_teleporter_ladder_waits_and_keeps_the_redirect_navcom() {
     let (mut sim, rules, registry, miner) = teleporter_behind_a_moving_tank();
-    sim.batch_path_searches();
+    batch_path_searches(&mut sim.path_batch);
 
     for frame in 100..103 {
         sim.session.set_binary_frame_for_test(frame);
@@ -1432,7 +1440,13 @@ fn track_end_frame_spends_one_speed_budget() {
             (
                 committed_track_head(e),
                 residual,
-                sim.current_speed_for_test(id, &rules),
+                current_speed_for_test(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    id,
+                    &rules,
+                ),
             )
         };
         let mut checked = 0;

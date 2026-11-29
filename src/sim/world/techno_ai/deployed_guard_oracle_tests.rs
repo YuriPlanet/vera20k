@@ -31,6 +31,7 @@ use crate::sim::radiation::RadiationState;
 use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 fn corpus() -> &'static Value {
@@ -300,7 +301,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     *sim.main_rng = SimRng::new(input["seed"].as_u64().unwrap());
     *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
     *sim.mapgen_rng = SimRng::new(input["seed"].as_u64().unwrap());
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     assert_actor(sim.substrate.entities.get(id).unwrap(), before, row, true);
     assert_rng(
         &sim,

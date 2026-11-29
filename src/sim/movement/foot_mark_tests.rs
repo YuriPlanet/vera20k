@@ -4,6 +4,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::world::next_cell_object;
+use crate::sim::world::rng_state;
 use crate::util::fixed_math::SimFixed;
 
 /// An unmarked, grounded object out of Limbo at cell (4, 4).
@@ -77,7 +78,7 @@ fn tethered_infantry() -> Simulation {
 fn a_tethered_foot_marks_before_radio13_and_changes_its_list_after_the_receiver() {
     use crate::sim::radio::{self, RadioTestEvent};
     let mut sim = tethered_infantry();
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
     assert!(sim.foot_mark_put(
         1,
@@ -127,7 +128,10 @@ fn a_tethered_foot_marks_before_radio13_and_changes_its_list_after_the_receiver(
         assert_eq!(entity.seldom.radio_contacts.slot(0), Some(contact));
         assert_eq!(entity.seldom.tether.partner(), Some(contact));
     }
-    assert_eq!(sim.rng_state(), rng_before);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng_before
+    );
 }
 
 /// Foot4D3789 returns1 for Mark2 before the Object/Techno gate. In particular,
@@ -141,7 +145,7 @@ fn foot_mark_refresh_is_immediate_and_does_not_reenter_techno_mark() {
         actor.lifecycle.set_in_limbo_for_test(limbo);
         actor.lifecycle.set_cell_marked_for_test(marked);
         let before = serde_json::to_value(sim.substrate.entities.get(1).unwrap()).unwrap();
-        let rng_before = sim.rng_state();
+        let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert!(crate::sim::world::Simulation::mark_entity_refresh(
             &sim.substrate,
             1
@@ -165,7 +169,10 @@ fn foot_mark_refresh_is_immediate_and_does_not_reenter_techno_mark() {
         assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
         assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0x80);
         assert_eq!(radio::take_transmit_log().len(), 1);
-        assert_eq!(sim.rng_state(), rng_before);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng_before
+        );
     }
 }
 

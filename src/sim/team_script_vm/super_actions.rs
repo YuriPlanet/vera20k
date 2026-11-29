@@ -50,6 +50,16 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
 use super::TeamTarget;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::actions::team_find_target_building;
+use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 
 /// What an action does with the Super it checks this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,12 +102,30 @@ impl Simulation {
                 let curtain =
                     super_types_with_type(rules, SuperWeaponKind::IronCurtain.native_index())
                         .next()?;
-                Some((owner, self.team_super_step(owner, curtain, rules)))
+                Some((
+                    owner,
+                    team_super_step(
+                        &self.interner,
+                        &self.power_states,
+                        &self.super_weapons,
+                        self.session.binary_frame(),
+                        owner,
+                        curtain,
+                        rules,
+                    ),
+                ))
             });
             match checked {
                 Some((_, SuperStep::Wait)) => return,
                 Some((owner, SuperStep::Fire)) => {
-                    if let Some(centre) = self.team_centre_cell(team_id) {
+                    if let Some(centre) = team_centre_cell(
+                        &self.substrate.entities,
+                        &self.substrate.voxel_anims,
+                        &self.terrain_objects,
+                        &self.team_script_vm,
+                        self.resolved_terrain.as_ref(),
+                        team_id,
+                    ) {
                         self.team_fire_super(
                             owner,
                             SuperWeaponKind::IronCurtain,
@@ -140,7 +168,19 @@ impl Simulation {
             let sphere = super_types_with_type(rules, SuperWeaponKind::ChronoSphere.native_index())
                 .last()?;
             super_types_with_type(rules, SuperWeaponKind::ChronoWarp.native_index()).last()?;
-            Some((leader, owner, self.team_super_step(owner, sphere, rules)))
+            Some((
+                leader,
+                owner,
+                team_super_step(
+                    &self.interner,
+                    &self.power_states,
+                    &self.super_weapons,
+                    self.session.binary_frame(),
+                    owner,
+                    sphere,
+                    rules,
+                ),
+            ))
         });
         match checked {
             Some((_, _, SuperStep::Wait)) => return,
@@ -151,16 +191,38 @@ impl Simulation {
                 // A quarry scan may answer a wall Cell (the ring walk's
                 // fallback); 6F0271 reads its coordinates like an object's.
                 let target = match destination {
-                    ChronoshiftTarget::Building(argument) => self
-                        .team_find_target_building(team_id, leader, argument)
-                        .map(TeamTarget::Object),
+                    ChronoshiftTarget::Building(argument) => team_find_target_building(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.house_alliances,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        team_id,
+                        leader,
+                        argument,
+                    )
+                    .map(TeamTarget::Object),
                     ChronoshiftTarget::Quarry(quarry) => self
                         .team_quarry_threat(team_id, leader, quarry, rules, registry)
                         .map(TeamTarget::from),
                 };
                 if let Some(target) = target
-                    && let Some(centre) = self.team_centre_cell(team_id)
-                    && let Some(TeamTarget::Cell { x, y }) = self.team_target_cell_of_coord(target)
+                    && let Some(centre) = team_centre_cell(
+                        &self.substrate.entities,
+                        &self.substrate.voxel_anims,
+                        &self.terrain_objects,
+                        &self.team_script_vm,
+                        self.resolved_terrain.as_ref(),
+                        team_id,
+                    )
+                    && let Some(TeamTarget::Cell { x, y }) = team_target_cell_of_coord(
+                        &self.substrate.entities,
+                        &self.substrate.voxel_anims,
+                        &self.terrain_objects,
+                        self.resolved_terrain.as_ref(),
+                        target,
+                    )
                 {
                     self.team_fire_super(
                         owner,
@@ -187,32 +249,47 @@ impl Simulation {
             team.advance_pending = true;
         }
     }
+}
 
-    /// The test all three actions put to the Super they check
-    /// (`0x006EFD46..0x006EFE4F`, `0x006EFF3A..0x006F011B`, `0x006F01ED..0x006F020A` and
-    /// `0x006F032B..0x006F039C`): charged (`+0x6F`) with the house's power
-    /// ratio (`GetPowerRatio @ 0x004FCE30`, `FCOMP` with 1.0) not below one
-    /// fires; otherwise a Super that is [`super_nearly_ready`] waits.
-    fn team_super_step(&self, owner: InternedId, type_name: &str, rules: &RuleSet) -> SuperStep {
-        let charged = self
-            .interner
-            .get(type_name)
-            .and_then(|type_id| self.super_weapons.get(&owner)?.get(&type_id))
-            .is_some_and(|instance| instance.is_ready());
-        // A house without a power state has produced 0 of 0 drained: ratio 1.
-        let full_power = self
-            .power_states
-            .get(&owner)
-            .is_none_or(|power| power.has_full_power());
-        if charged && full_power {
-            SuperStep::Fire
-        } else if super_nearly_ready(self, rules, owner, type_name) {
-            SuperStep::Wait
-        } else {
-            SuperStep::Finish
-        }
+/// The test all three actions put to the Super they check
+/// (`0x006EFD46..0x006EFE4F`, `0x006EFF3A..0x006F011B`, `0x006F01ED..0x006F020A` and
+/// `0x006F032B..0x006F039C`): charged (`+0x6F`) with the house's power
+/// ratio (`GetPowerRatio @ 0x004FCE30`, `FCOMP` with 1.0) not below one
+/// fires; otherwise a Super that is [`super_nearly_ready`] waits.
+fn team_super_step(
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
+    owner: InternedId,
+    type_name: &str,
+    rules: &RuleSet,
+) -> SuperStep {
+    let charged = interner
+        .get(type_name)
+        .and_then(|type_id| super_weapons.get(&owner)?.get(&type_id))
+        .is_some_and(|instance| instance.is_ready());
+    // A house without a power state has produced 0 of 0 drained: ratio 1.
+    let full_power = power_states
+        .get(&owner)
+        .is_none_or(|power| power.has_full_power());
+    if charged && full_power {
+        SuperStep::Fire
+    } else if super_nearly_ready(
+        interner,
+        super_weapons,
+        binary_frame,
+        rules,
+        owner,
+        type_name,
+    ) {
+        SuperStep::Wait
+    } else {
+        SuperStep::Finish
     }
+}
 
+impl Simulation {
     /// Ares's action 55 (hook 6EFC70, Ares.dll 1003A2F0 -> 10039EF0): the
     /// leader's House walks every SuperWeaponType whose `SW.AITargeting` is
     /// IronCurtain and whose `SW.Group` equals the argument. The first one
@@ -285,7 +362,16 @@ impl Simulation {
                     }
                 }
             }
-            if fire && let Some((name, centre)) = found.zip(self.team_centre_cell(team_id)) {
+            if fire
+                && let Some((name, centre)) = found.zip(team_centre_cell(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    &self.team_script_vm,
+                    self.resolved_terrain.as_ref(),
+                    team_id,
+                ))
+            {
                 let sw_type_id = self.interner.intern(name);
                 self.fire_super_weapon_selected(
                     rules,
@@ -305,17 +391,26 @@ impl Simulation {
             team.advance_pending = true;
         }
     }
+}
 
-    /// The cell of the team's centre (`+0x34`, its GetCoords over 256 toward
-    /// zero), `None` without one (module residual).
-    fn team_centre_cell(&self, team_id: u64) -> Option<(i16, i16)> {
-        let zone = self.team_script_vm.teams.get(&team_id)?.zone?;
-        match self.team_target_cell_of_coord(zone)? {
-            TeamTarget::Cell { x, y } => Some((x, y)),
-            TeamTarget::Object(_) => None,
-        }
+/// The cell of the team's centre (`+0x34`, its GetCoords over 256 toward
+/// zero), `None` without one (module residual).
+fn team_centre_cell(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    teams: &TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    team_id: u64,
+) -> Option<(i16, i16)> {
+    let zone = teams.teams.get(&team_id)?.zone?;
+    match team_target_cell_of_coord(entities, voxel_anims, terrain_objects, terrain, zone)? {
+        TeamTarget::Cell { x, y } => Some((x, y)),
+        TeamTarget::Object(_) => None,
     }
+}
 
+impl Simulation {
     /// `Fire_SW(Type=, &cell)` (`0x006EFDB4`, `0x006F02B6`, `0x006F030D`):
     /// the actions pass the Super's `Type=` value where Fire_SW takes an
     /// index into the house's Supers, the `[SuperWeaponTypes]` entry at that

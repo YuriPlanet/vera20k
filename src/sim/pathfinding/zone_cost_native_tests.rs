@@ -9,6 +9,7 @@ use crate::sim::pathfinding::{
     zone_map::{ZoneGrid, ZoneId},
 };
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 const WIDTH: u16 = 160;
@@ -313,7 +314,7 @@ fn simulation() -> (Simulation, RuleSet, u64) {
     let mut sim = Simulation::new();
     sim.session.set_map_width_for_test(WIDTH);
     sim.session.set_map_height_for_test(WIDTH);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     *sim.zone_grid = Some(zones.into());
     sim.install_resolved_terrain_for_new_map(terrain);

@@ -45,6 +45,7 @@ use super::{
     ACTIVE_ANIM_SLOT, DelayedFire, ObjectAiCtx, SPECIAL_ANIM_SLOT, fire_error_at, is_elite,
 };
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ares_prism_forwarding::PrismForwardingRules;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -54,8 +55,20 @@ use crate::sim::combat::combat_weapon::{self, WeaponSlot};
 use crate::sim::combat::fire_coord;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::power_system::PowerStates;
+use crate::sim::powered_by::ares_is_powered;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LifecycleOutput;
+use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::{ObjectSubstrate, Simulation};
 
 /// One building's `cPrismForwarding` (BuildingExt `+0x10`; save order
@@ -115,15 +128,16 @@ impl AresPrismForwarding {
 
 /// The Building's type and its `PrismForwarding.*`.
 fn tower_type<'r>(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &'r RuleSet,
     id: u64,
 ) -> Option<(&'r ObjectType, &'r PrismForwardingRules)> {
-    let entity = sim.substrate.entities.get(id)?;
+    let entity = entities.get(id)?;
     if entity.category() != EntityCategory::Structure {
         return None;
     }
-    let object = sim.interner.object_type(entity.type_ref(), rules)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
     Some((object, object.building_type_ext().prism_forwarding()))
 }
 
@@ -137,8 +151,8 @@ fn delayed_fire_delay(rules: &RuleSet, object: &ObjectType) -> i32 {
 
 /// `GetPosition_2` (vt+0xAC, `0x00459EF0`) is Location less 128 leptons on
 /// X and Y; only differences of two buildings' coordinates are taken.
-fn location(sim: &Simulation, id: u64) -> Option<[i32; 3]> {
-    let entity = sim.substrate.entities.get(id)?;
+fn location(entities: &EntityStore, id: u64) -> Option<[i32; 3]> {
+    let entity = entities.get(id)?;
     let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
     Some([coord.x, coord.y, coord.z])
 }
@@ -158,12 +172,24 @@ fn distance(from: [i32; 3], to: [i32; 3]) -> i32 {
 }
 
 /// The tower's weapon-0 FLH (`GetFLH(0, {0, 0, 0})`, vt+0xB0).
-fn weapon0_flh(sim: &Simulation, rules: &RuleSet, id: u64) -> Option<ProjectileCoord> {
-    let entity = sim.substrate.entities.get(id)?;
-    let object = sim.interner.object_type(entity.type_ref(), rules)?;
+fn weapon0_flh(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    id: u64,
+) -> Option<ProjectileCoord> {
+    let entity = entities.get(id)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
     Some(
         fire_coord::fire_coordinate(
-            sim,
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            binary_frame,
             rules,
             &fire_coord::FireSource::of_entity(entity),
             object,
@@ -306,95 +332,103 @@ impl ObjectSubstrate {
     }
 }
 
-impl Simulation {
-    /// The flat damage `100169A0` adds to the delayed shot's bullet:
-    /// `PrismForwarding.DamageAdd` plus the tower's damage reserve.
-    pub(crate) fn ares_prism_shot_damage_add(&self, id: u64, rules: &RuleSet) -> i32 {
-        let Some((_, prism)) = tower_type(self, rules, id) else {
-            return 0;
-        };
-        let reserve = self
-            .substrate
-            .entities
-            .get(id)
-            .map_or(0, |entity| entity.seldom.ares.ares_prism.damage_reserve);
-        prism.damage_add().wrapping_add(reserve)
-    }
+/// The flat damage `100169A0` adds to the delayed shot's bullet:
+/// `PrismForwarding.DamageAdd` plus the tower's damage reserve.
+pub(crate) fn ares_prism_shot_damage_add(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let Some((_, prism)) = tower_type(entities, interner, rules, id) else {
+        return 0;
+    };
+    let reserve = entities
+        .get(id)
+        .map_or(0, |entity| entity.seldom.ares.ares_prism.damage_reserve);
+    prism.damage_add().wrapping_add(reserve)
+}
 
-    /// Whether GetFireError's busy test spares the building (`10016360`,
-    /// hook `0x447FAE`): a charging supporter of a `CanAttack` type with
-    /// `PrismForwarding.BreakSupport=yes` may still turn master.
-    pub(crate) fn ares_prism_breaks_support(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some((_, prism)) = tower_type(self, rules, id) else {
+/// Whether GetFireError's busy test spares the building (`10016360`,
+/// hook `0x447FAE`): a charging supporter of a `CanAttack` type with
+/// `PrismForwarding.BreakSupport=yes` may still turn master.
+pub(crate) fn ares_prism_breaks_support(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some((_, prism)) = tower_type(entities, interner, rules, id) else {
+        return false;
+    };
+    prism.can_attack()
+        && prism.break_support()
+        && entities.get(id).is_some_and(|entity| {
+            matches!(
+                entity
+                    .building
+                    .pending_building_fire
+                    .pending()
+                    .map(|pending| pending.fire()),
+                Some(DelayedFire::SupportBeam { .. })
+            )
+        })
+}
+
+/// `BuildingClass_ChangeOwner_PrismForwardAndLeaveBomb @ 100163B0` (hook
+/// `0x448277`), its Prism part: a `PrismForwarding.ToAllies` tower that
+/// feeds nobody, or whose new owner is allied with both the tower it
+/// feeds and the firing tower at the end of that chain, stays in its
+/// network. Any other building leaves it without `cease`. Answers whether
+/// the hook went on to clear the building's registered jammers (#305).
+pub(crate) fn ares_prism_change_owner(
+    entity_store: &mut EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    id: u64,
+    new_owner: crate::sim::intern::InternedId,
+    rules: &RuleSet,
+) -> bool {
+    if let Some((_, prism)) = tower_type(&*entity_store, interner, rules, id)
+        && prism.to_allies()
+    {
+        let entities = &*entity_store;
+        let Some(first) = entities
+            .get(id)
+            .and_then(|entity| entity.seldom.ares.ares_prism.support_target)
+        else {
             return false;
         };
-        prism.can_attack()
-            && prism.break_support()
-            && self.substrate.entities.get(id).is_some_and(|entity| {
-                matches!(
-                    entity
-                        .building
-                        .pending_building_fire
-                        .pending()
-                        .map(|pending| pending.fire()),
-                    Some(DelayedFire::SupportBeam { .. })
+        let allied = |tower: u64| {
+            entities.get(tower).is_some_and(|tower| {
+                combat_weapon::is_ally_by_object(
+                    Some(alliances),
+                    interner,
+                    new_owner,
+                    tower.owner(),
                 )
             })
-    }
-
-    /// `BuildingClass_ChangeOwner_PrismForwardAndLeaveBomb @ 100163B0` (hook
-    /// `0x448277`), its Prism part: a `PrismForwarding.ToAllies` tower that
-    /// feeds nobody, or whose new owner is allied with both the tower it
-    /// feeds and the firing tower at the end of that chain, stays in its
-    /// network. Any other building leaves it without `cease`. Answers whether
-    /// the hook went on to clear the building's registered jammers (#305).
-    pub(crate) fn ares_prism_change_owner(
-        &mut self,
-        id: u64,
-        new_owner: crate::sim::intern::InternedId,
-        rules: &RuleSet,
-    ) -> bool {
-        if let Some((_, prism)) = tower_type(self, rules, id)
-            && prism.to_allies()
-        {
-            let entities = &self.substrate.entities;
-            let Some(first) = entities
-                .get(id)
-                .and_then(|entity| entity.seldom.ares.ares_prism.support_target)
-            else {
-                return false;
-            };
-            let allied = |tower: u64| {
-                entities.get(tower).is_some_and(|tower| {
-                    combat_weapon::is_ally_by_object(
-                        Some(&self.house_alliances),
-                        &self.interner,
-                        new_owner,
-                        tower.owner(),
-                    )
-                })
-            };
-            if allied(first) {
-                // The firing tower ends the chain. A cycle has no end; stop
-                // after visiting every building once.
-                let mut last = first;
-                for _ in 0..entities.building_registry_len() {
-                    match entities
-                        .get(last)
-                        .and_then(|entity| entity.seldom.ares.ares_prism.support_target)
-                    {
-                        Some(next) => last = next,
-                        None => break,
-                    }
-                }
-                if allied(last) {
-                    return false;
+        };
+        if allied(first) {
+            // The firing tower ends the chain. A cycle has no end; stop
+            // after visiting every building once.
+            let mut last = first;
+            for _ in 0..entities.building_registry_len() {
+                match entities
+                    .get(last)
+                    .and_then(|entity| entity.seldom.ares.ares_prism.support_target)
+                {
+                    Some(next) => last = next,
+                    None => break,
                 }
             }
+            if allied(last) {
+                return false;
+            }
         }
-        remove_from_network(&mut self.substrate.entities, id, false);
-        true
     }
+    remove_from_network(&mut *entity_store, id, false);
+    true
 }
 
 /// `BuildingClass_Mi_Attack_IsPrism @ 100167E0` (hook `0x44B2FE`), in
@@ -444,7 +478,14 @@ pub(super) fn mission_attack_prism(
             let mut network_size = 0;
             let mut stage = 0;
             while acquire_slaves_multi_stage(
-                sim,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                sim.session.binary_frame(),
                 rules,
                 id,
                 id,
@@ -477,7 +518,14 @@ pub(super) fn mission_attack_prism(
 /// for `target` itself one chain link further; a later stage recurses into
 /// each tower already feeding it, rereading the list as it grows.
 fn acquire_slaves_multi_stage(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    binary_frame: u32,
     rules: &RuleSet,
     master: u64,
     target: u64,
@@ -488,7 +536,14 @@ fn acquire_slaves_multi_stage(
 ) -> i32 {
     if stage == 0 {
         return acquire_slaves_single_stage(
-            sim,
+            entities,
+            interner,
+            terrain_objects,
+            alliances,
+            houses,
+            terrain,
+            power_states,
+            binary_frame,
             rules,
             master,
             target,
@@ -499,9 +554,16 @@ fn acquire_slaves_multi_stage(
     }
     let mut count = 0i32;
     let mut index = 0;
-    while let Some(sender) = sender_at(&sim.substrate.entities, target, index) {
+    while let Some(sender) = sender_at(&*entities, target, index) {
         count = count.wrapping_add(acquire_slaves_multi_stage(
-            sim,
+            entities,
+            interner,
+            terrain_objects,
+            alliances,
+            houses,
+            terrain,
+            power_states,
+            binary_frame,
             rules,
             master,
             sender,
@@ -525,7 +587,14 @@ fn acquire_slaves_multi_stage(
 /// Slave aimed at `target`'s weapon-0 FLH, and `target` becomes its support
 /// target. Recruiting any lengthens the longest chain to `chain`.
 fn acquire_slaves_single_stage(
-    sim: &mut Simulation,
+    entity_store: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    binary_frame: u32,
     rules: &RuleSet,
     master: u64,
     target: u64,
@@ -535,8 +604,8 @@ fn acquire_slaves_single_stage(
 ) -> i32 {
     let support_max = rules.general.prism_support.max;
     let (Some((_, master_prism)), Some((_, target_prism))) = (
-        tower_type(sim, rules, master),
-        tower_type(sim, rules, target),
+        tower_type(&*entity_store, interner, rules, master),
+        tower_type(&*entity_store, interner, rules, target),
     ) else {
         return 0;
     };
@@ -549,17 +618,30 @@ fn acquire_slaves_single_stage(
     {
         return 0;
     }
-    let Some(origin) = location(sim, target) else {
+    let Some(origin) = location(&*entity_store, target) else {
         return 0;
     };
     // Collected: the candidates are sorted by distance before any is
     // recruited, and recruiting writes the towers. Once per stage of an Ares
     // prism shot that forwards, an event, not a per-tick walk.
-    let entities = &sim.substrate.entities;
+    let entities = &*entity_store;
     let mut eligible: Vec<(u64, i32)> = (0..entities.building_registry_len())
         .filter_map(|index| entities.building_registry_at(index))
-        .filter(|&slave| validate_support_tower(sim, rules, master, target, slave))
-        .filter_map(|slave| Some((slave, distance(origin, location(sim, slave)?))))
+        .filter(|&slave| {
+            validate_support_tower(
+                &*entity_store,
+                interner,
+                alliances,
+                houses,
+                power_states,
+                binary_frame,
+                rules,
+                master,
+                target,
+                slave,
+            )
+        })
+        .filter_map(|slave| Some((slave, distance(origin, location(&*entity_store, slave)?))))
         .collect();
     eligible.sort_by_key(|&(_, distance)| distance);
     let mut feeds = 0i32;
@@ -572,18 +654,26 @@ fn acquire_slaves_single_stage(
         }
         feeds += 1;
         *network_size = network_size.wrapping_add(1);
-        let Some(to) = weapon0_flh(sim, rules, target) else {
+        let Some(to) = weapon0_flh(
+            &*entity_store,
+            interner,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            rules,
+            target,
+        ) else {
             continue;
         };
-        let delay = tower_type(sim, rules, slave)
+        let delay = tower_type(&*entity_store, interner, rules, slave)
             .map_or(0, |(object, _)| delayed_fire_delay(rules, object));
-        if let Some(entity) = sim.substrate.entities.get_mut(slave) {
+        if let Some(entity) = entity_store.get_mut(slave) {
             entity
                 .building
                 .pending_building_fire
                 .arm(delay, DelayedFire::SupportBeam { to });
         }
-        set_support_target(&mut sim.substrate.entities, slave, Some(target));
+        set_support_target(&mut *entity_store, slave, Some(target));
     }
     if feeds != 0 && chain > *longest_chain {
         *longest_chain += 1;
@@ -605,26 +695,31 @@ fn acquire_slaves_single_stage(
 /// inclusive; a negative range reaches everywhere. Both weapons are read
 /// from the base array, elite or not.
 fn validate_support_tower(
-    sim: &Simulation,
+    entity_store: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    power_states: &PowerStates,
+    binary_frame: u32,
     rules: &RuleSet,
     master: u64,
     target: u64,
     slave: u64,
 ) -> bool {
-    let entities = &sim.substrate.entities;
+    let entities = entity_store;
     let Some(entity) = entities.get(slave) else {
         return false;
     };
     if !entity.lifecycle.object_alive() {
         return false;
     }
-    let Some((object, prism)) = tower_type(sim, rules, slave) else {
+    let Some((object, prism)) = tower_type(entity_store, interner, rules, slave) else {
         return false;
     };
     if !prism.can_forward() {
         return false;
     }
-    let now = sim.session.binary_frame() as i32;
+    let now = binary_frame as i32;
     let mission = entity.mission.effective();
     let busy = [
         MissionType::Attack,
@@ -644,9 +739,16 @@ fn validate_support_tower(
         || entity.drain.draining_me().is_some()
         || entity.is_warped_out()
         || busy
-        || !sim.ares_is_powered(slave, rules)
-        || !sim.ares_is_operated(slave, rules)
-        || sim.building_operational_state(slave, rules) != Some(true)
+        || !ares_is_powered(entity_store, interner, houses, slave, rules)
+        || !ares_is_operated(entity_store, interner, slave, rules)
+        || building_operational_state(
+            entity_store,
+            interner,
+            power_states,
+            binary_frame,
+            slave,
+            rules,
+        ) != Some(true)
     {
         return false;
     }
@@ -654,7 +756,7 @@ fn validate_support_tower(
     else {
         return false;
     };
-    let Some(target_object) = sim.interner.object_type(target_entity.type_ref(), rules) else {
+    let Some(target_object) = interner.object_type(target_entity.type_ref(), rules) else {
         return false;
     };
     if !prism.targets(&target_object.id) {
@@ -662,20 +764,17 @@ fn validate_support_tower(
     }
     let (slave_house, target_house, master_house) =
         (entity.owner(), target_entity.owner(), master_entity.owner());
-    let allied = |other| {
-        combat_weapon::is_ally_by_object(
-            Some(&sim.house_alliances),
-            &sim.interner,
-            slave_house,
-            other,
-        )
-    };
+    let allied =
+        |other| combat_weapon::is_ally_by_object(Some(alliances), interner, slave_house, other);
     if !((slave_house == target_house && slave_house == master_house)
         || (prism.to_allies() && allied(target_house) && allied(master_house)))
     {
         return false;
     }
-    let (Some(from), Some(to)) = (location(sim, target), location(sim, slave)) else {
+    let (Some(from), Some(to)) = (
+        location(entity_store, target),
+        location(entity_store, slave),
+    ) else {
         return false;
     };
     let distance = distance(from, to);
@@ -712,7 +811,8 @@ fn set_charge_delay(sim: &mut Simulation, rules: &RuleSet, master: u64, longest_
     let mut fire = vec![0i32; len];
     for end in (0..=longest_chain).rev() {
         charge_delay_get(
-            sim,
+            &sim.substrate.entities,
+            &sim.interner,
             rules,
             master,
             0,
@@ -730,7 +830,8 @@ fn set_charge_delay(sim: &mut Simulation, rules: &RuleSet, master: u64, longest_
 /// link's (unless `end` is the last link) and its countdown to its own
 /// `+0x714`; signed compares against the zeroed arrays.
 fn charge_delay_get(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     tower: u64,
     chain: i32,
@@ -740,14 +841,13 @@ fn charge_delay_get(
     fire: &mut [i32],
 ) {
     if chain != end {
-        let senders = sim
-            .substrate
-            .entities
+        let senders = entities
             .get(tower)
             .map_or(&[][..], |entity| &entity.seldom.ares.ares_prism.senders);
         for &sender in senders {
             charge_delay_get(
-                sim,
+                entities,
+                interner,
                 rules,
                 sender,
                 chain + 1,
@@ -761,14 +861,14 @@ fn charge_delay_get(
     }
     let link = chain as usize;
     if chain != longest_chain {
-        let delay = tower_type(sim, rules, tower)
+        let delay = tower_type(entities, interner, rules, tower)
             .map_or(1, |(_, prism)| prism.charge_delay())
             .wrapping_add(charge[link + 1]);
         if charge[link] < delay {
             charge[link] = delay;
         }
     }
-    let countdown = sim.substrate.entities.get(tower).map_or(0, |entity| {
+    let countdown = entities.get(tower).map_or(0, |entity| {
         entity.building.pending_building_fire.remaining_ticks()
     });
     if fire[link] < countdown {
@@ -887,12 +987,15 @@ pub(super) fn update_prism(
                 && sim.substrate.entities.contains(target)
             {
                 let (modifier, damage_add) =
-                    tower_type(sim, rules, id).map_or((0, 0), |(_, prism)| {
-                        (
-                            prism.support_modifier(rules.prism_support_modifier()),
-                            prism.damage_add(),
-                        )
-                    });
+                    tower_type(&sim.substrate.entities, &sim.interner, rules, id).map_or(
+                        (0, 0),
+                        |(_, prism)| {
+                            (
+                                prism.support_modifier(rules.prism_support_modifier()),
+                                prism.damage_add(),
+                            )
+                        },
+                    );
                 let entities = &mut sim.substrate.entities;
                 let (own_modifier, own_damage) = entities.get(id).map_or((0, 0), |entity| {
                     (
@@ -909,7 +1012,19 @@ pub(super) fn update_prism(
                         .damage_reserve
                         .wrapping_add(damage_add.wrapping_add(own_damage));
                 }
-                fire_laser(sim, rules, id, to);
+                fire_laser(
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.lifecycle_outputs,
+                    &mut sim.sound_events,
+                    sim.resolved_terrain.as_ref(),
+                    rules,
+                    id,
+                    to,
+                );
             }
         }
         DelayedFire::Weapon(slot) => {
@@ -961,11 +1076,23 @@ pub(super) fn update_prism(
 /// A tower with SupportingPrisms thickens its beam by `-Intensity` (a
 /// negative one) or `Intensity` per link (a positive one), supported above
 /// 5; SupportingPrisms is then 0.
-fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoord) {
-    let Some((object, prism)) = tower_type(sim, rules, id) else {
+fn fire_laser(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    id: u64,
+    to: ProjectileCoord,
+) {
+    let Some((object, prism)) = tower_type(&*entities, interner, rules, id) else {
         return;
     };
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return;
     };
     let owner = entity.owner();
@@ -974,12 +1101,21 @@ fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoor
         .ok()
         .and_then(|index| object.weapon_at(index))
         .and_then(|name| rules.weapon(name));
-    let Some(from) = crate::sim::combat::laser::support_source(sim, rules, id) else {
+    let Some(from) = crate::sim::combat::laser::support_source(
+        &*entities,
+        interner,
+        terrain_objects,
+        terrain,
+        session.binary_frame(),
+        rules,
+        id,
+    ) else {
         return;
     };
     if weapon.is_none_or(|weapon| weapon.is_laser) {
         crate::sim::combat::laser::support_beam(
-            sim,
+            session,
+            lifecycle_outputs,
             rules,
             owner,
             from,
@@ -993,28 +1129,27 @@ fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoor
         Some(weapon) => {
             let count = weapon.report_count();
             if count > 0 {
-                let pick = sim.scenario_rng.next_range_i32_inclusive(0, count - 1);
+                let pick = rng.next_range_i32_inclusive(0, count - 1);
                 if let Some(report) = usize::try_from(pick)
                     .ok()
                     .and_then(|pick| weapon.report_item(pick))
                 {
-                    sim.sound_events
-                        .emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
-                            rules.sound_name(report),
-                            crate::sim::anim_class::AnimWorldCoord {
-                                x: from.x,
-                                y: from.y,
-                                z: from.z,
-                            },
-                        ));
+                    sounds.emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
+                        rules.sound_name(report),
+                        crate::sim::anim_class::AnimWorldCoord {
+                            x: from.x,
+                            y: from.y,
+                            z: from.z,
+                        },
+                    ));
                 }
             }
             weapon.rof
         }
         None => rules.general.prism_support.delay,
     };
-    let now = sim.session.binary_frame() as i32;
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    let now = session.binary_frame() as i32;
+    if let Some(entity) = entities.get_mut(id) {
         entity.start_prism_support_downtime(now, rearm);
         entity.building.prism_support_count.count = 0;
     }

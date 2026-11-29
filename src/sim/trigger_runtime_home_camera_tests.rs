@@ -1,4 +1,6 @@
 use super::*;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::rng_state;
 
 #[test]
 fn home_action_uses_current_player_and_preserves_no_target_success() {
@@ -18,7 +20,7 @@ fn home_action_uses_current_player_and_preserves_no_target_success() {
          [Events]\nHOME=1,8,0,0\n[Actions]\nHOME=1,145,0,12345,0,0,0,0,A\n\
          [Tags]\nHOMETAG=2,Home,HOME\n",
     );
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let point = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(local).unwrap(),
         sim.resolved_terrain.as_ref(),
@@ -36,7 +38,10 @@ fn home_action_uses_current_player_and_preserves_no_target_success() {
             coord: Some([point.x, point.y, point.z]),
         }]
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     let live = sim.trigger_runtime.trigger_order[0];
     let type_index = sim.trigger_runtime.trigger(live).unwrap().type_index;
     let action = sim.trigger_runtime.definitions.trigger_types[type_index].actions[0].clone();
@@ -55,7 +60,10 @@ fn home_action_uses_current_player_and_preserves_no_target_success() {
         &mut FrameEffects::default()
     ));
     assert_eq!(effects, [TriggerEffect::HomeCamera { coord: None }]);
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 /// Action 145 queries PlayerPtr's base Cell: off the map, it stamps the shared
@@ -80,7 +88,8 @@ fn a_network_home_action_leaves_the_shared_dummy_alone() {
             .get_mut(&houses[0])
             .unwrap()
             .set_alternate_base_center_for_test((500, 500));
-        let dummy = sim.effective_shared_cell_dummy();
+        let dummy =
+            effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
         dummy.stamp_coord(7, 9);
         let live = sim.trigger_runtime.trigger_order[0];
         let type_index = sim.trigger_runtime.trigger(live).unwrap().type_index;

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// A tank and a power plant of one house on the flat arena.
 fn scene() -> (Simulation, RuleSet, u64, u64) {
@@ -18,7 +19,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     let plant = sim
         .spawn_object("GAPOWR", "Americans", 16, 16, 0, &rules)
         .expect("power plant");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     (sim, rules, tank, plant)
 }
 
@@ -73,7 +74,12 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
         sim.substrate.entities.focus(1);
 
         let before = sim.substrate.entities.lookups();
-        sim.sample_ground_locomotor_slope(1);
+        sample_ground_locomotor_slope(
+            &mut sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+        );
         assert_eq!(
             sim.substrate.entities.lookups().0 - before.0,
             1,
@@ -242,7 +248,7 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     let man = sim
         .spawn_object("E1", "Americans", 14, 14, 0, &rules)
         .expect("infantryman");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.substrate
         .entities
         .get_mut(man)

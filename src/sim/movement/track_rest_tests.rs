@@ -3,6 +3,7 @@
 use crate::rules::retail_ini_fixture::retail_battle_rules_for_map;
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::retain_process_state_for_load;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 use crate::util::native_x87::NativeF64Bits;
 
@@ -435,7 +436,15 @@ fn drive_stop_rest_and_departure_survive_production_snapshot_restore() {
             .unwrap();
         let bytes = GameSnapshot::save(&original, 0, 0, "drive-rest", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(SnapshotProcessState::Live(&original));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            SnapshotProcessState::Live(&original),
+        );
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
             original.resolved_terrain.as_ref().unwrap().clone(),

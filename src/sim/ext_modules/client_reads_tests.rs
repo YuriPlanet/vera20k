@@ -11,7 +11,10 @@ use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime};
 use crate::sim::ext_modules::cell_ref;
 use crate::sim::house_state::HouseState;
 use crate::sim::runtime::{SimResources, SimRuntime};
-use vera20k_wasm_ext::{Area, MAX_SCAN, NAME_COUNTRY, NAME_VARIABLE, SCOPE_HOUSES, VarDecl, VarScope};
+use crate::sim::world::intern_rule_type_ids;
+use vera20k_wasm_ext::{
+    Area, MAX_SCAN, NAME_COUNTRY, NAME_VARIABLE, SCOPE_HOUSES, VarDecl, VarScope,
+};
 
 const DRIVE: &str = "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
 
@@ -64,7 +67,7 @@ fn scene() -> Scene {
             .or_default()
             .insert(to.into());
     }
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let mut spawn = |kind: &str, house: &str, x: u16, y: u16| {
         sim.spawn_object(kind, house, x, y, 0, &rules)
@@ -418,7 +421,11 @@ fn invisible_and_cloaked_enemies_do_not_exist_unless_detected() {
 fn a_disguised_enemy_reads_as_its_disguise() {
     let mut scene = scene();
     let object = scene.spy;
-    scene.sim_mut().ext_modules.held.set_image(object, Some("SPY".into()));
+    scene
+        .sim_mut()
+        .ext_modules
+        .held
+        .set_image(object, Some("SPY".into()));
     let view = scene.player();
     let spy = scene.spy as i64;
     assert!(sees_object(&view, spy));
@@ -439,7 +446,10 @@ fn a_disguised_enemy_reads_as_its_disguise() {
     }
     // A spectator sees through it.
     let spectator = scene.spectator(true);
-    assert_eq!(read(&spectator, spy, "ImageOverride"), (scene.techno("SPY"), Status::Ok));
+    assert_eq!(
+        read(&spectator, spy, "ImageOverride"),
+        (scene.techno("SPY"), Status::Ok)
+    );
     assert_eq!(
         read(&spectator, spy, "Type"),
         (scene.techno("SPY"), Status::Ok)

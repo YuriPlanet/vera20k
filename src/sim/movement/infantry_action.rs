@@ -37,10 +37,13 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_path::foot_can_reach_navigation_cell;
+use crate::sim::slave_manager::slave_is_full;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::object_ai_post_movement_promote_one;
 
 pub(crate) const DO_READY: i32 = 0;
 pub(crate) const DO_GUARD: i32 = 1;
@@ -325,7 +328,7 @@ impl Simulation {
         //Carry's count after remapping. The slave owner retains the only cargo.
         let mut requested = if requested == DO_WALK
             && actor.seldom.slave.owner().is_some()
-            && self.slave_is_full(id, rules)
+            && slave_is_full(&self.substrate.entities, &self.interner, id, rules)
         {
             DO_CARRY
         } else {
@@ -341,7 +344,10 @@ impl Simulation {
                 let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                 cells.land_type(cells.lookup(packed))
             } else {
-                let dummy = self.effective_shared_cell_dummy();
+                let dummy = effective_shared_cell_dummy(
+                    self.resolved_terrain.as_ref(),
+                    &self.shared_cell_dummy,
+                );
                 dummy.stamp_coord(i32::from(packed.0), i32::from(packed.1));
                 dummy.land_type()
             };
@@ -568,7 +574,15 @@ impl Simulation {
             receipt.bridge_state_changed = capture.bridge_state_changed;
             return Ok(receipt);
         }
-        self.object_ai_post_movement_promote_one(id, rules);
+        object_ai_post_movement_promote_one(
+            &mut self.substrate,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        );
         //51BF0B is after Process and the second Ready/Commence, including a
         // retained death sequence. Shared DoAction decides stance refusal.
         let bridge_changed = self.infantry_fear_turn(id, rules, registry, effects)?;

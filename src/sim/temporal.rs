@@ -124,10 +124,21 @@ use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_target_before;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::production::unit_in_contact_war_factory;
+use crate::sim::radar_jammer::remove_radar_jammer;
+use crate::sim::superweapon::AresChronoWarps;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::cost_of;
+use crate::sim::world::dispatch_unit_lost_events;
+use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// `SumChainDamage @ 0x0071AB10` recurses while the depth is at most this
@@ -356,7 +367,11 @@ impl Simulation {
                     Some(bunker) if entity.category() == EntityCategory::Unit => {
                         // vtable +0x3C8 Assign_Target(bunker) on the firer.
                         let requested = Some(crate::sim::combat::TargetKind::Entity(bunker));
-                        let before = self.module_target_before(firer);
+                        let before = module_target_before(
+                            &self.substrate.entities,
+                            &self.trigger_runtime,
+                            firer,
+                        );
                         let stored = crate::sim::mission::concrete_effects::assign_target_stored(
                             &self.substrate.entities,
                             self.terrain_objects.objects(),
@@ -448,7 +463,15 @@ impl Simulation {
         let Some(target) = target else {
             return;
         };
-        if !self.can_warp_target(target, rules) {
+        if !can_warp_target(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.ares_chrono_warps,
+            self.session.binary_frame(),
+            target,
+            rules,
+        ) {
             return;
         }
         // Ares TemporalClass_Fire_PrismForwardAndWarpable (10016BD0, hook
@@ -485,7 +508,15 @@ impl Simulation {
                 // with Strength * 10 (`LEA x5; SHL 1`).
                 let warp = strength.wrapping_mul(10);
                 let warp = if ares {
-                    self.ares_health_factor_warp(attacker, target, strength, warp, rules)
+                    ares_health_factor_warp(
+                        &self.substrate.entities,
+                        &self.interner,
+                        attacker,
+                        target,
+                        strength,
+                        warp,
+                        rules,
+                    )
                 } else {
                     warp
                 };
@@ -550,7 +581,11 @@ impl Simulation {
         // 0x0071B167..0x0071B175: with a current House (`0x00A83D4C`), the
         // victim's Deselect (vt+0x150, `ObjectClass::Deselect`).
         if self.session.current_house().is_some() {
-            self.object_deselect(target);
+            object_deselect(
+                &mut self.substrate.entities,
+                &mut self.lifecycle_outputs,
+                target,
+            );
         }
     }
 
@@ -615,61 +650,71 @@ impl Simulation {
         // no House Tags, and also completes before returning to the warp.
         self.submit_under_attack_warning(event, rules, effects);
     }
+}
 
-    /// `TemporalClass::CanWarpTarget @ 0x0071AE50`: a `Warpable=` type, not
-    /// under the Iron Curtain or a Force Shield (vtable `+0x160`), and not a
-    /// Unit still standing in its war factory
-    /// ([`Self::unit_in_contact_war_factory`]).
-    ///
-    /// Installed Ares replaces the body (hook `0x71AE50`,
-    /// TechnoExt::CanWarpTarget `1004F300`): the target must also lack the
-    /// `UNWARPABLE` rank ability, a building must not be AboutToChronoshift
-    /// (registered with an Ares ChronoWarp), and only a Unit in a war factory
-    /// that is not Naval stays (GetWarFactoryOf `10045580`, excludeNaval).
-    fn can_warp_target(&self, target: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(target) else {
-            return false;
-        };
-        // `Warpable=` and Ares' rank `UNWARPABLE` (both refuse before
-        // anything else is written), or a module's `ImmunityFlags` bit 4.
-        let object = self.object_type(entity.type_ref(), rules);
-        let unwarpable = object.is_none_or(|object| {
-            !object.warpable
-                || (rules.ares_form()
-                    && object
-                        .promotion_abilities()
-                        .is_some_and(|abilities| abilities.unwarpable(entity.veterancy.raw())))
-        });
-        if entity.module_immune(
-            crate::sim::ext_modules::modifiers::Immunity::Chrono,
-            unwarpable,
-        ) {
-            return false;
-        }
-        if crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability.as_ref(),
-            self.session.binary_frame(),
-        ) {
-            return false;
-        }
-        if rules.ares_form() {
-            if self.ares_chrono_warps.about_to_chronoshift(target) {
-                return false;
-            }
-            let naval_factory = entity
-                .seldom
-                .radio_contacts
-                .slot(0)
-                .and_then(|contact| self.substrate.entities.get(contact))
-                .and_then(|factory| self.object_type(factory.type_ref(), rules))
-                .is_some_and(|factory| factory.naval);
-            if naval_factory {
-                return true;
-            }
-        }
-        !self.unit_in_contact_war_factory(target, rules)
+/// `TemporalClass::CanWarpTarget @ 0x0071AE50`: a `Warpable=` type, not
+/// under the Iron Curtain or a Force Shield (vtable `+0x160`), and not a
+/// Unit still standing in its war factory
+/// ([`Self::unit_in_contact_war_factory`]).
+///
+/// Installed Ares replaces the body (hook `0x71AE50`,
+/// TechnoExt::CanWarpTarget `1004F300`): the target must also lack the
+/// `UNWARPABLE` rank ability, a building must not be AboutToChronoshift
+/// (registered with an Ares ChronoWarp), and only a Unit in a war factory
+/// that is not Naval stays (GetWarFactoryOf `10045580`, excludeNaval).
+fn can_warp_target(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    ares_chrono_warps: &AresChronoWarps,
+    binary_frame: u32,
+    target: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(target) else {
+        return false;
+    };
+    // `Warpable=` and Ares' rank `UNWARPABLE` (both refuse before
+    // anything else is written), or a module's `ImmunityFlags` bit 4.
+    let object = interner.object_type(entity.type_ref(), rules);
+    let unwarpable = object.is_none_or(|object| {
+        !object.warpable
+            || (rules.ares_form()
+                && object
+                    .promotion_abilities()
+                    .is_some_and(|abilities| abilities.unwarpable(entity.veterancy.raw())))
+    });
+    if entity.module_immune(
+        crate::sim::ext_modules::modifiers::Immunity::Chrono,
+        unwarpable,
+    ) {
+        return false;
     }
+    if crate::sim::superweapon::invulnerability::is_invulnerable(
+        entity.invulnerability.as_ref(),
+        binary_frame,
+    ) {
+        return false;
+    }
+    if rules.ares_form() {
+        if ares_chrono_warps.about_to_chronoshift(target) {
+            return false;
+        }
+        let naval_factory = entity
+            .seldom
+            .radio_contacts
+            .slot(0)
+            .and_then(|contact| entities.get(contact))
+            .and_then(|factory| interner.object_type(factory.type_ref(), rules))
+            .is_some_and(|factory| factory.naval);
+        if naval_factory {
+            return true;
+        }
+    }
+    !unit_in_contact_war_factory(occupancy, entities, interner, target, rules)
+}
 
+impl Simulation {
     /// `TemporalClass::Update @ 0x0071A760`, run for `head` by its target.
     fn temporal_update_head(
         &mut self,
@@ -700,9 +745,21 @@ impl Simulation {
         // OpenToppedWarpDistance cells lets go (a Chrono Legionnaire riding
         // a Battle Fortress that drives off).
         if let Some(target) = link.target
-            && self.in_open_transport(head)
-            && let (Some(owner), Some(victim)) =
-                (self.anim_owner_coords(head), self.anim_owner_coords(target))
+            && in_open_transport(&self.substrate.entities, head)
+            && let (Some(owner), Some(victim)) = (
+                anim_owner_coords(
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    head,
+                ),
+                anim_owner_coords(
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    target,
+                ),
+            )
         {
             let distance = crate::util::native_x87::distance_3d_leptons(
                 [victim.x, victim.y, victim.z],
@@ -731,13 +788,13 @@ impl Simulation {
         if rules.ares_form()
             && let Some(target) = link.target
         {
-            self.remove_radar_jammer(target);
+            remove_radar_jammer(&mut self.substrate.entities, &mut self.power_states, target);
         }
         // 0x0071A84E..0x0071A88A: the chain first, then the head's own weapon.
-        let chain = link
-            .next
-            .map_or(0, |next| self.temporal_chain_damage(next, 1, rules));
-        let damage = self.temporal_owner_damage(head, rules);
+        let chain = link.next.map_or(0, |next| {
+            temporal_chain_damage(&self.substrate, &self.interner, next, 1, rules)
+        });
+        let damage = temporal_owner_damage(&self.substrate.entities, &self.interner, head, rules);
         let remaining = link.warp_remaining.wrapping_sub(damage.wrapping_add(chain));
         if let Some(stored) = self.substrate.temporal_link_mut(head) {
             stored.warp_remaining = remaining;
@@ -757,67 +814,66 @@ impl Simulation {
         }
         self.temporal_erase(head, link.target, rules, registry, effects);
     }
+}
 
-    /// `SumChainDamage @ 0x0071AB10`: this attacker's damage plus the chain
-    /// below it, recursing while the depth is at most [`CHAIN_DEPTH_LIMIT`].
-    fn temporal_chain_damage(&self, attacker: u64, depth: i32, rules: &RuleSet) -> i32 {
-        let rest = match Self::temporal_link(&self.substrate, attacker).and_then(|link| link.next) {
-            Some(next) if depth <= CHAIN_DEPTH_LIMIT => {
-                self.temporal_chain_damage(next, depth.wrapping_add(1), rules)
-            }
-            _ => 0,
-        };
-        self.temporal_owner_damage(attacker, rules)
-            .wrapping_add(rest)
-    }
+/// `SumChainDamage @ 0x0071AB10`: this attacker's damage plus the chain
+/// below it, recursing while the depth is at most [`CHAIN_DEPTH_LIMIT`].
+fn temporal_chain_damage(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    attacker: u64,
+    depth: i32,
+    rules: &RuleSet,
+) -> i32 {
+    let rest = match Simulation::temporal_link(substrate, attacker).and_then(|link| link.next) {
+        Some(next) if depth <= CHAIN_DEPTH_LIMIT => {
+            temporal_chain_damage(substrate, interner, next, depth.wrapping_add(1), rules)
+        }
+        _ => 0,
+    };
+    temporal_owner_damage(&substrate.entities, interner, attacker, rules).wrapping_add(rest)
+}
 
-    /// `Owner->GetWeapon(Owner->SelectWeapon(0))->Damage` (vtable `+0x2E4`
-    /// then `+0x3F8`, `0x0071A860..0x0071A87B`): the current weapon's raw
-    /// `Damage=`, the elite weapon when elite, with no firepower bonus, armor
-    /// or Verses.
-    fn temporal_owner_damage(&self, attacker: u64, rules: &RuleSet) -> i32 {
-        let Some(entity) = self.substrate.entities.get(attacker) else {
-            return 0;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return 0;
-        };
-        let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, object);
-        let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
-            rules,
-            object,
-            &facts,
-            None,
-            |index| {
-                crate::sim::combat::combat_weapon::get_weapon(
-                    entity,
-                    object,
-                    index,
-                    &self.substrate.entities,
-                    rules,
-                    &self.interner,
-                )
-            },
-        );
-        crate::sim::combat::combat_weapon::get_weapon(
-            entity,
-            object,
-            index,
-            &self.substrate.entities,
-            rules,
-            &self.interner,
-        )
+/// `Owner->GetWeapon(Owner->SelectWeapon(0))->Damage` (vtable `+0x2E4`
+/// then `+0x3F8`, `0x0071A860..0x0071A87B`): the current weapon's raw
+/// `Damage=`, the elite weapon when elite, with no firepower bonus, armor
+/// or Verses.
+fn temporal_owner_damage(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    attacker: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let Some(entity) = entities.get(attacker) else {
+        return 0;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return 0;
+    };
+    let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, object);
+    let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
+        rules,
+        object,
+        &facts,
+        None,
+        |index| {
+            crate::sim::combat::combat_weapon::get_weapon(
+                entity, object, index, entities, rules, interner,
+            )
+        },
+    );
+    crate::sim::combat::combat_weapon::get_weapon(entity, object, index, entities, rules, interner)
         .map_or(0, |weapon| weapon.damage)
-    }
+}
 
-    /// `TechnoClass+0x82` InOpenTransport: inside an `OpenTopped=` transport.
-    fn in_open_transport(&self, attacker: u64) -> bool {
-        self.substrate
-            .entities
-            .get(attacker)
-            .is_some_and(|entity| entity.passenger_role().in_open_transport())
-    }
+/// `TechnoClass+0x82` InOpenTransport: inside an `OpenTopped=` transport.
+fn in_open_transport(entities: &EntityStore, attacker: u64) -> bool {
+    entities
+        .get(attacker)
+        .is_some_and(|entity| entity.passenger_role().in_open_transport())
+}
 
+impl Simulation {
     /// The erase (`0x0071A895..0x0071AB02`).
     fn temporal_erase(
         &mut self,
@@ -842,7 +898,7 @@ impl Simulation {
         // TemporalClass_Update_WarpAway (10053CE0, hook 0x71A900) takes the
         // warp weapon's `Temporal.WarpAway=` first.
         let warp_combat = if ares {
-            self.ares_warp_warhead(head, rules)
+            ares_warp_warhead(&self.substrate.entities, &self.interner, head, rules)
                 .and_then(WarheadType::ares_combat)
         } else {
             None
@@ -871,7 +927,14 @@ impl Simulation {
             // single, alliance-gated Record_The_Kill award as the whole
             // payment.
             if !rules.npatch_fixes() {
-                self.temporal_veterancy(head, target, rules);
+                temporal_veterancy(
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    head,
+                    target,
+                    rules,
+                );
             }
             false
         };
@@ -948,7 +1011,8 @@ impl Simulation {
         // `Abductor.Temporal` warp weapon abducts the erased object instead
         // of announcing, crediting and removing it (to 0x71AAD5).
         if ares
-            && let Some(weapon) = self.ares_warp_weapon(head, rules)
+            && let Some(weapon) =
+                ares_warp_weapon(&self.substrate.entities, &self.interner, head, rules)
             && weapon.ares_abductor.temporal
             && self.ares_conduct_abduction(head, target, weapon, rules, registry, effects)
         {
@@ -978,7 +1042,13 @@ impl Simulation {
             // unit's own release already ran above (`0x0071AA90`); no stock
             // warp holds an installed unit, because the detonation redirects
             // to the bunker.
-            self.dispatch_unit_lost_events(&[event]);
+            dispatch_unit_lost_events(
+                &mut self.interner,
+                &self.session,
+                &mut self.sound_events,
+                &self.houses,
+                &[event],
+            );
         }
         // vtable +0xE0 Record_The_Kill(Owner): experience, kill and score.
         self.record_the_kill(
@@ -1003,133 +1073,147 @@ impl Simulation {
         self.substrate.temporal_clear_fields(head);
         self.temporal_owner_idle(head, rules, effects);
     }
+}
 
-    /// Ares TechnoExt idxSlot_Warp (+0xA), written by the TechnoClass
-    /// constructor hook 1004A530: the first slot below `WeaponCount` (two
-    /// without `TurretCount`) whose weapon or elite weapon has a `Temporal=`
-    /// warhead. The warp hooks read `GetWeapon(idxSlot_Warp)`'s warhead for
-    /// the owner's current rank.
-    ///
-    /// RESIDUAL: native fixes the slot at construction; this reads the
-    /// owner's current type, which differs only after a type conversion
-    /// that moves its Temporal weapon to another slot.
-    fn ares_warp_warhead<'r>(&self, owner: u64, rules: &'r RuleSet) -> Option<&'r WarheadType> {
-        rules.warhead(self.ares_warp_weapon(owner, rules)?.warhead.as_deref()?)
+/// Ares TechnoExt idxSlot_Warp (+0xA), written by the TechnoClass
+/// constructor hook 1004A530: the first slot below `WeaponCount` (two
+/// without `TurretCount`) whose weapon or elite weapon has a `Temporal=`
+/// warhead. The warp hooks read `GetWeapon(idxSlot_Warp)`'s warhead for
+/// the owner's current rank.
+///
+/// RESIDUAL: native fixes the slot at construction; this reads the
+/// owner's current type, which differs only after a type conversion
+/// that moves its Temporal weapon to another slot.
+fn ares_warp_warhead<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    owner: u64,
+    rules: &'r RuleSet,
+) -> Option<&'r WarheadType> {
+    rules.warhead(
+        ares_warp_weapon(entities, interner, owner, rules)?
+            .warhead
+            .as_deref()?,
+    )
+}
+
+/// Ares GetWarpWeapon: the owner's weapon in that slot for its rank.
+fn ares_warp_weapon<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    owner: u64,
+    rules: &'r RuleSet,
+) -> Option<&'r crate::rules::weapon_type::WeaponType> {
+    let entity = entities.get(owner)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let count = if object.turret_count > 0 {
+        object.weapon_count.max(0) as usize
+    } else {
+        2
+    };
+    let temporal = |weapon: Option<&str>| {
+        weapon
+            .and_then(|weapon| rules.weapon(weapon))
+            .and_then(|weapon| weapon.warhead.as_deref())
+            .and_then(|warhead| rules.warhead(warhead))
+            .is_some_and(|warhead| warhead.temporal)
+    };
+    let slot = (0..count)
+        .find(|&slot| temporal(object.weapon_at(slot)) || temporal(object.elite_weapon_at(slot)))
+        .unwrap_or(0);
+    crate::sim::combat::combat_weapon::get_weapon(
+        entity,
+        object,
+        slot as i32,
+        entities,
+        rules,
+        interner,
+    )
+}
+
+/// Ares TemporalClass_Fire_HealthFactor (10053C20, hook 0x71AFB2): the
+/// head's warp is `(1 - f) * Strength * 10 + f * 0.0` with
+/// `f = (1 - Health / Strength) * Temporal.HealthFactor`, in doubles,
+/// truncated when above 1.0 and else 1.
+fn ares_health_factor_warp(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    attacker: u64,
+    target: u64,
+    strength: i32,
+    warp: i32,
+    rules: &RuleSet,
+) -> i32 {
+    use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
+    let Some(combat) =
+        ares_warp_warhead(entities, interner, attacker, rules).and_then(WarheadType::ares_combat)
+    else {
+        return warp;
+    };
+    let health = entities
+        .get(target)
+        .map_or(0, |entity| entity.health.current());
+    let one = || X87::load_f64(NativeF64Bits::ONE);
+    let factor = X87::mul(
+        X87::sub(
+            one(),
+            X87::div(X87::load_i32(health), X87::load_i32(strength)),
+        ),
+        X87::load_f64(combat.temporal_health_factor()),
+    );
+    let value = X87::add(
+        X87::mul(factor, X87::load_f64(NativeF64Bits::from_bits(0))),
+        X87::mul(X87::sub(one(), factor), X87::load_i32(warp)),
+    );
+    if X87::compare(value, one()) == MaskedX87Ordering::Greater {
+        X87::ftol_i32_low_masked(value)
+    } else {
+        1
     }
+}
 
-    /// Ares GetWarpWeapon: the owner's weapon in that slot for its rank.
-    fn ares_warp_weapon<'r>(
-        &self,
-        owner: u64,
-        rules: &'r RuleSet,
-    ) -> Option<&'r crate::rules::weapon_type::WeaponType> {
-        let entity = self.substrate.entities.get(owner)?;
-        let object = self.object_type(entity.type_ref(), rules)?;
-        let count = if object.turret_count > 0 {
-            object.weapon_count.max(0) as usize
-        } else {
-            2
-        };
-        let temporal = |weapon: Option<&str>| {
-            weapon
-                .and_then(|weapon| rules.weapon(weapon))
-                .and_then(|weapon| weapon.warhead.as_deref())
-                .and_then(|warhead| rules.warhead(warhead))
-                .is_some_and(|warhead| warhead.temporal)
-        };
-        let slot = (0..count)
-            .find(|&slot| {
-                temporal(object.weapon_at(slot)) || temporal(object.elite_weapon_at(slot))
-            })
-            .unwrap_or(0);
-        crate::sim::combat::combat_weapon::get_weapon(
-            entity,
-            object,
-            slot as i32,
-            &self.substrate.entities,
-            rules,
-            &self.interner,
-        )
+/// `VeterancyStruct::Add(OwnerType cost, TargetType cost)` for a
+/// `Trainable=` attacker (`0x0071A917..0x0071A978`). Each cost is the
+/// type's Cost_Of for its own object's house: the target's
+/// (`0x0071A952`) and the attacker's (`0x0071A968`).
+fn temporal_veterancy(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    attacker: u64,
+    target: u64,
+    rules: &RuleSet,
+) {
+    let (Some(attacker_entity), Some(target_entity)) =
+        (entities.get(attacker), entities.get(target))
+    else {
+        return;
+    };
+    let (Some(owner_type), Some(target_type)) = (
+        interner.object_type(attacker_entity.type_ref(), rules),
+        interner.object_type(target_entity.type_ref(), rules),
+    ) else {
+        return;
+    };
+    if !owner_type.trainable {
+        return;
     }
-
-    /// Ares TemporalClass_Fire_HealthFactor (10053C20, hook 0x71AFB2): the
-    /// head's warp is `(1 - f) * Strength * 10 + f * 0.0` with
-    /// `f = (1 - Health / Strength) * Temporal.HealthFactor`, in doubles,
-    /// truncated when above 1.0 and else 1.
-    fn ares_health_factor_warp(
-        &self,
-        attacker: u64,
-        target: u64,
-        strength: i32,
-        warp: i32,
-        rules: &RuleSet,
-    ) -> i32 {
-        use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
-        let Some(combat) = self
-            .ares_warp_warhead(attacker, rules)
-            .and_then(WarheadType::ares_combat)
-        else {
-            return warp;
-        };
-        let health = self
-            .substrate
-            .entities
-            .get(target)
-            .map_or(0, |entity| entity.health.current());
-        let one = || X87::load_f64(NativeF64Bits::ONE);
-        let factor = X87::mul(
-            X87::sub(
-                one(),
-                X87::div(X87::load_i32(health), X87::load_i32(strength)),
-            ),
-            X87::load_f64(combat.temporal_health_factor()),
+    let (owner_cost, target_cost) = (
+        cost_of(interner, houses, attacker_entity.owner(), owner_type, rules),
+        cost_of(interner, houses, target_entity.owner(), target_type, rules),
+    );
+    if let Some(attacker_entity) = entities.get_mut(attacker) {
+        attacker_entity.veterancy.award_kill(
+            owner_cost,
+            target_cost,
+            true,
+            rules.general.veteran_ratio,
+            rules.general.veteran_cap,
         );
-        let value = X87::add(
-            X87::mul(factor, X87::load_f64(NativeF64Bits::from_bits(0))),
-            X87::mul(X87::sub(one(), factor), X87::load_i32(warp)),
-        );
-        if X87::compare(value, one()) == MaskedX87Ordering::Greater {
-            X87::ftol_i32_low_masked(value)
-        } else {
-            1
-        }
     }
+}
 
-    /// `VeterancyStruct::Add(OwnerType cost, TargetType cost)` for a
-    /// `Trainable=` attacker (`0x0071A917..0x0071A978`). Each cost is the
-    /// type's Cost_Of for its own object's house: the target's
-    /// (`0x0071A952`) and the attacker's (`0x0071A968`).
-    fn temporal_veterancy(&mut self, attacker: u64, target: u64, rules: &RuleSet) {
-        let (Some(attacker_entity), Some(target_entity)) = (
-            self.substrate.entities.get(attacker),
-            self.substrate.entities.get(target),
-        ) else {
-            return;
-        };
-        let (Some(owner_type), Some(target_type)) = (
-            self.object_type(attacker_entity.type_ref(), rules),
-            self.object_type(target_entity.type_ref(), rules),
-        ) else {
-            return;
-        };
-        if !owner_type.trainable {
-            return;
-        }
-        let (owner_cost, target_cost) = (
-            self.cost_of(attacker_entity.owner(), owner_type, rules),
-            self.cost_of(target_entity.owner(), target_type, rules),
-        );
-        if let Some(attacker_entity) = self.substrate.entities.get_mut(attacker) {
-            attacker_entity.veterancy.award_kill(
-                owner_cost,
-                target_cost,
-                true,
-                rules.general.veteran_ratio,
-                rules.general.veteran_cap,
-            );
-        }
-    }
-
+impl Simulation {
     /// `Enter_Idle_Mode(0, 1)` (vtable `+0x484`) on an attacker. Every stock
     /// Temporal firer is a Foot; a building or aircraft firer has no VERA
     /// idle selector.
@@ -1601,51 +1685,56 @@ impl Simulation {
             if !sparkle_frame(frame, port) {
                 continue;
             }
-            if let Some(coord) = self.occupant_port_coord(id, port as usize, rules) {
+            if let Some(coord) = occupant_port_coord(
+                &self.substrate.entities,
+                &self.interner,
+                id,
+                port as usize,
+                rules,
+            ) {
                 self.spawn_once_anim(name, coord, Some(PORT_ANIM_Z_ADJUST), rules);
             }
         }
     }
+}
 
-    /// An occupied building's firing port `port`: its `vtable+0xAC`
-    /// coordinate plus `IsometricPixelToWorld(MuzzleFlash<port>)` (BuildingType
-    /// `+0x1588`), at the building's Z. The Temporal port sparkle
-    /// (`0x004404D5`) and KillOccupants' assault anim (`0x00458613..0x0045866C`)
-    /// read it.
-    pub(crate) fn occupant_port_coord(
-        &self,
-        id: u64,
-        port: usize,
-        rules: &RuleSet,
-    ) -> Option<AnimWorldCoord> {
-        let entity = self.substrate.entities.get(id)?;
-        let object = self.object_type(entity.type_ref(), rules)?;
-        let location = location_coord(entity);
-        let (px, py) = rules
-            .art()
-            .get(&object.image)
-            .or_else(|| rules.art().get(&object.id))
-            .and_then(|art| art.muzzle_flash_positions.get(port).copied())
-            .unwrap_or((0, 0));
-        let (dx, dy) =
-            crate::util::pixel_conversion::PixelConversionBounds::isometric_pixel_to_leptons(
-                px, py,
-            );
-        let (base, _) = crate::sim::movement::ground_pose::building_render_order_parts(
-            crate::sim::components::DriveCoord {
-                x: location.x,
-                y: location.y,
-                z: location.z,
-            },
-            false,
-            false,
-        );
-        Some(AnimWorldCoord {
-            x: base.x.wrapping_add(dx),
-            y: base.y.wrapping_add(dy),
-            z: base.z,
-        })
-    }
+/// An occupied building's firing port `port`: its `vtable+0xAC`
+/// coordinate plus `IsometricPixelToWorld(MuzzleFlash<port>)` (BuildingType
+/// `+0x1588`), at the building's Z. The Temporal port sparkle
+/// (`0x004404D5`) and KillOccupants' assault anim (`0x00458613..0x0045866C`)
+/// read it.
+pub(crate) fn occupant_port_coord(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    port: usize,
+    rules: &RuleSet,
+) -> Option<AnimWorldCoord> {
+    let entity = entities.get(id)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let location = location_coord(entity);
+    let (px, py) = rules
+        .art()
+        .get(&object.image)
+        .or_else(|| rules.art().get(&object.id))
+        .and_then(|art| art.muzzle_flash_positions.get(port).copied())
+        .unwrap_or((0, 0));
+    let (dx, dy) =
+        crate::util::pixel_conversion::PixelConversionBounds::isometric_pixel_to_leptons(px, py);
+    let (base, _) = crate::sim::movement::ground_pose::building_render_order_parts(
+        crate::sim::components::DriveCoord {
+            x: location.x,
+            y: location.y,
+            z: location.z,
+        },
+        false,
+        false,
+    );
+    Some(AnimWorldCoord {
+        x: base.x.wrapping_add(dx),
+        y: base.y.wrapping_add(dy),
+        z: base.z,
+    })
 }
 
 impl crate::sim::world::ObjectSubstrate {
