@@ -1398,66 +1398,6 @@ impl PicturePage {
     pub(crate) fn levels(&self) -> u32 {
         page_levels(self.scale).min(self.size[0].max(self.size[1]).ilog2() + 1)
     }
-
-    /// What the page uploads (`picture_zoom::PictureHdPage::new`), as
-    /// [`page_gpu_bytes`] counts it: the browser build logs it per page.
-    #[cfg(any(
-        all(test, tests_render_a_r),
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    ))]
-    pub(crate) fn gpu_bytes(&self) -> PageGpuBytes {
-        page_gpu_bytes(self.size, self.levels(), self.house.is_some())
-    }
-}
-
-/// A picture page's texture bytes on the GPU, by plane.
-#[cfg(any(
-    all(test, tests_render_a_r),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct PageGpuBytes {
-    /// Rgba8Unorm, every mip level.
-    pub color: u64,
-    /// R8Uint, level 0 only.
-    pub indices: u64,
-    /// Rg8Unorm, every mip level; 0 for a page without one.
-    pub house: u64,
-}
-
-#[cfg(any(
-    all(test, tests_render_a_r),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-impl PageGpuBytes {
-    pub(crate) fn total(&self) -> u64 {
-        self.color + self.indices + self.house
-    }
-}
-
-/// The texture bytes of a picture page `size` texels large with `levels` mip
-/// levels, as `picture_zoom::PictureHdPage::new` creates its planes: the
-/// colour's levels at four bytes a texel, the level-0 index plane at one,
-/// and with `house` the house layer's levels at two. Each level is half the
-/// one above, rounded down and at least 1 a side, as [`for_each_mip`] makes
-/// them.
-#[cfg(any(
-    all(test, tests_render_a_r),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-pub(crate) fn page_gpu_bytes(size: [u32; 2], levels: u32, house: bool) -> PageGpuBytes {
-    let texels: u64 = (0..levels)
-        .map(|level| {
-            size.map(|side| u64::from((side >> level).max(1)))
-                .iter()
-                .product::<u64>()
-        })
-        .sum();
-    PageGpuBytes {
-        color: texels * 4,
-        indices: u64::from(size[0]) * u64::from(size[1]),
-        house: if house { texels * 2 } else { 0 },
-    }
 }
 
 /// Drop `sprite`'s house layer when it holds no house-colour texel. A frame
@@ -1481,127 +1421,21 @@ pub(crate) fn drop_empty_house_layer(sprite: &mut PageSprite) {
     }
 }
 
-/// The browser build's: take the frames of `frames` with a house layer out,
-/// when there are frames without one too, so that each kind packs onto pages
-/// of its own and only the house-coloured frames' pages upload a house layer
-/// (two bytes a texel and a mip level, [`page_gpu_bytes`]). Empty layers are
-/// dropped first ([`drop_empty_house_layer`]). None when all of `frames` are
-/// of one kind.
-#[cfg(any(
-    all(test, tests_render_a_r),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-fn house_frames_apart(
-    frames: &mut Vec<(PictureFrameId, PictureFrame)>,
-) -> Option<Vec<(PictureFrameId, PictureFrame)>> {
-    for (_, frame) in frames.iter_mut() {
-        drop_empty_house_layer(&mut frame.sprite);
-    }
-    let with_house = frames
-        .iter()
-        .filter(|(_, frame)| frame.sprite.house.is_some())
-        .count();
-    if with_house == 0 || with_house == frames.len() {
-        return None;
-    }
-    let (house, plain) = std::mem::take(frames)
-        .into_iter()
-        .partition(|(_, frame)| frame.sprite.house.is_some());
-    *frames = plain;
-    Some(house)
-}
-
 /// A packed picture page and the frames on it, each at its game-pixel
-/// corner.
+/// corner. The browser build packs no pages: its frames go onto the picture
+/// budget's pages one at a time (`sprite_atlas_budget.rs`).
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) struct PackedPicturePage {
     pub page: PicturePage,
     pub frames: Vec<(PagedFrame, [u32; 2])>,
 }
 
-/// What [`pack_picture_pages`] hands out: composed pages. The browser build
-/// gets each page's plan instead and composes it only when it uploads it
-/// (`PicturePagePlan::compose`): its pages are packed a decode batch at a
-/// time, and holding every composed page of a batch until the first is
-/// uploaded raised the tab's memory, which wasm never gives back.
+/// What [`pack_picture_pages`] hands out: composed pages.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) type PackedPage = PackedPicturePage;
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) type PackedPage = PicturePagePlan;
-
-/// A packed picture page not composed yet: its frames at their game-pixel
-/// corners, and their sprites, one for each frame in the same order.
-#[cfg(any(
-    all(test, tests_render_a_r),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-pub(crate) struct PicturePagePlan {
-    scale: u32,
-    /// In game pixels.
-    extent: [u32; 2],
-    max_side: u32,
-    pub frames: Vec<(PagedFrame, [u32; 2])>,
-    sprites: Vec<PageSprite>,
-}
-
-#[cfg(any(
-    all(test, tests_render_a_r),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-impl PicturePagePlan {
-    /// The plan of a page `extent` game pixels large with `frames` (all of
-    /// one `scale`) at their game-pixel corners.
-    fn new(
-        scale: u32,
-        extent: [u32; 2],
-        max_side: u32,
-        frames: Vec<((PictureFrameId, PictureFrame), [u32; 2])>,
-    ) -> Self {
-        let (frames, sprites) = frames
-            .into_iter()
-            .map(|((id, frame), at)| {
-                (
-                    (
-                        PagedFrame {
-                            id,
-                            canvas: frame.canvas,
-                            origin: frame.sprite.origin,
-                            size: frame.sprite.size,
-                        },
-                        at,
-                    ),
-                    frame.sprite,
-                )
-            })
-            .unzip();
-        Self {
-            scale,
-            extent,
-            max_side,
-            frames,
-            sprites,
-        }
-    }
-
-    /// The page, as [`pack_picture_pages`] composes it; the sprites are
-    /// dropped once they are on it.
-    pub(crate) fn compose(self) -> PackedPicturePage {
-        let page = {
-            let sprites: Vec<(&PageSprite, [u32; 2])> = self
-                .sprites
-                .iter()
-                .zip(&self.frames)
-                .map(|(sprite, (_, at))| (sprite, *at))
-                .collect();
-            PicturePage::compose(self.scale, self.extent, self.max_side, &sprites)
-        };
-        PackedPicturePage {
-            page,
-            frames: self.frames,
-        }
-    }
-}
 
 /// A frame on a page: what an atlas entry drawn from it needs.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) struct PagedFrame {
     pub id: PictureFrameId,
     pub canvas: [u32; 2],
@@ -1699,6 +1533,7 @@ pub(crate) fn for_each_mip(
 ///
 /// Art of each page scale packs onto pages of its own, a page side of at
 /// most `max_side / scale` game pixels.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn pack_picture_pages(
     frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
@@ -1738,19 +1573,12 @@ pub(crate) fn pack_picture_pages(
 }
 
 /// [`pack_picture_pages`] for frames of one page `scale`.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn pack_scale(
     mut frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
     scale: u32,
 ) -> Vec<PackedPage> {
-    // The browser build packs the frames with a house layer onto pages of
-    // their own: the tab's GPU memory counts towards its limit.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    if let Some(house) = house_frames_apart(&mut frames) {
-        let mut pages = pack_scale(frames, max_side, scale);
-        pages.extend(pack_scale(house, max_side, scale));
-        return pages;
-    }
     let page_side = max_side / scale;
     frames.sort_by_key(|(_, frame)| std::cmp::Reverse(frame.sprite.size[1]));
     let mut placed: Vec<Vec<((PictureFrameId, PictureFrame), [u32; 2])>> = Vec::new();
@@ -1789,13 +1617,6 @@ fn pack_scale(
         x += width + PAGE_GAP;
         shelf = shelf.max(height + PAGE_GAP);
     }
-    // The browser build composes each page as it uploads it.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    return placed
-        .into_iter()
-        .zip(extents)
-        .map(|(frames, extent)| PicturePagePlan::new(scale, extent, max_side, frames))
-        .collect();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     placed
         .into_iter()
@@ -2339,60 +2160,6 @@ mod tests {
         }
     }
 
-    /// The browser build composes each packed page only as it uploads it
-    /// ([`PicturePagePlan`]): its plan composes the page packing composes,
-    /// house layer included, with the same frames at the same corners.
-    #[test]
-    fn a_page_plan_composes_the_page_packing_composes() {
-        let mut house = plain_frame(4, [12, 12], 50);
-        house.0.deferred = true;
-        house.1.sprite.house = Some((0..12 * 12 * 2).map(|i| i as u8).collect());
-        let frames = vec![
-            plain_frame(0, [3, 1], 10),
-            plain_frame(1, [2, 2], 20),
-            plain_frame(2, [20, 4], 30),
-            plain_frame(3, [10, 30], 40),
-            house,
-            plain_frame(5, [30, 30], 60),
-        ];
-        // Shelves 40 texels wide: three pages for these frames.
-        let pages = pack_picture_pages(frames.clone(), 40);
-        assert_eq!(pages.len(), 3);
-        for packed in &pages {
-            let placed = packed
-                .frames
-                .iter()
-                .map(|(paged, at)| {
-                    let frame = frames.iter().find(|(id, _)| *id == paged.id).unwrap();
-                    (frame.clone(), *at)
-                })
-                .collect();
-            let scale = packed.page.scale;
-            let extent = packed.page.size.map(|side| side / scale);
-            let composed = PicturePagePlan::new(scale, extent, 40, placed).compose();
-            let (page, want) = (&composed.page, &packed.page);
-            assert_eq!((page.scale, page.size), (want.scale, want.size));
-            assert_eq!(page.rgba, want.rgba);
-            assert_eq!(page.indices, want.indices);
-            assert_eq!(page.house, want.house);
-            let paged = |page: &PackedPicturePage| -> Vec<_> {
-                page.frames
-                    .iter()
-                    .map(|(frame, at)| {
-                        (
-                            frame.id.clone(),
-                            frame.canvas,
-                            frame.origin,
-                            frame.size,
-                            *at,
-                        )
-                    })
-                    .collect()
-            };
-            assert_eq!(paged(&composed), paged(packed));
-        }
-    }
-
     /// A frame drawn [`HouseColor::Deferred`]: [`plain_frame`] with a house
     /// layer, house-coloured at its first texel when `house_texel`.
     fn deferred_frame(
@@ -2410,104 +2177,35 @@ mod tests {
         (id, frame)
     }
 
-    /// A page's GPU bytes are its colour's mip levels at four bytes a texel
-    /// (each level half the one above, at least 1 a side), its level-0
-    /// index plane at one and its house layer's levels at two; a game-pixel
-    /// page has one level past level 0.
-    #[test]
-    fn a_pages_gpu_bytes_count_each_plane_and_mip_level() {
-        let bytes = page_gpu_bytes([2048, 1024], 2, true);
-        let texels = 2048 * 1024 + 1024 * 512;
-        assert_eq!(bytes.color, texels * 4);
-        assert_eq!(bytes.indices, 2048 * 1024);
-        assert_eq!(bytes.house, texels * 2);
-        assert_eq!(bytes.total(), texels * 6 + 2048 * 1024);
-        assert_eq!(page_gpu_bytes([2048, 1024], 2, false).house, 0);
-        // A level past a side of 1 keeps the side 1.
-        assert_eq!(page_gpu_bytes([4, 1], 3, false).color, (4 + 2 + 1) * 4);
-
-        let mut house = plain_frame(0, [12, 12], 50);
-        house.1.sprite.house = Some(vec![0; 12 * 12 * 2]);
-        let page = PicturePage::compose(1, [16, 16], 2048, &[(&house.1.sprite, [2, 2])]);
-        assert_eq!(page.levels(), 2);
-        assert_eq!(page.gpu_bytes(), page_gpu_bytes([16, 16], 2, true));
-        assert_eq!(page.gpu_bytes().total(), (16 * 16 + 8 * 8) * 6 + 16 * 16);
-    }
-
     /// A house layer without a house-colour texel is dropped, as it draws as
-    /// no layer; one with a house-colour texel is kept. Frames with a layer
-    /// are taken apart from those without only when both kinds are there.
+    /// no layer; one with a house-colour texel is kept.
     #[test]
-    fn frames_with_a_house_layer_pack_apart_and_empty_layers_are_dropped() {
+    fn empty_house_layers_are_dropped() {
         let mut empty = deferred_frame(0, [4, 4], false).1.sprite;
         drop_empty_house_layer(&mut empty);
         assert!(empty.house.is_none());
         let mut house = deferred_frame(0, [4, 4], true).1.sprite;
         drop_empty_house_layer(&mut house);
         assert!(house.house.is_some());
-
-        let mut frames = vec![
-            plain_frame(0, [4, 4], 50),
-            deferred_frame(1, [4, 4], true),
-            deferred_frame(2, [4, 4], false),
-            deferred_frame(3, [4, 4], true),
-        ];
-        let apart = house_frames_apart(&mut frames).unwrap();
-        let numbers = |frames: &[(PictureFrameId, PictureFrame)]| -> Vec<usize> {
-            frames.iter().map(|(id, _)| id.frame).collect()
-        };
-        assert_eq!(numbers(&frames), [0, 2]);
-        assert!(frames.iter().all(|(_, frame)| frame.sprite.house.is_none()));
-        assert_eq!(numbers(&apart), [1, 3]);
-        let mut apart = apart;
-        assert!(house_frames_apart(&mut apart).is_none());
-        assert!(house_frames_apart(&mut frames).is_none());
-        assert_eq!(
-            (numbers(&frames), numbers(&apart)),
-            (vec![0, 2], vec![1, 3])
-        );
     }
 
-    /// The browser build's buffer holds each kind until it has a page of
-    /// texels or the batches end, and hands out the frames with a house
-    /// layer apart from the rest, empty layers dropped.
+    /// The browser build's buffer holds no frame back: each batch's frames
+    /// go on the atlas as they are drawn, their empty house layers dropped.
     #[test]
-    fn the_browser_buffer_keeps_house_coloured_frames_apart() {
-        let mut buffered = batches::HouseApartFrames::default();
-        // Over a page of texels with the gaps: the frames with a house layer.
-        let side = batches::BROWSER_PAGE_SIDE / 2;
+    fn the_browser_buffer_hands_out_every_frame_at_once() {
+        let mut buffered = batches::BrowserPictureFrames;
         let mut drawn = PreparedPictures {
             frames: vec![
                 plain_frame(0, [8, 8], 50),
-                deferred_frame(1, [side, side], true),
-                deferred_frame(2, [side, side], true),
-                deferred_frame(3, [side, side], true),
-                deferred_frame(4, [side, side], true),
-                deferred_frame(5, [8, 8], false),
+                deferred_frame(1, [8, 8], true),
+                deferred_frame(2, [8, 8], false),
             ],
             ..Default::default()
         };
         buffered.coalesce(&mut drawn, false);
-        let numbers = |drawn: &PreparedPictures| -> Vec<usize> {
-            drawn.frames.iter().map(|(id, _)| id.frame).collect()
-        };
-        assert_eq!(numbers(&drawn), [1, 2, 3, 4]);
-        assert!(
-            drawn
-                .frames
-                .iter()
-                .all(|(_, frame)| frame.sprite.house.is_some())
-        );
-
-        let mut drawn = PreparedPictures {
-            frames: vec![deferred_frame(6, [8, 8], true)],
-            ..Default::default()
-        };
-        buffered.coalesce(&mut drawn, false);
-        assert!(drawn.frames.is_empty());
-        buffered.coalesce(&mut drawn, true);
-        assert_eq!(numbers(&drawn), [0, 5, 6]);
-        assert!(drawn.frames[1].1.sprite.house.is_none());
-        assert!(drawn.frames[2].1.sprite.house.is_some());
+        let numbers: Vec<usize> = drawn.frames.iter().map(|(id, _)| id.frame).collect();
+        assert_eq!(numbers, [0, 1, 2]);
+        assert!(drawn.frames[1].1.sprite.house.is_some());
+        assert!(drawn.frames[2].1.sprite.house.is_none());
     }
 }

@@ -163,6 +163,10 @@ impl Default for PictureStream {
 impl PictureStream {
     /// Take `file`'s frames as streamable from `source` (once per file), on
     /// a device whose textures are at most `max_side` texels a side.
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        allow(dead_code)
+    )]
     pub(crate) fn add_file(&mut self, file: PictureFile, source: HdSource, max_side: u32) {
         self.pool.max_side = max_side;
         if self.file_index.contains_key(&file) {
@@ -179,6 +183,10 @@ impl PictureStream {
 
     /// Take frame `id`, drawn in `origin`, `size` (game pixels) on the
     /// atlas's pages, as streamable when its file is ([`Self::add_file`]).
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        allow(dead_code)
+    )]
     pub(crate) fn add_frame(&mut self, id: &PictureFrameId, origin: [u32; 2], size: [u32; 2]) {
         if self.slot_index.contains_key(id) {
             return;
@@ -214,6 +222,10 @@ impl PictureStream {
 
     /// Take atlas key `key`, drawn from `frame` with the game-pixel entry
     /// `entry`, when the frame streams ([`Self::add_frame`]).
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        allow(dead_code)
+    )]
     pub(crate) fn add_key(
         &mut self,
         key: &ShpSpriteKey,
