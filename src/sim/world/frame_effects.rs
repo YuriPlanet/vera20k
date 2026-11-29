@@ -10,18 +10,109 @@ use crate::sim::command::{CommandEnvelope, CommandRecord};
 
 use super::{SimSoundEvent, Simulation};
 
+/// What the frame's client boundaries read of the world at a native call
+/// site: read-only, for the length of the call.
+#[derive(Clone, Copy)]
+pub struct ClientWorld<'a> {
+    world: &'a Simulation,
+}
+
+impl Simulation {
+    pub fn client_world(&self) -> ClientWorld<'_> {
+        ClientWorld { world: self }
+    }
+}
+
+impl<'a> ClientWorld<'a> {
+    pub fn session(self) -> &'a crate::sim::scenario_session::ScenarioSession {
+        &self.world.session
+    }
+
+    pub fn interner(self) -> &'a crate::sim::intern::StringInterner {
+        &self.world.interner
+    }
+
+    pub fn houses(self) -> &'a crate::sim::houses::Houses {
+        &self.world.houses
+    }
+
+    pub fn house_alliances(self) -> &'a crate::sim::house_diplomacy::HouseAlliances {
+        &self.world.house_alliances
+    }
+
+    pub fn fog(self) -> &'a crate::sim::vision::FogState {
+        &self.world.fog
+    }
+
+    pub fn resolved_terrain(self) -> Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid> {
+        self.world.resolved_terrain.as_ref()
+    }
+
+    pub fn entities(self) -> &'a crate::sim::entity_store::EntityStore {
+        &self.world.substrate.entities
+    }
+
+    pub fn sound_events(self) -> &'a [SimSoundEvent] {
+        self.world.sound_events.as_slice()
+    }
+
+    pub fn house_is_human_player(self, owner: crate::sim::intern::InternedId) -> bool {
+        self.world.house_is_human_player(owner)
+    }
+
+    pub fn local_player_defeated(self) -> bool {
+        self.world.local_player_defeated()
+    }
+
+    pub fn control_projection(self) -> super::ControlProjection<'a> {
+        self.world.control_projection()
+    }
+
+    pub fn encode_plan_commit_record(
+        self,
+        owner: crate::sim::intern::InternedId,
+    ) -> Option<CommandRecord> {
+        self.world.encode_plan_commit_record(owner)
+    }
+
+    pub fn super_weapon_available(
+        self,
+        rules: &RuleSet,
+        owner: crate::sim::intern::InternedId,
+        name: &str,
+    ) -> bool {
+        crate::sim::superweapon::super_weapon_available(
+            &self.world.substrate.entities,
+            &self.world.interner,
+            &self.world.session,
+            &self.world.houses,
+            &self.world.super_weapons,
+            rules,
+            owner,
+            name,
+        )
+    }
+
+    /// The whole world, for a test that checks what a boundary sees at its
+    /// call: an order that no read after the call can show.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn world_for_test(self) -> &'a Simulation {
+        self.world
+    }
+}
+
 /// Consume the newly reached prefix through the existing process sound owner.
 /// Facts remain available to the other frame consumers. Implementations retain
 /// only a delivered-prefix count, never the borrowed simulation or events.
 pub trait SoundBoundary {
-    fn consume(&mut self, sim: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]);
+    fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]);
     fn delivered(&self) -> usize;
 
     /// One reached750D40 owner update. Headless/replay has no device handle;
     /// a client reuses its existing handle and the coordinate at this phase.
     fn update_looping_sound(
         &mut self,
-        _sim: &Simulation,
+        _sim: ClientWorld<'_>,
         _owner: u64,
         _world: crate::sim::anim_class::AnimWorldCoord,
     ) {
@@ -32,7 +123,7 @@ pub trait SoundBoundary {
 /// implementation keeps animation/audio state outside the simulation and
 /// delivers preceding sound facts before applying the requested transition.
 pub trait TacticalRadarBoundary {
-    fn set_available(&mut self, sim: &Simulation, rules: &RuleSet, available: bool);
+    fn set_available(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, available: bool);
 }
 
 /// HouseClass::Update4F860F/4F8736 waits before publishing its result
@@ -61,7 +152,7 @@ pub trait OutcomeWaitBoundary {
 /// add (`0x00637840`) reads it. Headless/replay visits have no local planner:
 /// Planning Mode is off and there is nothing to leave.
 pub trait LocalPlanningBoundary {
-    fn leave_planning(&mut self, sim: &Simulation, rules: &RuleSet) -> Option<CommandEnvelope>;
+    fn leave_planning(&mut self, sim: ClientWorld<'_>, rules: &RuleSet) -> Option<CommandEnvelope>;
     fn planning_active(&self) -> bool;
 }
 
@@ -148,7 +239,7 @@ pub trait FrameClient {
     /// See [`FrameEffects::with_bounty_text`].
     fn bounty_text(
         &mut self,
-        _sim: &Simulation,
+        _sim: ClientWorld<'_>,
         _rules: &RuleSet,
         _text: crate::sim::bounty::BountyText,
     ) {
@@ -172,7 +263,8 @@ pub struct FrameEffects<'a> {
     network_commands: Option<&'a mut dyn NetworkCommandBoundary>,
     before_logic: Option<&'a mut dyn FnMut(&Simulation)>,
     command_applied: Option<&'a mut dyn FnMut(&Simulation, &CommandRecord, bool)>,
-    bounty_text: Option<&'a mut dyn FnMut(&Simulation, &RuleSet, crate::sim::bounty::BountyText)>,
+    bounty_text:
+        Option<&'a mut dyn FnMut(ClientWorld<'_>, &RuleSet, crate::sim::bounty::BountyText)>,
     production_factories: &'a [crate::sim::production::ProductionFactoryVisit],
     production_request_cleared: Option<&'a mut dyn FnMut(crate::sim::intern::InternedId)>,
     client: Option<&'a mut dyn FrameClient>,
@@ -301,7 +393,7 @@ impl<'a> FrameEffects<'a> {
     /// consumed its pending sum/deadline before this optional observer runs.
     pub fn with_bounty_text(
         self,
-        boundary: &'a mut dyn FnMut(&Simulation, &RuleSet, crate::sim::bounty::BountyText),
+        boundary: &'a mut dyn FnMut(ClientWorld<'_>, &RuleSet, crate::sim::bounty::BountyText),
     ) -> Self {
         Self {
             bounty_text: Some(boundary),
@@ -316,9 +408,9 @@ impl<'a> FrameEffects<'a> {
         text: crate::sim::bounty::BountyText,
     ) {
         if let Some(boundary) = self.bounty_text.as_deref_mut() {
-            boundary(sim, rules, text);
+            boundary(sim.client_world(), rules, text);
         } else if let Some(client) = self.client.as_deref_mut() {
-            client.bounty_text(sim, rules, text);
+            client.bounty_text(sim.client_world(), rules, text);
         }
     }
 
@@ -329,7 +421,7 @@ impl<'a> FrameEffects<'a> {
         available: bool,
     ) {
         if let Some(boundary) = self.tactical_radar() {
-            boundary.set_available(sim, rules, available);
+            boundary.set_available(sim.client_world(), rules, available);
         }
     }
 
@@ -483,7 +575,7 @@ impl<'a> FrameEffects<'a> {
         rules: &RuleSet,
     ) -> Option<CommandEnvelope> {
         self.local_planning()
-            .and_then(|boundary| boundary.leave_planning(sim, rules))
+            .and_then(|boundary| boundary.leave_planning(sim.client_world(), rules))
     }
 
     /// Planning Mode byte `0x00AC4CF4`; off without a local planner.
@@ -510,7 +602,7 @@ impl<'a> FrameEffects<'a> {
     /// facts first, preserving the existing ordered producer channel.
     pub(crate) fn flush_sound(&mut self, sim: &Simulation, rules: &RuleSet) {
         if let Some(sound) = self.sound() {
-            sound.consume(sim, rules, &sim.sound_events);
+            sound.consume(sim.client_world(), rules, &sim.sound_events);
             assert_eq!(sound.delivered(), sim.sound_events.len());
         }
     }
@@ -526,7 +618,7 @@ impl<'a> FrameEffects<'a> {
     ) {
         self.flush_sound(sim, rules);
         if let Some(sound) = self.sound() {
-            sound.update_looping_sound(sim, owner, world);
+            sound.update_looping_sound(sim.client_world(), owner, world);
         }
     }
 

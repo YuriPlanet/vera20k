@@ -19,6 +19,7 @@ use super::{
     RevealPosition, UninitContext, base_reservation_perimeter_rect, building_base_reservation_rect,
     building_base_reservation_repair_rect, packed_reservation_coord,
 };
+use crate::sim::building_art::reposition_building_anim_slots;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::scenario_session::ScenarioSession;
@@ -219,7 +220,16 @@ impl Simulation {
         );
         // BuildingMark43F738 moves its retained animations after PlaceDown
         // publishes the cells, before43F79B begins the smudge-clear scan.
-        self.reposition_building_anim_slots(stable_id, context.rules());
+        reposition_building_anim_slots(
+            &self.substrate.entities,
+            &mut self.substrate.anims,
+            &self.interner,
+            &self.building_upgrade_art_names,
+            &self.session,
+            self.resolved_terrain.as_ref(),
+            stable_id,
+            context.rules(),
+        );
         if let (Some(grid), Some(terrain)) =
             (self.smudge_grid.as_mut(), self.resolved_terrain.as_ref())
         {

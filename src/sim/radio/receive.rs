@@ -31,6 +31,7 @@ use crate::sim::aircraft::aircraft_nearest_friendly_airfield_cell;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_has_room;
 use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -49,8 +50,11 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::is_evacuation_civilian;
 use crate::sim::world::object_deselect;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::trace_lifecycle_for_test;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The hull facing a Unit turns to on PREPARE_TO_DOCK (`0x007376E6`): east.
@@ -163,8 +167,32 @@ fn building_receive(
                         object.strength,
                         rules.general.condition_yellow,
                     );
-                    sim.clear_building_anim_slot(building, 7);
-                    sim.clear_building_anim_slot(building, 18);
+                    clear_building_anim_slot(
+                        &mut sim.substrate,
+                        &mut sim.terrain_objects,
+                        &mut sim.fog,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.expiry_listeners,
+                        sim.smudge_grid.as_ref(),
+                        &mut sim.alpha_shapes,
+                        building,
+                        7,
+                    );
+                    clear_building_anim_slot(
+                        &mut sim.substrate,
+                        &mut sim.terrain_objects,
+                        &mut sim.fog,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.expiry_listeners,
+                        sim.smudge_grid.as_ref(),
+                        &mut sim.alpha_shapes,
+                        building,
+                        18,
+                    );
                     sim.set_building_anim_slot(building, 8, damaged, false, 0, rules);
                 }
             }
@@ -2301,7 +2329,15 @@ fn techno_receive(
                     effects,
                 );
             }
-            let _ = radio_receive(sim, techno, sender, msg);
+            let _ = radio_receive(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                techno,
+                sender,
+                msg,
+            );
             RadioResponse::Roger
         }
         // Object5F5339..5382: inherited health query used by depot DOCKING.
@@ -2371,7 +2407,15 @@ fn techno_receive(
         | RadioMessage::SecondaryLockClear
         | RadioMessage::DeploySetNav
         | RadioMessage::QueryReloaded => RadioResponse::None,
-        _ => radio_receive(sim, techno, sender, msg),
+        _ => radio_receive(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            techno,
+            sender,
+            msg,
+        ),
     }
 }
 
@@ -2522,7 +2566,15 @@ fn techno_over_out(
             );
         }
     }
-    let _ = radio_receive(sim, techno, sender, RadioMessage::Break);
+    let _ = radio_receive(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        techno,
+        sender,
+        RadioMessage::Break,
+    );
     RadioResponse::Roger
 }
 
@@ -2547,7 +2599,15 @@ fn techno_tether(
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.airport_bound);
     if airport_bound || entity.seldom.tether.partner().is_some() {
-        return radio_receive(sim, techno, sender, RadioMessage::Tether);
+        return radio_receive(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            techno,
+            sender,
+            RadioMessage::Tether,
+        );
     }
     if let Some(entity) = sim.substrate.entities.get_mut(techno) {
         entity.seldom.tether.attach(from);
@@ -2576,7 +2636,15 @@ fn techno_untether(
         return RadioResponse::None;
     };
     if entity.seldom.tether.partner().is_none() {
-        return radio_receive(sim, techno, sender, RadioMessage::Untether);
+        return radio_receive(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            techno,
+            sender,
+            RadioMessage::Untether,
+        );
     }
     entity.seldom.tether.release();
     if let Some(from) = sender {
@@ -2597,34 +2665,33 @@ fn techno_untether(
 /// message reaches `ObjectClass::Receive_Radio @ 0x005F5320`. Literal13
 /// invokes the shared Mark(2) owner and always answers ROGER (`0x005F5370`).
 fn radio_receive(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
     receiver: u64,
     sender: Option<u64>,
     msg: RadioMessage,
 ) -> RadioResponse {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
     match msg {
-        RadioMessage::Hello => radio_hello(
-            &sim.interner,
-            &sim.house_alliances,
-            &mut sim.substrate,
-            receiver,
-            sender,
-        ),
+        RadioMessage::Hello => radio_hello(interner, alliances, &mut *substrate, receiver, sender),
         RadioMessage::AnimStop => {
             #[cfg(any(test, feature = "test-support"))]
             let sender_state = sender
-                .and_then(|id| sim.substrate.entities.get(id))
+                .and_then(|id| substrate.entities.get(id))
                 .map(|entity| {
                     (
                         entity.lifecycle.cell_marked(),
-                        sim.substrate.occupancy.contains_entity(
+                        substrate.occupancy.contains_entity(
                             entity.position.rx(),
                             entity.position.ry(),
                             entity.stable_id(),
                         ),
                     )
                 });
-            let accepted = Simulation::mark_entity_refresh(&sim.substrate, receiver);
+            let accepted = Simulation::mark_entity_refresh(&*substrate, receiver);
             #[cfg(any(test, feature = "test-support"))]
             super::record_test_event(super::RadioTestEvent::ObjectMarkRefresh {
                 receiver_sid: receiver,
@@ -2641,8 +2708,7 @@ fn radio_receive(
             let Some(from) = sender else {
                 return RadioResponse::None;
             };
-            let removed = sim
-                .substrate
+            let removed = substrate
                 .entities
                 .get_mut(receiver)
                 .and_then(|entity| entity.seldom.radio_contacts.remove(from))
@@ -2653,9 +2719,10 @@ fn radio_receive(
                 sender_sid: from,
             });
             #[cfg(any(test, feature = "test-support"))]
-            sim.trace_lifecycle_for_test(LifecycleTestEvent::BreakReceiverCleared {
-                target: receiver,
-            });
+            trace_lifecycle_for_test(
+                &mut *lifecycle_test_events,
+                LifecycleTestEvent::BreakReceiverCleared { target: receiver },
+            );
             if removed {
                 RadioResponse::Roger
             } else {

@@ -2189,18 +2189,18 @@ mod tests {
             sim.terrain_objects.objects()
         );
         assert!(restored.terrain_objects.get(id).unwrap().object_alive());
-        let mut initializing = GameSnapshot::load(&bytes).unwrap().sim;
-        initializing.restore_after_snapshot_load().unwrap();
-        initializing.rebuild_caches_after_load(grid.clone(), Default::default(), &rules);
-        assert!(initializing.rebuild_dynamic_navigation(&rules));
-        let path = crate::sim::world::path_grid_snapshot(&initializing.path_grid).unwrap();
-        initializing.with_object_placement_scope(|sim| {
+        let mut world = GameSnapshot::load(&bytes).unwrap().sim;
+        world.restore_after_snapshot_load().unwrap();
+        world.rebuild_caches_after_load(grid.clone(), Default::default(), &rules);
+        assert!(world.rebuild_dynamic_navigation(&rules));
+        let path = crate::sim::world::path_grid_snapshot(&world.path_grid).unwrap();
+        world.with_object_placement_scope(|sim| {
             sim.uninit_with_context(id, UninitContext::new(&rules));
         });
-        assert!(initializing.dirty_cells.radar().is_empty());
+        assert!(world.dirty_cells.radar().is_empty());
         assert!(std::sync::Arc::ptr_eq(
             &path,
-            &crate::sim::world::path_grid_snapshot(&initializing.path_grid).unwrap()
+            &crate::sim::world::path_grid_snapshot(&world.path_grid).unwrap()
         ));
         restored.clear_lifecycle_test_events_for_test();
         restored.dirty_cells.clear_radar_for_test();

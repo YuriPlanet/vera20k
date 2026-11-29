@@ -5,6 +5,7 @@
 //! never on render/, ui/, app/, audio/, or net/.
 
 use crate::map::authored_overlay::NativeOverlayMapShape;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::tiberium_cell::tiberium_value;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -12,7 +13,17 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeRegistry;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::particles::gas::initialize_gas_cloud_system;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{
     GROUND_LEVEL_HEIGHT_LEPTONS, LEPTONS_PER_CELL_I32, ground_height_leptons,
@@ -68,24 +79,73 @@ impl Simulation {
     /// `DAT_00A8ED78`. Returns whether this call spent the native ID.
     /// The ordinary particle owner retains the live GasCloudSys and children.
     pub fn construct_post_load_particle_system_id(&mut self, rules: &RuleSet) -> bool {
-        if self.post_load_particle_system_constructed.is_constructed()
-            || self.particle_systems().gas_cloud_system().is_some()
-        {
-            return false;
-        }
-        if self.native_unique_ids.is_none() {
-            return false;
-        }
-        if self.initialize_gas_cloud_system(rules).is_none() {
-            // Rules without GasCloudSys (constructor fixtures) still reserve
-            // its ID. Retail processing always registers GasCloudSys.
-            let _ = self.native_unique_ids.as_mut().unwrap().next_id();
-        }
-        self.post_load_particle_system_constructed
-            .mark_constructed();
-        true
+        construct_post_load_particle_system_id(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.native_unique_ids,
+            &mut self.post_load_particle_system_constructed,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.resolved_terrain.as_ref(),
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            rules,
+        )
     }
+}
 
+/// Spend the GasCloudSys `ParticleSystemClass @ 0x0062DC50` native ID the
+/// first time a post-load setup runs after `Clear_Scene` nulled
+/// `DAT_00A8ED78`. Returns whether this call spent the native ID.
+/// The ordinary particle owner retains the live GasCloudSys and children.
+pub fn construct_post_load_particle_system_id(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    post_load_particle_system_constructed: &mut crate::sim::ore_twinkle::PostLoadGasCloud,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+) -> bool {
+    if post_load_particle_system_constructed.is_constructed()
+        || substrate.particle_systems.gas_cloud_system().is_some()
+    {
+        return false;
+    }
+    if native_unique_ids_slot.as_ref().is_none() {
+        return false;
+    }
+    if initialize_gas_cloud_system(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        terrain,
+        smudge_grid,
+        alpha_shapes,
+        rules,
+    )
+    .is_none()
+    {
+        // Rules without GasCloudSys (constructor fixtures) still reserve
+        // its ID. Retail processing always registers GasCloudSys.
+        let _ = native_unique_ids_slot.as_mut().unwrap().next_id();
+    }
+    post_load_particle_system_constructed.mark_constructed();
+    true
+}
+
+impl Simulation {
     /// Tail of the native post-load setup `FUN_00684C30` (called from
     /// `ScenarioClass::Read_Scenario @ 0x00684620` after `Full_Init`).
     ///
@@ -123,7 +183,20 @@ impl Simulation {
         // `DAT_00A8ED78 == 0` gate at `0x00684FF0`: a generated launch already
         // constructed the object inside the synthetic `Full_Init`'s setup.
         let mut receipt = OreTwinkleReceipt {
-            particle_system_id_consumed: self.construct_post_load_particle_system_id(rules),
+            particle_system_id_consumed: construct_post_load_particle_system_id(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.native_unique_ids,
+                &mut self.post_load_particle_system_constructed,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.resolved_terrain.as_ref(),
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                rules,
+            ),
             ..Default::default()
         };
         let Some(anim_name) = rules.general.ore_twinkle.as_deref() else {

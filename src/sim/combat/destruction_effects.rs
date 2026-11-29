@@ -77,10 +77,12 @@ use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 use super::{ExplosionEffect, SmudgeSpawnRequest};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::particles::spawn::construct_destroy_smoke;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_grid;
 use crate::sim::world::cell_overlay;
@@ -378,37 +380,40 @@ pub(crate) fn ares_set_make_inf_owner(
     selector
 }
 
-impl Simulation {
-    /// The shared low dropped-bomb water gate in Techno ReceiveDamage
-    /// (`0x00702232..0x0070227B`), Unit (`0x00737E78..0x00737EBA`) and
-    /// Infantry (`0x005181B5..0x00518200`). The bomb byte persists after
-    /// landing. GetHeight is relative to the live ground; the cell lookup
-    /// and the subsequent anims use raw Location, not GetCoords or floor Z.
-    /// Original instructions: `python -m tools.native_inspect disasm
-    /// 0x70222E --bytes 96` (also 0x737E78/260, 0x5181B5/255), supported
-    /// retail gamemd.
-    pub(crate) fn dropped_bomb_water_death_location(&self, id: u64) -> Option<AnimWorldCoord> {
-        let entity = self.substrate.entities.get(id)?;
-        if crate::sim::movement::air_movement::current_fly_height(
-            entity,
-            self.resolved_terrain.as_ref(),
-        ) > 10
-            || !entity.was_dropped_as_bomb()
-        {
-            return None;
-        }
-        let location = position_world_coord(&entity.position);
-        (super::detonation_anim::land_at(
-            self,
-            super::ProjectileCoord::new(location.x, location.y, location.z),
-        ) == i32::from(LandType::Water.as_index()))
-        .then_some(AnimWorldCoord {
-            x: location.x,
-            y: location.y,
-            z: location.z,
-        })
+/// The shared low dropped-bomb water gate in Techno ReceiveDamage
+/// (`0x00702232..0x0070227B`), Unit (`0x00737E78..0x00737EBA`) and
+/// Infantry (`0x005181B5..0x00518200`). The bomb byte persists after
+/// landing. GetHeight is relative to the live ground; the cell lookup
+/// and the subsequent anims use raw Location, not GetCoords or floor Z.
+/// Original instructions: `python -m tools.native_inspect disasm
+/// 0x70222E --bytes 96` (also 0x737E78/260, 0x5181B5/255), supported
+/// retail gamemd.
+pub(crate) fn dropped_bomb_water_death_location(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    id: u64,
+) -> Option<AnimWorldCoord> {
+    let entity = entities.get(id)?;
+    if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 10
+        || !entity.was_dropped_as_bomb()
+    {
+        return None;
     }
+    let location = position_world_coord(&entity.position);
+    (super::detonation_anim::land_at(
+        terrain,
+        shared_cell_dummy,
+        super::ProjectileCoord::new(location.x, location.y, location.z),
+    ) == i32::from(LandType::Water.as_index()))
+    .then_some(AnimWorldCoord {
+        x: location.x,
+        y: location.y,
+        z: location.z,
+    })
+}
 
+impl Simulation {
     /// Unit737EBA..737F6B, after the ship-sinking gate: Wake at Location,
     /// then the last SplashList entry five leptons higher. Neither selection
     /// draws RNG; each Anim421EA0 constructor runs before the next one.
@@ -418,7 +423,12 @@ impl Simulation {
         id: u64,
         anims: &mut Vec<ExplosionEffect>,
     ) -> bool {
-        let Some(coord) = self.dropped_bomb_water_death_location(id) else {
+        let Some(coord) = dropped_bomb_water_death_location(
+            &self.substrate.entities,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            id,
+        ) else {
             return false;
         };
         self.emit_death_anim(
@@ -647,7 +657,7 @@ impl Simulation {
         // DieSound selects the global, through750E20's copied-coordinate
         // pool (flags0), at Location+9C rather than the foundation centre.
         if super::world_receiver::callbacks_enabled(&self.receiver_fixture)
-            && super::world_receiver::sound_enabled(self)
+            && super::world_receiver::sound_enabled_in(&self.receiver_fixture)
             && object.die_sounds.is_empty()
             && let Some(sound_id) = rules
                 .general
@@ -838,7 +848,21 @@ impl Simulation {
         }
         // 14. `0x00441D69..0x00441EF6`: one `DestroyParticleSystems=` Smoke
         // system, owned by the building.
-        self.construct_destroy_smoke(building_id, rules);
+        construct_destroy_smoke(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.resolved_terrain,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            building_id,
+            rules,
+        );
         // `0x00441EFC..0x00441F0B`: after the Health 0 write (`0x00441F00`),
         // the killing call's IgnoreDefenses becomes NoSurvivor.
         if ignore_defenses && let Some(building) = self.substrate.entities.get_mut(building_id) {

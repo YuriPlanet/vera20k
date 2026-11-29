@@ -13,11 +13,14 @@ use crate::sim::world::command_schedule::take_due_commands;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::command_schedule::take_frame_commands_for_test;
 use crate::sim::world::command_schedule::transfer_local_commands;
+use crate::sim::world::network_commands::network_command_queues;
+use crate::sim::world::planning::apply_planning_record;
 use crate::sim::world::planning::encode_plan_commit_record;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::planning::encode_plan_connect_record;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::planning::encode_plan_node_delete_record;
+use crate::sim::world::planning::encode_plan_node_delete_record_for_node;
 use crate::sim::world::planning::encode_planning_order_record;
 use crate::sim::world::planning::planning_acknowledge;
 use crate::sim::world::planning::planning_acknowledge_generated;
@@ -27,12 +30,15 @@ use crate::sim::world::planning::planning_detach_actor;
 use crate::sim::world::planning::planning_draw_graph;
 use crate::sim::world::planning::planning_enter_idle;
 use crate::sim::world::planning::planning_has_remaining_nodes;
+use crate::sim::world::planning::planning_hover_node;
 use crate::sim::world::planning::planning_invalid_node_reason;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::planning::planning_node_at_cell;
 use crate::sim::world::planning::planning_node_coords;
 use crate::sim::world::planning::planning_node_exists;
 use crate::sim::world::planning::planning_paths;
+use crate::sim::world::planning::planning_press_refusal;
+use crate::sim::world::planning::planning_release_refused;
 use crate::sim::world::planning::planning_select_partners;
 use crate::sim::world::planning::planning_selection_check;
 use crate::sim::world::planning::planning_selection_refusal;
@@ -335,8 +341,17 @@ fn shared_plan_world() -> (Simulation, RuleSet, InternedId) {
     sim.session.install_network_timing(10);
     sim.session
         .install_shared_house_sources(vec![0, 0], Some(0));
-    sim.network_command_queues()
-        .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1]);
+    network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    )
+    .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1]);
     install_control_grants(
         &mut sim.session,
         &sim.houses,
@@ -453,9 +468,16 @@ fn shared_plan_commit_and_delete_use_source_scope_and_live_actor_charges() {
     assert_eq!(&sim.planning.house_charges[..3], &[0, 2, 1]);
 
     let node = sim.planning.paths[&3].nodes[0];
-    let delete = sim
-        .encode_plan_node_delete_record_for_node(primary, node)
-        .unwrap();
+    let delete = encode_plan_node_delete_record_for_node(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.planning,
+        primary,
+        node,
+    )
+    .unwrap();
     execute_shared_plan(&mut sim, &rules, 1, delete);
     assert!(planning_node_exists(&sim.planning, node));
 
@@ -519,9 +541,16 @@ fn shared_plan_connect_copies_its_sender_and_protects_mixed_nodes() {
     assert_eq!(planning_connect_actors(&sim.planning, &[1]), [1, 2, 3]);
     append_shared(&mut sim, &rules, primary, 1, 1, (16, 15));
     assert_eq!(sim.planning.nodes.len(), 1);
-    let delete = sim
-        .encode_plan_node_delete_record_for_node(primary, node)
-        .unwrap();
+    let delete = encode_plan_node_delete_record_for_node(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.planning,
+        primary,
+        node,
+    )
+    .unwrap();
     execute_shared_plan(&mut sim, &rules, 1, delete.clone());
     assert_eq!(planning_connect_actors(&sim.planning, &[1]), [1, 2, 3]);
     execute_shared_plan(&mut sim, &rules, 0, delete);
@@ -1591,17 +1620,61 @@ fn object_node_sharing_compares_z_and_screen_hit_box_is_half_open() {
     let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
     let point = [x as i32, y as i32];
     assert!(
-        sim.planning_hover_node(owner, &[], [point[0] - 8, point[1] - 8])
-            .is_some()
+        planning_hover_node(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            owner,
+            &[],
+            [point[0] - 8, point[1] - 8]
+        )
+        .is_some()
     );
     assert!(
-        sim.planning_hover_node(owner, &[], [point[0] + 8, point[1]])
-            .is_none()
+        planning_hover_node(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            owner,
+            &[],
+            [point[0] + 8, point[1]]
+        )
+        .is_none()
     );
-    let node = sim.planning_hover_node(owner, &[], point).unwrap();
-    let delete = sim
-        .encode_plan_node_delete_record_for_node(owner, node)
-        .unwrap();
+    let node = planning_hover_node(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.planning,
+        owner,
+        &[],
+        point,
+    )
+    .unwrap();
+    let delete = encode_plan_node_delete_record_for_node(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.planning,
+        owner,
+        node,
+    )
+    .unwrap();
     assert_eq!(
         super::read_target(&delete, 0),
         Some(crate::sim::command::MegaMissionTarget::Object { id: 3 })
@@ -1680,7 +1753,18 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
         None,
     )
     .unwrap();
-    assert!(!sim.apply_planning_record(
+    assert!(!apply_planning_record(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.planning,
         None,
         "Americans".into(),
         &record,
@@ -1723,7 +1807,18 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
         None,
     )
     .unwrap();
-    assert!(!sim.apply_planning_record(
+    assert!(!apply_planning_record(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.planning,
         None,
         "Americans".into(),
         &record,
@@ -1923,7 +2018,18 @@ fn cell_attack_and_area_guard_tails_are_terminal_for_append() {
         )
         .unwrap();
         sim.lifecycle_outputs.clear_for_test();
-        assert!(!sim.apply_planning_record(
+        assert!(!apply_planning_record(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.planning,
             None,
             "Americans".into(),
             &record,
@@ -1989,7 +2095,23 @@ fn enter_tail_refuses_append_with_post_terminating_command() {
         None,
     )
     .unwrap();
-    assert!(!sim.apply_planning_record(None, "Americans".into(), &record, &rules));
+    assert!(!apply_planning_record(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.planning,
+        None,
+        "Americans".into(),
+        &record,
+        &rules
+    ));
     assert_eq!(sim.planning.paths[&1].nodes.len(), 1);
     assert_eq!(
         sim.lifecycle_outputs.as_slice(),
@@ -3162,15 +3284,109 @@ fn press_refusals_and_hover_follow_the_selected_paths() {
     assert_eq!(planning_invalid_node_reason(&sim.planning, &[3], 3), None);
 
     let last = point(&sim, 3);
-    assert_eq!(sim.planning_press_refusal(&[1], last), Some(InvalidNode));
-    assert_eq!(sim.planning_hover_node(owner, &[1], last), None);
-    assert!(sim.planning_release_refused(&[1], last));
+    assert_eq!(
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[1],
+            last
+        ),
+        Some(InvalidNode)
+    );
+    assert_eq!(
+        planning_hover_node(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            owner,
+            &[1],
+            last
+        ),
+        None
+    );
+    assert!(planning_release_refused(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.planning,
+        &[1],
+        last
+    ));
     let first = point(&sim, 1);
-    assert_eq!(sim.planning_press_refusal(&[1], first), None);
-    assert_eq!(sim.planning_hover_node(owner, &[1], first), Some(1));
-    assert!(!sim.planning_release_refused(&[1], first));
+    assert_eq!(
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[1],
+            first
+        ),
+        None
+    );
+    assert_eq!(
+        planning_hover_node(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            owner,
+            &[1],
+            first
+        ),
+        Some(1)
+    );
+    assert!(!planning_release_refused(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.planning,
+        &[1],
+        first
+    ));
     // A node hit skips 639DA0, so an aircraft without a token passes.
-    assert_eq!(sim.planning_press_refusal(&[4, 5], first), None);
+    assert_eq!(
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[4, 5],
+            first
+        ),
+        None
+    );
     // Radar653CD1 calls639DA0 directly: even a tactical node that admits
     // this selection cannot bypass the radar's selection-only check.
     assert_eq!(
@@ -3184,13 +3400,66 @@ fn press_refusals_and_hover_follow_the_selected_paths() {
 
     // 639DA0 with no node hit: the first object that cannot use waypoints.
     let open = [first[0] + 200, first[1] + 200];
-    assert_eq!(sim.planning_press_refusal(&[1, 3], open), None);
     assert_eq!(
-        sim.planning_press_refusal(&[1, 5, 4], open),
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[1, 3],
+            open
+        ),
+        None
+    );
+    assert_eq!(
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[1, 5, 4],
+            open
+        ),
         Some(NoBuildings)
     );
-    assert_eq!(sim.planning_press_refusal(&[4, 5], open), Some(NoAircraft));
-    assert_eq!(sim.planning_press_refusal(&[1, 99], open), Some(NoUnknowns));
+    assert_eq!(
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[4, 5],
+            open
+        ),
+        Some(NoAircraft)
+    );
+    assert_eq!(
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[1, 99],
+            open
+        ),
+        Some(NoUnknowns)
+    );
 
     // The press and release loops hit every house's nodes; the hover keeps
     // only own ones.
@@ -3201,9 +3470,52 @@ fn press_refusals_and_hover_follow_the_selected_paths() {
         .unwrap()
         .set_owner_for_test(rival);
     let foreign = point(&sim, 4);
-    assert_eq!(sim.planning_hover_node(owner, &[], foreign), None);
-    assert_eq!(sim.planning_press_refusal(&[1], foreign), Some(InvalidNode));
-    assert_eq!(sim.planning_press_refusal(&[4], foreign), None);
+    assert_eq!(
+        planning_hover_node(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            owner,
+            &[],
+            foreign
+        ),
+        None
+    );
+    assert_eq!(
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[1],
+            foreign
+        ),
+        Some(InvalidNode)
+    );
+    assert_eq!(
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[4],
+            foreign
+        ),
+        None
+    );
 
     // A loop (token+0x94) refuses every node until the plan is cleared.
     let connect = encode_plan_connect_record(
@@ -3225,7 +3537,21 @@ fn press_refusals_and_hover_follow_the_selected_paths() {
         planning_invalid_node_reason(&sim.planning, &[1], 1),
         Some(1)
     );
-    assert_eq!(sim.planning_press_refusal(&[1], first), Some(InvalidNode));
+    assert_eq!(
+        planning_press_refusal(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            &[1],
+            first
+        ),
+        Some(InvalidNode)
+    );
 }
 
 /// TechnoClass::Enter_Idle_Mode asks vt+0x430 before the node start
@@ -3283,7 +3609,7 @@ struct PlanningMode;
 impl crate::sim::world::LocalPlanningBoundary for PlanningMode {
     fn leave_planning(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         _: &RuleSet,
     ) -> Option<crate::sim::command::CommandEnvelope> {
         None

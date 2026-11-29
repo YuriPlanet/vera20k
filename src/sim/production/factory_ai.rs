@@ -194,7 +194,7 @@ fn exit_finished_object(
             // and Aircraft clear in Exit_Object's prelude.
             //4501A4 reads after exit. A consumed wall is still retained at
             //its constructor Location until the frame's shared725C70 drain.
-            let object = BuiltObject::capture(sim, product);
+            let object = BuiltObject::capture(&sim.substrate.entities, product);
             record_last_built(
                 &sim.interner,
                 &mut sim.sound_events,

@@ -11,6 +11,8 @@ use crate::sim::world::command_schedule::take_due_commands;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_map_services::set_input_delay_ticks;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_size_height_for_test;
 
 /// Retail rules on the flat arena, with a human Americans House.
 fn retail_arena() -> Option<(Simulation, RuleSet, PathGrid)> {
@@ -42,7 +44,7 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
         base: 64,
         ..crate::sim::arena_fixture::OPEN_PLAYFIELD
     }));
-    sim.set_playfield_size_height_for_test(Some(64));
+    set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(64));
     set_input_delay_ticks(&mut sim.input_delay_ticks, 0);
     for (kind, house, cell) in [
         ("GAPOWR", "Americans", (40, 48)),
@@ -262,7 +264,7 @@ fn aircraft_uncached_airborne_sight_uses_raw_type_range_and_skips_zero() {
             base: 50,
             ..crate::sim::arena_fixture::OPEN_PLAYFIELD
         }));
-        sim.set_playfield_size_height_for_test(Some(50));
+        set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(50));
         *sim.fog = vision::FogState::new(128, 128);
         let id = sim
             .spawn_object(kind, "Americans", 75, 50, 0, &rules)

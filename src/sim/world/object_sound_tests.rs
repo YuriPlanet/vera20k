@@ -521,7 +521,13 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
         stopped: std::cell::Cell<bool>,
     }
     impl crate::sim::world::SoundBoundary for StopBoundary {
-        fn consume(&mut self, sim: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(
+            &mut self,
+            sim: crate::sim::world::ClientWorld<'_>,
+            _: &RuleSet,
+            events: &[SimSoundEvent],
+        ) {
+            let sim = sim.world_for_test();
             for event in events.iter().skip(self.delivered.get()) {
                 if matches!(event, SimSoundEvent::AnimationStopped { anim_id, .. }
                     if *anim_id == ambient_sound_owner(self.id))

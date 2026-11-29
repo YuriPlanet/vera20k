@@ -19,6 +19,7 @@ use super::production_tech::{
 };
 use super::production_types::*;
 use super::wall_placement;
+use crate::sim::ares_firestorm::ares_firestorm_placement_shadow;
 use crate::sim::building_upgrades::can_install_building_upgrade;
 use crate::sim::cell_rect::PlayfieldBounds;
 #[cfg(feature = "debug-tools")]
@@ -133,7 +134,18 @@ pub fn placement_preview_for_owner_with_overlays(
             } else {
                 (!obj.wall || wall_overlay_id.is_some())
                     && crate::sim::build_site::is_clear_to_build(
-                        sim,
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
                         rules,
                         overlay_registry,
                         query.lookup((cx as i16, cy as i16)),
@@ -173,7 +185,19 @@ pub fn placement_preview_for_owner_with_overlays(
             .then(|| owner_id.zip(native_cells.as_ref()))
             .flatten()
             .map(|(owner_id, query)| {
-                sim.ares_firestorm_placement_shadow(
+                ares_firestorm_placement_shadow(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
                     obj,
                     (rx, ry),
                     owner_id,
@@ -191,7 +215,18 @@ pub fn placement_preview_for_owner_with_overlays(
         match (owner_id, wall_overlay_id, overlay_registry) {
             (Some(owner_id), Some(overlay_id), Some(registry)) if obj.wall => {
                 wall_placement::autofill_cells(
-                    sim,
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
                     rules,
                     registry,
                     obj,
@@ -665,7 +700,7 @@ pub(crate) fn place_production_with_overlays<'k>(
     );
     // Original4FB4B7 records the successful build after FirstContact BREAK,
     // not during CompletedProduction4FB2A1 or its C message4FB2AD.
-    let object = super::factory_lifecycle::BuiltObject::capture(sim, new_sid);
+    let object = super::factory_lifecycle::BuiltObject::capture(&sim.substrate.entities, new_sid);
     super::factory_lifecycle::record_last_built(
         &sim.interner,
         &mut sim.sound_events,

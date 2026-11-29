@@ -29,6 +29,8 @@ use crate::sim::world::lifecycle_tests::{insert_entity, install_common_raw_terra
 use crate::sim::world::sim_map_services::set_input_delay_ticks;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::sim_state_access::retain_process_state_for_load;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_size_height_for_test;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 
@@ -54,7 +56,7 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
         base: 64,
         ..crate::sim::arena_fixture::OPEN_PLAYFIELD
     }));
-    sim.set_playfield_size_height_for_test(Some(64));
+    set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(64));
     set_input_delay_ticks(&mut sim.input_delay_ticks, 0);
     for (kind, house, cell) in [
         ("GAPOWR", "Americans", (40, 48)),

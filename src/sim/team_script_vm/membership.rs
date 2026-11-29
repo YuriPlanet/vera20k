@@ -50,6 +50,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::team_ai::team_target_xy;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 
 /// `Recruit`'s penalty on a candidate outside the team's group, added to
 /// the squared distance (`0x006EABFA`).
@@ -229,111 +230,111 @@ pub(crate) fn team_type_can_recruit(
     true
 }
 
-impl Simulation {
-    /// `TeamClass::Can_Add @ 0x006EA610`: whether `entity_id` may join team
-    /// `team_id`, and the TaskForce entry it counts against, the first of
-    /// its type. A `constrained` add (mind control's `0x006EA4F0`) skips the
-    /// type and count tests; with no entry of its type the answer is the
-    /// entry count.
-    ///
-    /// In order, it refuses: a member of this team; an object not active
-    /// (`+0x90`), at zero Health or in limbo (`+0x81`; `ScenarioInit` is 0
-    /// in play); another house's; one in radio contact, unless an
-    /// `AirportBound=` aircraft (`0x0065AE30`); one of no entry's type; one
-    /// on a mission MissionControl does not let recruit (`0x005B36E0`); one
-    /// whose map recruit byte (`+0x421`) is clear, for a TeamType that is
-    /// not `Autocreate=`; one whose team recruit byte (`+0x422`) is clear,
-    /// for an `Autocreate=` TeamType, unless an aircraft or the team's
-    /// current action is 8 (Unload); one seeking a building's entry
-    /// (`0x004E0080`, [`crate::sim::building_entry`]); one draining
-    /// (`+0x1CC`) or in a tank bunker (`+0x2E4`); a member of a team whose
-    /// TeamType's `Priority=` is not lower (signed); an armed aircraft out
-    /// of ammo (`+0x2FC`); one whose entry is full (signed); and one a
-    /// Magnetron holds (`+0x2B0`, `0x006EA841`).
-    pub(crate) fn team_can_add(
-        &self,
-        team_id: u64,
-        entity_id: u64,
-        constrained: bool,
-        rules: &RuleSet,
-    ) -> Option<usize> {
-        let vm = &self.team_script_vm;
-        let team = vm.teams.get(&team_id)?;
-        let current_team = vm.member_team.get(&entity_id).copied();
-        if current_team == Some(team_id) {
-            return None;
-        }
-        let entity = self.substrate.entities.get(entity_id)?;
-        if !entity.lifecycle.object_alive()
-            || entity.health.current() == 0
-            || (entity.lifecycle.in_limbo() && !self.object_placement_scope_active())
-            || entity.owner() != team.owner
-        {
-            return None;
-        }
-        let aircraft = entity.category() == EntityCategory::Aircraft;
-        let object = self.object_type(entity.type_ref(), rules)?;
-        if !entity.seldom.radio_contacts.is_empty() && !(aircraft && object.airport_bound) {
-            return None;
-        }
-        let entries = vm.task_force_entries(team);
-        let member_type = member_type_identity(entity);
-        let slot = entries
-            .iter()
-            .position(|entry| entry.member_type == member_type)
-            .unwrap_or(entries.len());
-        if slot == entries.len() && !constrained {
-            return None;
-        }
-        if !crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective()) {
-            return None;
-        }
-        let metadata = team.team_type_id.and_then(|id| vm.team_type_ini.get(&id));
-        let autocreate = metadata.is_some_and(|metadata| metadata.autocreate);
-        if !entity.seldom.base_defense_response.recruitable_a() && !autocreate {
-            return None;
-        }
-        let unloading = script_action_at(vm.scripts.get(&team.script_id), team.cursor)
-            .is_some_and(|action| action.action_id == 8);
-        if !entity.seldom.base_defense_response.recruitable_b()
-            && autocreate
-            && !(unloading || aircraft)
-        {
-            return None;
-        }
-        // `0x006EA79B..0x006EA7A4`: one seeking a building's entry.
-        if entity.seldom.building_entry.seeking() {
-            return None;
-        }
-        if entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some() {
-            return None;
-        }
-        if let Some(current) = current_team.and_then(|id| vm.teams.get(&id))
-            && vm.priority(current) >= vm.priority(team)
-        {
-            return None;
-        }
-        if aircraft
-            && crate::sim::combat::combat_weapon::weapon_for_index(
-                object,
-                entity.veterancy.rank(),
-                0,
-            )
+/// `TeamClass::Can_Add @ 0x006EA610`: whether `entity_id` may join team
+/// `team_id`, and the TaskForce entry it counts against, the first of
+/// its type. A `constrained` add (mind control's `0x006EA4F0`) skips the
+/// type and count tests; with no entry of its type the answer is the
+/// entry count.
+///
+/// In order, it refuses: a member of this team; an object not active
+/// (`+0x90`), at zero Health or in limbo (`+0x81`; `ScenarioInit` is 0
+/// in play); another house's; one in radio contact, unless an
+/// `AirportBound=` aircraft (`0x0065AE30`); one of no entry's type; one
+/// on a mission MissionControl does not let recruit (`0x005B36E0`); one
+/// whose map recruit byte (`+0x421`) is clear, for a TeamType that is
+/// not `Autocreate=`; one whose team recruit byte (`+0x422`) is clear,
+/// for an `Autocreate=` TeamType, unless an aircraft or the team's
+/// current action is 8 (Unload); one seeking a building's entry
+/// (`0x004E0080`, [`crate::sim::building_entry`]); one draining
+/// (`+0x1CC`) or in a tank bunker (`+0x2E4`); a member of a team whose
+/// TeamType's `Priority=` is not lower (signed); an armed aircraft out
+/// of ammo (`+0x2FC`); one whose entry is full (signed); and one a
+/// Magnetron holds (`+0x2B0`, `0x006EA841`).
+pub(crate) fn team_can_add(
+    object_placement_scope_depth: u32,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    team_id: u64,
+    entity_id: u64,
+    constrained: bool,
+    rules: &RuleSet,
+) -> Option<usize> {
+    let vm = teams;
+    let team = vm.teams.get(&team_id)?;
+    let current_team = vm.member_team.get(&entity_id).copied();
+    if current_team == Some(team_id) {
+        return None;
+    }
+    let entity = entities.get(entity_id)?;
+    if !entity.lifecycle.object_alive()
+        || entity.health.current() == 0
+        || (entity.lifecycle.in_limbo()
+            && !object_placement_scope_active(object_placement_scope_depth))
+        || entity.owner() != team.owner
+    {
+        return None;
+    }
+    let aircraft = entity.category() == EntityCategory::Aircraft;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    if !entity.seldom.radio_contacts.is_empty() && !(aircraft && object.airport_bound) {
+        return None;
+    }
+    let entries = vm.task_force_entries(team);
+    let member_type = member_type_identity(entity);
+    let slot = entries
+        .iter()
+        .position(|entry| entry.member_type == member_type)
+        .unwrap_or(entries.len());
+    if slot == entries.len() && !constrained {
+        return None;
+    }
+    if !crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective()) {
+        return None;
+    }
+    let metadata = team.team_type_id.and_then(|id| vm.team_type_ini.get(&id));
+    let autocreate = metadata.is_some_and(|metadata| metadata.autocreate);
+    if !entity.seldom.base_defense_response.recruitable_a() && !autocreate {
+        return None;
+    }
+    let unloading = script_action_at(vm.scripts.get(&team.script_id), team.cursor)
+        .is_some_and(|action| action.action_id == 8);
+    if !entity.seldom.base_defense_response.recruitable_b()
+        && autocreate
+        && !(unloading || aircraft)
+    {
+        return None;
+    }
+    // `0x006EA79B..0x006EA7A4`: one seeking a building's entry.
+    if entity.seldom.building_entry.seeking() {
+        return None;
+    }
+    if entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some() {
+        return None;
+    }
+    if let Some(current) = current_team.and_then(|id| vm.teams.get(&id))
+        && vm.priority(current) >= vm.priority(team)
+    {
+        return None;
+    }
+    if aircraft
+        && crate::sim::combat::combat_weapon::weapon_for_index(object, entity.veterancy.rank(), 0)
             .and_then(|record| record.weapon_id)
             .is_some()
-            && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
-        {
-            return None;
-        }
-        if !constrained && team.slot_counts[slot] >= entries[slot].count {
-            return None;
-        }
-        if entity.lift.source().is_some() {
-            return None;
-        }
-        Some(slot)
+        && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
+    {
+        return None;
     }
+    if !constrained && team.slot_counts[slot] >= entries[slot].count {
+        return None;
+    }
+    if entity.lift.source().is_some() {
+        return None;
+    }
+    Some(slot)
+}
 
+impl Simulation {
     /// `TeamClass::Add_Member @ 0x006EA500`: after [`Self::team_can_add`],
     /// the object leaves its old team, counts against its entry (not when
     /// `constrained`), joins the head of the list, initiated only as the
@@ -349,7 +350,16 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(slot) = self.team_can_add(team_id, entity_id, constrained, rules) else {
+        let Some(slot) = team_can_add(
+            self.object_placement_scope_depth(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.team_script_vm,
+            team_id,
+            entity_id,
+            constrained,
+            rules,
+        ) else {
             return false;
         };
         if let Some(old_team) = self.team_script_vm.member_team.get(&entity_id).copied() {
@@ -679,7 +689,19 @@ impl Simulation {
                 matches: true,
             })
         };
-        let can_add = |id| self.team_can_add(team_id, id, false, rules).is_some();
+        let can_add = |id| {
+            team_can_add(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                id,
+                false,
+                rules,
+            )
+            .is_some()
+        };
         let winner = if let Some(typed) = walks.typed(class, owned) {
             debug_assert!(
                 !crate::sim::touch_log::live_read_check_enabled()

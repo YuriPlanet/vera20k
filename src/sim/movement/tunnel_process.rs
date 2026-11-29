@@ -43,6 +43,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::burrowing::live_cell_allows_burrowing;
 use crate::sim::movement::foot_coordinate::foot_should_be_on_bridge;
 use crate::sim::movement::foot_path::estimate_zone_cost_in_query;
 use crate::sim::occupancy::OccupancyGrid;
@@ -52,8 +53,11 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::map_size_diamond;
+use crate::sim::world::world_orders::house_is_human_player;
 
 /// The AnimClass constructor's draw flags the dig anim passes (`0x600`).
 const DIG_ANIM_DRAW_FLAGS: u32 = 0x600;
@@ -526,7 +530,15 @@ impl Simulation {
             }
         }
         // 0x007290F6..0x0072918F, the owner test `0x0050B6F0`.
-        self.deselect_over_player_shroud(id, Self::house_is_human_player);
+        deselect_over_player_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            self.resolved_terrain.as_ref(),
+            id,
+            |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
+        );
         tunnel_damage_smoke(
             &mut self.substrate,
             &self.interner,
@@ -821,14 +833,26 @@ impl Simulation {
         tunnel_set_speed_fraction(&mut self.substrate.entities, id, false);
         tunnel_set_state(&mut self.substrate.entities, id, TunnelState::DiggingOut);
     }
+}
 
-    /// The burrow test at the Cell `cell` names, on the map's canonical cells.
-    pub(crate) fn tunnel_cell_allows_burrowing(&self, cell: (i16, i16)) -> bool {
-        self.resolved_terrain.as_ref().is_none_or(|terrain| {
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            self.cell_allows_burrowing(&cells, cells.lookup(cell))
-        })
-    }
+/// The burrow test at the Cell `cell` names, on the map's canonical cells.
+pub(crate) fn tunnel_cell_allows_burrowing(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cell: (i16, i16),
+) -> bool {
+    resolved_terrain.is_none_or(|terrain| {
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        live_cell_allows_burrowing(
+            playfield_bounds,
+            occupancy,
+            terrain_objects,
+            &cells,
+            cells.lookup(cell),
+        )
+    })
 }
 
 /// `UnitClass::AStarAttempt @ 0x00746000`, whether a Tunnel Unit digs to
@@ -920,94 +944,105 @@ fn tunnel_should_dig(
     .map_or(true, |cost| cost > 15)
 }
 
-impl Simulation {
-    /// The Unit setter's Tunnel arm (`0x007427C0..0x00742C14`), after its
-    /// Teleporter arm: a Unit whose active locomotor is an idle Tunnel at
-    /// height 0 keeps it when the trip is one to dig ([`Self::tunnel_should_dig`])
-    /// between two cells that allow burrowing ([`Self::cell_allows_burrowing`],
-    /// CellClass `0x00486FF0`)
-    /// to a destination off any bridge. Otherwise a fresh Drive suspends the
-    /// Tunnel (`0x00742833..0x00742BE3`) and drives the trip; the FootClass::AI
-    /// tail ends that Drive once it may end. Tunnel has no IPiggyback, so the
-    /// arm's END of an active piggyback never applies.
-    ///
-    /// RESIDUAL: the new Drive's Force_New_Slope with the owner Cell's slope
-    /// (ILocomotion +0x7C, `0x00742BE3`) is not ported; the Drive keeps its
-    /// constructor's slope state. Effect: a Tunnel Unit that starts a drive
-    /// on a slope draws flat until its next slope change. Mod-only.
-    pub(crate) fn unit_tunnel_arm(
-        &mut self,
-        id: u64,
-        requested: crate::sim::components::NavTargetRef,
-        rules: &RuleSet,
-    ) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if actor.category() != crate::map::entities::EntityCategory::Unit
-            || !tunnel_runtime(&self.substrate.entities, id)
-                .is_some_and(|runtime| !runtime.is_moving())
-            || tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id) != 0
-        {
-            return;
-        }
-        // The destination's own coordinate (vt+0x48, `0x007428B0`).
-        let cells = self
-            .resolved_terrain
-            .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let Some(destination) = super::ground_pose::target_get_coords(
-            requested.into(),
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            cells.as_ref(),
-        ) else {
-            return;
-        };
-        let Some(location) =
-            tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        let from = ((location.x / 256) as i16, (location.y / 256) as i16);
-        let to = ((destination.x / 256) as i16, (destination.y / 256) as i16);
-        // vt+0xBC, ShouldBeOnBridge(false) (`0x004DDC40`).
-        let on_bridge =
-            foot_should_be_on_bridge(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-                .unwrap_or(false);
-        let to_bridge = self.resolved_terrain.as_ref().is_some_and(|terrain| {
-            terrain.native_cell_flags(terrain.native_cell_identity(to)) & 0x100 != 0
-        });
-        let digs = !on_bridge
-            && !to_bridge
-            && self.tunnel_cell_allows_burrowing(from)
-            && self.tunnel_cell_allows_burrowing(to)
-            && tunnel_should_dig(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.entities,
-                &self.interner,
-                &self.team_script_vm,
-                &self.houses,
-                self.zone_grid.as_ref(),
-                self.resolved_terrain.as_ref(),
-                id,
-                from,
-                to,
-                rules,
-            );
-        if digs {
-            return;
-        }
-        let frame = self.session.binary_frame();
-        if let Some(locomotor) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|actor| actor.locomotor.as_mut())
-        {
-            locomotor.begin_piggyback(crate::rules::locomotor_type::LocomotorKind::Drive, frame);
-        }
+/// The Unit setter's Tunnel arm (`0x007427C0..0x00742C14`), after its
+/// Teleporter arm: a Unit whose active locomotor is an idle Tunnel at
+/// height 0 keeps it when the trip is one to dig ([`Self::tunnel_should_dig`])
+/// between two cells that allow burrowing ([`Self::live_cell_allows_burrowing`],
+/// CellClass `0x00486FF0`)
+/// to a destination off any bridge. Otherwise a fresh Drive suspends the
+/// Tunnel (`0x00742833..0x00742BE3`) and drives the trip; the FootClass::AI
+/// tail ends that Drive once it may end. Tunnel has no IPiggyback, so the
+/// arm's END of an active piggyback never applies.
+///
+/// RESIDUAL: the new Drive's Force_New_Slope with the owner Cell's slope
+/// (ILocomotion +0x7C, `0x00742BE3`) is not ported; the Drive keeps its
+/// constructor's slope state. Effect: a Tunnel Unit that starts a drive
+/// on a slope draws flat until its next slope change. Mod-only.
+pub(crate) fn unit_tunnel_arm(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    requested: crate::sim::components::NavTargetRef,
+    rules: &RuleSet,
+) {
+    let Some(actor) = entities.get(id) else {
+        return;
+    };
+    if actor.category() != crate::map::entities::EntityCategory::Unit
+        || !tunnel_runtime(&*entities, id).is_some_and(|runtime| !runtime.is_moving())
+        || tunnel_height(&*entities, resolved_terrain, id) != 0
+    {
+        return;
+    }
+    // The destination's own coordinate (vt+0x48, `0x007428B0`).
+    let cells = resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let Some(destination) = super::ground_pose::target_get_coords(
+        requested.into(),
+        &*entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    ) else {
+        return;
+    };
+    let Some(location) = tunnel_location(&*entities, resolved_terrain, id) else {
+        return;
+    };
+    let from = ((location.x / 256) as i16, (location.y / 256) as i16);
+    let to = ((destination.x / 256) as i16, (destination.y / 256) as i16);
+    // vt+0xBC, ShouldBeOnBridge(false) (`0x004DDC40`).
+    let on_bridge = foot_should_be_on_bridge(&*entities, resolved_terrain, id).unwrap_or(false);
+    let to_bridge = resolved_terrain.is_some_and(|terrain| {
+        terrain.native_cell_flags(terrain.native_cell_identity(to)) & 0x100 != 0
+    });
+    let digs = !on_bridge
+        && !to_bridge
+        && tunnel_cell_allows_burrowing(
+            playfield_bounds,
+            occupancy,
+            terrain_objects,
+            resolved_terrain,
+            from,
+        )
+        && tunnel_cell_allows_burrowing(
+            playfield_bounds,
+            occupancy,
+            terrain_objects,
+            resolved_terrain,
+            to,
+        )
+        && tunnel_should_dig(
+            playfield_bounds,
+            playfield_size_height,
+            &*entities,
+            interner,
+            teams,
+            houses,
+            zone_grid,
+            resolved_terrain,
+            id,
+            from,
+            to,
+            rules,
+        );
+    if digs {
+        return;
+    }
+    let frame = binary_frame;
+    if let Some(locomotor) = entities
+        .get_mut(id)
+        .and_then(|actor| actor.locomotor.as_mut())
+    {
+        locomotor.begin_piggyback(crate::rules::locomotor_type::LocomotorKind::Drive, frame);
     }
 }

@@ -2701,7 +2701,7 @@ fn advance_one_simulation_frame(
         // Only Ares bounty or ProduceCashDisplay sums emit text, so this runs in every game.
         let flying_credits = &state.match_state.match_presentation.flying_credits;
         let mut queue_bounty =
-            |sim: &crate::sim::world::Simulation,
+            |sim: crate::sim::world::ClientWorld<'_>,
              rules: &crate::rules::ruleset::RuleSet,
              text: crate::sim::bounty::BountyText| {
                 flying_credits.borrow_mut().admit(sim, rules, text);
@@ -3033,7 +3033,7 @@ fn finish_simulation_frame(
                                     ))
                                     && quiet.admit(event, radar_frame)
                             }),
-                        sim,
+                        sim.client_world(),
                         rules,
                         local_owner_name.as_deref(),
                         &mut admit_radar,
@@ -3241,7 +3241,7 @@ fn finish_simulation_frame(
                             ))
                             && quiet.admit(event, radar_frame)
                     }),
-                sim,
+                sim.client_world(),
                 &resources.rules,
                 local_owner_name.as_deref(),
                 &mut admit_radar,

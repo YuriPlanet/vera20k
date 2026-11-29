@@ -220,7 +220,16 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
             sim.session
                 .set_binary_frame_for_test(int(&row["frame"]) as u32);
             match stage {
-                "grant" => superweapon::grant_provided_supers(&mut sim, &rules, owner),
+                "grant" => superweapon::grant_provided_supers(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &sim.power_states,
+                    &mut sim.super_weapons,
+                    &rules,
+                    owner,
+                ),
                 "before_elapsed_ai" | "elapsed_ai" => {
                     superweapon::tick_house_superweapon_instances(
                         &mut sim,

@@ -404,7 +404,19 @@ fn original_64_slot_expiry_controls_and_actual_sprite_frame_histories() {
                 );
             }
         } else if case["scalar_clear"] == true {
-            sim.clear_building_anim_slot(id, integer(&case["slot"]) as u8);
+            clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                id,
+                integer(&case["slot"]) as u8,
+            );
         } else {
             sim.building_anim_pointer_expired(expired, &rules);
         }
@@ -443,7 +455,18 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             .find(|r| r["input"]["building"] == row["building"])
             .unwrap();
         let (mut sim, rules, id, _) = scene(&golden, fixture);
-        sim.clear_all_building_anim_slots(id);
+        clear_all_building_anim_slots(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            id,
+        );
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.begin_building_body(
             crate::sim::building_construction::BuildingBodyMode::Idle,

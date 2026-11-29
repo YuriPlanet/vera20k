@@ -228,7 +228,7 @@ mod tests {
         sim::{
             combat::{KillCallback, KillSource},
             house_state::HouseState,
-            world::UninitContext,
+            world::{ClientWorld, UninitContext},
         },
     };
     use std::cell::RefCell;
@@ -328,7 +328,7 @@ mod tests {
             "opposite ally bit does not block bounty"
         );
         let events = RefCell::new(Vec::new());
-        let mut observe = |sim: &Simulation, _: &RuleSet, text: BountyText| {
+        let mut observe = |sim: ClientWorld<'_>, _: &RuleSet, text: BountyText| {
             events
                 .borrow_mut()
                 .push((text, sim.entities().get(text.entity_id).unwrap().owner()));

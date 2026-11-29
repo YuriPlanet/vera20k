@@ -24,6 +24,7 @@ use crate::rules::weapon_type::WeaponType;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::weapon_attach_effects_allow;
 use crate::sim::bomb::bomb_detachable;
+use crate::sim::capture_manager::can_capture;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::ground_pose::{
     object_center_xy, position_world_coord, query_object_cell,
@@ -772,7 +773,10 @@ impl FireQuery for WorldQuery<'_, '_> {
                         overlay_grid: subject.world.overlay_grid.as_ref(),
                         overlay_registry: Some(subject.rules.overlay_registry()),
                         alliances: subject.fog.map(|fog| fog.alliances),
-                        buildings: Some(line_of_fire::CellBuildings::of(subject.world)),
+                        buildings: Some(line_of_fire::CellBuildings::of(
+                            &subject.world.substrate.occupancy,
+                            &subject.world.substrate.entities,
+                        )),
                     },
                     Some(&subject.world.substrate.entities),
                 )
@@ -802,7 +806,10 @@ impl FireQuery for WorldQuery<'_, '_> {
                         overlay_grid: subject.world.overlay_grid.as_ref(),
                         overlay_registry: Some(subject.rules.overlay_registry()),
                         alliances: subject.fog.map(|fog| fog.alliances),
-                        buildings: Some(line_of_fire::CellBuildings::of(subject.world)),
+                        buildings: Some(line_of_fire::CellBuildings::of(
+                            &subject.world.substrate.occupancy,
+                            &subject.world.substrate.entities,
+                        )),
                     },
                 )
             }),
@@ -1032,11 +1039,14 @@ impl FireQuery for WorldQuery<'_, '_> {
     fn can_capture(&mut self) -> bool {
         let subject = self.subject;
         match subject.target {
-            Some(TargetKind::Entity(id)) => {
-                subject
-                    .world
-                    .can_capture(subject.firer.stable_id(), id, subject.rules)
-            }
+            Some(TargetKind::Entity(id)) => can_capture(
+                &subject.world.substrate.entities,
+                &subject.world.interner,
+                subject.world.session.binary_frame(),
+                subject.firer.stable_id(),
+                id,
+                subject.rules,
+            ),
             _ => false,
         }
     }

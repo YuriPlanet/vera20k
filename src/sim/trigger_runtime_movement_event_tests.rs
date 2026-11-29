@@ -13,6 +13,7 @@ use crate::sim::team_script_vm::{
     TeamScriptAction, TeamScriptDefinition, TeamScriptMember, TeamTaskForceDefinition,
     TeamTaskForceEntry, TeamTypeDefinition,
 };
+use crate::sim::trigger_runtime::events::has_occurred;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::install_session_admission;
 use crate::sim::world::intern_rule_type_ids;
@@ -526,7 +527,16 @@ fn twelve_original_team_predicates_keep_type_head_leaving_house_and_persistence_
         let before = rng(&sim);
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let mut call = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: raised,
@@ -609,13 +619,38 @@ fn fourteen_original_near_waypoint_distance_controls_reuse_the_numeric_owner() {
             ..Default::default()
         };
         assert_eq!(
-            sim.has_occurred(0, input, Some(houses[0]), &mut persistence, &rules, live),
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
+                0,
+                input,
+                Some(houses[0]),
+                &mut persistence,
+                &rules,
+                live
+            ),
             expected,
             "{delta:?}"
         );
         assert!(!persistence);
         if delta == [0, 0, 0] {
-            assert!(!sim.has_occurred(
+            assert!(!has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput { kind: 8, ..input },
                 Some(houses[0]),
@@ -623,7 +658,16 @@ fn fourteen_original_near_waypoint_distance_controls_reuse_the_numeric_owner() {
                 &rules,
                 live
             ));
-            assert!(!sim.with_buildup_bypass(|sim| sim.has_occurred(
+            assert!(!sim.with_buildup_bypass(|sim| has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 input,
                 Some(houses[0]),

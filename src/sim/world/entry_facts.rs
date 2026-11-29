@@ -29,15 +29,19 @@ use crate::map::cell_index::NativeCellIdentity as Cell;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::terrain_rules::SpeedCostProfile;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::Code2Chain;
 use crate::sim::movement::bump_crush::CrushTarget;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellKey;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayCell;
-use crate::sim::world::Simulation;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::cell_content::cell_overlay;
 
 /// Set in every kept [`EntryFacts::code2_chain`] word, so 0 is "not walked
@@ -304,19 +308,23 @@ pub(super) struct CellFacts {
 impl CellFacts {
     /// Real cell `index` as the world holds it now. Reads no lookup, so it
     /// never stamps the shared Dummy.
-    pub(super) fn of(sim: &Simulation, index: usize) -> Self {
-        let terrain = sim
-            .resolved_terrain
-            .as_ref()
-            .expect("live cell-entry terrain");
+    pub(super) fn of(
+        playfield_bounds: Option<PlayfieldBounds>,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        terrain_objects: &TerrainObjectStore,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
+        index: usize,
+    ) -> Self {
+        let terrain = resolved_terrain.expect("live cell-entry terrain");
         let cell = Cell::Real(index);
         let c = &terrain.cells()[index];
         let key = RawCellKey::from_native(terrain, cell);
-        let raw = &sim.substrate.raw_cell_occupation;
-        let terrain_object = sim.terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
+        let raw = raw_occupation;
+        let terrain_object = terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
         let listed = |layer| {
-            sim.substrate
-                .occupancy
+            occupancy
                 .cell_objects(c.rx, c.ry, layer, terrain_object)
                 .next()
                 .is_some()
@@ -330,14 +338,10 @@ impl CellFacts {
             deck: raw.occupant_at(key, MovementLayer::Bridge),
             in_playfield: crate::sim::cell_rect::retained_cell_is_in_playfield(
                 cell,
-                *sim.playfield_bounds,
+                playfield_bounds,
                 &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
             ),
-            overlay: cell_overlay(
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
-                cell,
-            ),
+            overlay: cell_overlay(resolved_terrain, overlays, cell),
             terrain_object: terrain_object.is_some(),
             ground_listed: listed(MovementLayer::Ground),
             deck_listed: listed(MovementLayer::Bridge),

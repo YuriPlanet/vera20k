@@ -71,7 +71,20 @@ fn retail_guard_retreat(ramp: bool) {
         .unwrap();
     }
     let definition = sim.interner.get("08DA30EC-G").unwrap();
-    let team = sim.create_team(definition, Some(owner), &rules).unwrap();
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        definition,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
     for _ in 0..6 {
         sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
         let state = &sim.team_script_vm.teams[&team];

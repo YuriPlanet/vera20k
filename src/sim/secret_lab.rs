@@ -11,38 +11,43 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::gated::DebugTools;
 
 /// Type overrides have Infantry → Unit → Building priority, then Building+6F4.
 /// Neither this getter nor the House list walk filters health, limbo or power.
 fn production<'a>(
-    sim: &'a Simulation,
+    interner: &'a StringInterner,
     rules: &'a RuleSet,
     lab: &GameEntity,
 ) -> Option<(ObjectCategory, &'a str)> {
-    sim.object_type(lab.type_ref(), rules)?
+    interner
+        .object_type(lab.type_ref(), rules)?
         .secret_lab()
         .production_override()
         .or_else(|| {
             lab.secret_lab_fallback()
-                .map(|(category, id)| (category, sim.interner.resolve(id)))
+                .map(|(category, id)| (category, interner.resolve(id)))
         })
 }
 
 pub(crate) fn house_grants(
-    sim: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     house: &HouseState,
     requested: &ObjectType,
 ) -> bool {
     house.base_projection().secret_labs().iter().any(|&id| {
-        sim.substrate
-            .entities
+        entities
             .get(id)
-            .and_then(|lab| production(sim, rules, lab))
+            .and_then(|lab| production(interner, rules, lab))
             .is_some_and(|(category, name)| {
                 category == requested.category && name.eq_ignore_ascii_case(&requested.id)
             })
@@ -133,94 +138,110 @@ impl Simulation {
     }
 }
 
-impl Simulation {
-    /// Ares 3.0 `BuildingExt::ExtData::UpdateSecretLab @ 10013700`, which
-    /// BuildingClass_Place (`100100B0`, hook `0x445F80`) calls for a
-    /// `SecretLab=` type at every Grand_Opening entry, captures included,
-    /// before it grants factory plans. The lab of a House whose Country is
-    /// not `MultiplayPassive`, of a type without a fixed `SecretInfantry=`,
-    /// `SecretUnit=` or `SecretBuilding=`, rolls while it has not rolled
-    /// (BuildingExt `+0x50`), or at every call with
-    /// `SecretLab.GenerateOnCapture`. The options are
-    /// `SecretLab.PossibleBoons` when set, else the Rules SecretInfantry,
-    /// SecretUnits and SecretBuildings in that order, each kept when its
-    /// `SecretLab.RequiredHouses`/`.ForbiddenHouses` admit the owner's
-    /// Country and RequirementsMet (`10021FF0`) answers Forbidden or
-    /// Incomplete (AddToOptions `10011340`). One Scenario RandomRanged(0,
-    /// count - 1) picks Building+6F4 and sets `+0x50`; no option draws
-    /// nothing and leaves the lab unrolled. The stock startup draw
-    /// (`68C050`) runs unchanged, so a lab opened before it is overwritten.
-    pub(crate) fn ares_update_secret_lab(&mut self, id: u64, rules: &RuleSet) {
-        use crate::sim::production::RequirementStatus;
-        let sim: &Simulation = self;
-        let Some(lab) = sim.substrate.entities.get(id) else {
-            return;
-        };
-        if lab.category() != EntityCategory::Structure {
-            return;
-        }
-        let Some(object) = sim.object_type(lab.type_ref(), rules) else {
-            return;
-        };
-        if !object.secret_lab().enabled() {
-            return;
-        }
-        let owner = lab.owner();
-        let Some(house) = sim.houses.get(&owner) else {
-            return;
-        };
-        if house.multiplay_passive() || object.secret_lab().production_override().is_some() {
-            return;
-        }
-        let ext = object.building_type_ext();
-        if lab.ares_secret_lab_placed() && !ext.secret_lab_generate_on_capture() {
-            return;
-        }
-        let house_bit = crate::sim::ai_buildable::house_country_bit(
-            rules,
-            sim.interner.resolve(house.house_type_id()),
-        );
-        let candidates: Vec<&ObjectType> = match ext.secret_lab_possible_boons() {
-            Some(boons) => boons
-                .iter()
-                .filter_map(|boon| rules.object_in_category(boon.category, &boon.id))
-                .collect(),
-            None => [
-                ObjectCategory::Infantry,
-                ObjectCategory::Vehicle,
-                ObjectCategory::Building,
-            ]
-            .into_iter()
-            .zip(rules.general.secret_lab_choices())
-            .flat_map(|(category, list)| {
-                list.iter()
-                    .filter_map(move |name| rules.object_in_category(category, name))
-            })
-            .collect(),
-        };
-        let options: Vec<&ObjectType> = candidates
-            .into_iter()
-            .filter(|option| {
-                option
-                    .techno_combat()
-                    .secret_lab_houses()
-                    .admit(rules, house_bit)
-                    && matches!(
-                        crate::sim::production::requirements_met(sim, rules, owner, house, option),
-                        RequirementStatus::Forbidden | RequirementStatus::Incomplete
-                    )
-            })
-            .collect();
-        let Some(high) = options.len().checked_sub(1) else {
-            return;
-        };
-        let high = u32::try_from(high).expect("secret lab options fit native count");
-        let boon = options[self.scenario_rng.next_range_u32_inclusive(0, high) as usize];
-        let boon = (boon.category, self.interner.intern(&boon.id));
-        let lab = self.substrate.entities.get_mut(id).expect("rolled lab");
-        lab.assign_secret_lab_fallback(boon);
-        lab.mark_ares_secret_lab_placed();
+/// Ares 3.0 `BuildingExt::ExtData::UpdateSecretLab @ 10013700`, which
+/// BuildingClass_Place (`100100B0`, hook `0x445F80`) calls for a
+/// `SecretLab=` type at every Grand_Opening entry, captures included,
+/// before it grants factory plans. The lab of a House whose Country is
+/// not `MultiplayPassive`, of a type without a fixed `SecretInfantry=`,
+/// `SecretUnit=` or `SecretBuilding=`, rolls while it has not rolled
+/// (BuildingExt `+0x50`), or at every call with
+/// `SecretLab.GenerateOnCapture`. The options are
+/// `SecretLab.PossibleBoons` when set, else the Rules SecretInfantry,
+/// SecretUnits and SecretBuildings in that order, each kept when its
+/// `SecretLab.RequiredHouses`/`.ForbiddenHouses` admit the owner's
+/// Country and RequirementsMet (`10021FF0`) answers Forbidden or
+/// Incomplete (AddToOptions `10011340`). One Scenario RandomRanged(0,
+/// count - 1) picks Building+6F4 and sets `+0x50`; no option draws
+/// nothing and leaves the lab unrolled. The stock startup draw
+/// (`68C050`) runs unchanged, so a lab opened before it is overwritten.
+pub(crate) fn ares_update_secret_lab(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &mut StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) {
+    use crate::sim::production::RequirementStatus;
+    let Some(lab) = entities.get(id) else {
+        return;
+    };
+    if lab.category() != EntityCategory::Structure {
+        return;
     }
+    let Some(object) = interner.object_type(lab.type_ref(), rules) else {
+        return;
+    };
+    if !object.secret_lab().enabled() {
+        return;
+    }
+    let owner = lab.owner();
+    let Some(house) = houses.get(&owner) else {
+        return;
+    };
+    if house.multiplay_passive() || object.secret_lab().production_override().is_some() {
+        return;
+    }
+    let ext = object.building_type_ext();
+    if lab.ares_secret_lab_placed() && !ext.secret_lab_generate_on_capture() {
+        return;
+    }
+    let house_bit =
+        crate::sim::ai_buildable::house_country_bit(rules, interner.resolve(house.house_type_id()));
+    let candidates: Vec<&ObjectType> = match ext.secret_lab_possible_boons() {
+        Some(boons) => boons
+            .iter()
+            .filter_map(|boon| rules.object_in_category(boon.category, &boon.id))
+            .collect(),
+        None => [
+            ObjectCategory::Infantry,
+            ObjectCategory::Vehicle,
+            ObjectCategory::Building,
+        ]
+        .into_iter()
+        .zip(rules.general.secret_lab_choices())
+        .flat_map(|(category, list)| {
+            list.iter()
+                .filter_map(move |name| rules.object_in_category(category, name))
+        })
+        .collect(),
+    };
+    let options: Vec<&ObjectType> = candidates
+        .into_iter()
+        .filter(|option| {
+            option
+                .techno_combat()
+                .secret_lab_houses()
+                .admit(rules, house_bit)
+                && matches!(
+                    crate::sim::production::requirements_met(
+                        &*entities,
+                        &*interner,
+                        type_tech_levels,
+                        session,
+                        debug_tools,
+                        houses,
+                        rules,
+                        owner,
+                        house,
+                        option
+                    ),
+                    RequirementStatus::Forbidden | RequirementStatus::Incomplete
+                )
+        })
+        .collect();
+    let Some(high) = options.len().checked_sub(1) else {
+        return;
+    };
+    let high = u32::try_from(high).expect("secret lab options fit native count");
+    let boon = options[rng.next_range_u32_inclusive(0, high) as usize];
+    let boon = (boon.category, interner.intern(&boon.id));
+    let lab = entities.get_mut(id).expect("rolled lab");
+    lab.assign_secret_lab_fallback(boon);
+    lab.mark_ares_secret_lab_placed();
 }
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -407,7 +428,7 @@ mod tests {
                     row["name"]
                 );
                 assert_eq!(
-                    production(&sim, &rules, lab).map(|(_, name)| name),
+                    production(&sim.interner, &rules, lab).map(|(_, name)| name),
                     row["getters"][index].as_str(),
                     "{} lab{index}",
                     row["name"]
@@ -486,7 +507,8 @@ mod tests {
         );
         let owner = sim.interner.get("H").unwrap();
         assert!(house_grants(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
             &rules,
             &sim.houses[&owner],
             rules.object("Q").unwrap()
@@ -692,8 +714,12 @@ mod tests {
                     .assign_secret_lab_fallback((ObjectCategory::Infantry, id));
             }
             assert_eq!(
-                production(&sim, &rules, sim.substrate.entities.get(lab).unwrap())
-                    .map(|(_, name)| name),
+                production(
+                    &sim.interner,
+                    &rules,
+                    sim.substrate.entities.get(lab).unwrap()
+                )
+                .map(|(_, name)| name),
                 row["result"].as_str(),
                 "{}",
                 row["name"]

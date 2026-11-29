@@ -25,20 +25,28 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::install_ares_firewall_anim;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::cell_objects;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::native_cell_content;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::object_coords_cell;
@@ -497,7 +505,19 @@ impl Simulation {
                     }
                 }
             } else if has_anim {
-                self.clear_building_anim_slot(id, ACTIVE_ANIM_SLOT);
+                clear_building_anim_slot(
+                    &mut self.substrate,
+                    &mut self.terrain_objects,
+                    &mut self.fog,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
+                    id,
+                    ACTIVE_ANIM_SLOT,
+                );
             }
         }
         if active {
@@ -1062,7 +1082,20 @@ impl Simulation {
         let max_distance = object.guard_range.map_or(0, |range| range.to_num::<i32>());
         for direction in STRAIGHT_DIRECTIONS {
             let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
-            let length = self.ares_link_length(
+            let length = ares_link_length(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.house_alliances,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
                 object,
                 building_owner,
                 owner,
@@ -1114,154 +1147,188 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// buildLines' look in one direction: the line's length.
-    fn ares_link_length(
-        &self,
-        object: &ObjectType,
-        building_owner: InternedId,
-        owner: InternedId,
-        cell: (u16, u16),
-        (dx, dy): (i32, i32),
-        max_distance: i32,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> i32 {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+/// buildLines' look in one direction: the line's length.
+fn ares_link_length(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    object: &ObjectType,
+    building_owner: InternedId,
+    owner: InternedId,
+    cell: (u16, u16),
+    (dx, dy): (i32, i32),
+    max_distance: i32,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> i32 {
+    let Some(terrain) = resolved_terrain else {
+        return 0;
+    };
+    let query = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    for distance in 1..=max_distance {
+        let x = i32::from(cell.0) + dx * distance;
+        let y = i32::from(cell.1) + dy * distance;
+        let Some(index) = terrain.native_fixed_cell_index(x as i16, y as i16) else {
             return 0;
         };
-        let query = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        for distance in 1..=max_distance {
-            let x = i32::from(cell.0) + dx * distance;
-            let y = i32::from(cell.1) + dy * distance;
-            let Some(index) = terrain.native_fixed_cell_index(x as i16, y as i16) else {
-                return 0;
+        let found = &terrain.cells()[index];
+        if let Some(other) =
+            occupancy.first_building_on_layer(found.rx, found.ry, MovementLayer::Ground)
+        {
+            // canLinkTo (inlined): the same or an allied House, both
+            // `Firestorm.Wall` or trenches of one kind.
+            let linked = entities.get(other).is_some_and(|other| {
+                (other.owner() == building_owner
+                    || alliances.is_allied(interner, building_owner, other.owner()))
+                    && interner
+                        .object_type(other.type_ref(), rules)
+                        .is_some_and(|other| {
+                            let (this, other) =
+                                (object.building_type_ext(), other.building_type_ext());
+                            (this.firestorm_wall && other.firestorm_wall) || this.same_trench(other)
+                        })
+            });
+            return if linked { distance - 1 } else { 0 };
+        }
+        if !crate::sim::build_site::is_clear_to_build(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            resolved_terrain,
+            overlays,
+            rules,
+            registry,
+            NativeCellIdentity::Real(index),
+            crate::sim::build_site::building_speed_type(object),
+            Some(object),
+            Some(owner),
+            Some(&query),
+            None,
+        ) {
+            return 0;
+        }
+    }
+    0
+}
+
+/// `FirestormWall_PlacementShadow @ 0x006D59D0` as Ares sends a linkable
+/// type there (sub_6D5030 `10015140`, hook `0x6D5455`, in place of the
+/// stock `FirestormWall=`) and tests the linkable endpoint (sub_6D59D0
+/// `10015170`, hook `0x6D5A5C`): the PLACE markers of the active
+/// placement. North, east, south and west, up to `GuardRange / 256`
+/// cells: a linkable building (a `Firestorm.Wall` section or a trench of
+/// any kind) of a human House ends the look and marks the cells before
+/// it; a cell that is not clear to build for the placing House, or
+/// reaching the range, marks none.
+pub(crate) fn ares_firestorm_placement_shadow(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    object: &ObjectType,
+    origin: (u16, u16),
+    owner: InternedId,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    query: &crate::map::resolved_terrain::NativeCellQuery<'_>,
+) -> Vec<(u16, u16)> {
+    let range = object.guard_range.map_or(0, |range| range.to_num::<i32>());
+    let mut cells = Vec::new();
+    for direction in STRAIGHT_DIRECTIONS {
+        let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
+        let mut count = 0;
+        if range <= 0 {
+            continue;
+        }
+        let ended = loop {
+            let x = i32::from(origin.0) + dx * (count + 1);
+            let y = i32::from(origin.1) + dy * (count + 1);
+            let identity = query.lookup((x as i16, y as i16));
+            let building = match identity {
+                NativeCellIdentity::Real(index) => {
+                    let found = &query.terrain().cells()[index];
+                    occupancy.first_building_on_layer(found.rx, found.ry, MovementLayer::Ground)
+                }
+                NativeCellIdentity::Dummy => None,
             };
-            let found = &terrain.cells()[index];
-            if let Some(other) = self.substrate.occupancy.first_building_on_layer(
-                found.rx,
-                found.ry,
-                MovementLayer::Ground,
-            ) {
-                // canLinkTo (inlined): the same or an allied House, both
-                // `Firestorm.Wall` or trenches of one kind.
-                let linked = self.substrate.entities.get(other).is_some_and(|other| {
-                    (other.owner() == building_owner
-                        || self.house_alliances.is_allied(
-                            &self.interner,
-                            building_owner,
-                            other.owner(),
-                        ))
-                        && self
-                            .object_type(other.type_ref(), rules)
-                            .is_some_and(|other| {
-                                let (this, other) =
-                                    (object.building_type_ext(), other.building_type_ext());
-                                (this.firestorm_wall && other.firestorm_wall)
-                                    || this.same_trench(other)
-                            })
-                });
-                return if linked { distance - 1 } else { 0 };
+            if let Some(building) = building
+                && ares_is_linkable(entities, interner, building, rules)
+                && entities
+                    .get(building)
+                    .and_then(|entity| houses.get(&entity.owner()))
+                    .is_some_and(|house| house.is_human())
+            {
+                break true;
             }
             if !crate::sim::build_site::is_clear_to_build(
-                self,
+                playfield_bounds,
+                object_placement_scope_depth,
+                occupancy,
+                raw_occupation,
+                entities,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                houses,
+                terrain,
+                overlays,
                 rules,
                 registry,
-                NativeCellIdentity::Real(index),
+                identity,
                 crate::sim::build_site::building_speed_type(object),
                 Some(object),
                 Some(owner),
-                Some(&query),
+                Some(query),
                 None,
             ) {
-                return 0;
+                break false;
             }
+            count += 1;
+            if range <= count {
+                break false;
+            }
+        };
+        if ended {
+            cells.extend((1..=count).map(|distance| {
+                (
+                    (i32::from(origin.0) + dx * distance) as u16,
+                    (i32::from(origin.1) + dy * distance) as u16,
+                )
+            }));
         }
-        0
     }
+    cells
+}
 
-    /// `FirestormWall_PlacementShadow @ 0x006D59D0` as Ares sends a linkable
-    /// type there (sub_6D5030 `10015140`, hook `0x6D5455`, in place of the
-    /// stock `FirestormWall=`) and tests the linkable endpoint (sub_6D59D0
-    /// `10015170`, hook `0x6D5A5C`): the PLACE markers of the active
-    /// placement. North, east, south and west, up to `GuardRange / 256`
-    /// cells: a linkable building (a `Firestorm.Wall` section or a trench of
-    /// any kind) of a human House ends the look and marks the cells before
-    /// it; a cell that is not clear to build for the placing House, or
-    /// reaching the range, marks none.
-    pub(crate) fn ares_firestorm_placement_shadow(
-        &self,
-        object: &ObjectType,
-        origin: (u16, u16),
-        owner: InternedId,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        query: &crate::map::resolved_terrain::NativeCellQuery<'_>,
-    ) -> Vec<(u16, u16)> {
-        let range = object.guard_range.map_or(0, |range| range.to_num::<i32>());
-        let mut cells = Vec::new();
-        for direction in STRAIGHT_DIRECTIONS {
-            let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
-            let mut count = 0;
-            if range <= 0 {
-                continue;
-            }
-            let ended = loop {
-                let x = i32::from(origin.0) + dx * (count + 1);
-                let y = i32::from(origin.1) + dy * (count + 1);
-                let identity = query.lookup((x as i16, y as i16));
-                let building = match identity {
-                    NativeCellIdentity::Real(index) => {
-                        let found = &query.terrain().cells()[index];
-                        self.substrate.occupancy.first_building_on_layer(
-                            found.rx,
-                            found.ry,
-                            MovementLayer::Ground,
-                        )
-                    }
-                    NativeCellIdentity::Dummy => None,
-                };
-                if let Some(building) = building
-                    && ares_is_linkable(&self.substrate.entities, &self.interner, building, rules)
-                    && self
-                        .substrate
-                        .entities
-                        .get(building)
-                        .and_then(|entity| self.houses.get(&entity.owner()))
-                        .is_some_and(|house| house.is_human())
-                {
-                    break true;
-                }
-                if !crate::sim::build_site::is_clear_to_build(
-                    self,
-                    rules,
-                    registry,
-                    identity,
-                    crate::sim::build_site::building_speed_type(object),
-                    Some(object),
-                    Some(owner),
-                    Some(query),
-                    None,
-                ) {
-                    break false;
-                }
-                count += 1;
-                if range <= count {
-                    break false;
-                }
-            };
-            if ended {
-                cells.extend((1..=count).map(|distance| {
-                    (
-                        (i32::from(origin.0) + dx * distance) as u16,
-                        (i32::from(origin.1) + dy * distance) as u16,
-                    )
-                }));
-            }
-        }
-        cells
-    }
-
+impl Simulation {
     /// One firestorm anim (flags 0x600, ZAdjust -10) at `coord`.
     fn ares_firestorm_anim(
         &mut self,

@@ -7,6 +7,7 @@ use crate::rules::retail_ini_fixture::RetailBattleRules;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::vision::FogState;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
@@ -88,7 +89,14 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
         rules.particle_system_type(held.type_id()).behaves_like,
         ParticleSystemBehavesLike::Fire
     );
-    let aim = super::world_fire::object_get_coords(&sim, target).unwrap();
+    let aim = super::world_fire::object_get_coords(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        target,
+    )
+    .unwrap();
     assert_eq!(held.target_coords().to_array(), [aim.x, aim.y, aim.z]);
     assert_eq!(
         sim.substrate.entities.get(target).unwrap().health.current(),
@@ -207,17 +215,26 @@ fn a_dying_target_stops_the_fire_sweep() {
     tank.body_facing.set(0x8000, frame);
     assert!(tank.body_facing.is_rotating(frame));
     let launch = glam::IVec3::new(2048, 2048, 0);
-    let system = sim
-        .spawn_particle_system(
-            rules.ps_type_id_by_name("FireStreamSys").unwrap(),
-            launch,
-            Some(TargetKind::Entity(target)),
-            Some(owner),
-            glam::IVec3::ZERO,
-            None,
-            rules,
-        )
-        .unwrap();
+    let system = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules.ps_type_id_by_name("FireStreamSys").unwrap(),
+        launch,
+        Some(TargetKind::Entity(target)),
+        Some(owner),
+        glam::IVec3::ZERO,
+        None,
+        rules,
+    )
+    .unwrap();
     let visit = |sim: &mut Simulation| {
         assert!(crate::sim::particles::system_ai::tick_particle_system(
             sim,

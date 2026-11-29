@@ -778,9 +778,17 @@ impl Simulation {
             .explosion_warhead(c4)
             .and_then(|name| rules.warhead(name))
         {
-            let land = crate::sim::combat::detonation_anim::land_at(self, impact);
+            let land = crate::sim::combat::detonation_anim::land_at(
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                impact,
+            );
             if let Some(anim) = crate::sim::combat::detonation_anim::select(
-                self,
+                &mut self.interner,
+                &mut self.scenario_rng,
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                &self.lightning_storm,
                 rules,
                 warhead,
                 damage.wrapping_mul(4),

@@ -15,6 +15,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
 
 #[cfg(feature = "phobos")]
 impl Simulation {
@@ -159,63 +160,75 @@ impl Simulation {
         }
         multiplier
     }
+}
 
-    /// Phobos' `Unkillable` arm of the ReceiveDamage wrapper:
-    /// `MapClass::GetTotalDamage(input, WH, target armor, distance)` reaching
-    /// the target's health leaves `Health` and `EstimatedHealth` at 1 and the
-    /// receiver packet at 0. `WarheadTypeExt::CanKill` is not ported, so only
-    /// the effect's flag opens the arm. Returns whether it applied.
-    pub(crate) fn apply_unkillable_clamp(
-        &mut self,
-        target_id: u64,
-        event: &crate::sim::combat::EntityDamageEvent,
-        input: i32,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return false;
-        };
-        // With the Wasm module `Unkillable` modifiers composed on.
-        if !target.effect_unkillable() || target.health.current() <= 0 || input == 0 {
-            return false;
-        }
-        let Some(warhead) = self.interner.warhead_type(event.warhead_ref, rules) else {
-            return false;
-        };
-        let Some(object) = self.interner.object_type(target.type_ref(), rules) else {
-            return false;
-        };
-        let source_house = event.source_house.or_else(|| {
-            self.substrate
-                .entities
-                .get(event.attacker_id)
-                .map(|attacker| attacker.owner())
-        });
-        if !crate::sim::shield::can_target_house(warhead, source_house, target.owner(), self) {
-            return false;
-        }
-        let total = crate::sim::combat::damage::kernel::apply_warhead_damage(
-            input,
-            warhead.cell_spread_f64,
-            warhead.percent_at_max_f64,
-            warhead.interaction(object.armor_id()).multiplier(),
-            event.distance_leptons,
-            self.session.no_damage(),
-            rules.combat_damage.max_damage,
-        );
-        if total < target.health.current() {
-            return false;
-        }
-        let target = self
-            .substrate
-            .entities
-            .get_mut(target_id)
-            .expect("the gated target still exists");
-        target.health.set(1);
-        target.estimated_health.reset(1);
-        true
+#[cfg(feature = "phobos")]
+/// Phobos' `Unkillable` arm of the ReceiveDamage wrapper:
+/// `MapClass::GetTotalDamage(input, WH, target armor, distance)` reaching
+/// the target's health leaves `Health` and `EstimatedHealth` at 1 and the
+/// receiver packet at 0. `WarheadTypeExt::CanKill` is not ported, so only
+/// the effect's flag opens the arm. Returns whether it applied.
+pub(crate) fn apply_unkillable_clamp(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    target_id: u64,
+    event: &crate::sim::combat::EntityDamageEvent,
+    input: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    let Some(target) = entities.get(target_id) else {
+        return false;
+    };
+    // With the Wasm module `Unkillable` modifiers composed on.
+    if !target.effect_unkillable() || target.health.current() <= 0 || input == 0 {
+        return false;
     }
+    let Some(warhead) = interner.warhead_type(event.warhead_ref, rules) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(target.type_ref(), rules) else {
+        return false;
+    };
+    let source_house = event.source_house.or_else(|| {
+        entities
+            .get(event.attacker_id)
+            .map(|attacker| attacker.owner())
+    });
+    if !crate::sim::shield::can_target_house(
+        warhead,
+        source_house,
+        target.owner(),
+        interner,
+        alliances,
+        houses,
+    ) {
+        return false;
+    }
+    let total = crate::sim::combat::damage::kernel::apply_warhead_damage(
+        input,
+        warhead.cell_spread_f64,
+        warhead.percent_at_max_f64,
+        warhead.interaction(object.armor_id()).multiplier(),
+        event.distance_leptons,
+        session.no_damage(),
+        rules.combat_damage.max_damage,
+    );
+    if total < target.health.current() {
+        return false;
+    }
+    let target = entities
+        .get_mut(target_id)
+        .expect("the gated target still exists");
+    target.health.set(1);
+    target.estimated_health.reset(1);
+    true
+}
 
+#[cfg(feature = "phobos")]
+impl Simulation {
     /// `AnimExt::CreateRandomAnim`'s creation arm: one anim at the target's
     /// coordinates, owned by the target and attached to it.
     fn spawn_attach_effect_hit_anim(

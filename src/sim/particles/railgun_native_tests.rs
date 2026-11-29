@@ -4,6 +4,7 @@
 //! (`0x0054FE60`) and the Railgun particle AI (`0x0062C3A0`) to expiry.
 
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(any(test, feature = "test-support"))]
@@ -70,17 +71,26 @@ fn railgun_system_matches_native_lay_laser_and_particles_to_expiry() {
         *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(case["initial_scenario_rng"].as_str().unwrap());
         let target = xyz(&case["target"]);
-        let id = sim
-            .spawn_particle_system(
-                type_id,
-                xyz(&case["source"]),
-                None,
-                None,
-                target,
-                None,
-                rules,
-            )
-            .unwrap();
+        let id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            type_id,
+            xyz(&case["source"]),
+            None,
+            None,
+            target,
+            None,
+            rules,
+        )
+        .unwrap();
 
         let mut lasers = Vec::new();
         for visit in 1..=int(&corpus["visits"]) {

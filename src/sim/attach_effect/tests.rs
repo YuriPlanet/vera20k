@@ -1,6 +1,8 @@
 use super::*;
 use crate::sim::anim_class::anim_absolute_coord;
 #[cfg(feature = "phobos")]
+use crate::sim::attach_effect::combat::apply_unkillable_clamp;
+#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::update::record_phobos_attach_damage;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::update::record_phobos_attach_firing;
@@ -557,7 +559,17 @@ fn unkillable_clamps_a_lethal_receive() {
         .unwrap()
         .health
         .set(50);
-    assert!(sim.apply_unkillable_clamp(target, &event, 100, &rules));
+    assert!(apply_unkillable_clamp(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        target,
+        &event,
+        100,
+        &rules
+    ));
     assert_eq!(sim.entities().get(target).unwrap().health.current(), 1);
     sim.substrate
         .entities
@@ -566,7 +578,17 @@ fn unkillable_clamps_a_lethal_receive() {
         .health
         .set(500);
     assert!(
-        !sim.apply_unkillable_clamp(target, &event, 100, &rules),
+        !apply_unkillable_clamp(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            target,
+            &event,
+            100,
+            &rules
+        ),
         "100 point of damage does not reach 500 health"
     );
     assert_eq!(sim.entities().get(target).unwrap().health.current(), 500);
@@ -589,7 +611,17 @@ fn unkillable_clamps_a_lethal_receive() {
         warhead,
     );
     assert!(
-        !sim.apply_unkillable_clamp(plain, &event, 100, &rules),
+        !apply_unkillable_clamp(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            plain,
+            &event,
+            100,
+            &rules
+        ),
         "an object without the effect takes the lethal hit"
     );
 }

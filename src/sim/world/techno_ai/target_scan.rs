@@ -1115,9 +1115,12 @@ impl Simulation {
                 overlay_grid: self.overlay_grid.as_ref(),
                 overlay_registry,
                 alliances: Some(&self.house_alliances),
-                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(self)),
+                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                )),
             },
-            Some(self),
+            Some(crate::sim::combat::greatest_threat::ScanWorld { world: self }),
             scan_coord,
         )
     }

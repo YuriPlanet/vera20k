@@ -6,6 +6,7 @@ use super::*;
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::dispatch_unit_lost_events;
+use crate::sim::world::emit_debris_voxel;
 use crate::sim::world::house_is_human_player;
 
 /// The `Death_Announcement` (`+0x3B8`) input for one death site.
@@ -458,7 +459,18 @@ impl crate::sim::voxel_anim::VoxelDebrisHost for DeathDebrisWorldHost<'_, '_> {
         origin: glam::IVec3,
     ) -> Result<(), crate::util::native_x87::NativeX87Error> {
         let admit_inline = world_receiver::callbacks_enabled(&self.world.receiver_fixture);
-        self.world.emit_debris_voxel(
+        emit_debris_voxel(
+            &mut self.world.substrate,
+            &self.world.interner,
+            &mut self.world.terrain_objects,
+            &mut self.world.scenario_rng,
+            &mut self.world.native_unique_ids,
+            &mut self.world.lifecycle_test_events,
+            &mut self.world.projectiles,
+            &mut self.world.waves,
+            &self.world.resolved_terrain,
+            self.world.smudge_grid.as_ref(),
+            &mut self.world.alpha_shapes,
             type_id,
             self.rules.voxel_anim_type(type_id),
             owner_house,

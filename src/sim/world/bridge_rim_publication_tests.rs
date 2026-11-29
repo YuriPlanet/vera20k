@@ -17,6 +17,7 @@ use crate::sim::trigger_runtime::tag_dispatch_trace_for_test;
 use crate::sim::trigger_runtime::trigger_local_is_set_for_test;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
@@ -95,17 +96,22 @@ fn stock_world(rules: &RuleSet, input: &Value) -> Simulation {
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     // Map load installs the same Size, with its LocalSize, beside the bridges.
     let local: [u32; 4] = serde_json::from_value(input["local_size"].clone()).unwrap();
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: input["theater"].as_str().unwrap().to_owned(),
-        fill: "Clear".to_owned(),
-        level: 0,
-        width: size.0 as u32,
-        height: size.1 as u32,
-        local_left: local[0],
-        local_top: local[1],
-        local_width: local[2],
-        local_height: local[3],
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: input["theater"].as_str().unwrap().to_owned(),
+            fill: "Clear".to_owned(),
+            level: 0,
+            width: size.0 as u32,
+            height: size.1 as u32,
+            local_left: local[0],
+            local_top: local[1],
+            local_width: local[2],
+            local_height: local[3],
+        },
+    );
     install_resolved_terrain_for_new_map(
         &mut sim.terrain_objects,
         &mut sim.houses,

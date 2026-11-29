@@ -157,7 +157,7 @@ struct Heard {
 impl crate::sim::world::SoundBoundary for Heard {
     fn consume(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         _: &RuleSet,
         events: &[crate::sim::world::SimSoundEvent],
     ) {
@@ -170,7 +170,7 @@ impl crate::sim::world::SoundBoundary for Heard {
 
     fn update_looping_sound(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         owner: u64,
         _: crate::sim::anim_class::AnimWorldCoord,
     ) {

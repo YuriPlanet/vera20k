@@ -2,6 +2,7 @@
 //! Native comparisons: tools/spatial_oracle/building_slot_power*.json.
 use crate::rules::{art_data::BuildingAnimPowerFlags, ruleset::RuleSet};
 use crate::sim::building_art::building_anim_delayed_fire;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::world::building_power_outage;
@@ -46,7 +47,19 @@ impl Simulation {
     /// uses Powered/Light/Effect precedence and marks replay before scalar delete.
     pub(crate) fn apply_building_anim_power(&mut self, id: u64, restoring: bool, rules: &RuleSet) {
         if restoring {
-            self.clear_building_anim_slot(id, 20);
+            clear_building_anim_slot(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.fog,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                id,
+                20,
+            );
         }
         for slot in 0..21u8 {
             let flags = building_anim_power_flags(
@@ -85,7 +98,19 @@ impl Simulation {
                         self.create_power_slot(id, slot, rules);
                     }
                 } else if anim.is_some() {
-                    self.clear_building_anim_slot(id, slot);
+                    clear_building_anim_slot(
+                        &mut self.substrate,
+                        &mut self.terrain_objects,
+                        &mut self.fog,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        self.smudge_grid.as_ref(),
+                        &mut self.alpha_shapes,
+                        id,
+                        slot,
+                    );
                     if slot == 10
                         && building_anim_delayed_fire(
                             &self.substrate.entities,
@@ -121,7 +146,19 @@ impl Simulation {
                         .unwrap()
                         .building_art
                         .anim_effect_replay[usize::from(slot)] = true;
-                    self.clear_building_anim_slot(id, slot);
+                    clear_building_anim_slot(
+                        &mut self.substrate,
+                        &mut self.terrain_objects,
+                        &mut self.fog,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        self.smudge_grid.as_ref(),
+                        &mut self.alpha_shapes,
+                        id,
+                        slot,
+                    );
                     if slot == 16 {
                         self.create_power_slot(id, 20, rules);
                     }
@@ -171,7 +208,19 @@ impl Simulation {
             return;
         }
         if operational {
-            self.clear_building_anim_slot(id, 19);
+            clear_building_anim_slot(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.fog,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                id,
+                19,
+            );
             for slot in 0..21u8 {
                 if building_anim_power_flags(
                     &self.substrate.entities,
@@ -202,7 +251,19 @@ impl Simulation {
                 )
                 .powered_special
                 {
-                    self.clear_building_anim_slot(id, slot);
+                    clear_building_anim_slot(
+                        &mut self.substrate,
+                        &mut self.terrain_objects,
+                        &mut self.fog,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        self.smudge_grid.as_ref(),
+                        &mut self.alpha_shapes,
+                        id,
+                        slot,
+                    );
                 }
             }
         }

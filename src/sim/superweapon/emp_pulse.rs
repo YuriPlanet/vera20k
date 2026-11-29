@@ -85,7 +85,19 @@ pub(super) fn launch(
             break;
         }
         // The walk asks each building as it reaches it.
-        let Some(site) = super::targeting::launch_site(sim, rules, owner, sw, id) else {
+        let Some(site) = super::targeting::launch_site(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            rules,
+            owner,
+            sw,
+            id,
+        ) else {
             continue;
         };
         let eligible = if ignore_range {

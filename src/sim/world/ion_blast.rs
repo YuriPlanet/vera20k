@@ -348,7 +348,12 @@ impl Simulation {
         };
         let impact = ProjectileCoord::new(coord[0], coord[1], coord[2]);
         //53CC63..53CD14 selects raw cell land, not overlay/nav passability.
-        let anim = if detonation_anim::land_at(self, impact) == 2 {
+        let anim = if detonation_anim::land_at(
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            impact,
+        ) == 2
+        {
             Some(
                 rules
                     .combat_damage

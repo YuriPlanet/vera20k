@@ -29,8 +29,14 @@ use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::TechnoTypeReference;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
@@ -57,7 +63,20 @@ impl Simulation {
         let Some(victim_type) = self.object_type(entity.type_ref(), rules) else {
             return;
         };
-        if self.ares_reverse_engineer(grinder, victim_type, rules) {
+        if ares_reverse_engineer(
+            &self.substrate.entities,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.production,
+            &self.session,
+            &self.debug_tools,
+            &mut self.houses,
+            &self.trigger_runtime,
+            &self.ext_modules,
+            grinder,
+            victim_type,
+            rules,
+        ) {
             // The victim's owner, ControlledByPlayer.
             if house_is_human_player(&self.session, &self.houses, victim_owner) {
                 for event in [
@@ -96,78 +115,104 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// BuildingExt::ExtData::ReverseEngineer (Ares.dll 10012E00): only a
-    /// `ReverseEngineersVictims=` building reverse engineers, for its owner,
-    /// through HouseExt::ExtData::ReverseEngineer (10022360): a
-    /// `CanBeReversed=` victim records `ReversedAs=` (the victim's own type
-    /// when unset) unless the House lists it already. When the type was not
-    /// buildable before (PrereqValidate 10021B00, `can_build` with requirements
-    /// and queued counts) House+1FC is set when RequirementsMet (10021FF0),
-    /// asked after the record, answers at least Incomplete: a theater outside
-    /// `Prerequisite.RequiredTheaters` (Unbuildable) or an owned
-    /// `Prerequisite.Negative` entry (Forbidden) answer lower. Answers whether
-    /// the type was newly recorded.
-    fn ares_reverse_engineer(
-        &mut self,
-        grinder: u64,
-        victim_type: &ObjectType,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(building) = self.substrate.entities.get(grinder) else {
-            return false;
-        };
-        let owner = building.owner();
-        if !self
-            .object_type(building.type_ref(), rules)
-            .is_some_and(|object| object.building_type_ext().reverse_engineers_victims())
-        {
-            return false;
-        }
-        let (can_be_reversed, reversed_as) = victim_type.techno_combat().reverse_engineering();
-        if !can_be_reversed {
-            return false;
-        }
-        let reversed = reversed_as.cloned().unwrap_or_else(|| TechnoTypeReference {
-            category: victim_type.category,
-            id: victim_type.id.clone(),
-        });
-        if self
-            .houses
-            .get(&owner)
-            .is_none_or(|house| house.has_ares_reverse_engineered(reversed.category, &reversed.id))
-        {
-            return false;
-        }
-        let was_buildable = match rules.object_in_category(reversed.category, &reversed.id) {
-            Some(object) => {
-                crate::sim::production::can_build(self, rules, owner, object, false, true)
-                    == crate::sim::production::CanBuild::Yes
-            }
-            None => false,
-        };
-        let Some(house) = self.houses.get_mut(&owner) else {
-            return false;
-        };
-        house.record_ares_reverse_engineered(&reversed);
-        // 10022360 tests `RequirementsMet(type) >= 2` before House+1FC.
-        let recheck = !was_buildable
-            && rules
-                .object_in_category(reversed.category, &reversed.id)
-                .is_none_or(|object| {
-                    crate::sim::production::requirements_met(
-                        self,
-                        rules,
-                        owner,
-                        &self.houses[&owner],
-                        object,
-                    ) >= crate::sim::production::RequirementStatus::Incomplete
-                });
-        if recheck && let Some(house) = self.houses.get_mut(&owner) {
-            house.request_tech_recheck();
-        }
-        true
+/// BuildingExt::ExtData::ReverseEngineer (Ares.dll 10012E00): only a
+/// `ReverseEngineersVictims=` building reverse engineers, for its owner,
+/// through HouseExt::ExtData::ReverseEngineer (10022360): a
+/// `CanBeReversed=` victim records `ReversedAs=` (the victim's own type
+/// when unset) unless the House lists it already. When the type was not
+/// buildable before (PrereqValidate 10021B00, `can_build` with requirements
+/// and queued counts) House+1FC is set when RequirementsMet (10021FF0),
+/// asked after the record, answers at least Incomplete: a theater outside
+/// `Prerequisite.RequiredTheaters` (Unbuildable) or an owned
+/// `Prerequisite.Negative` entry (Forbidden) answer lower. Answers whether
+/// the type was newly recorded.
+fn ares_reverse_engineer(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &mut Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    grinder: u64,
+    victim_type: &ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    let Some(building) = entities.get(grinder) else {
+        return false;
+    };
+    let owner = building.owner();
+    if !interner
+        .object_type(building.type_ref(), rules)
+        .is_some_and(|object| object.building_type_ext().reverse_engineers_victims())
+    {
+        return false;
     }
+    let (can_be_reversed, reversed_as) = victim_type.techno_combat().reverse_engineering();
+    if !can_be_reversed {
+        return false;
+    }
+    let reversed = reversed_as.cloned().unwrap_or_else(|| TechnoTypeReference {
+        category: victim_type.category,
+        id: victim_type.id.clone(),
+    });
+    if houses
+        .get(&owner)
+        .is_none_or(|house| house.has_ares_reverse_engineered(reversed.category, &reversed.id))
+    {
+        return false;
+    }
+    let was_buildable = match rules.object_in_category(reversed.category, &reversed.id) {
+        Some(object) => {
+            crate::sim::production::can_build(
+                entities,
+                interner,
+                type_tech_levels,
+                production,
+                session,
+                debug_tools,
+                &*houses,
+                triggers,
+                ext_modules,
+                rules,
+                owner,
+                object,
+                false,
+                true,
+            ) == crate::sim::production::CanBuild::Yes
+        }
+        None => false,
+    };
+    let Some(house) = houses.get_mut(&owner) else {
+        return false;
+    };
+    house.record_ares_reverse_engineered(&reversed);
+    // 10022360 tests `RequirementsMet(type) >= 2` before House+1FC.
+    let recheck = !was_buildable
+        && rules
+            .object_in_category(reversed.category, &reversed.id)
+            .is_none_or(|object| {
+                crate::sim::production::requirements_met(
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    session,
+                    debug_tools,
+                    &*houses,
+                    rules,
+                    owner,
+                    &houses[&owner],
+                    object,
+                ) >= crate::sim::production::RequirementStatus::Incomplete
+            });
+    if recheck && let Some(house) = houses.get_mut(&owner) {
+        house.request_tech_recheck();
+    }
+    true
 }
 
 /// UnitClass_UpdatePosition_EnteredGrinder's hijacker refund (#368): a

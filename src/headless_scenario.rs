@@ -895,11 +895,8 @@ fn load_with_inputs(
         crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase::Fresh,
     );
     rules.bind_alpha_images(&assets);
-    let overlay_shp_ids = rules.resolved_overlay_shp_ids(
-        &assets,
-        theater.extension,
-        &map.header.theater,
-    );
+    let overlay_shp_ids =
+        rules.resolved_overlay_shp_ids(&assets, theater.extension, &map.header.theater);
     sim.construct_native_map_tubes(&map.ini)
         .map_err(|error| format!("construct native [Tubes]: {error}"))?;
     let bridge_mode = if campaign.is_some() {
@@ -4042,7 +4039,15 @@ mod retail_construction_tests {
                 .economy_mut()
                 .set_credits_for_test(credits);
             assert_eq!(
-                crate::sim::ai_build_need::check_build_need(sim, rules, soviet),
+                crate::sim::ai_build_need::check_build_need(
+                    sim.entities(),
+                    sim.interner(),
+                    sim.production(),
+                    sim.session(),
+                    sim.houses(),
+                    rules,
+                    soviet
+                ),
                 need,
                 "{credits} credits"
             );

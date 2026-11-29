@@ -49,7 +49,19 @@ fn a_depot_off_its_repair_mission_raises_its_arm() {
         let id = sim
             .spawn_object(name, "Americans", x, y, 0, rules)
             .expect("building");
-        sim.clear_building_anim_slot(id, 12);
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            id,
+            12,
+        );
         assert!(
             sim.set_building_anim_slot(id, slot, false, false, 0, rules)
                 .is_some()

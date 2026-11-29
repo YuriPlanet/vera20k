@@ -57,10 +57,17 @@ use crate::sim::capture_manager::can_be_perma_mind_controlled;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
+use crate::sim::light_sources::publish_relight_profile;
+use crate::sim::light_sources::update_lighting;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::superweapon::targeting::ares_house_relation;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -164,8 +171,10 @@ impl PsychicDominatorState {
 }
 
 /// `PsyDom::Active @ 0x0053B400`: any status but 0, the fade back included.
-pub(crate) fn active(sim: &Simulation) -> bool {
-    sim.psychic_dominator.status != Status::Idle
+pub(crate) fn active(
+    psychic_dominator: &crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
+) -> bool {
+    psychic_dominator.status != Status::Idle
 }
 
 /// UpdateLighting's Dominator test (`0x0053C313..0x0053C31F`): a status
@@ -241,7 +250,12 @@ fn start(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, cell: (i16, i
     sim.session
         .lighting_mut()
         .restart_transition_timer(frame, START_FADE_FRAMES);
-    sim.update_lighting();
+    update_lighting(
+        &mut sim.session,
+        &mut sim.lighting_sources,
+        &sim.lightning_storm,
+        &sim.psychic_dominator,
+    );
 }
 
 /// `PsychicDominator::Process @ 0x0053AF40` for one frame. Returns whether
@@ -296,7 +310,12 @@ pub(super) fn process(
                 state.status = Status::FadingBack;
                 state.cell = (0, 0);
                 state.anim = None;
-                sim.update_lighting();
+                update_lighting(
+                    &mut sim.session,
+                    &mut sim.lighting_sources,
+                    &sim.lightning_storm,
+                    &sim.psychic_dominator,
+                );
             }
         }
         Status::FadingBack => {
@@ -305,7 +324,12 @@ pub(super) fn process(
             if lighting.current_ambient() == lighting.target_ambient() {
                 sim.psychic_dominator.status = Status::Idle;
                 // Later relights leave PsyDom::Active's arm; no cell refreshes.
-                sim.publish_relight_profile();
+                publish_relight_profile(
+                    &sim.session,
+                    &mut sim.lighting_sources,
+                    &sim.lightning_storm,
+                    &sim.psychic_dominator,
+                );
             }
         }
     }
@@ -540,21 +564,25 @@ pub(crate) fn fires_for_test(stage: i32, frames: i32, percent: i32) -> bool {
 /// the Super's, its cell `cell` and its anim none. Reports activation even
 /// when uncharged.
 pub(super) fn ares_launch(
-    sim: &mut Simulation,
+    session: &ScenarioSession,
+    lighting_sources: &mut LightingSources,
+    super_weapons: &SuperWeapons,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &mut crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     (rx, ry): (u16, u16),
 ) {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return;
     }
     let launch = rules
         .super_weapon_metadata(&sw.id)
         .map(|metadata| metadata.launch());
     let deferment = launch.and_then(|launch| launch.deferment()).unwrap_or(0);
-    let state = &mut sim.psychic_dominator;
+    let state = &mut *psychic_dominator;
     state.ares_light = launch.map(|launch| launch.lighting());
     state.ares_super = Some(sw_type);
     state.ares_deferment = deferment;
@@ -567,22 +595,27 @@ pub(super) fn ares_launch(
     // machine's first step runs UpdateLighting: later relights read the
     // Dominator's Ground/Level and LightConvert555DA0 its RGB, and no cell
     // refreshes now.
-    sim.publish_relight_profile();
+    publish_relight_profile(
+        session,
+        lighting_sources,
+        lightning_storm,
+        &*psychic_dominator,
+    );
 }
 
 /// SW_PsychicDominator::AbortFire (Ares 3.0 `10070780`), from ClickFire
 /// (10035130): a Dominator already active (PsyDom::Active) refuses the
 /// launch; the owner's client prints `Message.Abort`.
 pub(super) fn ares_abort_fire(
-    sim: &mut Simulation,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    psychic_dominator: &crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
     owner: InternedId,
     sw_type: InternedId,
 ) -> bool {
-    if !active(sim) {
+    if !active(psychic_dominator) {
         return false;
     }
-    sim.sound_events
-        .emit(SimSoundEvent::AresSuperWeaponAborted { owner, sw_type });
+    sounds.emit(SimSoundEvent::AresSuperWeaponAborted { owner, sw_type });
     true
 }
 
@@ -677,7 +710,12 @@ fn ares_process(
             sim.session
                 .lighting_mut()
                 .restart_transition_timer(frame, START_FADE_FRAMES);
-            sim.update_lighting();
+            update_lighting(
+                &mut sim.session,
+                &mut sim.lighting_sources,
+                &sim.lightning_storm,
+                &sim.psychic_dominator,
+            );
         }
         Status::Rising => {
             if sim.psychic_dominator.anim.is_some() {
@@ -721,7 +759,12 @@ fn ares_process(
                 state.status = Status::FadingBack;
                 state.cell = (0, 0);
                 state.anim = None;
-                sim.update_lighting();
+                update_lighting(
+                    &mut sim.session,
+                    &mut sim.lighting_sources,
+                    &sim.lightning_storm,
+                    &sim.psychic_dominator,
+                );
             }
         }
         Status::FadingBack => {
@@ -731,7 +774,12 @@ fn ares_process(
                 state.ares_super = None;
                 state.status = Status::Idle;
                 state.ares_machine = false;
-                sim.update_lighting();
+                update_lighting(
+                    &mut sim.session,
+                    &mut sim.lighting_sources,
+                    &sim.lightning_storm,
+                    &sim.psychic_dominator,
+                );
             }
         }
         Status::Idle => {}

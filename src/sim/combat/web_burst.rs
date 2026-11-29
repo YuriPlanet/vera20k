@@ -2,6 +2,7 @@
 //! (docs/ts-webs.md), which a detonation runs instead of area damage.
 
 use super::*;
+use crate::sim::particles::spawn::spawn_particle_system;
 
 /// Firestorm 2.0 `BulletClass::Detonate` 0x004465B0, the Webby branch
 /// (`0x00446640..0x00446838`), in place of area damage:
@@ -93,7 +94,17 @@ pub(super) fn commit_web_burst(
             }
             let point = glam::IVec3::new(coord.x, coord.y, coord.z);
             if let Some(type_id) = particle_type
-                && let Some(system) = world.spawn_particle_system(
+                && let Some(system) = spawn_particle_system(
+                    &mut world.substrate,
+                    &world.interner,
+                    &mut world.terrain_objects,
+                    &mut world.native_unique_ids,
+                    &mut world.lifecycle_test_events,
+                    &mut world.projectiles,
+                    &mut world.waves,
+                    world.resolved_terrain.as_ref(),
+                    world.smudge_grid.as_ref(),
+                    &mut world.alpha_shapes,
                     type_id,
                     point,
                     None,

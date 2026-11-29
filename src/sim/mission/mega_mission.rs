@@ -22,6 +22,7 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::houses::Houses;
@@ -500,7 +501,20 @@ impl Simulation {
         {
             return crate::sim::world::can_fire_at(self, rules, id, target, 1);
         }
-        self.techno_can_fire_at_target(id, target, rules, registry)
+        techno_can_fire_at_target(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            target,
+            rules,
+            registry,
+        )
     }
 }
 

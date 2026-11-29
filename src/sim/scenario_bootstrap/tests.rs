@@ -370,8 +370,22 @@ fn starting_country_native_qualifier_sentinels_reach_shared_consumers() {
                 .finish_building_construction_for_test();
         }
         assert_eq!(
-            crate::sim::production::can_build(&sim, &rules, owner, object, false, false)
-                == crate::sim::production::CanBuild::Yes,
+            crate::sim::production::can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                &rules,
+                owner,
+                object,
+                false,
+                false
+            ) == crate::sim::production::CanBuild::Yes,
             row["can_build_qualifier_gate"].as_bool().unwrap(),
             "{} CanBuild qualifier integration",
             row["name"],
@@ -842,7 +856,20 @@ fn scripted_result_network_views_keep_both_humans_and_local_exit_consistent() {
             rules,
         );
         let ty = sim.interner.get("RESULT-TEAM").unwrap();
-        let team = sim.create_team(ty, Some(owner), rules).unwrap();
+        let team = create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            ty,
+            Some(owner),
+            rules,
+        )
+        .unwrap();
         let player = sim.session.current_house().unwrap();
         let mut executed = false;
         for _ in 0..120 {
@@ -1415,7 +1442,19 @@ fn network_defeated_viewer_and_storm_keep_shared_maps_and_radar() {
     );
     for runtime in [&mut left, &mut right] {
         crate::sim::superweapon::lightning_storm::start(
-            &mut runtime.simulation,
+            runtime.simulation.playfield_bounds(),
+            runtime.simulation.playfield_size_height(),
+            &runtime.simulation.interner,
+            &mut runtime.simulation.session,
+            &mut runtime.simulation.scenario_rng,
+            &runtime.simulation.house_alliances,
+            &mut runtime.simulation.sound_events,
+            &mut runtime.simulation.lighting_sources,
+            &mut runtime.simulation.houses,
+            runtime.simulation.resolved_terrain.as_ref(),
+            &mut runtime.simulation.power_states,
+            &mut runtime.simulation.lightning_storm,
+            &runtime.simulation.psychic_dominator,
             &runtime.resources.rules,
             60,
             0,
@@ -1941,6 +1980,7 @@ fn native_ai_opening_grant_chops_where_round_to_nearest_differs() {
 }
 use crate::map::resolved_terrain::ResolvedTerrainCell;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::team_script_vm::create_team;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::control_scope_for_source;
 use crate::sim::world::encode_destruct_record;

@@ -32,6 +32,7 @@ use crate::rules::compatibility::RulesCompatibility;
 use crate::sim::anim_class::refresh_animated_tiberium_after_load;
 use crate::sim::intern::InternedId;
 use crate::sim::light_sources::rebuild_lighting_sources_after_load;
+use crate::sim::light_sources::reinitialize_lighting_after_user_load;
 use crate::sim::occupancy::RawCellOccupation;
 use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
 use crate::sim::snapshot::simulation_restore::restore_object_timers_after_player_load;
@@ -1027,7 +1028,12 @@ impl GameSnapshot {
         // Post_Load_Game6851AC/6851B1 reselects lighting, then refreshes the
         // flagged Anim conversions from the incoming stored Locations.
         if !retain_continuation {
-            simulation.reinitialize_lighting_after_user_load();
+            reinitialize_lighting_after_user_load(
+                &mut simulation.session,
+                &mut simulation.lighting_sources,
+                &simulation.lightning_storm,
+                &simulation.psychic_dominator,
+            );
             refresh_animated_tiberium_after_load(
                 &mut simulation.substrate.anims,
                 &simulation.interner,

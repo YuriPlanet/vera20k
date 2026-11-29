@@ -676,9 +676,36 @@ fn can_capture_gates() {
     let dog = spawn(&mut sim, &rules, "DOG", "Americans", 12, 11);
     let gi = spawn(&mut sim, &rules, "E1", "Americans", 13, 11);
     let tank = spawn(&mut sim, &rules, "HTNK", "Russians", 14, 11);
-    assert!(!sim.can_capture(yuri, own, &rules), "own house");
-    assert!(!sim.can_capture(yuri, dog, &rules), "ImmuneToPsionics");
-    assert!(sim.can_capture(yuri, gi, &rules));
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            own,
+            &rules
+        ),
+        "own house"
+    );
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            dog,
+            &rules
+        ),
+        "ImmuneToPsionics"
+    );
+    assert!(can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame(),
+        yuri,
+        gi,
+        &rules
+    ));
     // An ally is not refused: only the controller's own house is.
     sim.house_alliances_mut_for_test()
         .entry("YURICOUNTRY".to_string())
@@ -688,7 +715,17 @@ fn can_capture_gates() {
         .entry("RUSSIANS".to_string())
         .or_default()
         .insert("YURICOUNTRY".to_string());
-    assert!(sim.can_capture(yuri, tank, &rules), "an allied tank");
+    assert!(
+        can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            tank,
+            &rules
+        ),
+        "an allied tank"
+    );
 
     crate::sim::superweapon::invulnerability::apply_invulnerability(
         sim.substrate.entities.get_mut(tank).unwrap(),
@@ -696,7 +733,17 @@ fn can_capture_gates() {
         100,
         crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
     );
-    assert!(!sim.can_capture(yuri, tank, &rules), "Iron Curtain");
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            tank,
+            &rules
+        ),
+        "Iron Curtain"
+    );
 
     assert!(sim.capture_unit(
         tower,
@@ -705,7 +752,17 @@ fn can_capture_gates() {
         None,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    assert!(!sim.can_capture(yuri, gi, &rules), "already controlled");
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            gi,
+            &rules
+        ),
+        "already controlled"
+    );
     // A single-link Yuri with a victim still admits another.
     let other = spawn(&mut sim, &rules, "E1", "Americans", 15, 11);
     assert!(sim.capture_unit(
@@ -716,7 +773,14 @@ fn can_capture_gates() {
         &mut crate::sim::world::FrameEffects::default()
     ));
     let third = spawn(&mut sim, &rules, "E1", "Americans", 16, 11);
-    assert!(sim.can_capture(yuri, third, &rules));
+    assert!(can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame(),
+        yuri,
+        third,
+        &rules
+    ));
 
     // A finite manager at its limit is full.
     for x in 17..19 {
@@ -738,7 +802,17 @@ fn can_capture_gates() {
         .as_ref()
         .unwrap();
     assert!(manager.is_full(manager.count()));
-    assert!(!sim.can_capture(tower, third, &rules), "full");
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            tower,
+            third,
+            &rules
+        ),
+        "full"
+    );
 
     let seller = spawn(&mut sim, &rules, "E1", "Americans", 19, 12);
     let now = sim.session.binary_frame();
@@ -747,7 +821,17 @@ fn can_capture_gates() {
         MissionId::from_known(MissionType::Selling),
         now,
     );
-    assert!(!sim.can_capture(yuri, seller, &rules), "Selling");
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            seller,
+            &rules
+        ),
+        "Selling"
+    );
 }
 
 /// The controller's death frees every captive, newest node first, before its
@@ -2185,13 +2269,27 @@ fn a_building_mid_construction_cannot_be_captured() {
             crate::sim::components::BuildingUp::completing_in_ticks(27, 0),
             0,
         );
-    assert!(!sim.can_capture(yuri, plant, &rules));
+    assert!(!can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame(),
+        yuri,
+        plant,
+        &rules
+    ));
     sim.substrate
         .entities
         .get_mut(plant)
         .unwrap()
         .finish_building_construction_for_test();
-    assert!(sim.can_capture(yuri, plant, &rules));
+    assert!(can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame(),
+        yuri,
+        plant,
+        &rules
+    ));
 }
 
 /// ChangeOwner leaves an attack-move alone: only the MegaMission bodies,
@@ -2934,14 +3032,44 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
             capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
             Some(2)
         );
-        assert!(!sim.can_capture(tower, second, &rules), "2 + 2 > 3");
-        assert!(sim.can_capture(tower, gi, &rules), "2 + 1 <= 3");
+        assert!(
+            !can_capture(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.session.binary_frame(),
+                tower,
+                second,
+                &rules
+            ),
+            "2 + 2 > 3"
+        );
+        assert!(
+            can_capture(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.session.binary_frame(),
+                tower,
+                gi,
+                &rules
+            ),
+            "2 + 1 <= 3"
+        );
         assert!(sim.capture_unit(tower, gi, &rules, None, &mut FrameEffects::default()));
         assert_eq!(
             capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
             Some(3)
         );
-        assert!(!sim.can_capture(tower, second, &rules), "full at size 3");
+        assert!(
+            !can_capture(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.session.binary_frame(),
+                tower,
+                second,
+                &rules
+            ),
+            "full at size 3"
+        );
     }
 
     let release = enhanced_rules(&[
@@ -2992,7 +3120,14 @@ fn mind_control_ignore_size_true_keeps_node_count() {
         Some(3)
     );
     assert!(
-        !sim.can_capture(tower, tanks[3], &rules),
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            tower,
+            tanks[3],
+            &rules
+        ),
         "IgnoreSize defaults to yes: the node count fills at 3"
     );
 }

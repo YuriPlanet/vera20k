@@ -135,7 +135,9 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     use crate::sim::mission::MissionType;
     use crate::sim::runtime::{SimResources, SimRuntime};
     use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
-    use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, SoundBoundary, TickLane};
+    use crate::sim::world::{
+        ClientWorld, FrameEffects, SimSoundEvent, Simulation, SoundBoundary, TickLane,
+    };
     use std::cell::{Cell, RefCell};
 
     struct Playback<'a> {
@@ -144,7 +146,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
         delivered: Cell<usize>,
     }
     impl SoundBoundary for Playback<'_> {
-        fn consume(&mut self, sim: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, sim: ClientWorld<'_>, _: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 let (sound_id, position, undeploy) = match event {
                     SimSoundEvent::EntityDeployed {
@@ -157,7 +159,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
                     } => (*undeploy_sound_id, [world.x, world.y, world.z], true),
                     _ => continue,
                 };
-                let sound_id = sim.interner.resolve(sound_id);
+                let sound_id = sim.interner().resolve(sound_id);
                 if !matches!(sound_id, "GIDeploy" | "GuardianGIDeploy" | "GIUndeploy") {
                     continue;
                 }
@@ -166,11 +168,11 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
                 let actors: Vec<_> = self
                     .actors
                     .iter()
-                    .filter_map(|id| sim.substrate.entities.get(*id))
+                    .filter_map(|id| sim.entities().get(*id))
                     .filter(|actor| {
                         let location = crate::sim::movement::ground_pose::object_location(
                             actor,
-                            sim.resolved_terrain.as_ref(),
+                            sim.resolved_terrain(),
                         );
                         position == [location.x, location.y, location.z]
                     })

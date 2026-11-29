@@ -3,6 +3,7 @@
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_twinkle::construct_post_load_particle_system_id;
 use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -24,7 +25,20 @@ fn check_fatal_virus_shot(
     let rules = retail_rules()?;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
     *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
-    sim.construct_post_load_particle_system_id(&rules);
+    construct_post_load_particle_system_id(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.post_load_particle_system_constructed,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        &rules,
+    );
     let victim = sim
         .spawn_object(victim_type, "Americans", 12, 12, 64, &rules)
         .unwrap();
@@ -109,7 +123,20 @@ fn gas_damage_can_append_animal_death_particle_to_the_ticking_system() {
     let Some(rules) = retail_rules() else { return };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
     *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
-    sim.construct_post_load_particle_system_id(&rules);
+    construct_post_load_particle_system_id(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.post_load_particle_system_constructed,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        &rules,
+    );
     let victim = sim
         .spawn_object("ADOG", "Americans", 12, 12, 64, &rules)
         .unwrap();
@@ -160,7 +187,20 @@ fn retail_gas_snapshot_retains_global_owner_motion_and_child_cleanup() {
     let Some(rules) = retail_rules() else { return };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
     *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
-    sim.construct_post_load_particle_system_id(&rules);
+    construct_post_load_particle_system_id(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.post_load_particle_system_constructed,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        &rules,
+    );
     let kind = rules.p_type_id_by_name("VirusCloud1").unwrap();
     sim.spawn_gas_particle(kind, glam::IVec3::new(3200, 3200, 0), &rules)
         .unwrap();
@@ -198,7 +238,20 @@ fn retail_gas_snapshot_retains_global_owner_motion_and_child_cleanup() {
         &rules,
     );
     assert_eq!(restored.particle_systems().gas_cloud_system(), Some(system));
-    assert!(!restored.construct_post_load_particle_system_id(&rules));
+    assert!(!construct_post_load_particle_system_id(
+        &mut restored.substrate,
+        &restored.interner,
+        &mut restored.terrain_objects,
+        &mut restored.native_unique_ids,
+        &mut restored.post_load_particle_system_constructed,
+        &mut restored.lifecycle_test_events,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        restored.resolved_terrain.as_ref(),
+        restored.smudge_grid.as_ref(),
+        &mut restored.alpha_shapes,
+        &rules
+    ));
     // The existing native-style load restarts Scenario RNG; align this test's
     // continuation cursor so only the new saved particle state is compared.
     *restored.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(

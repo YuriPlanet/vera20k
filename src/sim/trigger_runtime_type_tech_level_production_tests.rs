@@ -26,7 +26,22 @@ fn can_build_value(sim: &Simulation, rules: &RuleSet, owner: InternedId, id: &st
     let object = rules
         .object_in_category(ObjectCategory::Aircraft, id)
         .unwrap();
-    match production::can_build(sim, rules, owner, object, false, true) {
+    match production::can_build(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner,
+        object,
+        false,
+        true,
+    ) {
         CanBuild::No => 0,
         CanBuild::Yes => 1,
         CanBuild::AtLimit => -1,

@@ -609,7 +609,22 @@ impl Simulation {
         let mut refusals = BTreeSet::new();
         for (house, owner) in houses {
             for &(type_id, object) in &objects {
-                let native = can_build(self, rules, owner, object, false, true) == CanBuild::Yes;
+                let native = can_build(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.production,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    &self.ext_modules,
+                    rules,
+                    owner,
+                    object,
+                    false,
+                    true,
+                ) == CanBuild::Yes;
                 let event = ModuleEvent {
                     id: type_id as i32,
                     ..ModuleEvent::new(EVENT_PRODUCTION_ALLOWED, 0)

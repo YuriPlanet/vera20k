@@ -7,6 +7,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundRegistry;
 use crate::sim::rng::{SimRng, trace_draws};
+use crate::sim::world::network_commands::network_command_queues;
 use crate::sim::world::selection_voice::attack_voice_request;
 use crate::sim::world::selection_voice::deploy_voice_request;
 use crate::sim::world::selection_voice::order_voice_request;
@@ -119,8 +120,17 @@ fn delegated_voice_follows_the_local_source_without_changing_the_shared_hash() {
     );
     install_session_mode(&mut sim.session, &mut sim.mapgen_rng, ScenarioGameMode::Lan);
     install_network_timing(&mut sim.session, 10);
-    sim.network_command_queues()
-        .install_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
+    network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    )
+    .install_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
     sim.session
         .install_shared_house_sources(vec![0, 0], Some(0));
     install_control_grants(

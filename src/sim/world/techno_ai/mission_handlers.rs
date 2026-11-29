@@ -33,6 +33,7 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::world_spawn::building_enter_idle_mode;
 use crate::sim::world::world_spawn::entity_object_type;
@@ -368,7 +369,20 @@ pub(crate) fn dispatch_foot_mission(
         // `InfantryClass::Mission_Attack @ 0x0051F3E0` and `Mission_Hunt @
         // 0x0051F540` share their computer capture arm.
         (EntityCategory::Infantry, Some(MissionType::Attack | MissionType::Hunt))
-            if computer_capture_building(sim, id, rules).is_some() =>
+            if computer_capture_building(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ext_modules,
+                id,
+                rules,
+            )
+            .is_some() =>
         {
             infantry_computer_capture(sim, id, rules, ctx)
         }
@@ -1945,7 +1959,19 @@ fn infantry_computer_capture(
     rules: &RuleSet,
     ctx: &mut super::ObjectAiCtx<'_>,
 ) -> MissionHandlerEvaluation {
-    if let Some(building) = computer_capture_building(sim, id, rules) {
+    if let Some(building) = computer_capture_building(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.ext_modules,
+        id,
+        rules,
+    ) {
         let _ = sim.assign_destination_represented(
             id,
             Some(crate::sim::components::NavTargetRef::object(building)),
@@ -1971,15 +1997,27 @@ fn infantry_computer_capture(
 /// cleared. The infiltrator's arm asks no building flag; only its target
 /// setter asks `Spyable=` or `Capturable=`
 /// ([`Simulation::infiltrator_target_building`]).
-fn computer_capture_building(sim: &Simulation, id: u64, rules: &RuleSet) -> Option<u64> {
-    let entity = sim.substrate.entities.get(id)?;
+fn computer_capture_building(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ext_modules: &ExtModules,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let entity = entities.get(id)?;
     // VERA: nor for a house whose `Abilities` a Wasm module claimed: its
     // module captures, infiltrates and garrisons by order (RFC 0001 6i,
     // `sim::ext_modules::claims`).
-    if owner_is_human(&sim.session, &sim.houses, entity.owner())
+    if owner_is_human(session, houses, entity.owner())
         || module_claims(
-            &sim.houses,
-            &sim.ext_modules,
+            houses,
+            ext_modules,
             entity.owner(),
             vera20k_wasm_ext::DOMAIN_ABILITIES,
         )
@@ -1989,17 +2027,28 @@ fn computer_capture_building(sim: &Simulation, id: u64, rules: &RuleSet) -> Opti
     let crate::sim::combat::TargetKind::Entity(building) = entity.attack_target.target()? else {
         return None;
     };
-    let target = sim.substrate.entities.get(building)?;
+    let target = entities.get(building)?;
     if target.category() != EntityCategory::Structure
         || target.death.is_dying()
         || !target.is_alive()
     {
         return None;
     }
-    let object = sim.object_type(entity.type_ref(), rules)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
     (object.infiltrate
         || ((object.occupier || object.assaulter)
-            && crate::sim::passenger::building_can_be_occupied_by(sim, rules, building, id)))
+            && crate::sim::passenger::building_can_be_occupied_by(
+                playfield_bounds,
+                entities,
+                interner,
+                type_tech_levels,
+                alliances,
+                houses,
+                terrain,
+                rules,
+                building,
+                id,
+            )))
     .then_some(building)
 }
 

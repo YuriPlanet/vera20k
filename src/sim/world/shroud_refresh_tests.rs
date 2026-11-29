@@ -15,6 +15,7 @@ use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::lifecycle::techno_discovered_by_viewer;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{FrameEffects, TechnoDiscoveryHistory};
@@ -228,17 +229,22 @@ fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
         let topology = conceal_topology(&corpus, input);
         let (mut sim, player, _) = fixture(&topology);
         sim.session.set_binary_frame_for_test(119); // Action101 must not wait for the120 rung.
-        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-            theater: "TEMPERATE".into(),
-            fill: "Clear".into(),
-            level: 0,
-            width: 4,
-            height: 4,
-            local_left: 0,
-            local_top: 0,
-            local_width: 4,
-            local_height: 4,
-        });
+        install_playfield_from_map_header(
+            &mut sim.playfield_bounds,
+            &mut sim.playfield_size_height,
+            &mut sim.playfield_revision,
+            &crate::map::map_file::MapHeader {
+                theater: "TEMPERATE".into(),
+                fill: "Clear".into(),
+                level: 0,
+                width: 4,
+                height: 4,
+                local_left: 0,
+                local_top: 0,
+                local_width: 4,
+                local_height: 4,
+            },
+        );
         sim.session.install_waypoints(
             &[(
                 7,
@@ -337,17 +343,22 @@ fn periodic_conceal_shares_the_full_sweep_and_preserves_viewer_planes() {
         .unwrap();
     let topology = conceal_topology(&corpus, &row["input"]);
     let (mut sim, player, other) = fixture(&topology);
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: 4,
-        height: 4,
-        local_left: 0,
-        local_top: 0,
-        local_width: 4,
-        local_height: 4,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: 4,
+            height: 4,
+            local_left: 0,
+            local_top: 0,
+            local_width: 4,
+            local_height: 4,
+        },
+    );
     let clear = conceal_topology(&corpus, &json!({}));
     let (other_fog, _) = native_map_cell_fixture(&clear, other);
     sim.fog
@@ -823,17 +834,22 @@ fn native_trigger_reveal_all_fifty_five_startup_actions_match_original_empty_res
         .unwrap();
     assert_eq!(json!(rules.reveal_trigger_radius()), row["input"]["radius"]);
     let size = &row["input"]["size"];
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: size[0].as_u64().unwrap() as u32,
-        height: size[1].as_u64().unwrap() as u32,
-        local_left: 0,
-        local_top: 0,
-        local_width: size[0].as_u64().unwrap() as u32,
-        local_height: size[1].as_u64().unwrap() as u32,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: size[0].as_u64().unwrap() as u32,
+            height: size[1].as_u64().unwrap() as u32,
+            local_left: 0,
+            local_top: 0,
+            local_width: size[0].as_u64().unwrap() as u32,
+            local_height: size[1].as_u64().unwrap() as u32,
+        },
+    );
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(
         sim.resolved_terrain.as_ref().unwrap(),
     );
@@ -947,17 +963,22 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
         ),
     );
     *sim.fog = crate::sim::vision::FogState::new(side, side);
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".to_string(),
-        fill: "Clear".to_string(),
-        level: 0,
-        width,
-        height,
-        local_left: 0,
-        local_top: 0,
-        local_width: width,
-        local_height: height,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".to_string(),
+            fill: "Clear".to_string(),
+            level: 0,
+            width,
+            height,
+            local_left: 0,
+            local_top: 0,
+            local_width: width,
+            local_height: height,
+        },
+    );
     let walk: Vec<(u16, u16)> = sim
         .resolved_terrain
         .as_ref()
@@ -1100,17 +1121,22 @@ impl EdgeScript {
             terrain,
         );
         *sim.fog = crate::sim::vision::FogState::new(side, side);
-        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-            theater: "TEMPERATE".to_string(),
-            fill: "Clear".to_string(),
-            level: 0,
-            width,
-            height,
-            local_left: 0,
-            local_top: 0,
-            local_width: width,
-            local_height: height,
-        });
+        install_playfield_from_map_header(
+            &mut sim.playfield_bounds,
+            &mut sim.playfield_size_height,
+            &mut sim.playfield_revision,
+            &crate::map::map_file::MapHeader {
+                theater: "TEMPERATE".to_string(),
+                fill: "Clear".to_string(),
+                level: 0,
+                width,
+                height,
+                local_left: 0,
+                local_top: 0,
+                local_width: width,
+                local_height: height,
+            },
+        );
         let residents = [walk[17], walk[60], walk[101], walk[140]]
             .into_iter()
             .enumerate()
@@ -1497,7 +1523,15 @@ fn a_network_shroud_deselect_probe_leaves_the_shared_dummy_alone() {
         let dummy =
             effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
         dummy.stamp_coord(7, 9);
-        sim.deselect_over_player_shroud(enemy, |_, _| false);
+        deselect_over_player_shroud(
+            &mut sim.substrate.entities,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            enemy,
+            |_, _, _, _, _, _| false,
+        );
         let expected = if network { (7, 9) } else { (-1, -1) };
         assert_eq!(dummy.snapshot().coord, expected, "network: {network}");
     }

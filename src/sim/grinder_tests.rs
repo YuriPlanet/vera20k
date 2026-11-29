@@ -755,7 +755,7 @@ fn eaten_idles_when_its_grinder_expires_without_falling_back_to_hunt() {
 fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw() {
     use crate::map::map_file::MapFile;
     use crate::rules::team_ai_ini::TeamAiIniRegistry;
-    use crate::sim::world::{SimSoundEvent, SoundBoundary};
+    use crate::sim::world::{ClientWorld, SimSoundEvent, SoundBoundary};
     use std::cell::{Cell, RefCell};
 
     struct Playback {
@@ -764,7 +764,8 @@ fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw()
         before_play: [crate::sim::rng::SimRngLogicalState; 3],
     }
     impl SoundBoundary for Playback {
-        fn consume(&mut self, sim: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
+            let sim = sim.world_for_test();
             let owner = sim.interner.get("Americans").unwrap();
             for event in &events[self.delivered.get()..] {
                 let SimSoundEvent::VocAt { sound_id, .. } = event else {

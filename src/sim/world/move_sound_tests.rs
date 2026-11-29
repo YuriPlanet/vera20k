@@ -504,7 +504,7 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
         visits: RefCell<Vec<(u64, u32, crate::sim::anim_class::AnimWorldCoord, bool)>>,
     }
     impl super::SoundBoundary for LoopPhase {
-        fn consume(&mut self, _: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, _: super::ClientWorld<'_>, _: &RuleSet, events: &[SimSoundEvent]) {
             self.delivered.set(events.len());
         }
         fn delivered(&self) -> usize {
@@ -512,16 +512,15 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
         }
         fn update_looping_sound(
             &mut self,
-            sim: &Simulation,
+            sim: super::ClientWorld<'_>,
             owner: u64,
             world: crate::sim::anim_class::AnimWorldCoord,
         ) {
             self.visits.borrow_mut().push((
                 owner,
-                sim.session.binary_frame(),
+                sim.session().binary_frame(),
                 world,
-                sim.substrate
-                    .entities
+                sim.entities()
                     .get(owner)
                     .unwrap()
                     .navigation

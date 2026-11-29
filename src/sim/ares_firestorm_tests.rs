@@ -332,7 +332,26 @@ fn a_placed_section_fills_the_gap_to_a_linked_section() {
     let terrain = (*sim.resolved_terrain).clone().unwrap();
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
     assert_eq!(
-        sim.ares_firestorm_placement_shadow(object, (13, 10), owner, &rules, None, &cells),
+        ares_firestorm_placement_shadow(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            object,
+            (13, 10),
+            owner,
+            &rules,
+            None,
+            &cells
+        ),
         vec![(12, 10), (11, 10)]
     );
     let placed = sim

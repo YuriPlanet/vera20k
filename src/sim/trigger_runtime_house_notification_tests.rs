@@ -4,6 +4,7 @@ use super::tests::{
 };
 use super::*;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::trigger_runtime::events::has_occurred;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::rng_state;
 
@@ -170,7 +171,16 @@ fn house_notification_predicates_replay_twenty_original_controls() {
             let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             let mut persistence = prior;
             let mut predicate = |sim: &mut Simulation| {
-                sim.has_occurred(
+                has_occurred(
+                    sim.buildup_bypass_active(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    &sim.power_states,
+                    &mut sim.trigger_runtime,
                     0,
                     TagEventInput {
                         kind: raised.unwrap_or(kind),
@@ -358,7 +368,16 @@ fn captured_house_event_uses_engineer_notification_and_keeps_the_original_raise_
     assert!(!sim.trigger_runtime.globals_set.contains(&7));
     let mut persistence = false;
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-    assert!(sim.has_occurred(
+    assert!(has_occurred(
+        sim.buildup_bypass_active(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &mut sim.trigger_runtime,
         0,
         TagEventInput {
             kind: 3,
@@ -395,7 +414,16 @@ fn captured_house_event_uses_engineer_notification_and_keeps_the_original_raise_
     restored.restore_after_snapshot_load().unwrap();
     assert!(restored.houses[&houses[0]].building_capture_notified());
     let mut persistence = false;
-    assert!(restored.has_occurred(
+    assert!(has_occurred(
+        restored.buildup_bypass_active(),
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &restored.team_script_vm,
+        &restored.houses,
+        restored.resolved_terrain.as_ref(),
+        &restored.power_states,
+        &mut restored.trigger_runtime,
         0,
         TagEventInput {
             kind: 3,

@@ -66,16 +66,20 @@ use crate::map::resolved_terrain::SharedCellDummy;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::weapon_attach_effects_allow;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::cell_grid;
 use crate::sim::world::cell_has_bridge_head;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::native_cell_content;
 
 /// `[-2.44921270764e-16]` in Phobos' drop-down arm (`cos(1.5 * Pi * 1.00001)`).
@@ -229,7 +233,13 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
                 techno_id,
                 use_weapon_targeting,
             ) && allowed_splits_target(
-                world,
+                &world.substrate.occupancy,
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                &world.house_alliances,
+                &world.houses,
+                world.resolved_terrain.as_ref(),
                 rules,
                 source_id,
                 owner_house,
@@ -1024,7 +1034,13 @@ fn splits_projectile_check(
 /// the warhead's Verses against the target's (or shield's) armor and the
 /// weapon's `CanTargetHouses` apply, and the warhead Affects gate is skipped.
 fn allowed_splits_target(
-    world: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &RuleSet,
     source_id: u64,
     owner_house: InternedId,
@@ -1033,7 +1049,7 @@ fn allowed_splits_target(
     target: u64,
     use_weapon_targeting: bool,
 ) -> bool {
-    let Some(entity) = world.substrate.entities.get(target) else {
+    let Some(entity) = entities.get(target) else {
         return false;
     };
     if !use_weapon_targeting {
@@ -1041,17 +1057,18 @@ fn allowed_splits_target(
             warhead,
             Some(owner_house),
             entity.owner(),
-            world,
+            interner,
+            alliances,
+            houses,
         );
     }
-    let Some(object) = world.interner.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
     if !object.legal_target {
         return false;
     }
-    let armor =
-        crate::sim::shield::warhead_armor_for_target(&world.interner, rules, entity, warhead);
+    let armor = crate::sim::shield::warhead_armor_for_target(interner, rules, entity, warhead);
     if f64::from_bits(warhead.interaction(armor).multiplier().bits()) == 0.0 {
         return false;
     }
@@ -1059,16 +1076,16 @@ fn allowed_splits_target(
         weapon.can_target_houses(),
         owner_house,
         entity.owner(),
-        &world.houses,
-        world.house_alliances(),
-        &world.interner,
+        houses,
+        &*alliances,
+        interner,
     ) {
         return false;
     }
     // Phobos' remaining weapon-picking gates, in native order:
     // `CanTarget` cell/techno bits, then the health range, then veterancy.
     let targeting = weapon.weapon_targeting();
-    let land = world.resolved_terrain.as_ref().and_then(|terrain| {
+    let land = resolved_terrain.and_then(|terrain| {
         terrain
             .cell(entity.position.rx(), entity.position.ry())
             .and_then(|cell| crate::rules::terrain_rules::LandType::from_index(cell.land_type))
@@ -1077,20 +1094,14 @@ fn allowed_splits_target(
     // `considerBridgesLand` true.
     let cell = (entity.position.rx(), entity.position.ry());
     let techno_content = matches!(
-        native_cell_content(
-            &world.substrate.occupancy,
-            &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
-            cell
-        )
-        .next(),
+        native_cell_content(occupancy, terrain_objects, resolved_terrain, cell).next(),
         Some(crate::sim::occupancy::CellObjectMember::Entity(_))
     );
     if !super::crit::cell_eligible(
         land,
         targeting.can_target,
         Some(techno_content),
-        cell_has_bridge_head(world.resolved_terrain.as_ref(), cell),
+        cell_has_bridge_head(resolved_terrain, cell),
     ) || !super::crit::techno_eligible(entity.category(), targeting.can_target)
         || !super::health_in_threshold(
             entity.health.current(),
@@ -1103,12 +1114,12 @@ fn allowed_splits_target(
         return false;
     }
     weapon_attach_effects_allow(
-        &world.interner,
-        &world.house_alliances,
-        &world.houses,
+        interner,
+        alliances,
+        houses,
         weapon,
         Some(entity),
-        world.substrate.entities.get(source_id),
+        entities.get(source_id),
         rules,
     )
 }
@@ -1146,7 +1157,16 @@ fn admit_firing_effects(
             velocity,
             context.owner_house,
         );
-        firing_report(world, rules, context.weapon, context.source_id, origin);
+        firing_report(
+            &world.substrate.entities,
+            &mut world.scenario_rng,
+            &world.receiver_fixture,
+            &mut world.sound_events,
+            rules,
+            context.weapon,
+            context.source_id,
+            origin,
+        );
     }
     // `BulletExt::GetTargetCoordsForFiring`: an Inviso + FlakScatter child
     // reports its own (scattered) unlimbo location rather than the target's,
@@ -1203,7 +1223,17 @@ fn admit_firing_effects(
             ProjectileTarget::Cell { rx, ry } => Some(crate::sim::combat::TargetKind::Cell(rx, ry)),
             ProjectileTarget::DummyCell | ProjectileTarget::None => None,
         };
-        let _ = world.spawn_particle_system(
+        let _ = spawn_particle_system(
+            &mut world.substrate,
+            &world.interner,
+            &mut world.terrain_objects,
+            &mut world.native_unique_ids,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            world.resolved_terrain.as_ref(),
+            world.smudge_grid.as_ref(),
+            &mut world.alpha_shapes,
             type_id,
             glam::IVec3::new(origin.x, origin.y, origin.z),
             target_kind,
@@ -1271,7 +1301,10 @@ fn firing_anim(
 /// `BulletExt::SimulatedFiringReport`: `Report[(Owner+3C8 or a Scenario draw)
 /// % Count]` at the child's coordinate.
 fn firing_report(
-    world: &mut Simulation,
+    entities: &EntityStore,
+    rng: &mut crate::sim::rng::SimRng,
+    receiver_fixture: &ReceiverFixture,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     rules: &RuleSet,
     weapon: &WeaponType,
     source_id: u64,
@@ -1281,26 +1314,24 @@ fn firing_report(
     if count <= 0 {
         return;
     }
-    let sequence = world.substrate.entities.get(source_id).map_or_else(
-        || world.scenario_rng.next_range_i32_inclusive(0, i32::MAX) as u16,
+    let sequence = entities.get(source_id).map_or_else(
+        || rng.next_range_i32_inclusive(0, i32::MAX) as u16,
         |source| source.techno_ctor_random_word(),
     );
     let Some(report) = super::world_fire::per_shot_report(weapon, false, sequence) else {
         return;
     };
-    if !super::world_receiver::sound_enabled(world) {
+    if !super::world_receiver::sound_enabled_in(receiver_fixture) {
         return;
     }
-    world
-        .sound_events
-        .emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
-            rules.sound_name(report),
-            crate::sim::anim_class::AnimWorldCoord {
-                x: origin.x,
-                y: origin.y,
-                z: origin.z,
-            },
-        ));
+    sounds.emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
+        rules.sound_name(report),
+        crate::sim::anim_class::AnimWorldCoord {
+            x: origin.x,
+            y: origin.y,
+            z: origin.z,
+        },
+    ));
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]

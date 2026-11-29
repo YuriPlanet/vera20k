@@ -41,6 +41,7 @@
 
 use super::{FrameEffects, Simulation};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
@@ -50,9 +51,14 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::radiation::RadiationState;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::gap_generator::building_operational_state;
+use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::object_turn::ground_building_in_cell;
 
 /// The longest a sleeper goes without a full turn, whatever its timers say.
@@ -233,7 +239,18 @@ impl Simulation {
                         power_note(&self.power_states, self.session.binary_frame(), owner) == note
                     })
                 }
-                Some(EntityCategory::Infantry) => !self.infantry_disturbed(id, rules),
+                Some(EntityCategory::Infantry) => !infantry_disturbed(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    &self.receiver_fixture,
+                    self.resolved_terrain.as_ref(),
+                    &self.radiation,
+                    self.session.binary_frame(),
+                    id,
+                    rules,
+                ),
                 _ => false,
             };
         if !sleeps_on {
@@ -539,31 +556,47 @@ fn building_sleep(
     ))
 }
 
-impl Simulation {
-    /// Something outside sleeping infantryman `id` that its next turn would
-    /// act on: a ground building in its cell, which InfantryClass::AI
-    /// scatters it out of (`0x0051BCB2..0x0051BDCF`), or radiation there on a
-    /// frame FootClass::AI applies it (`0x004DA554..0x004DA629`).
-    fn infantry_disturbed(&self, id: u64, rules: &RuleSet) -> bool {
-        // With the Phobos capability nothing sleeps.
-        #[cfg(feature = "phobos")]
-        let radiation = {
-            let _ = rules;
-            true
-        };
-        #[cfg(not(feature = "phobos"))]
-        let radiation = crate::sim::combat::world_receiver::radiation_reaches_foot(self, rules, id);
-        radiation
-            || self.substrate.entities.get(id).is_none_or(|entity| {
-                ground_building_in_cell(
-                    &self.substrate.occupancy,
-                    self.resolved_terrain.as_ref(),
-                    entity,
-                )
-                .is_some()
-            })
-    }
+/// Something outside sleeping infantryman `id` that its next turn would
+/// act on: a ground building in its cell, which InfantryClass::AI
+/// scatters it out of (`0x0051BCB2..0x0051BDCF`), or radiation there on a
+/// frame FootClass::AI applies it (`0x004DA554..0x004DA629`).
+fn infantry_disturbed(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    receiver_fixture: &ReceiverFixture,
+    terrain: Option<&ResolvedTerrainGrid>,
+    radiation_state: &RadiationState,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    // With the Phobos capability nothing sleeps.
+    #[cfg(feature = "phobos")]
+    let radiation = {
+        let _ = rules;
+        true
+    };
+    #[cfg(not(feature = "phobos"))]
+    let radiation = crate::sim::combat::world_receiver::radiation_reaches_foot(
+        entities,
+        voxel_anims,
+        terrain_objects,
+        receiver_fixture,
+        terrain,
+        radiation_state,
+        binary_frame,
+        rules,
+        id,
+    );
+    radiation
+        || entities
+            .get(id)
+            .is_none_or(|entity| ground_building_in_cell(occupancy, terrain, entity).is_some())
+}
 
+impl Simulation {
     /// The frame standing infantryman `id` may sleep until, or `None` to
     /// stay awake. The note is unused: what it reads outside itself is
     /// checked at each visit ([`Self::infantry_disturbed`]).

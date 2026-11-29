@@ -1331,9 +1331,17 @@ impl Simulation {
         crit_active: bool,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let land = crate::sim::combat::detonation_anim::land_at(self, blast.location);
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            self,
+        let land = crate::sim::combat::detonation_anim::land_at(
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            blast.location,
+        );
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut self.interner,
+            &mut self.scenario_rng,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            &self.lightning_storm,
             rules,
             warhead,
             blast.damage,

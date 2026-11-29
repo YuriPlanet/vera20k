@@ -23,9 +23,13 @@
 use super::Simulation;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::scalar_delete_anim;
 use crate::sim::animation::SequenceKind;
 use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
+use crate::sim::combat::destruction_effects::dropped_bomb_water_death_location;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::infantry_action::DO_PARADROP;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -376,68 +380,86 @@ impl Simulation {
                 rules,
             );
         }
-        self.scalar_delete_anim(anim);
+        scalar_delete_anim(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            anim,
+        );
     }
+}
 
-    /// The arm that takes infantryman `entity` when a warhead with
-    /// `inf_death` kills it, in the ladder's order:
-    /// low DropAsBomb over water; [`InfantryDeathArm::JumpJetExplode`] for a
-    /// `JumpJet=` type;
-    /// [`PARADROP_INF_DEATH`] replaces the InfDeath while its action is still
-    /// Paradrop; [`InfantryDeathArm::NotHuman`] for a `NotHuman=` type;
-    /// else the table.
-    ///
-    /// RESIDUAL: two rungs between the Paradrop and NotHuman ones are not
-    /// ported, both dormant on retail data: a killing building whose type
-    /// sets `LaserFence=` (`+0x16BF`) forces InfDeath 5
-    /// (`0x00518434..0x0051845B`), and a type with `DeathAnims=` (`+0xE7C`)
-    /// builds the list's InfDeath entry, else its first
-    /// (`0x00518460..0x005184F2`). Retail sets neither key.
-    ///
-    /// RESIDUAL: two rungs ahead of the JumpJet one are not ported, dormant
-    /// on retail. An ignoreDefenses kill of a `Cyborg=` (`+0xEAC`)
-    /// type raises a flag (`0x0051815B`) that takes the Die1, Die2,
-    /// NotHuman and refused InfDeath 9 arms on to UnInit (`0x005185E5`); a
-    /// prone Cyborg builds InfantryExplode (`0x005182B4`), and so does one
-    /// dropped as a bomb (`+0x8F`, `0x00518155..0x005181B0`). A Cyborg's
-    /// first lethal hit without ignoreDefenses never reaches here:
-    /// `ObjectClass::ReceiveDamage` (`0x005F5509..0x005F55E8`) builds
-    /// InfantryExplode, sets its health to a quarter of `Strength=` (at least
-    /// 1) and leaves it crawling with its legs gone (`+0x6DB`). Retail sets no
-    /// `Cyborg=`. The preceding low DropAsBomb water arm is ported here
-    /// (`0x005181B5..0x005182AF`; original `tools.native_inspect` instructions).
-    ///
-    fn infantry_death_arm(
-        &self,
-        entity: &crate::sim::game_entity::GameEntity,
-        inf_death: i32,
-        rules: &RuleSet,
-    ) -> InfantryDeathArm {
-        if let Some(location) = self.dropped_bomb_water_death_location(entity.stable_id()) {
-            return InfantryDeathArm::WaterSplash(location);
-        }
-        let (jumpjet, crashable, not_human) = self
-            .object_type(entity.type_ref(), rules)
-            .map_or((false, false, false), |object| {
-                (object.jumpjet, object.crashable, object.not_human)
-            });
-        if jumpjet {
-            return InfantryDeathArm::JumpJetExplode { crashable };
-        }
-        let paradrop = entity
-            .mission_leaf
-            .as_infantry()
-            .is_some_and(|leaf| leaf.doing() == DO_PARADROP);
-        if not_human {
-            return InfantryDeathArm::NotHuman;
-        }
-        InfantryDeathArm::Table(if paradrop {
-            PARADROP_INF_DEATH
-        } else {
-            inf_death
-        })
+/// The arm that takes infantryman `entity` when a warhead with
+/// `inf_death` kills it, in the ladder's order:
+/// low DropAsBomb over water; [`InfantryDeathArm::JumpJetExplode`] for a
+/// `JumpJet=` type;
+/// [`PARADROP_INF_DEATH`] replaces the InfDeath while its action is still
+/// Paradrop; [`InfantryDeathArm::NotHuman`] for a `NotHuman=` type;
+/// else the table.
+///
+/// RESIDUAL: two rungs between the Paradrop and NotHuman ones are not
+/// ported, both dormant on retail data: a killing building whose type
+/// sets `LaserFence=` (`+0x16BF`) forces InfDeath 5
+/// (`0x00518434..0x0051845B`), and a type with `DeathAnims=` (`+0xE7C`)
+/// builds the list's InfDeath entry, else its first
+/// (`0x00518460..0x005184F2`). Retail sets neither key.
+///
+/// RESIDUAL: two rungs ahead of the JumpJet one are not ported, dormant
+/// on retail. An ignoreDefenses kill of a `Cyborg=` (`+0xEAC`)
+/// type raises a flag (`0x0051815B`) that takes the Die1, Die2,
+/// NotHuman and refused InfDeath 9 arms on to UnInit (`0x005185E5`); a
+/// prone Cyborg builds InfantryExplode (`0x005182B4`), and so does one
+/// dropped as a bomb (`+0x8F`, `0x00518155..0x005181B0`). A Cyborg's
+/// first lethal hit without ignoreDefenses never reaches here:
+/// `ObjectClass::ReceiveDamage` (`0x005F5509..0x005F55E8`) builds
+/// InfantryExplode, sets its health to a quarter of `Strength=` (at least
+/// 1) and leaves it crawling with its legs gone (`+0x6DB`). Retail sets no
+/// `Cyborg=`. The preceding low DropAsBomb water arm is ported here
+/// (`0x005181B5..0x005182AF`; original `tools.native_inspect` instructions).
+///
+fn infantry_death_arm(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    entity: &crate::sim::game_entity::GameEntity,
+    inf_death: i32,
+    rules: &RuleSet,
+) -> InfantryDeathArm {
+    if let Some(location) =
+        dropped_bomb_water_death_location(entities, terrain, shared_cell_dummy, entity.stable_id())
+    {
+        return InfantryDeathArm::WaterSplash(location);
     }
+    let (jumpjet, crashable, not_human) = interner
+        .object_type(entity.type_ref(), rules)
+        .map_or((false, false, false), |object| {
+            (object.jumpjet, object.crashable, object.not_human)
+        });
+    if jumpjet {
+        return InfantryDeathArm::JumpJetExplode { crashable };
+    }
+    let paradrop = entity
+        .mission_leaf
+        .as_infantry()
+        .is_some_and(|leaf| leaf.doing() == DO_PARADROP);
+    if not_human {
+        return InfantryDeathArm::NotHuman;
+    }
+    InfantryDeathArm::Table(if paradrop {
+        PARADROP_INF_DEATH
+    } else {
+        inf_death
+    })
+}
 
+impl Simulation {
     /// InfDeath 9's admission (`0x005188AE..0x00518A3E`), in order:
     /// 1. UnmarkCellOccupancy (vt+0xF4 = `0x00521850`) at the Location.
     /// 2. Whether the cell under GetCoords (each axis divided by 256 toward
@@ -613,7 +635,15 @@ impl Simulation {
                 self.resolved_terrain.as_ref(),
             ),
         };
-        let arm = self.infantry_death_arm(entity, inf_death, rules);
+        let arm = infantry_death_arm(
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            entity,
+            inf_death,
+            rules,
+        );
         let entity_owner = entity.owner();
         let ares_anim = if rules.ares() {
             inf_death_anim.filter(|_| {

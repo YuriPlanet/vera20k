@@ -3,6 +3,7 @@
 use super::{ResolvedBounceTerrain, fixture, fixture_rules};
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::sim::bounce::{BounceOutcome, BounceState};
+use crate::sim::world::sim_object_admission::emit_debris_voxel;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 use serde_json::Value;
@@ -49,7 +50,11 @@ fn native_cliff_collisions_match_full_original_bounce_update() {
     for case in cases {
         let sim = fixture(&case["input"]);
         let terrain = ResolvedBounceTerrain {
-            sim: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            interner: &sim.interner,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
             rules: &rules,
         };
         let mut state = native_body(case["initial_body_hex"].as_str().unwrap());
@@ -189,7 +194,18 @@ fn native_physical_hills_tyre_constructor_flight_and_host_retirement() {
     let kind = rules.voxel_anim_type_id_by_name("TIRE").unwrap();
     let origin = &native["input"]["source_coord"];
     let (_, draws) = crate::sim::rng::trace_draws(|| {
-        sim.emit_debris_voxel(
+        emit_debris_voxel(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.resolved_terrain,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
             kind,
             rules.voxel_anim_type(kind),
             None,

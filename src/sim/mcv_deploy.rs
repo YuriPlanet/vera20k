@@ -7,6 +7,7 @@
 //! MissionCom owns scheduling; the entity flag represents runtime Unit+0x68C.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -18,9 +19,11 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement;
 use crate::sim::movement::ScatterFlags;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -150,15 +153,24 @@ fn owner_builds_its_own_base(
 /// check (`0x00736465`): a base-building computer house with no Construction
 /// Yard (House+0x60 == 0) in a nonzero game mode sends its Construction Yard
 /// maker to Hunt unless it already hunts or unloads.
-pub(crate) fn ai_queue_hunt(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+pub(crate) fn ai_queue_hunt(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ext_modules: &ExtModules,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
         return;
     };
-    let hunts = deploys_into_build_const(&sim.interner, entity, rules)
-        && owner_builds_its_own_base(&sim.session, &sim.houses, &sim.ext_modules, entity)
-        && sim.session.rule_policy().uses_managed_ai_base()
-        && sim
-            .houses
+    let hunts = deploys_into_build_const(interner, entity, rules)
+        && owner_builds_its_own_base(session, houses, ext_modules, entity)
+        && session.rule_policy().uses_managed_ai_base()
+        && houses
             .get(&entity.owner())
             .is_some_and(|house| house.build_const_order().is_empty())
         && !matches!(
@@ -166,7 +178,17 @@ pub(crate) fn ai_queue_hunt(sim: &mut Simulation, id: u64, rules: &RuleSet) {
             Some(MissionType::Hunt | MissionType::Unload)
         );
     if hunts {
-        queue(sim, id, MissionType::Hunt, rules);
+        queue(
+            occupancy,
+            entities,
+            interner,
+            houses,
+            terrain,
+            session.binary_frame(),
+            id,
+            MissionType::Hunt,
+            rules,
+        );
     }
 }
 
@@ -373,36 +395,87 @@ pub(crate) fn is_mcv(interner: &StringInterner, entity: &GameEntity, rules: &Rul
 /// Hunt ([`ai_queue_hunt`], current or queued) queues Guard instead, so the
 /// Hunt's deploy arm ([`mission_hunt_deploy`]) does not deploy it: the
 /// module deploys it by order.
-pub(crate) fn yield_base_hunts(sim: &mut Simulation, owner: InternedId, rules: &RuleSet) {
+pub(crate) fn yield_base_hunts(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    owner: InternedId,
+    rules: &RuleSet,
+) {
     let hunt = MissionId::from_known(MissionType::Hunt);
-    let hunting: Vec<u64> = sim
-        .substrate
-        .entities
+    let hunting: Vec<u64> = entities
         .owned_ids(owner, EntityCategory::Unit)
         .iter()
         .copied()
         .filter(|&id| {
-            sim.substrate.entities.get(id).is_some_and(|entity| {
+            entities.get(id).is_some_and(|entity| {
                 (entity.mission.current() == hunt || entity.mission.queued() == hunt)
-                    && deploys_into_build_const(&sim.interner, entity, rules)
+                    && deploys_into_build_const(interner, entity, rules)
             })
         })
         .collect();
     for id in hunting {
-        queue_guard(sim, id, rules);
+        queue_guard(
+            occupancy,
+            entities,
+            interner,
+            houses,
+            terrain,
+            binary_frame,
+            id,
+            rules,
+        );
     }
 }
 
-pub(crate) fn queue_guard(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    queue(sim, id, MissionType::Guard, rules);
+pub(crate) fn queue_guard(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    queue(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        MissionType::Guard,
+        rules,
+    );
 }
 
-fn queue(sim: &mut Simulation, id: u64, mission: MissionType, rules: &RuleSet) {
-    let _ = sim.mission_queue_exact(
+fn queue(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    mission: MissionType,
+    rules: &RuleSet,
+) {
+    let _ = mission_queue_exact(
+        occupancy,
+        &mut *entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
         id,
         MissionId::from_known(mission),
         0,
-        sim.session.binary_frame(),
+        binary_frame,
         &LiveReadyInputProvider { rules },
     );
 }
@@ -458,7 +531,17 @@ pub(crate) fn mission_unload(
                 }
             } else {
                 sim.deploy_mcv(id, rules, registry, effects);
-                finish_initial_attempt(sim, id, rules);
+                finish_initial_attempt(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    &sim.ext_modules,
+                    id,
+                    rules,
+                );
             }
         }
         Some(2) => {
@@ -493,36 +576,40 @@ pub(crate) fn mission_unload(
 /// Mission_Unload state 1 after its Deploy (`0x0073DDCB..0x0073DE1E`): a
 /// pending deploy moves to state 2; otherwise a computer house in a nonzero
 /// game mode hunts and everyone else guards.
-pub(crate) fn finish_initial_attempt(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    if let Some(e) = sim
-        .substrate
-        .entities
-        .get(id)
-        .filter(|e| !e.death.is_dying())
-    {
+pub(crate) fn finish_initial_attempt(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ext_modules: &ExtModules,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if let Some(e) = entities.get(id).filter(|e| !e.death.is_dying()) {
         if e.seldom.mcv_deploy_pending.is_pending() {
-            sim.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .mission
-                .set_handler_state(2);
+            entities.get_mut(id).unwrap().mission.set_handler_state(2);
         } else {
             // VERA: not for a house whose `Production` a Wasm module claimed
             // (RFC 0001 6i): its MCV guards and deploys again by order.
-            let hunt = sim
-                .houses
+            let hunt = houses
                 .get(&e.owner())
-                .is_some_and(|house| !house.is_controlled_by_human(sim.session.rule_policy()))
-                && sim.session.rule_policy().uses_managed_ai_base()
+                .is_some_and(|house| !house.is_controlled_by_human(session.rule_policy()))
+                && session.rule_policy().uses_managed_ai_base()
                 && !module_claims(
-                    &sim.houses,
-                    &sim.ext_modules,
+                    houses,
+                    ext_modules,
                     e.owner(),
                     vera20k_wasm_ext::DOMAIN_PRODUCTION,
                 );
             queue(
-                sim,
+                occupancy,
+                entities,
+                interner,
+                houses,
+                terrain,
+                session.binary_frame(),
                 id,
                 if hunt {
                     MissionType::Hunt

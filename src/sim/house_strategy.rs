@@ -172,8 +172,16 @@ fn building_strategy(
             rules,
             owner,
         );
-    let build_need =
-        policy.runs_ai_strategy() && crate::sim::ai_build_need::check_build_need(sim, rules, owner);
+    let build_need = policy.runs_ai_strategy()
+        && crate::sim::ai_build_need::check_build_need(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            rules,
+            owner,
+        );
     if no_factory {
         last_legs_actions(sim, rules, owner, registry, frame_effects);
     }

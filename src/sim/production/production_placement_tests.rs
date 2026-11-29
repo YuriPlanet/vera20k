@@ -961,7 +961,18 @@ fn installed_upgrade_consumes_factory_product_but_keeps_host_and_placement_tail(
     let object = rules.object("UPGRADE").unwrap();
     assert!(
         !crate::sim::build_site::is_clear_to_build(
-            &sim,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
             &rules,
             None,
             cells.lookup((40, 40)),
@@ -2298,7 +2309,18 @@ fn gsi_04_07_command_places_authoritative_owned_wall_without_entity() {
     let wall = rules.object("GAWALL").unwrap();
     assert!(super::can_build::find_factory(&sim, &rules, owner, wall, true, false, true).is_some());
     assert!(super::production_tech::strip_keeps(
-        &sim, &rules, owner, wall
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        wall
     ));
     let expected = sim.scenario_rng.clone();
     let entities_before = sim.substrate.entities.len();
@@ -2995,7 +3017,18 @@ fn owned_wall_replacement_rechecks_building_admission_after_removal() {
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     assert!(
         crate::sim::build_site::is_clear_to_build(
-            &sim,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
             &rules,
             Some(&registry),
             cells.lookup((12, 10)),

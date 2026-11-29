@@ -373,6 +373,7 @@ pub(crate) use lifecycle::object_has_trigger_tag;
 pub(crate) use lifecycle::retain_local_variables_for_fresh_load;
 pub(crate) use lifecycle::trigger_definitions_prepared;
 pub(crate) use lifecycle::trigger_difficulty;
+pub(crate) use lifecycle::validate_restored_trigger_runtime;
 pub(crate) use module_events::module_stock_event_holds;
 #[cfg(any(test, feature = "dev-overlays"))]
 use trace::TriggerTrace;

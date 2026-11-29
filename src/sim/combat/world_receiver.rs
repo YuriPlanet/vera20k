@@ -29,6 +29,8 @@ mod receiver_radiation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_firestorm::ares_firestorm_absorbs_damage;
 #[cfg(feature = "phobos")]
+use crate::sim::attach_effect::apply_unkillable_clamp;
+#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::record_phobos_attach_damage;
 use crate::sim::bomb::ares_ivan_bomb_detonation;
 use crate::sim::bomb::bomb_attach;
@@ -40,9 +42,12 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::passenger::remove_gunner;
 use crate::sim::production::unit_war_factory_contact;
 use crate::sim::projectile::ProjectileStore;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::team_took_damage;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameChannel;
@@ -50,6 +55,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::defer_unit_death;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::emit_debris_voxel;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::house_is_human_player;
 #[cfg(feature = "phobos")]
@@ -752,7 +758,7 @@ pub(crate) fn commit_receiver(
 ) -> (DeathEffects, i32) {
     match receiver {
         combat_aoe::AreaDamageReceiver::Entity(event) => {
-            let frame = ReceiverFrame::capture(world);
+            let frame = ReceiverFrame::capture(&world.session, &world.receiver_fixture);
             let mut death = DeathEffects::default();
             let damage = commit_entity(
                 world,
@@ -860,10 +866,25 @@ pub(crate) fn commit_terrain(
         // Anim (2600h/-15) BEFORE its nested C4. Original gamemd.exe
         // instructions; use the shared selector and constructor so Start,
         // sound, RNG, persistence and deferred cleanup keep their owners.
-        let land = detonation_anim::land_at(world, impact);
-        if let Some(effect) =
-            detonation_anim::effect(world, rules, c4_warhead, 100, land, impact, impact, false)
-        {
+        let land = detonation_anim::land_at(
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
+            impact,
+        );
+        if let Some(effect) = detonation_anim::explosion_effect(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
+            &world.lightning_storm,
+            rules,
+            c4_warhead,
+            100,
+            land,
+            impact,
+            impact,
+            false,
+        ) {
             crate::sim::world::damage_consequences::admit_explosion_effect(world, rules, effect);
         }
         let (nested, _crit_active, _area_result) = apply_area_damage_in_run(
@@ -910,7 +931,7 @@ pub(crate) fn commit_entities(
     overlay_registry: Option<&OverlayTypeRegistry>,
     pings: &mut Vec<UnderAttackEvent>,
 ) -> DeathEffects {
-    let frame = ReceiverFrame::capture(world);
+    let frame = ReceiverFrame::capture(&world.session, &world.receiver_fixture);
 
     let mut death = DeathEffects::default();
     // Apply_area_damage finishes collecting its fixed target/distance records
@@ -953,11 +974,11 @@ struct ReceiverFrame {
 }
 
 impl ReceiverFrame {
-    fn capture(world: &Simulation) -> Self {
+    fn capture(session: &ScenarioSession, receiver_fixture: &ReceiverFixture) -> Self {
         Self {
-            tick: receiver_tick(&world.receiver_fixture, world.session.binary_frame()),
-            scenario_no_damage: world.session.no_damage(),
-            sound_enabled: sound_enabled(world),
+            tick: receiver_tick(receiver_fixture, session.binary_frame()),
+            scenario_no_damage: session.no_damage(),
+            sound_enabled: sound_enabled_in(receiver_fixture),
         }
     }
 }
@@ -1203,7 +1224,17 @@ fn commit_entity(
                         target.phobos_armor_multiplier(),
                     );
                     let input = event.damage;
-                    crate::sim::shield::pre_receive_damage(world, rules, event, input, &divisors)
+                    crate::sim::shield::pre_receive_damage(
+                        &mut world.substrate.entities,
+                        &world.interner,
+                        &world.session,
+                        &world.house_alliances,
+                        &world.houses,
+                        rules,
+                        event,
+                        input,
+                        &divisors,
+                    )
                 }
                 _ => None,
             }
@@ -1269,8 +1300,17 @@ fn commit_entity(
         // The Phobos wrapper's Unkillable arm runs after the shield and
         // before the original ReceiveDamage body.
         #[cfg(feature = "phobos")]
-        let unkillable_clamp =
-            world.apply_unkillable_clamp(target_id, event, post_shield_input, rules);
+        let unkillable_clamp = apply_unkillable_clamp(
+            &mut world.substrate.entities,
+            &world.interner,
+            &world.session,
+            &world.house_alliances,
+            &world.houses,
+            target_id,
+            event,
+            post_shield_input,
+            rules,
+        );
         #[cfg(feature = "phobos")]
         if unkillable_clamp {
             caller_damage.write(world, rules, 0);
@@ -1915,7 +1955,17 @@ fn commit_entity(
             .get(target_id)
             .is_some_and(|target| target.category() != EntityCategory::Structure)
         {
-            world.team_took_damage(
+            team_took_damage(
+                &world.substrate.occupancy,
+                &world.substrate.entities,
+                &world.substrate.voxel_anims,
+                &world.interner,
+                &world.terrain_objects,
+                &world.house_alliances,
+                &mut world.team_script_vm,
+                world.resolved_terrain.as_ref(),
+                world.overlay_grid.as_ref(),
+                world.session.binary_frame(),
                 target_id,
                 (attacker_id != RAD_NO_ATTACKER).then_some(attacker_id),
                 rules,
@@ -2275,7 +2325,7 @@ pub(crate) fn handle_death(
                     {
                         let sound = rules.sound_name(sound);
                         if callbacks_enabled(&world.receiver_fixture) {
-                            if sound_enabled(world) {
+                            if sound_enabled_in(&world.receiver_fixture) {
                                 world.sound_events.emit(SimSoundEvent::voc_at_world_coord(
                                     sound,
                                     location.into(),
@@ -3201,7 +3251,13 @@ fn nuke_maker(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     const FALL_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0xbff0_0000_0000_0000);
     let terrain = world.resolved_terrain.as_ref();
     let target_coords = match detonation.target {
-        ProjectileTarget::Entity(id) => object_get_coords(world, id),
+        ProjectileTarget::Entity(id) => object_get_coords(
+            &world.substrate.entities,
+            &world.substrate.voxel_anims,
+            &world.terrain_objects,
+            world.resolved_terrain.as_ref(),
+            id,
+        ),
         ProjectileTarget::Terrain(id) => world
             .terrain_objects
             .objects()
@@ -3345,7 +3401,12 @@ fn continue_area_damage(
         return death;
     }
     area_rocker::apply(
-        world,
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &world.interner,
+        world.resolved_terrain.as_ref(),
+        &world.shared_cell_dummy,
+        world.session.binary_frame(),
         rules,
         context.warhead,
         area_rocker::AreaRockerInput {
@@ -3435,7 +3496,18 @@ fn continue_area_damage(
             if let Some(type_id) = rules.voxel_anim_type_id_by_name(name) {
                 let voxel_type = rules.voxel_anim_type(type_id);
                 let inline = callbacks_enabled(&world.receiver_fixture);
-                if let Err(error) = world.emit_debris_voxel(
+                if let Err(error) = emit_debris_voxel(
+                    &mut world.substrate,
+                    &world.interner,
+                    &mut world.terrain_objects,
+                    &mut world.scenario_rng,
+                    &mut world.native_unique_ids,
+                    &mut world.lifecycle_test_events,
+                    &mut world.projectiles,
+                    &mut world.waves,
+                    &world.resolved_terrain,
+                    world.smudge_grid.as_ref(),
+                    &mut world.alpha_shapes,
                     type_id,
                     voxel_type,
                     None,
@@ -3458,7 +3530,17 @@ fn continue_area_damage(
                 .barrel_particle
                 .as_deref()
                 .and_then(|name| rules.ps_type_id_by_name(name))
-            && let Some(system) = world.spawn_particle_system(
+            && let Some(system) = spawn_particle_system(
+                &mut world.substrate,
+                &world.interner,
+                &mut world.terrain_objects,
+                &mut world.native_unique_ids,
+                &mut world.lifecycle_test_events,
+                &mut world.projectiles,
+                &mut world.waves,
+                world.resolved_terrain.as_ref(),
+                world.smudge_grid.as_ref(),
+                &mut world.alpha_shapes,
                 type_id,
                 position,
                 None,
@@ -3488,7 +3570,17 @@ fn continue_area_damage(
         .particle_system
         .as_deref()
         .and_then(|name| rules.ps_type_id_by_name(name))
-        && let Some(system) = world.spawn_particle_system(
+        && let Some(system) = spawn_particle_system(
+            &mut world.substrate,
+            &world.interner,
+            &mut world.terrain_objects,
+            &mut world.native_unique_ids,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            world.resolved_terrain.as_ref(),
+            world.smudge_grid.as_ref(),
+            &mut world.alpha_shapes,
             type_id,
             position,
             None,
@@ -4165,7 +4257,18 @@ impl crate::sim::voxel_anim::VoxelDebrisHost for WarheadDebrisHost<'_, '_> {
         origin: glam::IVec3,
     ) -> Result<(), crate::util::native_x87::NativeX87Error> {
         let admit_inline = callbacks_enabled(&self.world.receiver_fixture);
-        self.world.emit_debris_voxel(
+        emit_debris_voxel(
+            &mut self.world.substrate,
+            &self.world.interner,
+            &mut self.world.terrain_objects,
+            &mut self.world.scenario_rng,
+            &mut self.world.native_unique_ids,
+            &mut self.world.lifecycle_test_events,
+            &mut self.world.projectiles,
+            &mut self.world.waves,
+            &self.world.resolved_terrain,
+            self.world.smudge_grid.as_ref(),
+            &mut self.world.alpha_shapes,
             type_id,
             self.rules.voxel_anim_type(type_id),
             owner_house,
@@ -4225,7 +4328,12 @@ fn emit_detonation_anim(
     #[cfg(not(feature = "phobos"))]
     let ignore_water_units = false;
     let land = detonation_anim::bullet_land(
-        world,
+        &world.substrate.occupancy,
+        &world.substrate.entities,
+        &world.interner,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
+        &world.shared_cell_dummy,
         rules,
         selection_coordinate,
         on_bridge,
@@ -4236,7 +4344,11 @@ fn emit_detonation_anim(
     // EMEffect RNG. Only afterward469BEA replaces its constructor type.
     #[cfg(feature = "phobos")]
     let selection = detonation_anim::select_with_context(
-        world,
+        &mut world.interner,
+        &mut world.scenario_rng,
+        world.resolved_terrain.as_ref(),
+        &world.shared_cell_dummy,
+        &world.lightning_storm,
         rules,
         warhead,
         detonation.payload.base_damage,
@@ -4245,8 +4357,12 @@ fn emit_detonation_anim(
         crit_active,
     );
     #[cfg(not(feature = "phobos"))]
-    let selected = detonation_anim::effect(
-        world,
+    let selected = detonation_anim::explosion_effect(
+        &mut world.interner,
+        &mut world.scenario_rng,
+        world.resolved_terrain.as_ref(),
+        &world.shared_cell_dummy,
+        &world.lightning_storm,
         rules,
         warhead,
         detonation.payload.base_damage,
@@ -4620,18 +4736,22 @@ fn start_uncloaking_for_damage(
 }
 
 #[inline]
-pub(super) fn sound_enabled(_world: &Simulation) -> bool {
+pub(super) fn sound_enabled_in(receiver_fixture: &ReceiverFixture) -> bool {
+    #[cfg(not(test))]
+    let _ = receiver_fixture;
     #[cfg(test)]
-    if let Some(fixture) = _world.receiver_fixture.as_ref() {
+    if let Some(fixture) = receiver_fixture.as_ref() {
         return fixture.sound_enabled;
     }
     true
 }
 
 #[inline]
-pub(super) fn fog_enabled(_world: &Simulation) -> bool {
+pub(super) fn fog_enabled_in(receiver_fixture: &ReceiverFixture) -> bool {
+    #[cfg(not(test))]
+    let _ = receiver_fixture;
     #[cfg(test)]
-    if let Some(fixture) = _world.receiver_fixture.as_ref() {
+    if let Some(fixture) = receiver_fixture.as_ref() {
         return fixture.fog_enabled;
     }
     true

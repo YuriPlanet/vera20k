@@ -7,6 +7,7 @@
 //! sim/ only — never render/ui/audio/net.
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::docking::bunker_install::BunkerRuntime;
 use crate::sim::entity_store::EntityStore;
@@ -126,62 +127,113 @@ pub fn can_auto_deploy_here(
         && unit.parasite.eater().is_none()
 }
 
+impl Simulation {
+    /// [`install_bunker_link`] for client tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_bunker_link_for_test(
+        &mut self,
+        building_id: u64,
+        unit_id: u64,
+        rules: &RuleSet,
+    ) {
+        install_bunker_link_for_test(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_outputs,
+            &mut self.sound_events,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            building_id,
+            unit_id,
+            rules,
+        )
+    }
+}
+
+/// [`install_bunker_link`] for client tests.
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_bunker_link_for_test(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    building_id: u64,
+    unit_id: u64,
+    rules: &RuleSet,
+) {
+    install_bunker_link(
+        substrate,
+        interner,
+        lifecycle_outputs,
+        sounds,
+        houses,
+        terrain,
+        binary_frame,
+        building_id,
+        unit_id,
+        rules,
+    );
+}
+
 /// Bunker install state 5 (459301..459337): reciprocal links, deselection,
 /// state 6, then Guard5/1. Unit virtual+150 is Object deselect5F44A0, not
 /// Limbo: preserve coordinates, track, radio contacts and Logic membership.
 /// gamemd.exe UpdateBunker458E50/459315 clears the one retained Techno+214
 /// Group before deselection; input derives membership from that same field.
-pub fn install_bunker_link(sim: &mut Simulation, building_id: u64, unit_id: u64, rules: &RuleSet) {
-    if !sim
-        .substrate
+pub(crate) fn install_bunker_link(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    building_id: u64,
+    unit_id: u64,
+    rules: &RuleSet,
+) {
+    if !substrate
         .entities
         .get(unit_id)
         .is_some_and(|unit| unit.category() == EntityCategory::Unit)
-        || sim.substrate.entities.get(building_id).is_none()
+        || substrate.entities.get(building_id).is_none()
     {
         return;
     }
-    if let Some(b) = sim.substrate.entities.get_mut(building_id) {
+    if let Some(b) = substrate.entities.get_mut(building_id) {
         b.bunker.occupant = Some(unit_id);
     }
-    if let Some(u) = sim.substrate.entities.get_mut(unit_id) {
+    if let Some(u) = substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::Installed(building_id);
         u.assign_object_group(-1);
     }
-    object_deselect(
-        &mut sim.substrate.entities,
-        &mut sim.lifecycle_outputs,
-        unit_id,
-    );
-    if let Some(rt) = sim
-        .substrate
+    object_deselect(&mut substrate.entities, &mut *lifecycle_outputs, unit_id);
+    if let Some(rt) = substrate
         .entities
         .get_mut(building_id)
         .and_then(|b| b.building.bunker_runtime.as_mut())
     {
         rt.occupy();
     }
-    let now = sim.session.binary_frame();
+    let now = binary_frame;
     let _ = mission_queue_exact(
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
         unit_id,
         MissionId::from_known(MissionType::Guard),
         1,
         now,
         &LiveReadyInputProvider { rules },
     );
-    emit_bunker_wall_sound(
-        &sim.substrate,
-        sim.resolved_terrain.as_ref(),
-        &mut sim.sound_events,
-        building_id,
-        true,
-    );
+    emit_bunker_wall_sound(&*substrate, terrain, &mut *sounds, building_id, true);
 }
 
 /// Clear BOTH sides of the link and send the radio BREAK. Returns the unit id
@@ -549,8 +601,32 @@ pub(crate) fn clear_bunker(
         .get(building_id)
         .and_then(|b| b.bunker.occupant());
     let Some(unit_id) = occupant else {
-        sim.clear_building_anim_slot(building_id, 10);
-        sim.clear_building_anim_slot(building_id, 11);
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            building_id,
+            10,
+        );
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            building_id,
+            11,
+        );
         return;
     };
     emit_bunker_wall_anim(sim, building_id, false, rules);
@@ -882,7 +958,18 @@ mod tests {
         assert!(sim.apply_command("Americans", &assign, Some(&rules)));
         assert_eq!(sim.projected_control_groups()[5], [1]);
 
-        install_bunker_link(&mut sim, 2, 1, &rules);
+        install_bunker_link(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            2,
+            1,
+            &rules,
+        );
         assert!(sim.projected_control_groups()[5].is_empty());
         assert_eq!(sim.substrate.entities.get(1).unwrap().control_group(), -1);
     }
@@ -994,7 +1081,18 @@ mod tests {
             .get_mut(1)
             .unwrap()
             .assign_object_group(4);
-        install_bunker_link(&mut sim, 2, 1, &rules);
+        install_bunker_link(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            2,
+            1,
+            &rules,
+        );
 
         let bunker = sim.substrate.entities.get(2).unwrap();
         assert_eq!(bunker.bunker.occupant(), Some(1));
@@ -1074,7 +1172,18 @@ mod tests {
             "TANK",
         );
         assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
-        install_bunker_link(&mut sim, 2, 1, &rules);
+        install_bunker_link(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            2,
+            1,
+            &rules,
+        );
 
         let released =
             break_bunker_link(&mut sim, 2, &mut crate::sim::world::FrameEffects::default());
@@ -1109,7 +1218,18 @@ mod tests {
             "TANK",
         );
         assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
-        install_bunker_link(&mut sim, 2, 1, &rules);
+        install_bunker_link(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            2,
+            1,
+            &rules,
+        );
         sim.sound_events.clear_for_test(); // drop the install up-sound; assert on down events
         sim
     }
@@ -1144,7 +1264,18 @@ mod tests {
             (10, 10),
         );
         assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
-        install_bunker_link(&mut sim, 2, 1, &rules);
+        install_bunker_link(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            2,
+            1,
+            &rules,
+        );
         sim.substrate
             .entities
             .get_mut(2)
@@ -1235,7 +1366,18 @@ mod tests {
         );
         assert!(matches!(sim.reveal(2), RevealOutcome::Revealed { .. }));
         assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
-        install_bunker_link(&mut sim, 2, 1, &rules);
+        install_bunker_link(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            2,
+            1,
+            &rules,
+        );
 
         let warhead = rules.warhead("SPLASH").unwrap();
         let warhead_ref = sim.interner.intern("SPLASH");
@@ -1497,7 +1639,18 @@ mod tests {
         );
         assert!(matches!(sim.reveal(2), RevealOutcome::Revealed { .. }));
         assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
-        install_bunker_link(&mut sim, 2, 1, &rules);
+        install_bunker_link(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            2,
+            1,
+            &rules,
+        );
 
         let warhead = rules.warhead("PENETRATOR").unwrap();
         let warhead_ref = sim.interner.intern("PENETRATOR");

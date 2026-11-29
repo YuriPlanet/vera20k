@@ -441,7 +441,11 @@ impl Simulation {
                 if rules.ares() {
                     if rules.ares_general().disk_laser_anim_enabled()
                         && let Some(anim) = crate::sim::combat::detonation_anim::select(
-                            self,
+                            &mut self.interner,
+                            &mut self.scenario_rng,
+                            self.resolved_terrain.as_ref(),
+                            &self.shared_cell_dummy,
+                            &self.lightning_storm,
                             rules,
                             warhead,
                             shot.damage,

@@ -276,11 +276,30 @@ impl Simulation {
                 // they must not publish their own copy of that player's strip.
                 // Source: original gamemd.exe instructions.
                 generated.extend(crate::sim::production::recalculate_strips(
-                    self, rules, owner,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.production,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    &self.ext_modules,
+                    rules,
+                    owner,
                 ));
             }
             crate::sim::superweapon::update_owned_supers(self, rules, owner, effects);
-            crate::sim::superweapon::grant_provided_supers(self, rules, owner);
+            crate::sim::superweapon::grant_provided_supers(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.power_states,
+                &mut self.super_weapons,
+                rules,
+                owner,
+            );
         }
         generated
     }

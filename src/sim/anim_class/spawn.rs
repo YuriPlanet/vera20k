@@ -18,6 +18,7 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::lifecycle::anim_owner_coords;
 use crate::sim::anim_class::lifecycle::intern_presentation_chain;
+use crate::sim::anim_class::lifecycle::scalar_delete_anim;
 use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::anim_class::store::effect_anims_presented;
 use crate::sim::bounce::BounceState;
@@ -31,10 +32,19 @@ use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::{RawCellKey, infantry_raw_occupation_mask};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::psychic_detection::psychic_detection_sites;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::fog_viewers;
@@ -962,30 +972,50 @@ impl Simulation {
         }
         Ok(stable_id)
     }
+}
 
-    /// Exact final-Init scalar deletion selector for first-sweep tile Anims.
-    /// Removal rechecks the compacted registry slot and never enters the
-    /// ordinary Destroy/UnInit pending-delete path.
-    pub(crate) fn scalar_delete_load_terrain_anims(&mut self) -> usize {
-        let mut index = 0;
-        let mut removed = 0;
-        while let Some(id) = self.substrate.anims.key_at(index) {
-            let terrain_attached = self
-                .substrate
-                .anims
-                .get(id)
-                .is_some_and(|anim| anim.terrain_attached);
-            if !terrain_attached {
-                index += 1;
-                continue;
-            }
-            // MapClass::InitCellAttributes568BB0 uses the same scalar
-            // destructor4228E0: Release406060, without StopSound.
-            self.scalar_delete_anim(id);
-            removed += 1;
+/// Exact final-Init scalar deletion selector for first-sweep tile Anims.
+/// Removal rechecks the compacted registry slot and never enters the
+/// ordinary Destroy/UnInit pending-delete path.
+pub(crate) fn scalar_delete_load_terrain_anims(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+) -> usize {
+    let mut index = 0;
+    let mut removed = 0;
+    while let Some(id) = substrate.anims.key_at(index) {
+        let terrain_attached = substrate
+            .anims
+            .get(id)
+            .is_some_and(|anim| anim.terrain_attached);
+        if !terrain_attached {
+            index += 1;
+            continue;
         }
-        removed
+        // MapClass::InitCellAttributes568BB0 uses the same scalar
+        // destructor4228E0: Release406060, without StopSound.
+        scalar_delete_anim(
+            substrate,
+            terrain_objects,
+            fog,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            smudge_grid,
+            alpha_shapes,
+            id,
+        );
+        removed += 1;
     }
+    removed
 }
 
 /// One Map565730 lookup and Cell+44/+11E read. Live IsAnimatedTiberium

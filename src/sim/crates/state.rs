@@ -342,12 +342,40 @@ mod tests {
             cell_y: 31,
         };
         assert_eq!(
-            baseline
-                .compute_retail_multiplayer_checksum()
-                .expect("baseline checksum"),
-            changed
-                .compute_retail_multiplayer_checksum()
-                .expect("changed checksum")
+            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+                &baseline.substrate.logic,
+                &baseline.substrate.display,
+                &baseline.substrate.entities,
+                &baseline.substrate.anims,
+                &baseline.substrate.voxel_anims,
+                &baseline.substrate.spotlights,
+                &baseline.substrate.particle_systems,
+                &baseline.terrain_objects,
+                &mut baseline.scenario_rng,
+                &baseline.projectiles,
+                &baseline.waves,
+                &baseline.houses,
+                baseline.smudge_grid.as_ref(),
+                baseline.session.binary_frame()
+            )
+            .expect("baseline checksum"),
+            crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum(
+                &changed.substrate.logic,
+                &changed.substrate.display,
+                &changed.substrate.entities,
+                &changed.substrate.anims,
+                &changed.substrate.voxel_anims,
+                &changed.substrate.spotlights,
+                &changed.substrate.particle_systems,
+                &changed.terrain_objects,
+                &mut changed.scenario_rng,
+                &changed.projectiles,
+                &changed.waves,
+                &changed.houses,
+                changed.smudge_grid.as_ref(),
+                changed.session.binary_frame()
+            )
+            .expect("changed checksum")
         );
     }
 }

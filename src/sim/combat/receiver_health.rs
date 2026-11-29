@@ -363,9 +363,9 @@ pub(super) fn commit_receiver_health(
     };
     let mut packet = receive_outcome.hp_delta;
     let mut host = ReceiverHealthHost {
-        world,
+        world: &mut *world,
         event,
-        caller_damage,
+        caller_damage: &mut *caller_damage,
         rules,
         effects: effects.reborrow(),
         execute_world_callbacks,
@@ -386,13 +386,12 @@ pub(super) fn commit_receiver_health(
     let reached_exact_zero = host.reached_exact_zero;
     // Techno701DF8 reads the caller's word after Object and its callbacks.
     let final_packet = if execute_world_callbacks {
-        host.caller_damage.read(host.world, rules)
+        caller_damage.read(world, rules)
     } else if receive_outcome.apply_object_damage {
         packet
     } else {
         receive_outcome.post_object_damage.unwrap_or(packet)
     };
-    let world = host.world;
     let reached_survivor_postlude = receive_outcome.reached_survivor_postlude;
     let live_source_owner = (attacker_id != RAD_NO_ATTACKER)
         .then(|| {

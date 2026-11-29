@@ -61,6 +61,7 @@ use crate::sim::world::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_tiberium_storage::ares_deposit_tiberium;
 use crate::sim::ares_tiberium_storage::give_tiberium;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -68,8 +69,17 @@ use crate::sim::mission::authority::mission_host_promote;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
 
 /// The type whose model a harvester shows while its unload latch
 /// (Unit+0x6D1) is set: the type's `UnloadingClass=`, which raising the latch
@@ -461,25 +471,47 @@ pub(crate) fn clear_unload_latch(substrate: &mut ObjectSubstrate, id: u64) -> bo
 /// `Harvester=` type (`+0xE0E`) has the building west of it
 /// ([`unload_building`]) delete its Special animation (slot 10,
 /// `ClearAnimSlot @ 0x00451E40`), the one the unload gate starts.
-pub(crate) fn clear_unload_anim_for_destination(sim: &mut Simulation, rules: &RuleSet, id: u64) {
+pub(crate) fn clear_unload_anim_for_destination(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    id: u64,
+) {
     let unload = MissionId::from_known(MissionType::Unload);
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
     if entity.mission.effective() != unload && entity.mission.queued() != unload {
         return;
     }
-    let harvester = sim
+    let harvester = interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.harvester);
-    if let Some(building) = unload_building(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
-        id,
-    ) && harvester
+    if let Some(building) = unload_building(&substrate.occupancy, &substrate.entities, terrain, id)
+        && harvester
     {
-        sim.clear_building_anim_slot(building, 10);
+        clear_building_anim_slot(
+            substrate,
+            terrain_objects,
+            fog,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            smudge_grid,
+            alpha_shapes,
+            building,
+            10,
+        );
     }
 }
 

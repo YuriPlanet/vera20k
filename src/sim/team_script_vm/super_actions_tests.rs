@@ -21,6 +21,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::power_system::PowerState;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent};
+use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::actions::team_quarry_mission;
 use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
 use crate::sim::trigger_runtime::install_team_ai_registry;
@@ -434,7 +435,15 @@ fn the_team_leader_matches_native() {
             members,
             ..
         } = replay(&row, false);
-        let leader = sim.team_leader(team, &rules).expect("a leader");
+        let leader = team_leader(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            &rules,
+        )
+        .expect("a leader");
         let index = members.iter().position(|&id| id == leader).unwrap();
         assert_eq!(index as u64, event[1].as_u64().unwrap(), "{row}");
     }

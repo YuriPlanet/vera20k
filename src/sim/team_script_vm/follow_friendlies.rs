@@ -7,90 +7,101 @@
 use super::TeamTarget;
 use super::team_ai::{member_is_live, member_is_live_joined};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_weapon::is_armed;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::motion_query::is_moving;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
 use crate::sim::team_script_vm::orders::team_member_queue_mission;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::distance_3d_leptons;
 
-impl Simulation {
-    /// Calc_Center6EAF1C..6EB1B2: nearest live allied Unit, then Infantry,
-    /// outside this team, measured from the list head's full GetCoords.
-    /// Strictly smaller whole-lepton distances replace the winner. VERA's
-    /// stable IDs stand in for order within each native class array.
-    pub(super) fn team_follow_friendly_center(
-        &self,
-        team_id: u64,
-    ) -> (Option<TeamTarget>, Option<u64>) {
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
-            return (None, None);
-        };
-        let Some(head) = team.members().next() else {
-            return (None, None);
-        };
-        let Some(from) = team_target_coord(
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            TeamTarget::Object(head),
-        ) else {
-            return (None, None);
-        };
-        let mut best = None;
-        let mut best_distance = -1;
-        for category in [EntityCategory::Unit, EntityCategory::Infantry] {
-            for candidate in self.substrate.entities.values_of_category(category) {
-                if !member_is_live(candidate, self.object_placement_scope_active())
-                    || self.team_script_vm.member_team.get(&candidate.stable_id()) == Some(&team_id)
-                    // 6EAF7E/6EB079: the CANDIDATE asks whether the team
-                    // owner is allied. Do not turn this into a mutual test.
-                    || !self
-                        .house_alliances
-                        .is_allied(&self.interner, candidate.owner(), team.owner)
-                {
-                    continue;
-                }
-                let Some(to) = team_target_coord(
-                    &self.substrate.entities,
-                    &self.substrate.voxel_anims,
-                    &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                    TeamTarget::Object(candidate.stable_id()),
-                ) else {
-                    continue;
-                };
-                // Coord magnitude41C380 and its inline Infantry equivalent
-                // use the shared Sqrt_Approx/ftol length, not exact DistSq.
-                let distance = distance_3d_leptons([from.x, from.y, from.z], [to.x, to.y, to.z]);
-                if best_distance == -1 || distance < best_distance {
-                    best = Some(candidate);
-                    best_distance = distance;
-                }
+/// Calc_Center6EAF1C..6EB1B2: nearest live allied Unit, then Infantry,
+/// outside this team, measured from the list head's full GetCoords.
+/// Strictly smaller whole-lepton distances replace the winner. VERA's
+/// stable IDs stand in for order within each native class array.
+pub(super) fn team_follow_friendly_center(
+    object_placement_scope_depth: u32,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    team_id: u64,
+) -> (Option<TeamTarget>, Option<u64>) {
+    let Some(team) = teams.teams.get(&team_id) else {
+        return (None, None);
+    };
+    let Some(head) = team.members().next() else {
+        return (None, None);
+    };
+    let Some(from) = team_target_coord(
+        entities,
+        voxel_anims,
+        terrain_objects,
+        terrain,
+        TeamTarget::Object(head),
+    ) else {
+        return (None, None);
+    };
+    let mut best = None;
+    let mut best_distance = -1;
+    for category in [EntityCategory::Unit, EntityCategory::Infantry] {
+        for candidate in entities.values_of_category(category) {
+            if !member_is_live(candidate, object_placement_scope_active(object_placement_scope_depth))
+                || teams.member_team.get(&candidate.stable_id()) == Some(&team_id)
+                // 6EAF7E/6EB079: the CANDIDATE asks whether the team
+                // owner is allied. Do not turn this into a mutual test.
+                || !alliances
+                    .is_allied(interner, candidate.owner(), team.owner)
+            {
+                continue;
+            }
+            let Some(to) = team_target_coord(
+                entities,
+                voxel_anims,
+                terrain_objects,
+                terrain,
+                TeamTarget::Object(candidate.stable_id()),
+            ) else {
+                continue;
+            };
+            // Coord magnitude41C380 and its inline Infantry equivalent
+            // use the shared Sqrt_Approx/ftol length, not exact DistSq.
+            let distance = distance_3d_leptons([from.x, from.y, from.z], [to.x, to.y, to.z]);
+            if best_distance == -1 || distance < best_distance {
+                best = Some(candidate);
+                best_distance = distance;
             }
         }
-        let Some(friendly) = best else {
-            return (None, None);
-        };
-        let zone = friendly
-            .active_tube()
-            .and_then(|state| self.resolved_terrain.as_ref()?.tube(state.tube_id()))
-            .map_or(TeamTarget::Object(friendly.stable_id()), |tube| {
-                // CalcCenter's Script10 arm resolves the exit at6EB17E.
-                canonical_team_cell(
-                    self.resolved_terrain.as_ref(),
-                    (tube.exit.0 as i16, tube.exit.1 as i16),
-                )
-            });
-        (Some(zone), Some(head))
     }
+    let Some(friendly) = best else {
+        return (None, None);
+    };
+    let zone = friendly
+        .active_tube()
+        .and_then(|state| terrain?.tube(state.tube_id()))
+        .map_or(TeamTarget::Object(friendly.stable_id()), |tube| {
+            // CalcCenter's Script10 arm resolves the exit at6EB17E.
+            canonical_team_cell(terrain, (tube.exit.0 as i16, tube.exit.1 as i16))
+        });
+    (Some(zone), Some(head))
+}
 
+impl Simulation {
     /// Team6EDB50..6EDC6B (dispatch6E9832): refresh the centre, store it in
     /// focus directly, Coordinate_Move, then mirror the followed Techno's
     /// target for live joined, stationary, armed Guard members. A tube exit

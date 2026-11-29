@@ -57,6 +57,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::actions::team_find_target_building;
+use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -96,7 +97,15 @@ impl Simulation {
         if rules.ares_form() {
             self.team_action_ares_iron_curtain(team_id, argument, rules, registry, frame_effects);
         } else {
-            let checked = self.team_leader(team_id, rules).and_then(|leader| {
+            let checked = team_leader(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            )
+            .and_then(|leader| {
                 // The leader's house (`+0x21C`).
                 let owner = self.substrate.entities.get(leader)?.owner();
                 let curtain =
@@ -163,7 +172,15 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let checked = self.team_leader(team_id, rules).and_then(|leader| {
+        let checked = team_leader(
+            self.object_placement_scope_depth(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.team_script_vm,
+            team_id,
+            rules,
+        )
+        .and_then(|leader| {
             let owner = self.substrate.entities.get(leader)?.owner();
             let sphere = super_types_with_type(rules, SuperWeaponKind::ChronoSphere.native_index())
                 .last()?;
@@ -311,10 +328,16 @@ impl Simulation {
         use crate::util::native_x87::{MaskedX87Chop53 as F, MaskedX87Ordering as O};
         let mut found = None;
         let mut fire = false;
-        let owner = self
-            .team_leader(team_id, rules)
-            .and_then(|leader| self.substrate.entities.get(leader))
-            .map(|leader| leader.owner());
+        let owner = team_leader(
+            self.object_placement_scope_depth(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.team_script_vm,
+            team_id,
+            rules,
+        )
+        .and_then(|leader| self.substrate.entities.get(leader))
+        .map(|leader| leader.owner());
         if let Some(owner) = owner {
             let power = self.power_states.get(&owner);
             let (output, drain) =

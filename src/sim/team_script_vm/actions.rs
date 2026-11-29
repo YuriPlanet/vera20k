@@ -96,14 +96,18 @@ use crate::sim::team_script_vm::orders::team_member_queue_mission_id;
 use crate::sim::team_script_vm::reinforcements::construct_team_unlimited;
 use crate::sim::team_script_vm::team_ai::team_member_distance;
 use crate::sim::team_script_vm::team_ai::team_member_initiated;
+use crate::sim::team_script_vm::team_ai::team_own_turn;
 use crate::sim::team_script_vm::team_ai::team_stray;
 use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
+use crate::sim::team_script_vm::team_ai::team_update_period;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::ScanBatch;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_base_coordinate;
 use crate::sim::world::house_by_country_index;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 
 #[path = "scout_houses.rs"]
 mod scout_houses;
@@ -830,7 +834,19 @@ impl Simulation {
             32 => {
                 if !crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
                     crate::sim::superweapon::lightning_storm::start(
-                        self,
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &self.interner,
+                        &mut self.session,
+                        &mut self.scenario_rng,
+                        &self.house_alliances,
+                        &mut self.sound_events,
+                        &mut self.lighting_sources,
+                        &mut self.houses,
+                        self.resolved_terrain.as_ref(),
+                        &mut self.power_states,
+                        &mut self.lightning_storm,
+                        &self.psychic_dominator,
                         rules,
                         action.argument,
                         rules.general.lightning_deferment,
@@ -1352,7 +1368,14 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         if first {
-            let Some(leader) = self.team_leader(team_id, rules) else {
+            let Some(leader) = team_leader(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            ) else {
                 return;
             };
             let Some(mut cell) = self.session.waypoint_cell(waypoint) else {
@@ -1542,9 +1565,21 @@ impl Simulation {
         }) {
             self.team_assign_mission_target(team_id, Some(waypoint_target), rules, effects);
         }
-        match self.patrol_scan_due(team_id, rules) {
+        match patrol_scan_due(
+            &self.scan_batch,
+            self.session.binary_frame(),
+            team_id,
+            rules,
+        ) {
             Some(true) => {
-                if let Some(leader) = self.team_leader(team_id, rules) {
+                if let Some(leader) = team_leader(
+                    self.object_placement_scope_depth(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.team_script_vm,
+                    team_id,
+                    rules,
+                ) {
                     let threat = crate::sim::world::direct_greatest_threat(
                         self,
                         rules,
@@ -1589,43 +1624,58 @@ impl Simulation {
             self.team_coordinate_move(team_id, rules, registry, effects);
         }
     }
+}
 
-    /// Whether `team_id`'s Script16 scans in this update
-    /// (`0x006ECD40..0x006ECD63`): the signed global frame (`0x00A8ED84`)
-    /// modulo `ftol([AI] PatrolScan= * 900)` is zero; `None` for a period
-    /// whose IDIV faults. With batched target scans (sim-scale deviations,
-    /// see [`Self::team_action_patrol_waypoint`]) the frame first gains the
-    /// team's phase, its id modulo the period's size: team ids rise with
-    /// construction and are saved, so the phase keeps no state of its own.
-    /// The scan then runs on the team's own turn ([`Self::team_own_turn`])
-    /// when such a frame fell since its last one: the remainder is below the
-    /// frames between the turns. A period shorter than that scans on every
-    /// own turn.
-    pub(super) fn patrol_scan_due(&self, team_id: u64, rules: &RuleSet) -> Option<bool> {
-        let period = rules.general.patrol_scan_frames();
-        let frame = self.session.binary_frame() as i32;
-        let Some(turns) = self.team_update_period() else {
-            return frame.checked_rem(period).map(|remainder| remainder == 0);
-        };
-        // Below the period's size, at most 2^31, so it fits.
-        let phase = (team_id % u64::from(period.unsigned_abs().max(1))) as i32;
-        let remainder = frame.wrapping_add(phase).checked_rem(period)?;
-        Some(self.team_own_turn(team_id) && (0..turns as i32).contains(&remainder))
-    }
+/// Whether `team_id`'s Script16 scans in this update
+/// (`0x006ECD40..0x006ECD63`): the signed global frame (`0x00A8ED84`)
+/// modulo `ftol([AI] PatrolScan= * 900)` is zero; `None` for a period
+/// whose IDIV faults. With batched target scans (sim-scale deviations,
+/// see [`Self::team_action_patrol_waypoint`]) the frame first gains the
+/// team's phase, its id modulo the period's size: team ids rise with
+/// construction and are saved, so the phase keeps no state of its own.
+/// The scan then runs on the team's own turn ([`Self::team_own_turn`])
+/// when such a frame fell since its last one: the remainder is below the
+/// frames between the turns. A period shorter than that scans on every
+/// own turn.
+pub(super) fn patrol_scan_due(
+    scan_batch_slot: &Option<ScanBatch>,
+    binary_frame: u32,
+    team_id: u64,
+    rules: &RuleSet,
+) -> Option<bool> {
+    let period = rules.general.patrol_scan_frames();
+    let frame = binary_frame as i32;
+    let Some(turns) = team_update_period(scan_batch_slot) else {
+        return frame.checked_rem(period).map(|remainder| remainder == 0);
+    };
+    // Below the period's size, at most 2^31, so it fits.
+    let phase = (team_id % u64::from(period.unsigned_abs().max(1))) as i32;
+    let remainder = frame.wrapping_add(phase).checked_rem(period)?;
+    Some(
+        team_own_turn(scan_batch_slot, binary_frame, team_id)
+            && (0..turns as i32).contains(&remainder),
+    )
+}
 
-    /// Whether `Coordinate_Attack`'s leader check runs in `team_id`'s update:
-    /// on frames where the signed `Frame % 8` is 4 (`0x006EB59A..0x006EB5AE`,
-    /// [`attack_check_frame`]). A team that updates on its own turn (a
-    /// sim-scale deviation, [`Self::run_team_ai_pass`]) checks on its own
-    /// turn when such a frame fell since its last one.
-    fn team_attack_check_due(&self, team_id: u64) -> bool {
-        let frame = self.session.binary_frame() as i32;
-        let Some(turns) = self.team_update_period() else {
-            return attack_check_frame(frame);
-        };
-        self.team_own_turn(team_id) && frame.wrapping_sub(4).rem_euclid(8) < turns as i32
-    }
+/// Whether `Coordinate_Attack`'s leader check runs in `team_id`'s update:
+/// on frames where the signed `Frame % 8` is 4 (`0x006EB59A..0x006EB5AE`,
+/// [`attack_check_frame`]). A team that updates on its own turn (a
+/// sim-scale deviation, [`Self::run_team_ai_pass`]) checks on its own
+/// turn when such a frame fell since its last one.
+fn team_attack_check_due(
+    scan_batch_slot: &Option<ScanBatch>,
+    binary_frame: u32,
+    team_id: u64,
+) -> bool {
+    let frame = binary_frame as i32;
+    let Some(turns) = team_update_period(scan_batch_slot) else {
+        return attack_check_frame(frame);
+    };
+    team_own_turn(scan_batch_slot, binary_frame, team_id)
+        && frame.wrapping_sub(4).rem_euclid(8) < turns as i32
+}
 
+impl Simulation {
     /// Script action 11 (`0x006ED7E0`, `first` unread): each live member
     /// joins up as in `Regroup`; each live joined member not fighting takes
     /// mission `mission` (clearing its archive target, target and
@@ -2209,35 +2259,44 @@ impl Simulation {
         }
         self.team_script_vm.restore_member_ids(members);
     }
+}
 
-    /// The member with the highest `LeadershipRating=` (signed, the first in
-    /// list order on a tie) among the live joined members, else the head
-    /// (`0x006EE621..0x006EE683`, `0x006EFA2B..0x006EFA81`), also the
-    /// shared GetLeader6EC3D0 called by House50D170.
-    pub(crate) fn team_leader(&self, team_id: u64, rules: &RuleSet) -> Option<u64> {
-        let team = self.team_script_vm.teams.get(&team_id)?;
-        let mut leader = team.members.first()?.id;
-        let mut best = -1i32;
-        for member in &team.members {
-            let Some(entity) = self.substrate.entities.get(member.id) else {
-                continue;
-            };
-            let rating = self
-                .object_type(entity.type_ref(), rules)
-                .map_or(0, |object| object.leadership_rating);
-            if member_is_live_joined(
-                entity,
-                member.initiated,
-                self.object_placement_scope_active(),
-            ) && rating > best
-            {
-                leader = member.id;
-                best = rating;
-            }
+/// The member with the highest `LeadershipRating=` (signed, the first in
+/// list order on a tie) among the live joined members, else the head
+/// (`0x006EE621..0x006EE683`, `0x006EFA2B..0x006EFA81`), also the
+/// shared GetLeader6EC3D0 called by House50D170.
+pub(crate) fn team_leader(
+    object_placement_scope_depth: u32,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    team_id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let team = teams.teams.get(&team_id)?;
+    let mut leader = team.members.first()?.id;
+    let mut best = -1i32;
+    for member in &team.members {
+        let Some(entity) = entities.get(member.id) else {
+            continue;
+        };
+        let rating = interner
+            .object_type(entity.type_ref(), rules)
+            .map_or(0, |object| object.leadership_rating);
+        if member_is_live_joined(
+            entity,
+            member.initiated,
+            object_placement_scope_active(object_placement_scope_depth),
+        ) && rating > best
+        {
+            leader = member.id;
+            best = rating;
         }
-        Some(leader)
     }
+    Some(leader)
+}
 
+impl Simulation {
     /// Script action 54 (`0x006EFA10`), regroup at base: on its first frame
     /// the team's mission target becomes the cell `AISafeDistance=` cells
     /// from the leader's base centre towards its enemy's (a facing drawn
@@ -2256,7 +2315,16 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if first && let Some(leader) = self.team_leader(team_id, rules) {
+        if first
+            && let Some(leader) = team_leader(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            )
+        {
             let Some(entity) = self.substrate.entities.get(leader) else {
                 return;
             };
@@ -2316,7 +2384,15 @@ impl Simulation {
             self.team_coordinate_move(team_id, rules, registry, frame_effects);
             return;
         }
-        let gather = self.team_leader(team_id, rules).and_then(|leader| {
+        let gather = team_leader(
+            self.object_placement_scope_depth(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.team_script_vm,
+            team_id,
+            rules,
+        )
+        .and_then(|leader| {
             let entity = self.substrate.entities.get(leader)?;
             let owner = entity.owner();
             let enemy = crate::sim::house_state::house_state_for_owner_id(&self.houses, owner)?
@@ -2427,7 +2503,14 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         if first
-            && let Some(leader) = self.team_leader(team_id, rules)
+            && let Some(leader) = team_leader(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            )
             && let Some(building) = team_find_own_building(
                 &self.substrate.entities,
                 &self.houses,
@@ -3311,7 +3394,14 @@ impl Simulation {
             return;
         };
         if team.mission_target.is_none()
-            && let Some(leader) = self.team_leader(team_id, rules)
+            && let Some(leader) = team_leader(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            )
         {
             let target = self.team_quarry_threat(team_id, leader, quarry, rules, registry);
             self.team_assign_mission_target(
@@ -3620,7 +3710,14 @@ impl Simulation {
         }
         let mut focus = team.focus;
         let has_members = !team.members.is_empty();
-        let leader = self.team_leader(team_id, rules);
+        let leader = team_leader(
+            self.object_placement_scope_depth(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.team_script_vm,
+            team_id,
+            rules,
+        );
         // CoordinateAttack6EB51A..6EB593 retains any Cell47C5A0 Object,
         // including Terrain. Shared Object identity lets the existing
         // PointerExpired6EAE97..6EAEA4 clear it. Source: gamemd instructions.
@@ -3644,7 +3741,7 @@ impl Simulation {
         }
         // `0x006EB59A..0x006EB5D2`. Without a target the action finishes
         // below, and a restart after the step's advance changes nothing.
-        if self.team_attack_check_due(team_id)
+        if team_attack_check_due(&self.scan_batch, self.session.binary_frame(), team_id)
             && let (Some(leader), Some(target)) = (leader, focus)
             && self.selected_weapon_fire_error(rules, leader, target.target_kind(), true)
                 == FireError::Illegal

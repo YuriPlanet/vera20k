@@ -5,6 +5,7 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::team_script_vm::create_team;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{combat::Health, game_entity::GameEntity, house_state::HouseState};
@@ -399,7 +400,20 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
         }
     }
     let typ = sim.interner.get(selected["id"].as_str().unwrap()).unwrap();
-    let team = sim.create_team(typ, Some(owner), &rules).unwrap();
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        typ,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
     let actors: Vec<_> = [(10, 10), (12, 10), (14, 10)]
         .into_iter()
         .map(|(x, y)| {

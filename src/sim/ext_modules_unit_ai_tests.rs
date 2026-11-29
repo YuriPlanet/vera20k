@@ -10,6 +10,8 @@ use vera20k_wasm_ext::decide::{EVENT_HARVEST_CELL, EVENT_IDLE_MISSION, EVENT_MIS
 use super::ModuleSource;
 use crate::headless_scenario::HeadlessScenario;
 #[cfg(test)]
+use crate::sim::ext_modules::claims::claim_for_test;
+#[cfg(test)]
 use crate::sim::world::infantry_idle_guard_pick_for_test;
 
 /// A `TriggerDef`: house 0, repeating, every difficulty, decision handler
@@ -241,7 +243,18 @@ fn claimed_forces_leave_the_idle_stance_to_the_unit() {
     };
     let name = sim.interner.resolve(owner).to_owned();
     assert_eq!(
-        sim.claim_for_test(&name, vera20k_wasm_ext::DOMAIN_FORCES as u8, rules),
+        claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            &name,
+            vera20k_wasm_ext::DOMAIN_FORCES as u8,
+            rules
+        ),
         vera20k_wasm_ext::Status::Ok
     );
     let Some(gi) = (20..120_u16)

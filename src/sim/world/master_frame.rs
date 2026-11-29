@@ -19,6 +19,7 @@ use crate::sim::ares_make_stuff_up::ares_make_stuff_up_logic;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::combat::ScreenShakeUpdate;
 use crate::sim::light_sources::LightingSources;
+use crate::sim::multiplayer_checksum::compute_multiplayer_frame_checksum;
 use crate::sim::scenario_post_map::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
@@ -31,10 +32,12 @@ use crate::sim::world::ice::solidify_ice;
 use crate::sim::world::ice::tick_ice_growth;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::trace_lifecycle_for_test;
+use crate::sim::world::network_commands::network_command_queues;
 use crate::sim::world::planning::prune_invalid_planning_nodes;
 use crate::sim::world::planning::publish_planning_commands;
 use crate::sim::world::sim_map_services::natural_outcome_exit_ready;
 use crate::sim::world::sim_map_services::termination_frame_requested;
+use crate::sim::world::sim_map_services::tick_scenario_lighting_transition;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
 use crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation;
@@ -413,7 +416,14 @@ impl Simulation {
                 self.tick_pending_shroud_conceal(UninitContext::new(rules).with_effects(effects));
                 self.tick_fog_regrowth(UninitContext::new(rules).with_effects(effects));
             }
-            FrameStep::Lighting => self.tick_scenario_lighting_transition(rules),
+            FrameStep::Lighting => tick_scenario_lighting_transition(
+                &mut self.session,
+                &mut self.lighting_sources,
+                &self.lightning_storm,
+                &self.psychic_dominator,
+                &mut self.trigger_runtime,
+                rules,
+            ),
             FrameStep::IceGrowth => tick_ice_growth(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -803,7 +813,24 @@ impl Simulation {
         {
             *self.frame_sync_checksum = Some(FrameSyncChecksum {
                 frame: self.session.binary_frame(),
-                checksum: self.compute_multiplayer_frame_checksum(),
+                checksum: compute_multiplayer_frame_checksum(
+                    &self.substrate.logic,
+                    &self.substrate.display,
+                    &self.substrate.entities,
+                    &self.substrate.anims,
+                    &self.substrate.voxel_anims,
+                    &self.substrate.spotlights,
+                    &self.substrate.particle_systems,
+                    &self.terrain_objects,
+                    &mut self.scenario_rng,
+                    &self.projectiles,
+                    &self.waves,
+                    &self.houses,
+                    self.smudge_grid.as_ref(),
+                    &self.trigger_runtime,
+                    &self.ext_modules,
+                    self.session.binary_frame(),
+                ),
             });
         }
 
@@ -842,7 +869,19 @@ impl Simulation {
             ..
         } = *inputs;
         let pass = if let Some(context) = context {
-            match effects.exchange_commands(context, &mut self.network_command_queues()) {
+            match effects.exchange_commands(
+                context,
+                &mut network_command_queues(
+                    &self.substrate.entities,
+                    &mut self.session,
+                    &self.houses,
+                    &mut self.pending_commands,
+                    &mut self.local_commands,
+                    &self.dispatch_reserved_slots,
+                    &mut self.frame_command_admissions,
+                    *self.replaying_recorded_commands,
+                ),
+            ) {
                 Ok(pass) => pass,
                 Err(NetworkCommandError::Interrupted(reason)) => {
                     frame

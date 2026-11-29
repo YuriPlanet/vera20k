@@ -15,6 +15,10 @@ use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_bounds_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_size_height_for_test;
 use crate::sim::world::world_spawn::is_evacuation_civilian;
 
 fn frame(sim: &mut Simulation, rules: &RuleSet) {
@@ -98,10 +102,13 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4CD510);
         intern_rule_type_ids(&mut sim.interner, rules);
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
-        sim.set_playfield_bounds_for_test(Some(
-            crate::map::playfield::PlayfieldBounds::from_map_header(&map.header),
-        ));
-        sim.set_playfield_size_height_for_test(Some(32));
+        set_playfield_bounds_for_test(
+            &mut sim.playfield_bounds,
+            Some(crate::map::playfield::PlayfieldBounds::from_map_header(
+                &map.header,
+            )),
+        );
+        set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(32));
         *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         let carrier_owner = sim.interner.get("Americans").unwrap();
         let passenger_owner = sim.interner.get("Russians").unwrap();

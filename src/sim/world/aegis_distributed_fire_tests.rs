@@ -27,7 +27,7 @@ fn eligible_air_target(sim: &Simulation, rules: &RuleSet, aegis: u64) -> Option<
             alliances: Some(&sim.house_alliances),
             ..Default::default()
         },
-        Some(sim),
+        Some(crate::sim::combat::greatest_threat::ScanWorld { world: sim }),
         None,
     )
     .object()
@@ -811,7 +811,7 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
         ScanMission::Guard,
         sim.zone_grid.as_ref(),
         LineOfFireInputs::default(),
-        Some(&sim),
+        Some(crate::sim::combat::greatest_threat::ScanWorld { world: &sim }),
         None,
     );
     assert!(

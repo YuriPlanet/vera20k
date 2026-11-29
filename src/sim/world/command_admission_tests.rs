@@ -2,6 +2,7 @@ use super::*;
 use crate::sim::house_state::HouseState;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::master_frame::pending_network_failure;
+use crate::sim::world::network_commands::network_command_queues;
 use crate::sim::world::network_commands::network_timing_host_house;
 use crate::sim::world::sim_construction::resolve_type_handles;
 #[cfg(any(test, feature = "test-support"))]
@@ -230,8 +231,17 @@ fn borrowed_execution_observer_reports_actual_timing_acceptance() {
         sim.houses
             .register(HouseState::new(owner, index, None, true, 0, 10));
     }
-    sim.network_command_queues()
-        .install_timing(1, NonZeroU8::new(5).unwrap(), [0, 1]);
+    network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    )
+    .install_timing(1, NonZeroU8::new(5).unwrap(), [0, 1]);
     for house in [0, 1] {
         admit_native_command_record(
             &sim.session,
@@ -421,8 +431,17 @@ fn admitted_host_timing_retimes_future_events_and_resets_for_new_match() {
     assert!(sim.session.network_command_timing().is_none());
     sim.session.set_game_mode(ScenarioGameMode::Wol);
     sim.session.install_network_timing(10);
-    sim.network_command_queues()
-        .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1]);
+    network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    )
+    .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1]);
     assert_eq!(sim.pending_commands.retime_window().bounds(), (0, 0));
     let fresh = sim.session.network_command_timing().unwrap();
     assert_eq!(fresh.frames_per_second(), 30);
@@ -442,7 +461,20 @@ fn lan_timing_uses_live_house_order_instead_of_the_setup_host() {
     sim.session.install_network_timing(10);
     sim.session
         .install_network_command_timing(1, NonZeroU8::new(5).unwrap(), [0, 1]);
-    assert_eq!(sim.network_command_queues().timing_host_house(), Some(0));
+    assert_eq!(
+        network_command_queues(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands
+        )
+        .timing_host_house(),
+        Some(0)
+    );
     admit_native_command_record(
         &sim.session,
         &mut sim.pending_commands,
@@ -471,7 +503,20 @@ fn lan_timing_uses_live_house_order_instead_of_the_setup_host() {
         .get_mut(&first)
         .unwrap()
         .set_is_defeated_for_test(true);
-    assert_eq!(sim.network_command_queues().timing_host_house(), Some(1));
+    assert_eq!(
+        network_command_queues(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands
+        )
+        .timing_host_house(),
+        Some(1)
+    );
 }
 
 #[test]
@@ -494,7 +539,20 @@ fn wol_defeat_keeps_the_publisher_until_shared_exit_or_removal() {
         .get_mut(&publisher)
         .unwrap()
         .set_is_defeated_for_test(true);
-    assert_eq!(sim.network_command_queues().timing_host_house(), Some(1));
+    assert_eq!(
+        network_command_queues(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands
+        )
+        .timing_host_house(),
+        Some(1)
+    );
     admit_native_command_record(
         &sim.session,
         &mut sim.pending_commands,
@@ -534,7 +592,20 @@ fn wol_defeat_keeps_the_publisher_until_shared_exit_or_removal() {
     );
     sim.advance_tick(&[], None, None, None, 33);
     assert!(sim.houses[&publisher].left_game());
-    assert_eq!(sim.network_command_queues().timing_host_house(), Some(0));
+    assert_eq!(
+        network_command_queues(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands
+        )
+        .timing_host_house(),
+        Some(0)
+    );
 
     let removed = encode_remove_player_record(&sim.session, &sim.houses, survivor, 0).unwrap();
     admit_native_command_record(
@@ -564,16 +635,51 @@ fn wol_defeat_keeps_the_publisher_until_shared_exit_or_removal() {
         );
     }
     sim.advance_tick(&[], None, None, None, 33);
-    assert_eq!(sim.network_command_queues().timing_host_house(), Some(2));
+    assert_eq!(
+        network_command_queues(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands
+        )
+        .timing_host_house(),
+        Some(2)
+    );
     let timing = sim.session.network_command_timing().unwrap();
     assert_eq!(timing.frames_per_second(), 25);
     assert!(!timing.admits_source(0) && !timing.admits_source(1));
 
     // A source already removed by the loading wait must not fail installation
     // or make a connected-but-defeated stale publisher authoritative again.
-    sim.network_command_queues()
-        .install_timing(1, NonZeroU8::new(5).unwrap(), [2]);
-    assert_eq!(sim.network_command_queues().timing_host_house(), Some(2));
+    network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    )
+    .install_timing(1, NonZeroU8::new(5).unwrap(), [2]);
+    assert_eq!(
+        network_command_queues(
+            &sim.substrate.entities,
+            &mut sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands
+        )
+        .timing_host_house(),
+        Some(2)
+    );
 }
 
 #[test]
@@ -651,7 +757,19 @@ fn group_move_spreads_only_units_that_can_receive_the_order() {
                 },
             )
             .unwrap();
-            assert!(sim.network_command_queues().admit_received(record));
+            assert!(
+                network_command_queues(
+                    &sim.substrate.entities,
+                    &mut sim.session,
+                    &sim.houses,
+                    &mut sim.pending_commands,
+                    &mut sim.local_commands,
+                    &sim.dispatch_reserved_slots,
+                    &mut sim.frame_command_admissions,
+                    *sim.replaying_recorded_commands
+                )
+                .admit_received(record)
+            );
         }
         if transfer_second {
             sim.change_owner_with_rules(
@@ -1650,8 +1768,17 @@ fn a_shared_house_leaves_only_with_its_last_sender() {
     sim.session
         .install_shared_house_sources(vec![0, 0, 1], Some(0));
     sim.session.set_current_house_for_test(Some(shared));
-    sim.network_command_queues()
-        .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1, 2]);
+    network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    )
+    .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1, 2]);
 
     let exit = |house_id, frame| ExitRecord { house_id, frame }.encode().unwrap();
     admit_native_command_record(
@@ -1696,8 +1823,17 @@ fn a_shared_house_survives_one_players_surrender() {
     sim.session
         .install_shared_house_sources(vec![0, 0, 1], Some(0));
     sim.session.set_current_house_for_test(Some(shared));
-    sim.network_command_queues()
-        .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1, 2]);
+    network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    )
+    .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1, 2]);
     let destruct =
         |sender, frame| CommandRecord::encode(DESTRUCT_OPCODE, sender, frame, &[]).unwrap();
     let exit = |house_id, frame| ExitRecord { house_id, frame }.encode().unwrap();

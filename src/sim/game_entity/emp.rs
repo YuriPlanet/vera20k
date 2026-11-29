@@ -3547,14 +3547,18 @@ mod receiver {
                 .unwrap();
             RuleSet::from_processed_rules(&processed).unwrap()
         }
-        fn raise(sim: &mut Simulation, id: u64, height: i32) {
+        fn raise(
+            entities: &mut EntityStore,
+            terrain: Option<&ResolvedTerrainGrid>,
+            id: u64,
+            height: i32,
+        ) {
             let ground = crate::sim::movement::ground_pose::object_location(
-                sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                entities.get(id).unwrap(),
+                terrain,
             )
             .z;
-            sim.substrate
-                .entities
+            entities
                 .get_mut(id)
                 .unwrap()
                 .position
@@ -3590,7 +3594,12 @@ mod receiver {
                     .spawn_object_at_height("TANK", "Russians", 20, 10, 0, 0, &rules)
                     .unwrap();
                 for id in [jet, jumpjet] {
-                    raise(&mut sim, id, 600);
+                    raise(
+                        &mut sim.substrate.entities,
+                        sim.resolved_terrain.as_ref(),
+                        id,
+                        600,
+                    );
                 }
                 let wh = rules.warhead("EMPWH").unwrap();
                 assert_eq!(

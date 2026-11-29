@@ -14,11 +14,13 @@ use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::light_sources::LightingEvent;
+use crate::sim::light_sources::update_lighting;
 use crate::sim::mission::MissionType;
 use crate::sim::scenario_session::{
     ScenarioLightProfileUnits, ScenarioLightingProfile, ScenarioLightingState,
 };
 use crate::sim::timer::CdTimer;
+use crate::sim::world::tick_scenario_lighting_transition;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::Value;
 
@@ -439,7 +441,12 @@ fn update_lighting_matches_native() {
             PsychicDominatorState::for_test(psydom, ORACLE_CELL, Some(owner), None);
         let lighting_before = global_lighting_events(&sim);
 
-        sim.update_lighting();
+        update_lighting(
+            &mut sim.session,
+            &mut sim.lighting_sources,
+            &sim.lightning_storm,
+            &sim.psychic_dominator,
+        );
 
         let lighting = sim.session.lighting();
         assert_eq!(lighting.target_ambient(), int(&row["target"]), "{row}");
@@ -503,7 +510,14 @@ fn ambient_step_matches_native() {
             PsychicDominatorState::for_test(psydom, ORACLE_CELL, Some(owner), None);
         let lighting_before = global_lighting_events(&sim);
 
-        sim.tick_scenario_lighting_transition(&rules);
+        tick_scenario_lighting_transition(
+            &mut sim.session,
+            &mut sim.lighting_sources,
+            &sim.lightning_storm,
+            &sim.psychic_dominator,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
 
         let lighting = sim.session.lighting();
         assert_eq!(

@@ -122,7 +122,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let ares = rules.ares_form();
-        self.force_track_observed(id, selector, supplied, ares, &mut |sim, id, coord| {
+        self.force_track_observed(id, selector, supplied, ares, |sim, id, coord| {
             sim.pickup_crate_at(
                 id,
                 super::foot_path::coord_cell(coord),
@@ -162,7 +162,7 @@ impl Simulation {
         selector: i32,
         supplied: DriveCoord,
         ares: bool,
-        receive: &mut impl FnMut(&mut Simulation, u64, DriveCoord) -> bool,
+        receive: impl FnOnce(&mut Simulation, u64, DriveCoord) -> bool,
     ) -> bool {
         use crate::rules::locomotor_type::LocomotorKind;
         let Some(entity) = self.substrate.entities.get_mut(id) else {

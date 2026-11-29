@@ -1244,7 +1244,23 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
         sim.substrate.entities.get(tank).unwrap().cloak.is_some(),
         "AE Cloakable installs the runtime for a non-Cloakable type"
     );
-    let facts = stock_cloak_tick_facts(&sim, tank, &rules, None).expect("tank facts");
+    let facts = stock_cloak_tick_facts(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        tank,
+        &rules,
+        None,
+    )
+    .expect("tank facts");
     assert!(facts.can_auto_cloak);
     assert!(!facts.should_uncloak);
 
@@ -1259,7 +1275,23 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    let facts = stock_cloak_tick_facts(&sim, sub, &rules, None).expect("sub facts");
+    let facts = stock_cloak_tick_facts(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        sub,
+        &rules,
+        None,
+    )
+    .expect("sub facts");
     assert!(!facts.can_auto_cloak, "ForceDecloak vetoes the ready check");
     assert!(facts.should_uncloak, "ForceDecloak requests the decloak");
 }

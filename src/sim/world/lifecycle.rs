@@ -62,6 +62,7 @@ pub(crate) use logic_objects::unregister_live_object;
 pub(crate) use logic_objects::unregister_non_entity_object;
 pub(crate) use placement::base_reservation_house_index;
 pub(crate) use pointer_expiry::lose_projectile_targets;
+pub(crate) use pointer_expiry::notify_anim_pointer_expired;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use reveal::clear_lifecycle_test_events_for_test;
 #[cfg(any(test, feature = "test-support"))]
@@ -71,10 +72,10 @@ mod detach;
 mod discovery;
 mod fly_phase;
 mod limbo;
-mod logic_objects;
+pub(crate) mod logic_objects;
 mod placement;
 mod pointer_expiry;
-mod reveal;
+pub(crate) mod reveal;
 mod uninit;
 
 /// A building's `HasSpotlight=` fact and its owned `BuildingLightClass`.
@@ -593,6 +594,11 @@ impl Simulation {
 
     pub(crate) fn object_placement_scope_active(&self) -> bool {
         object_placement_scope_active(*self.object_placement_scope_depth)
+    }
+
+    /// How many placement scopes are open (the A8B238 nesting dword).
+    pub(crate) fn object_placement_scope_depth(&self) -> u32 {
+        *self.object_placement_scope_depth
     }
 }
 

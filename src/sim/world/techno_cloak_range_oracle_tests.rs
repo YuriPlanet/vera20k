@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -278,7 +279,23 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
         *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        let facts = super::stock_cloak_tick_facts(&sim, source, rules, None).unwrap();
+        let facts = super::stock_cloak_tick_facts(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            source,
+            rules,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             facts.can_auto_cloak,
             row["can_auto"].as_bool().unwrap(),
@@ -286,7 +303,20 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
         );
         if let Some(expected) = row["can_fire_at_target"].as_bool() {
             assert_eq!(
-                sim.techno_can_fire_at_target(source, TargetKind::Entity(target), rules, None),
+                techno_can_fire_at_target(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.house_alliances,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    sim.session.binary_frame(),
+                    source,
+                    TargetKind::Entity(target),
+                    rules,
+                    None
+                ),
                 expected,
                 "{label} original range"
             );

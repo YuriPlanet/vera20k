@@ -26,6 +26,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::ground_pose;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
@@ -342,12 +343,14 @@ impl HarvestReach {
     /// bridge and no fringe shortcut. None without zone topology.
     pub(crate) fn reaches(
         &self,
-        sim: &Simulation,
+        playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+        playfield_size_height: Option<i32>,
+        zone_grid: Option<&ZoneGrid>,
         cells: &NativeCellQuery,
         destination: (i16, i16),
     ) -> Option<bool> {
-        let bounds = sim.playfield_bounds()?;
-        sim.zone_grid.as_ref()?.can_reach_native(
+        let bounds = playfield_bounds?;
+        zone_grid?.can_reach_native(
             cells,
             ZoneQueryCell::Copied((self.source.0 as i16, self.source.1 as i16)),
             ZoneQueryCell::Copied(destination),
@@ -356,7 +359,7 @@ impl HarvestReach {
             false,
             false,
             bounds,
-            (bounds.base, sim.playfield_size_height()?),
+            (bounds.base, playfield_size_height?),
         )
     }
 }
@@ -461,7 +464,13 @@ fn is_cell_harvestable(
         id,
     )?;
     let cells = NativeCellQuery::canonical(sim.resolved_terrain.as_ref()?);
-    if !reach.reaches(sim, &cells, (candidate.0 as i16, candidate.1 as i16))? {
+    if !reach.reaches(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.zone_grid.as_ref(),
+        &cells,
+        (candidate.0 as i16, candidate.1 as i16),
+    )? {
         return None;
     }
     // Original4DCF9B resolves the packed candidate again before reading

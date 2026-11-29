@@ -10,6 +10,9 @@ use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
 use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::team_script_vm::reinforcements::create_team;
+use crate::sim::team_script_vm::team_ai::due_patrol_leaders;
+use crate::sim::team_script_vm::team_ai::team_update_period;
 use crate::sim::team_script_vm::{
     TeamScriptAction, TeamScriptDefinition, TeamScriptVm, TeamTaskForceDefinition,
     TeamTaskForceEntry, TeamTypeDefinition, member_type_identity,
@@ -91,7 +94,20 @@ fn terrain_attack_scene() -> Option<(SimRuntime, u64, u64, u64)> {
     );
     let owner = sim.interner.get("Russians").unwrap();
     let ty = sim.interner.get("TREE-TEAM").unwrap();
-    let team = sim.create_team(ty, Some(owner), &rules).unwrap();
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        ty,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
     sim.session.publish_started();
     let mut runtime = SimRuntime {
         simulation: sim,
@@ -679,7 +695,7 @@ fn batched_scans_spread_the_patrol_scans_over_the_period() {
                 }
             }
         }
-        if let Some(turns) = sim.team_update_period() {
+        if let Some(turns) = team_update_period(&sim.scan_batch) {
             for frames in &scans {
                 assert!(frames.len() >= 2, "{frames:?}");
                 assert!(
@@ -725,9 +741,18 @@ fn a_patrol_takes_its_batched_answer_while_its_leader_stands() {
             let period = rules.general.patrol_scan_frames() as u32;
             assert!((100..100 + 2 * period).any(|frame| {
                 sim.session.set_binary_frame_for_test(frame);
-                sim.patrol_scan_due(team, &rules) == Some(true)
+                patrol_scan_due(&sim.scan_batch, sim.session.binary_frame(), team, &rules)
+                    == Some(true)
             }));
-            let leader = sim.team_leader(team, &rules).unwrap();
+            let leader = team_leader(
+                sim.object_placement_scope_depth(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.team_script_vm,
+                team,
+                &rules,
+            )
+            .unwrap();
             if answered {
                 sim.answer_batched_direct_scans(&[leader], ScanMission::Guard, &rules, None);
             }
@@ -764,7 +789,16 @@ fn batched_patrol_answers_do_not_depend_on_the_thread_count() {
             let hashes: Vec<u64> = (100..100 + 2 * period)
                 .map(|frame| {
                     sim.session.set_binary_frame_for_test(frame);
-                    due += sim.due_patrol_leaders(&rules).len();
+                    due += due_patrol_leaders(
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.team_script_vm,
+                        &sim.scan_batch,
+                        sim.session.binary_frame(),
+                        &rules,
+                    )
+                    .len();
                     sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
                     sim.state_hash()
                 })
@@ -857,9 +891,25 @@ fn patrol_reuses_the_native_leadership_rating_member_selection() {
             member.initiated = input["initiated"].as_bool().unwrap();
         }
         let actual = if row["placement_scope"].as_bool().unwrap() {
-            sim.with_object_placement_scope(|sim| sim.team_leader(team, &rules))
+            sim.with_object_placement_scope(|sim| {
+                team_leader(
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.team_script_vm,
+                    team,
+                    &rules,
+                )
+            })
         } else {
-            sim.team_leader(team, &rules)
+            team_leader(
+                sim.object_placement_scope_depth(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.team_script_vm,
+                team,
+                &rules,
+            )
         };
         assert_eq!(
             actual,

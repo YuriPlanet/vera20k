@@ -207,7 +207,18 @@ pub(crate) fn update_bunker(
         }
         // State 5 (0x00459301..0x00459373).
         BunkerState::WallsUp => {
-            bunker_link::install_bunker_link(sim, building_id, unit_id, rules);
+            bunker_link::install_bunker_link(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.lifecycle_outputs,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                building_id,
+                unit_id,
+                rules,
+            );
         }
         BunkerState::Occupied => {}
     }

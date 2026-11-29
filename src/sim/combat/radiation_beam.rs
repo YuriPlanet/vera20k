@@ -8,7 +8,9 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameChannel;
 use crate::util::native_x87::{MaskedX87Chop53 as M, NativeF64Bits};
 
@@ -279,7 +281,13 @@ pub(crate) fn create_endpoints(
 /// stores 0.0, so RadBeam659EE0's travel term is always zero and the drawn
 /// rate is inert.
 pub(crate) fn erupted(
-    world: &mut crate::sim::world::Simulation,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    main_rng: &mut SimRng,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
     source_id: u64,
     weapon: &crate::rules::weapon_type::WeaponType,
@@ -297,12 +305,18 @@ pub(crate) fn erupted(
     let spread = M::ftol_i32_low_masked(M::load_f64(NativeF64Bits::from_bits(
         warhead.cell_spread_f64.to_bits(),
     )));
-    let Some(from) = super::world_fire::object_get_coords(world, source_id) else {
+    let Some(from) = super::world_fire::object_get_coords(
+        entities,
+        voxel_anims,
+        terrain_objects,
+        terrain,
+        source_id,
+    ) else {
         return;
     };
     let cell = [(from.x / 256) as i16, (from.y / 256) as i16];
     let (r, g, b) = rules.radiation.color;
-    let frame = world.session.binary_frame() as i32;
+    let frame = binary_frame as i32;
     for dx in -1_i32..=1 {
         for dy in -1_i32..=1 {
             if dx == 0 && dy == 0 {
@@ -310,13 +324,10 @@ pub(crate) fn erupted(
             }
             let x = cell[0].wrapping_add(dx.wrapping_mul(spread) as i16);
             let y = cell[1].wrapping_add(dy.wrapping_mul(spread) as i16);
-            let center = crate::sim::cell_rect::get_cellclass_fallback(
-                world.resolved_terrain.as_ref(),
-                i32::from(x),
-                i32::from(y),
-            )
-            .get_coords();
-            let main = &mut world.main_rng;
+            let center =
+                crate::sim::cell_rect::get_cellclass_fallback(terrain, i32::from(x), i32::from(y))
+                    .get_coords();
+            let main = &mut *main_rng;
             let to = ProjectileCoord::new(
                 center
                     .x
@@ -329,22 +340,20 @@ pub(crate) fn erupted(
             let duration = main.next_range_i32_inclusive(5, 20);
             let amplitude = main.next_range_i32_inclusive(100, 500);
             let _travel_rate = main.next_range_i32_inclusive(0, 20);
-            world
-                .lifecycle_outputs
-                .emit(crate::sim::world::LifecycleOutput::RadiationBeamCreated(
-                    RadiationBeamBirth {
-                        frame,
-                        from,
-                        to,
-                        z_adjust: 0,
-                        color: [r, g, b],
-                        house: None,
-                        house_color: BeamHouseColor::None,
-                        duration,
-                        amplitude: NativeF64Bits::from_bits(f64::from(amplitude).to_bits()),
-                        eruption: true,
-                    },
-                ));
+            lifecycle_outputs.emit(crate::sim::world::LifecycleOutput::RadiationBeamCreated(
+                RadiationBeamBirth {
+                    frame,
+                    from,
+                    to,
+                    z_adjust: 0,
+                    color: [r, g, b],
+                    house: None,
+                    house_color: BeamHouseColor::None,
+                    duration,
+                    amplitude: NativeF64Bits::from_bits(f64::from(amplitude).to_bits()),
+                    eruption: true,
+                },
+            ));
         }
     }
 }

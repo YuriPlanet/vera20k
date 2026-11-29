@@ -654,7 +654,17 @@ impl Simulation {
         *self.substrate.spotlights = spotlights;
         *self.substrate.particle_systems = particle_systems;
         *self.substrate.pending_delete = pending_delete;
-        synced.put(self);
+        synced.put(
+            &mut self.substrate.occupancy,
+            &mut self.substrate.raw_cell_occupation,
+            &mut self.substrate.hidden_occupation,
+            &mut self.substrate.air_slots,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+        );
         *copy.houses = houses_copy.expect("houses cloned beside the rest");
         *copy.production = production_copy.expect("production cloned beside the rest");
         *copy.substrate.logic = logic_copy.expect("logic order cloned beside the rest");
@@ -665,7 +675,20 @@ impl Simulation {
             particle_copy.expect("particle systems cloned beside the rest");
         *copy.substrate.pending_delete =
             pending_copy.expect("pending deletes cloned beside the rest");
-        theirs.put(&mut copy);
+        {
+            let sim = &mut copy;
+            theirs.put(
+                &mut sim.substrate.occupancy,
+                &mut sim.substrate.raw_cell_occupation,
+                &mut sim.substrate.hidden_occupation,
+                &mut sim.substrate.air_slots,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+            );
+        }
         *copy.fog = fog_copy;
         *copy.substrate.anims = anims_copy.expect("anims cloned beside the rest");
         *copy.house_alliances = self

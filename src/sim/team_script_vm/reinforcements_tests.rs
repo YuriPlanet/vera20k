@@ -66,12 +66,38 @@ fn player_at_thirtieth_slot_resolves_team_owner_through_start_mapping() {
         house_by_trigger_selector(&sim.interner, &sim.session, &sim.houses, 0x1199, &rules),
         None
     );
-    let team = sim
-        .create_team(team_type, None, &rules)
-        .expect("slot 30 team");
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        None,
+        &rules,
+    )
+    .expect("slot 30 team");
     assert_eq!(sim.team_script_vm.team(team).unwrap().owner(), owner);
     sim.session.start_slot_houses_mut_for_test().remove(&29);
-    assert!(sim.create_team(team_type, None, &rules).is_none());
+    assert!(
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            None,
+            &rules
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -111,11 +137,56 @@ fn team_limit_scope_can_be_overridden_in_the_same_skirmish() {
         None,
         stock.with_team_creation_limit_scope(TeamLimitScope::AllHouses),
     );
-    assert!(sim.create_team(team_type, Some(first), &rules).is_some());
-    assert!(sim.create_team(team_type, Some(second), &rules).is_none());
+    assert!(
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(first),
+            &rules
+        )
+        .is_some()
+    );
+    assert!(
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(second),
+            &rules
+        )
+        .is_none()
+    );
 
     install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, stock);
-    assert!(sim.create_team(team_type, Some(second), &rules).is_some());
+    assert!(
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(second),
+            &rules
+        )
+        .is_some()
+    );
 }
 
 fn rows(kind: &str, count: usize) -> Vec<Value> {
@@ -2137,9 +2208,25 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
             member.initiated = int(&state["initiated"]) != 0;
         }
         let leader = if input["depth"].as_i64().unwrap_or(0) != 0 {
-            sim.with_object_placement_scope(|sim| sim.team_leader(team, &rules))
+            sim.with_object_placement_scope(|sim| {
+                team_leader(
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.team_script_vm,
+                    team,
+                    &rules,
+                )
+            })
         } else {
-            sim.team_leader(team, &rules)
+            team_leader(
+                sim.object_placement_scope_depth(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.team_script_vm,
+                team,
+                &rules,
+            )
         }
         .unwrap();
         assert_eq!(
@@ -2300,16 +2387,51 @@ fn ordinary_team_limit_and_empty_timeout_follow_stock_rules() {
         let first_house = sim.interner.get("Americans").unwrap();
         let second_house = sim.interner.get("ENEMY").unwrap();
         let start = sim.session.binary_frame();
-        let team = sim
-            .create_team(team_type, Some(first_house), &rules)
-            .unwrap();
+        let team = create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(first_house),
+            &rules,
+        )
+        .unwrap();
         assert!(
-            sim.create_team(team_type, Some(first_house), &rules)
-                .is_none()
+            create_team(
+                sim.object_placement_scope_depth(),
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.trigger_runtime,
+                team_type,
+                Some(first_house),
+                &rules
+            )
+            .is_none()
         );
         assert_eq!(
-            sim.create_team(team_type, Some(second_house), &rules)
-                .is_some(),
+            create_team(
+                sim.object_placement_scope_depth(),
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.trigger_runtime,
+                team_type,
+                Some(second_house),
+                &rules
+            )
+            .is_some(),
             per_house_limit,
         );
 
@@ -2320,8 +2442,20 @@ fn ordinary_team_limit_and_empty_timeout_follow_stock_rules() {
         sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
         assert_eq!(sim.team_script_vm.team(team).is_none(), empty_team_expires);
         assert_eq!(
-            sim.create_team(team_type, Some(first_house), &rules)
-                .is_some(),
+            create_team(
+                sim.object_placement_scope_depth(),
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.trigger_runtime,
+                team_type,
+                Some(first_house),
+                &rules
+            )
+            .is_some(),
             empty_team_expires,
         );
     }
@@ -2368,7 +2502,20 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
         sim.mapgen_rng.native_state_hex(),
     ];
     assert!(
-        sim.create_team(team_type, None, &rules).is_none(),
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            None,
+            &rules
+        )
+        .is_none(),
         "Max=0 rejects ordinary CreateTeam"
     );
     let team = sim

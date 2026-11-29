@@ -1415,8 +1415,8 @@ mod tests {
         owner
     }
 
-    fn geometry(sim: &Simulation, owner: InternedId) -> (Option<(u16, u16)>, i32) {
-        let house = &sim.houses[&owner];
+    fn geometry(houses: &Houses, owner: InternedId) -> (Option<(u16, u16)>, i32) {
+        let house = &houses[&owner];
         (house.base_center(), house.base_radius())
     }
 
@@ -1732,7 +1732,7 @@ mod tests {
             assert_eq!(row["original_code_and_vtables_unchanged"], true, "{name}");
             let (mut sim, id, owner) = native_home_fixture(input);
             let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-            let retained = geometry(&sim, owner);
+            let retained = geometry(&sim.houses, owner);
             let physical = crate::sim::movement::ground_pose::position_world_coord(
                 &sim.substrate.entities.get(id).unwrap().position,
             );
@@ -1801,7 +1801,7 @@ mod tests {
                 "final shared Dummy after direction/bounds/zone/FNPC: {name}"
             );
             assert_eq!(
-                geometry(&sim, owner),
+                geometry(&sim.houses, owner),
                 retained,
                 "query retains House: {name}"
             );
@@ -2000,7 +2000,7 @@ mod tests {
                     &rules
                 ));
                 assert_eq!(
-                    geometry(&sim, owner),
+                    geometry(&sim.houses, owner),
                     expected,
                     "production resolver: {input}"
                 );
@@ -2018,7 +2018,7 @@ mod tests {
             .spawn_object("FIRST", "Americans", 5, 5, 0, &rules)
             .unwrap();
         // Original tracked>0/empty-House+68 row. The first append follows it.
-        assert_eq!(geometry(&sim, owner), (None, 512));
+        assert_eq!(geometry(&sim.houses, owner), (None, 512));
         assert_eq!(sim.houses[&owner].base_projection().buildings(), [first]);
         let second = sim
             .spawn_object("SECOND", "Americans", 13, 9, 0, &rules)
@@ -2027,7 +2027,7 @@ mod tests {
             sim.houses[&owner].base_projection().buildings(),
             [first, second]
         );
-        let (primary, radius) = geometry(&sim, owner);
+        let (primary, radius) = geometry(&sim.houses, owner);
         let primary = primary.expect("first building has a nearby Foot cell");
         assert!(
             primary.0.abs_diff(5) <= 1 && primary.1.abs_diff(5) <= 1,
@@ -2041,7 +2041,7 @@ mod tests {
         );
         // Both entries are alive/on-map at Building445DA6. The unoccupied
         // centroid agrees with the native two-building row before conceal.
-        assert_eq!(geometry(&sim, owner), (Some((8, 7)), 512));
+        assert_eq!(geometry(&sim.houses, owner), (Some((8, 7)), 512));
         assert_eq!(sim.houses[&owner].base_projection().buildings(), [first]);
         sim.houses
             .get_mut(&owner)
@@ -2051,17 +2051,17 @@ mod tests {
             sim.techno_limbo_with_rules(second, &rules),
             lifecycle::ConcealOutcome::AlreadyConcealed
         );
-        assert_eq!(geometry(&sim, owner), (Some((14, 14)), 512));
+        assert_eq!(geometry(&sim.houses, owner), (Some((14, 14)), 512));
 
         // UnInit removes the pointer BEFORE Building Limbo: empty House+68,
         // while constructor tracking still counts the deferred objects.
         sim.uninit_with_rules(first, &rules);
-        assert_eq!(geometry(&sim, owner), (None, 512));
+        assert_eq!(geometry(&sim.houses, owner), (None, 512));
         sim.uninit_with_rules(second, &rules);
         sim.process_pending_delete();
         assert_eq!(sim.houses[&owner].tracking().buildings(), 0);
         assert_eq!(
-            geometry(&sim, owner),
+            geometry(&sim.houses, owner),
             (None, 512),
             "destructor does not recalculate"
         );
@@ -2115,7 +2115,7 @@ mod tests {
             } else {
                 assert!(matches!(result, RevealOutcome::Revealed { .. }));
             }
-            assert_eq!(geometry(&sim, owner), (Some((14, 14)), 9999));
+            assert_eq!(geometry(&sim.houses, owner), (Some((14, 14)), 9999));
             assert!(sim.houses[&owner].base_projection().buildings().is_empty());
         }
     }
@@ -2153,7 +2153,7 @@ mod tests {
             &rules
         ));
         // Saved native alternate-origin projection row.
-        assert_eq!(geometry(&sim, owner), (Some((8, 7)), 1028));
+        assert_eq!(geometry(&sim.houses, owner), (Some((8, 7)), 1028));
         let native_hash = sim.state_hash();
         sim.houses
             .get_mut(&owner)
@@ -2226,7 +2226,7 @@ mod tests {
             sim.hash_owner_diagnostics_for_test(),
             restored.hash_owner_diagnostics_for_test(),
         );
-        assert_eq!(geometry(&restored, owner), (Some((14, 14)), 1028));
+        assert_eq!(geometry(&restored.houses, owner), (Some((14, 14)), 1028));
         assert_eq!(restored.houses[&owner].alternate_base_center(), (1, 1));
         assert_eq!(restored.houses[&owner].base_plan_center(), (3, 4));
         assert_eq!(
@@ -2237,7 +2237,10 @@ mod tests {
         // produce the same publication and list cleanup on either continuation.
         sim.techno_limbo_with_rules(second, &rules);
         restored.techno_limbo_with_rules(second, &rules);
-        assert_eq!(geometry(&restored, owner), geometry(&sim, owner));
+        assert_eq!(
+            geometry(&restored.houses, owner),
+            geometry(&sim.houses, owner)
+        );
         assert_eq!(restored.state_hash(), sim.state_hash());
     }
 

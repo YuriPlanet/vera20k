@@ -5,6 +5,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::superweapon_targeting::TargetReject;
 use crate::sim::command::Command;
+use crate::sim::superweapon::targeting::super_weapon_target_check;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::rng_state;
 
@@ -211,7 +212,23 @@ fn use_ai_place_ignores_click_and_keeps_first_eligible_maximum_after_invalid_lat
             .unwrap();
     }
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw, (15, 15), false),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw,
+            (15, 15),
+            false
+        ),
         Err(TargetReject::TargetHouseMismatch)
     );
     let rng = sim.scenario_rng.logical_state();
@@ -278,7 +295,23 @@ fn no_target_selector_bypasses_designators_and_uses_empty_cell() {
         "",
     );
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw, (12, 15), false),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw,
+            (12, 15),
+            false
+        ),
         Err(TargetReject::NoEligibleDesignator)
     );
     assert!(

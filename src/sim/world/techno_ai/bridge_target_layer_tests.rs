@@ -14,6 +14,7 @@ use crate::sim::timer::CdTimer;
 use crate::sim::world::bridge_test_evidence::restored_retail;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
@@ -77,17 +78,22 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         &mut sim.ice_cracks,
         terrain,
     );
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 6,
-        width: 20,
-        height: 20,
-        local_left: 0,
-        local_top: 0,
-        local_width: 20,
-        local_height: 20,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 6,
+            width: 20,
+            height: 20,
+            local_left: 0,
+            local_top: 0,
+            local_width: 20,
+            local_height: 20,
+        },
+    );
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.set_binary_frame_for_test(173);

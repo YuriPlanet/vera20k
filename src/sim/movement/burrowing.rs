@@ -34,7 +34,6 @@ use crate::sim::pathfinding::zone_search::native_path_entry::resolve_bridge_endp
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::world::Simulation;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::map_size_diamond;
 
@@ -391,1049 +390,952 @@ fn commit_route(
     Ok(navigation.pop_nav_queue_front())
 }
 
-impl Simulation {
-    /// CellClass::PassesTileAndOccupancyChecks486FF0 on a live Cell with the
-    /// game's building and terrain-object lists: the burrowing setter, the
-    /// planner and the Tunnel locomotor ask it.
-    pub(crate) fn cell_allows_burrowing(
-        &self,
-        cells: &NativeCellQuery<'_>,
-        cell: NativeCellIdentity,
-    ) -> bool {
-        cell_allows_burrowing(
-            cells,
-            cell,
-            self.playfield_bounds(),
-            Some(BurrowingContents {
-                occupancy: &self.substrate.occupancy,
-                terrain_objects: self.terrain_objects.cell_index(),
-            }),
-        )
-    }
+/// CellClass::PassesTileAndOccupancyChecks486FF0 on a live Cell with the
+/// game's building and terrain-object lists: the burrowing setter, the
+/// planner and the Tunnel locomotor ask it.
+pub(crate) fn live_cell_allows_burrowing(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    cells: &NativeCellQuery<'_>,
+    cell: NativeCellIdentity,
+) -> bool {
+    cell_allows_burrowing(
+        cells,
+        cell,
+        playfield_bounds,
+        Some(BurrowingContents {
+            occupancy,
+            terrain_objects: terrain_objects.cell_index(),
+        }),
+    )
+}
 
-    /// Unit741E8E..7422D7, before the ordinary queue clear/Foot setter tail.
-    /// Both of its exits reach742314's queue-prepend arm, which only a
-    /// surfacing Tunnel enters (`Simulation::set_unit_destination`).
-    pub(super) fn burrowing_setter_destination(
-        &mut self,
-        id: u64,
-        destination: Option<NavTargetRef>,
-        clear_queue: bool,
-        rules: &RuleSet,
-    ) -> Result<(Option<NavTargetRef>, bool), String> {
-        let Some(requested) = destination else {
-            return Ok((destination, clear_queue));
-        };
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired burrowing Unit")?;
-        let movement = entity_object_type(&self.interner, actor, rules)
-            .ok_or("burrowing Unit type disappeared")?
-            .movement_zone;
-        if movement != MovementZone::Subterranean {
-            return Ok((destination, clear_queue));
-        }
-        let moving = motion_query::is_moving(actor).ok_or("burrowing Unit has no locomotor")?;
-        let drive = actor
-            .locomotor
-            .as_ref()
-            .is_some_and(|loco| loco.active_kind() == LocomotorKind::Drive);
-        if moving && drive {
-            //741F73..741FB6 preserves the loop flag and every existing post.
-            let entity = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .ok_or("retired burrowing Unit")?;
-            let note = entity.note_names();
-            let navigation = &mut entity.navigation;
-            navigation.prepend_nav_list(requested, note);
-            navigation.clear_nav_queue();
-            let cells = NativeCellQuery::canonical(
-                self.resolved_terrain
-                    .as_ref()
-                    .ok_or("burrowing retask requires map cells")?,
-            );
-            let mut current = ground_pose::entity_navigation_cell_identity(
-                self.substrate
-                    .entities
-                    .get(id)
-                    .ok_or("retired burrowing Unit")?,
-                &cells,
-                Some((rules, &self.interner)),
-            )?;
-            if cells.flags(current) & 0x100 != 0
-                && !foot_should_be_on_bridge(
-                    &self.substrate.entities,
-                    self.resolved_terrain.as_ref(),
-                    id,
-                )?
+/// Unit741E8E..7422D7, before the ordinary queue clear/Foot setter tail.
+/// Both of its exits reach742314's queue-prepend arm, which only a
+/// surfacing Tunnel enters (`Simulation::set_unit_destination`).
+pub(super) fn burrowing_setter_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    destination: Option<NavTargetRef>,
+    clear_queue: bool,
+    rules: &RuleSet,
+) -> Result<(Option<NavTargetRef>, bool), String> {
+    let Some(requested) = destination else {
+        return Ok((destination, clear_queue));
+    };
+    let actor = entities.get(id).ok_or("retired burrowing Unit")?;
+    let movement = entity_object_type(interner, actor, rules)
+        .ok_or("burrowing Unit type disappeared")?
+        .movement_zone;
+    if movement != MovementZone::Subterranean {
+        return Ok((destination, clear_queue));
+    }
+    let moving = motion_query::is_moving(actor).ok_or("burrowing Unit has no locomotor")?;
+    let drive = actor
+        .locomotor
+        .as_ref()
+        .is_some_and(|loco| loco.active_kind() == LocomotorKind::Drive);
+    if moving && drive {
+        //741F73..741FB6 preserves the loop flag and every existing post.
+        let entity = entities.get_mut(id).ok_or("retired burrowing Unit")?;
+        let note = entity.note_names();
+        let navigation = &mut entity.navigation;
+        navigation.prepend_nav_list(requested, note);
+        navigation.clear_nav_queue();
+        let cells =
+            NativeCellQuery::canonical(terrain.ok_or("burrowing retask requires map cells")?);
+        let mut current = ground_pose::entity_navigation_cell_identity(
+            entities.get(id).ok_or("retired burrowing Unit")?,
+            &cells,
+            Some((rules, interner)),
+        )?;
+        if cells.flags(current) & 0x100 != 0 && !foot_should_be_on_bridge(&*entities, terrain, id)?
+        {
+            //742023 retains Cell+24 across GetZoneID, then rereads it as
+            // FNPC's seed. This one call uses the type's row, not Normal.
+            let zone = zone_id(zone_grid, &cells, cells.coord(current), movement, false)?;
+            let seed = cells.coord(current);
+            if let Some(found) = nearby_passable_cell(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                (i32::from(seed.0), i32::from(seed.1)),
+                NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type: SpeedType::Track,
+                        required_zone_id: Some(zone),
+                        movement_zone: movement,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::SINGLE,
+                ),
+            )
+            .filter(|&cell| cell != (0, 0))
             {
-                //742023 retains Cell+24 across GetZoneID, then rereads it as
-                // FNPC's seed. This one call uses the type's row, not Normal.
-                let zone = zone_id(
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    cells.coord(current),
-                    movement,
-                    false,
-                )?;
-                let seed = cells.coord(current);
-                if let Some(found) = nearby_passable_cell(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    (i32::from(seed.0), i32::from(seed.1)),
-                    NearbyArgs::plain(
-                        PassabilityArgs {
-                            speed_type: SpeedType::Track,
-                            required_zone_id: Some(zone),
-                            movement_zone: movement,
-                            bridge_aware_zone: false,
-                        },
-                        NearbyFootprint::SINGLE,
-                    ),
-                )
-                .filter(|&cell| cell != (0, 0))
-                {
-                    current = cells.lookup((found.0 as i16, found.1 as i16));
-                }
+                current = cells.lookup((found.0 as i16, found.1 as i16));
             }
-            let (x, y) = cells.coord(current);
-            return Ok((Some(NavTargetRef::cell(x as u16, y as u16)), false));
         }
-        if !clear_queue {
-            return Ok((destination, false));
-        }
-        let needs_plan = {
-            let cells = NativeCellQuery::canonical(
-                self.resolved_terrain
-                    .as_ref()
-                    .ok_or("burrowing setter requires map cells")?,
-            );
-            let on_bridge = foot_should_be_on_bridge(
-                &self.substrate.entities,
-                self.resolved_terrain.as_ref(),
-                id,
-            )?;
-            let from = source_cell(&self.substrate.entities, &cells, id)?;
-            let from_burrowable = self.cell_allows_burrowing(&cells, cells.lookup(from));
-            let to = target_cell(
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.terrain_objects,
-                &cells,
-                requested,
-            )?;
-            let target_cell = cells.lookup(to);
-            let target_bridge = cells.flags(target_cell) & 0x100 != 0;
-            let to_burrowable = self.cell_allows_burrowing(&cells, target_cell);
-            let actor_height = height(&self.substrate.entities, &cells, id)?; //742194 is unconditional.
-            if on_bridge && target_bridge {
-                //7421C0/7421D5 use tolerance3; the inactive same-record
-                // exception measures E(A,A) against E(D,D), not E(A,D).
-                let records = self
-                    .zone_grid
-                    .as_ref()
-                    .ok_or("burrowing setter requires bridge records")?
-                    .bridge_records();
-                let source_record =
-                    find_high_bridge_record_index(records, 0, unsigned_cell(from), 3);
-                let target_record = find_high_bridge_record_index(records, 0, unsigned_cell(to), 3);
-                let same_bridge = if let Some(index) =
-                    source_record.filter(|&index| Some(index) == target_record)
-                {
+        let (x, y) = cells.coord(current);
+        return Ok((Some(NavTargetRef::cell(x as u16, y as u16)), false));
+    }
+    if !clear_queue {
+        return Ok((destination, false));
+    }
+    let needs_plan = {
+        let cells =
+            NativeCellQuery::canonical(terrain.ok_or("burrowing setter requires map cells")?);
+        let on_bridge = foot_should_be_on_bridge(&*entities, terrain, id)?;
+        let from = source_cell(&*entities, &cells, id)?;
+        let from_burrowable = live_cell_allows_burrowing(
+            playfield_bounds,
+            occupancy,
+            terrain_objects,
+            &cells,
+            cells.lookup(from),
+        );
+        let to = target_cell(&*entities, voxel_anims, terrain_objects, &cells, requested)?;
+        let target_cell = cells.lookup(to);
+        let target_bridge = cells.flags(target_cell) & 0x100 != 0;
+        let to_burrowable = live_cell_allows_burrowing(
+            playfield_bounds,
+            occupancy,
+            terrain_objects,
+            &cells,
+            target_cell,
+        );
+        let actor_height = height(&*entities, &cells, id)?; //742194 is unconditional.
+        if on_bridge && target_bridge {
+            //7421C0/7421D5 use tolerance3; the inactive same-record
+            // exception measures E(A,A) against E(D,D), not E(A,D).
+            let records = zone_grid
+                .ok_or("burrowing setter requires bridge records")?
+                .bridge_records();
+            let source_record = find_high_bridge_record_index(records, 0, unsigned_cell(from), 3);
+            let target_record = find_high_bridge_record_index(records, 0, unsigned_cell(to), 3);
+            let same_bridge =
+                if let Some(index) = source_record.filter(|&index| Some(index) == target_record) {
                     records[index].active || {
-                        let a = bridge_endpoint(
-                            self.playfield_bounds(),
-                            self.zone_grid.as_ref(),
-                            &cells,
-                            from,
-                            from,
-                        )?;
-                        let b = bridge_endpoint(
-                            self.playfield_bounds(),
-                            self.zone_grid.as_ref(),
-                            &cells,
-                            to,
-                            to,
-                        )?;
+                        let a = bridge_endpoint(playfield_bounds, zone_grid, &cells, from, from)?;
+                        let b = bridge_endpoint(playfield_bounds, zone_grid, &cells, to, to)?;
                         native_packed_cell_distance(unsigned_cell(a), unsigned_cell(b)) <= 2
                     }
                 } else {
                     false
                 };
-                !same_bridge
-            } else if on_bridge || target_bridge {
-                true
-            } else {
-                !((from_burrowable || actor_height < 0) && to_burrowable)
-            }
-        };
-        if needs_plan {
-            //7422D0 bypasses the ordinary clear:7447B0 already owns the queue.
-            Ok((
-                self.burrowing_plan_destination(id, requested, rules)?,
-                false,
-            ))
+            !same_bridge
+        } else if on_bridge || target_bridge {
+            true
         } else {
-            Ok((destination, true))
+            !((from_burrowable || actor_height < 0) && to_burrowable)
         }
-    }
-
-    /// Original Unit::Find_Path7447B0, all nine source/target cases. Its
-    /// initial clear persists on a null return or an unavailable dependency.
-    fn burrowing_plan_destination(
-        &mut self,
-        id: u64,
-        requested: NavTargetRef,
-        rules: &RuleSet,
-    ) -> Result<Option<NavTargetRef>, String> {
-        self.substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired burrowing Unit")?
-            .navigation
-            .clear_nav_queue();
-        let cells = NativeCellQuery::canonical(
-            self.resolved_terrain
-                .as_ref()
-                .ok_or("burrowing planner requires map cells")?,
-        );
-        let source_bridge =
-            foot_should_be_on_bridge(&self.substrate.entities, self.resolved_terrain.as_ref(), id)?;
-        let from = source_cell(&self.substrate.entities, &cells, id)?;
-        let from_burrowable = self.cell_allows_burrowing(&cells, cells.lookup(from));
-        //744835 asks GetHeight only if the source predicate failed.
-        let underground = from_burrowable || height(&self.substrate.entities, &cells, id)? < 0;
-        let to = target_cell(
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            &cells,
-            requested,
-        )?;
-        let target_cell = cells.lookup(to);
-        let target_bridge = cells.flags(target_cell) & 0x100 != 0;
-        let to_burrowable = self.cell_allows_burrowing(&cells, target_cell);
-        let original = RouteTarget::Original(requested);
-        let fallback = match (source_bridge, underground, target_bridge, to_burrowable) {
-            //7448CA: bridge to bridge. The second N1 uses EA's zone.
-            (true, _, true, _) => {
-                let ea = bridge_endpoint(
-                    self.playfield_bounds(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                )?;
-                let ed = bridge_endpoint(
-                    self.playfield_bounds(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    to,
-                    to,
-                )?;
-                let endpoints = [ea, ed];
-                if !needs_burrowing_route(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
-                    &cells,
-                    id,
-                    ea,
-                    ed,
-                    rules,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ea == from)..],
-                        original,
-                    );
-                }
-                let q1 = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    ea,
-                    ea,
-                )?;
-                let q2 = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    ed,
-                    ea,
-                )?;
-                if let (Some(q1), Some(q2)) = (q1, q2) {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[q1, q2],
-                        original,
-                    );
-                }
-                if normal_reachable(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                    true,
-                    true,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ea == from)..],
-                        original,
-                    );
-                }
-                if let Some(q1) = q1
-                    && let Some(q) = nearby(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &self.substrate.occupancy,
-                        &self.substrate.raw_cell_occupation,
-                        &self.substrate.entities,
-                        &self.terrain_objects,
-                        self.zone_grid.as_ref(),
-                        self.path_grid.as_deref(),
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
-                        self.session.binary_frame(),
-                        to,
-                        None,
-                        true,
-                        false,
-                        true,
-                    )
-                    .filter(|q| *q != q1)
-                {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[q1],
-                        RouteTarget::Cell(q),
-                    );
-                }
-                NormalFallback::Bridge
-            }
-            //744DDC: bridge to a burrowable ground destination.
-            (true, _, false, true) => {
-                let ea = bridge_endpoint(
-                    self.playfield_bounds(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                )?;
-                let endpoints = [ea];
-                if !needs_burrowing_route(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
-                    &cells,
-                    id,
-                    ea,
-                    to,
-                    rules,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ea == from)..],
-                        original,
-                    );
-                }
-                if let Some(q) = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    ea,
-                    ea,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[q], original);
-                }
-                if normal_reachable(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                    true,
-                    false,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ea == from)..],
-                        original,
-                    );
-                }
-                NormalFallback::Bridge
-            }
-            //744FAA: bridge to nonburrowable ground; N4 retains height checks.
-            (true, _, false, false) => {
-                let ea = bridge_endpoint(
-                    self.playfield_bounds(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                )?;
-                let endpoints = [ea];
-                if !needs_burrowing_route(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
-                    &cells,
-                    id,
-                    ea,
-                    to,
-                    rules,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ea == from)..],
-                        original,
-                    );
-                }
-                let q1 = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    ea,
-                    ea,
-                )?;
-                let q2 = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    to,
-                    to,
-                )?;
-                if let (Some(q1), Some(q2)) = (q1, q2) {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[q1, q2],
-                        original,
-                    );
-                }
-                if normal_reachable(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                    true,
-                    false,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ea == from)..],
-                        original,
-                    );
-                }
-                if let Some(q1) = q1
-                    && let Some(q) = nearby(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &self.substrate.occupancy,
-                        &self.substrate.raw_cell_occupation,
-                        &self.substrate.entities,
-                        &self.terrain_objects,
-                        self.zone_grid.as_ref(),
-                        self.path_grid.as_deref(),
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
-                        self.session.binary_frame(),
-                        to,
-                        None,
-                        true,
-                        true,
-                        true,
-                    )
-                    .filter(|q| *q != q1)
-                {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[q1],
-                        RouteTarget::Cell(q),
-                    );
-                }
-                NormalFallback::Bridge
-            }
-            //745364: burrowable/underground source to bridge.
-            (false, true, true, _) => {
-                let ed = bridge_endpoint(
-                    self.playfield_bounds(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    to,
-                    to,
-                )?;
-                let endpoints = [ed];
-                if !needs_burrowing_route(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
-                    &cells,
-                    id,
-                    from,
-                    ed,
-                    rules,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ed == from)..],
-                        original,
-                    );
-                }
-                if let Some(q) = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    ed,
-                    ed,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[q], original);
-                }
-                if normal_reachable(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                    false,
-                    true,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ed == from)..],
-                        original,
-                    );
-                }
-                if let Some(q) = nearby(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    to,
-                    None,
-                    false,
-                    false,
-                    true,
-                ) {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[],
-                        RouteTarget::Cell(q),
-                    );
-                }
-                NormalFallback::GroundWithHeight
-            }
-            //745590: both ground cells already admit burrowing.
-            (false, true, false, true) => {
-                return commit_route(&mut self.substrate.entities, id, &cells, &[], original);
-            }
-            //745598: leaving burrowable ground for an unburrowable destination.
-            (false, true, false, false) => {
-                if !needs_burrowing_route(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
-                    &cells,
-                    id,
-                    from,
-                    to,
-                    rules,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[], original);
-                }
-                if let Some(q) = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    to,
-                    to,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[q], original);
-                }
-                if normal_reachable(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                    true,
-                    true,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[], original);
-                }
-                if let Some(q) = nearby(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    to,
-                    None,
-                    false,
-                    false,
-                    true,
-                ) {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[],
-                        RouteTarget::Cell(q),
-                    );
-                }
-                NormalFallback::Ground
-            }
-            //745768: nonburrowable ground source to bridge.
-            (false, false, true, _) => {
-                let ed = bridge_endpoint(
-                    self.playfield_bounds(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    to,
-                    to,
-                )?;
-                let endpoints = [ed];
-                if !needs_burrowing_route(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
-                    &cells,
-                    id,
-                    from,
-                    ed,
-                    rules,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ed == from)..],
-                        original,
-                    );
-                }
-                let q1 = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    from,
-                    from,
-                )?;
-                let q2 = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    ed,
-                    ed,
-                )?;
-                if let (Some(q1), Some(q2)) = (q1, q2) {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[q1, q2],
-                        original,
-                    );
-                }
-                if normal_reachable(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                    false,
-                    true,
-                )? {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &endpoints[usize::from(ed == from)..],
-                        original,
-                    );
-                }
-                if let Some(q1) = q1
-                    && let Some(q) = nearby(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &self.substrate.occupancy,
-                        &self.substrate.raw_cell_occupation,
-                        &self.substrate.entities,
-                        &self.terrain_objects,
-                        self.zone_grid.as_ref(),
-                        self.path_grid.as_deref(),
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
-                        self.session.binary_frame(),
-                        to,
-                        None,
-                        false,
-                        false,
-                        true,
-                    )
-                    .filter(|q| *q != q1)
-                {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[q1],
-                        RouteTarget::Cell(q),
-                    );
-                }
-                NormalFallback::Ground
-            }
-            //745B1B: unburrowable source, burrowable ground destination.
-            (false, false, false, true) => {
-                if !needs_burrowing_route(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
-                    &cells,
-                    id,
-                    from,
-                    to,
-                    rules,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[], original);
-                }
-                if let Some(q) = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    from,
-                    from,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[q], original);
-                }
-                if normal_reachable(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                    false,
-                    false,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[], original);
-                }
-                NormalFallback::Ground
-            }
-            //745C54: both ground cells refuse burrowing.
-            (false, false, false, false) => {
-                if !needs_burrowing_route(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
-                    &cells,
-                    id,
-                    from,
-                    to,
-                    rules,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[], original);
-                }
-                let q1 = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    from,
-                    from,
-                )?;
-                let q2 = nearby_burrowable_in_zone(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    self.session.binary_frame(),
-                    &cells,
-                    to,
-                    to,
-                )?;
-                if let (Some(q1), Some(q2)) = (q1, q2) {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[q1, q2],
-                        original,
-                    );
-                }
-                if normal_reachable(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.zone_grid.as_ref(),
-                    &cells,
-                    from,
-                    to,
-                    true,
-                    true,
-                )? {
-                    return commit_route(&mut self.substrate.entities, id, &cells, &[], original);
-                }
-                if let Some(q1) = q1
-                    && let Some(q) = nearby(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &self.substrate.occupancy,
-                        &self.substrate.raw_cell_occupation,
-                        &self.substrate.entities,
-                        &self.terrain_objects,
-                        self.zone_grid.as_ref(),
-                        self.path_grid.as_deref(),
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
-                        self.session.binary_frame(),
-                        to,
-                        None,
-                        false,
-                        false,
-                        true,
-                    )
-                    .filter(|q| *q != q1)
-                {
-                    return commit_route(
-                        &mut self.substrate.entities,
-                        id,
-                        &cells,
-                        &[q1],
-                        RouteTarget::Cell(q),
-                    );
-                }
-                NormalFallback::Ground
-            }
-        };
-        match normal_fallback(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            &cells,
-            id,
-            from,
-            to,
-            fallback,
-        )? {
-            Some(q) => commit_route(
-                &mut self.substrate.entities,
+    };
+    if needs_plan {
+        //7422D0 bypasses the ordinary clear:7447B0 already owns the queue.
+        Ok((
+            burrowing_plan_destination(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                teams,
+                houses,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
                 id,
+                requested,
+                rules,
+            )?,
+            false,
+        ))
+    } else {
+        Ok((destination, true))
+    }
+}
+
+/// Original Unit::Find_Path7447B0, all nine source/target cases. Its
+/// initial clear persists on a null return or an unavailable dependency.
+fn burrowing_plan_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    requested: NavTargetRef,
+    rules: &RuleSet,
+) -> Result<Option<NavTargetRef>, String> {
+    entities
+        .get_mut(id)
+        .ok_or("retired burrowing Unit")?
+        .navigation
+        .clear_nav_queue();
+    let cells = NativeCellQuery::canonical(terrain.ok_or("burrowing planner requires map cells")?);
+    let source_bridge = foot_should_be_on_bridge(&*entities, terrain, id)?;
+    let from = source_cell(&*entities, &cells, id)?;
+    let from_burrowable = live_cell_allows_burrowing(
+        playfield_bounds,
+        occupancy,
+        terrain_objects,
+        &cells,
+        cells.lookup(from),
+    );
+    //744835 asks GetHeight only if the source predicate failed.
+    let underground = from_burrowable || height(&*entities, &cells, id)? < 0;
+    let to = target_cell(&*entities, voxel_anims, terrain_objects, &cells, requested)?;
+    let target_cell = cells.lookup(to);
+    let target_bridge = cells.flags(target_cell) & 0x100 != 0;
+    let to_burrowable = live_cell_allows_burrowing(
+        playfield_bounds,
+        occupancy,
+        terrain_objects,
+        &cells,
+        target_cell,
+    );
+    let original = RouteTarget::Original(requested);
+    let fallback = match (source_bridge, underground, target_bridge, to_burrowable) {
+        //7448CA: bridge to bridge. The second N1 uses EA's zone.
+        (true, _, true, _) => {
+            let ea = bridge_endpoint(playfield_bounds, zone_grid, &cells, from, to)?;
+            let ed = bridge_endpoint(playfield_bounds, zone_grid, &cells, to, to)?;
+            let endpoints = [ea, ed];
+            if !needs_burrowing_route(
+                playfield_bounds,
+                playfield_size_height,
+                &*entities,
+                interner,
+                teams,
+                houses,
+                zone_grid,
+                terrain,
                 &cells,
-                &[],
-                RouteTarget::Cell(q),
-            ),
-            None => Ok(None), //745FEB: the initial queue clear remains in force.
+                id,
+                ea,
+                ed,
+                rules,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ea == from)..],
+                    original,
+                );
+            }
+            let q1 = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                ea,
+                ea,
+            )?;
+            let q2 = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                ed,
+                ea,
+            )?;
+            if let (Some(q1), Some(q2)) = (q1, q2) {
+                return commit_route(&mut *entities, id, &cells, &[q1, q2], original);
+            }
+            if normal_reachable(
+                playfield_bounds,
+                playfield_size_height,
+                zone_grid,
+                &cells,
+                from,
+                to,
+                true,
+                true,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ea == from)..],
+                    original,
+                );
+            }
+            if let Some(q1) = q1
+                && let Some(q) = nearby(
+                    playfield_bounds,
+                    playfield_size_height,
+                    occupancy,
+                    raw_occupation,
+                    &*entities,
+                    terrain_objects,
+                    zone_grid,
+                    path_grid,
+                    terrain,
+                    overlays,
+                    binary_frame,
+                    to,
+                    None,
+                    true,
+                    false,
+                    true,
+                )
+                .filter(|q| *q != q1)
+            {
+                return commit_route(&mut *entities, id, &cells, &[q1], RouteTarget::Cell(q));
+            }
+            NormalFallback::Bridge
         }
+        //744DDC: bridge to a burrowable ground destination.
+        (true, _, false, true) => {
+            let ea = bridge_endpoint(playfield_bounds, zone_grid, &cells, from, to)?;
+            let endpoints = [ea];
+            if !needs_burrowing_route(
+                playfield_bounds,
+                playfield_size_height,
+                &*entities,
+                interner,
+                teams,
+                houses,
+                zone_grid,
+                terrain,
+                &cells,
+                id,
+                ea,
+                to,
+                rules,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ea == from)..],
+                    original,
+                );
+            }
+            if let Some(q) = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                ea,
+                ea,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[q], original);
+            }
+            if normal_reachable(
+                playfield_bounds,
+                playfield_size_height,
+                zone_grid,
+                &cells,
+                from,
+                to,
+                true,
+                false,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ea == from)..],
+                    original,
+                );
+            }
+            NormalFallback::Bridge
+        }
+        //744FAA: bridge to nonburrowable ground; N4 retains height checks.
+        (true, _, false, false) => {
+            let ea = bridge_endpoint(playfield_bounds, zone_grid, &cells, from, to)?;
+            let endpoints = [ea];
+            if !needs_burrowing_route(
+                playfield_bounds,
+                playfield_size_height,
+                &*entities,
+                interner,
+                teams,
+                houses,
+                zone_grid,
+                terrain,
+                &cells,
+                id,
+                ea,
+                to,
+                rules,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ea == from)..],
+                    original,
+                );
+            }
+            let q1 = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                ea,
+                ea,
+            )?;
+            let q2 = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                to,
+                to,
+            )?;
+            if let (Some(q1), Some(q2)) = (q1, q2) {
+                return commit_route(&mut *entities, id, &cells, &[q1, q2], original);
+            }
+            if normal_reachable(
+                playfield_bounds,
+                playfield_size_height,
+                zone_grid,
+                &cells,
+                from,
+                to,
+                true,
+                false,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ea == from)..],
+                    original,
+                );
+            }
+            if let Some(q1) = q1
+                && let Some(q) = nearby(
+                    playfield_bounds,
+                    playfield_size_height,
+                    occupancy,
+                    raw_occupation,
+                    &*entities,
+                    terrain_objects,
+                    zone_grid,
+                    path_grid,
+                    terrain,
+                    overlays,
+                    binary_frame,
+                    to,
+                    None,
+                    true,
+                    true,
+                    true,
+                )
+                .filter(|q| *q != q1)
+            {
+                return commit_route(&mut *entities, id, &cells, &[q1], RouteTarget::Cell(q));
+            }
+            NormalFallback::Bridge
+        }
+        //745364: burrowable/underground source to bridge.
+        (false, true, true, _) => {
+            let ed = bridge_endpoint(playfield_bounds, zone_grid, &cells, to, to)?;
+            let endpoints = [ed];
+            if !needs_burrowing_route(
+                playfield_bounds,
+                playfield_size_height,
+                &*entities,
+                interner,
+                teams,
+                houses,
+                zone_grid,
+                terrain,
+                &cells,
+                id,
+                from,
+                ed,
+                rules,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ed == from)..],
+                    original,
+                );
+            }
+            if let Some(q) = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                ed,
+                ed,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[q], original);
+            }
+            if normal_reachable(
+                playfield_bounds,
+                playfield_size_height,
+                zone_grid,
+                &cells,
+                from,
+                to,
+                false,
+                true,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ed == from)..],
+                    original,
+                );
+            }
+            if let Some(q) = nearby(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                to,
+                None,
+                false,
+                false,
+                true,
+            ) {
+                return commit_route(&mut *entities, id, &cells, &[], RouteTarget::Cell(q));
+            }
+            NormalFallback::GroundWithHeight
+        }
+        //745590: both ground cells already admit burrowing.
+        (false, true, false, true) => {
+            return commit_route(&mut *entities, id, &cells, &[], original);
+        }
+        //745598: leaving burrowable ground for an unburrowable destination.
+        (false, true, false, false) => {
+            if !needs_burrowing_route(
+                playfield_bounds,
+                playfield_size_height,
+                &*entities,
+                interner,
+                teams,
+                houses,
+                zone_grid,
+                terrain,
+                &cells,
+                id,
+                from,
+                to,
+                rules,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[], original);
+            }
+            if let Some(q) = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                to,
+                to,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[q], original);
+            }
+            if normal_reachable(
+                playfield_bounds,
+                playfield_size_height,
+                zone_grid,
+                &cells,
+                from,
+                to,
+                true,
+                true,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[], original);
+            }
+            if let Some(q) = nearby(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                to,
+                None,
+                false,
+                false,
+                true,
+            ) {
+                return commit_route(&mut *entities, id, &cells, &[], RouteTarget::Cell(q));
+            }
+            NormalFallback::Ground
+        }
+        //745768: nonburrowable ground source to bridge.
+        (false, false, true, _) => {
+            let ed = bridge_endpoint(playfield_bounds, zone_grid, &cells, to, to)?;
+            let endpoints = [ed];
+            if !needs_burrowing_route(
+                playfield_bounds,
+                playfield_size_height,
+                &*entities,
+                interner,
+                teams,
+                houses,
+                zone_grid,
+                terrain,
+                &cells,
+                id,
+                from,
+                ed,
+                rules,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ed == from)..],
+                    original,
+                );
+            }
+            let q1 = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                from,
+                from,
+            )?;
+            let q2 = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                ed,
+                ed,
+            )?;
+            if let (Some(q1), Some(q2)) = (q1, q2) {
+                return commit_route(&mut *entities, id, &cells, &[q1, q2], original);
+            }
+            if normal_reachable(
+                playfield_bounds,
+                playfield_size_height,
+                zone_grid,
+                &cells,
+                from,
+                to,
+                false,
+                true,
+            )? {
+                return commit_route(
+                    &mut *entities,
+                    id,
+                    &cells,
+                    &endpoints[usize::from(ed == from)..],
+                    original,
+                );
+            }
+            if let Some(q1) = q1
+                && let Some(q) = nearby(
+                    playfield_bounds,
+                    playfield_size_height,
+                    occupancy,
+                    raw_occupation,
+                    &*entities,
+                    terrain_objects,
+                    zone_grid,
+                    path_grid,
+                    terrain,
+                    overlays,
+                    binary_frame,
+                    to,
+                    None,
+                    false,
+                    false,
+                    true,
+                )
+                .filter(|q| *q != q1)
+            {
+                return commit_route(&mut *entities, id, &cells, &[q1], RouteTarget::Cell(q));
+            }
+            NormalFallback::Ground
+        }
+        //745B1B: unburrowable source, burrowable ground destination.
+        (false, false, false, true) => {
+            if !needs_burrowing_route(
+                playfield_bounds,
+                playfield_size_height,
+                &*entities,
+                interner,
+                teams,
+                houses,
+                zone_grid,
+                terrain,
+                &cells,
+                id,
+                from,
+                to,
+                rules,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[], original);
+            }
+            if let Some(q) = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                from,
+                from,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[q], original);
+            }
+            if normal_reachable(
+                playfield_bounds,
+                playfield_size_height,
+                zone_grid,
+                &cells,
+                from,
+                to,
+                false,
+                false,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[], original);
+            }
+            NormalFallback::Ground
+        }
+        //745C54: both ground cells refuse burrowing.
+        (false, false, false, false) => {
+            if !needs_burrowing_route(
+                playfield_bounds,
+                playfield_size_height,
+                &*entities,
+                interner,
+                teams,
+                houses,
+                zone_grid,
+                terrain,
+                &cells,
+                id,
+                from,
+                to,
+                rules,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[], original);
+            }
+            let q1 = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                from,
+                from,
+            )?;
+            let q2 = nearby_burrowable_in_zone(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                raw_occupation,
+                &*entities,
+                terrain_objects,
+                zone_grid,
+                path_grid,
+                terrain,
+                overlays,
+                binary_frame,
+                &cells,
+                to,
+                to,
+            )?;
+            if let (Some(q1), Some(q2)) = (q1, q2) {
+                return commit_route(&mut *entities, id, &cells, &[q1, q2], original);
+            }
+            if normal_reachable(
+                playfield_bounds,
+                playfield_size_height,
+                zone_grid,
+                &cells,
+                from,
+                to,
+                true,
+                true,
+            )? {
+                return commit_route(&mut *entities, id, &cells, &[], original);
+            }
+            if let Some(q1) = q1
+                && let Some(q) = nearby(
+                    playfield_bounds,
+                    playfield_size_height,
+                    occupancy,
+                    raw_occupation,
+                    &*entities,
+                    terrain_objects,
+                    zone_grid,
+                    path_grid,
+                    terrain,
+                    overlays,
+                    binary_frame,
+                    to,
+                    None,
+                    false,
+                    false,
+                    true,
+                )
+                .filter(|q| *q != q1)
+            {
+                return commit_route(&mut *entities, id, &cells, &[q1], RouteTarget::Cell(q));
+            }
+            NormalFallback::Ground
+        }
+    };
+    match normal_fallback(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        &*entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        &cells,
+        id,
+        from,
+        to,
+        fallback,
+    )? {
+        Some(q) => commit_route(&mut *entities, id, &cells, &[], RouteTarget::Cell(q)),
+        None => Ok(None), //745FEB: the initial queue clear remains in force.
     }
 }

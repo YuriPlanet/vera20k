@@ -447,7 +447,17 @@ fn a_negative_packet_selects_an_explosion() {
         z: 0,
     };
     let picked = crate::sim::combat::detonation_anim::select(
-        &mut sim, &rules, warhead, -50, 0, coord, false,
+        &mut sim.interner,
+        &mut sim.scenario_rng,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &sim.lightning_storm,
+        &rules,
+        warhead,
+        -50,
+        0,
+        coord,
+        false,
     )
     .map(|name| sim.interner.resolve(name).to_owned());
     assert_eq!(picked.as_deref(), Some("EXPB"));

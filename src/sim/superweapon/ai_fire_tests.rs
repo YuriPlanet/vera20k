@@ -1388,7 +1388,20 @@ fn the_psychic_dominator_target_matches_native() {
                 wide(cell(&fire[2]))
             });
         assert_eq!(
-            psychic_dominator_target(&sim, &rules, computer),
+            psychic_dominator_target(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.psychic_dominator,
+                sim.session.binary_frame(),
+                &rules,
+                computer
+            ),
             expected,
             "{row}"
         );
@@ -1396,12 +1409,44 @@ fn the_psychic_dominator_target_matches_native() {
             .get_mut(&computer)
             .unwrap()
             .set_preferred_super_weapon_target(scripted_preference(7));
-        assert_eq!(psychic_dominator_target(&sim, &rules, computer), None);
+        assert_eq!(
+            psychic_dominator_target(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.psychic_dominator,
+                sim.session.binary_frame(),
+                &rules,
+                computer
+            ),
+            None
+        );
         sim.houses
             .get_mut(&computer)
             .unwrap()
             .clear_preferred_super_weapon_target();
-        assert_eq!(psychic_dominator_target(&sim, &rules, computer), expected);
+        assert_eq!(
+            psychic_dominator_target(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.psychic_dominator,
+                sim.session.binary_frame(),
+                &rules,
+                computer
+            ),
+            expected
+        );
     }
 }
 

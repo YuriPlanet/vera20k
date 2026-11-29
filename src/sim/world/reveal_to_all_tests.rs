@@ -9,6 +9,7 @@ use crate::sim::snapshot::GameSnapshot;
 use crate::sim::trigger_runtime::attach_object_trigger_tag;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::{FrameEffects, SimSoundEvent};
 
@@ -32,17 +33,22 @@ pub(super) fn world_on(rules: RuleSet) -> (RuleSet, Simulation, InternedId) {
     //578350 starts at(1,SizeW), not at a rectangular grid's first cell.
     //Native Size64x64 spans packed coordinates1..127, just as the existing
     //shroud_refresh Size6x4 fixture uses10x10 storage for its allocated walk.
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: 64,
-        height: 64,
-        local_left: 0,
-        local_top: 0,
-        local_width: 64,
-        local_height: 64,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: 64,
+            height: 64,
+            local_left: 0,
+            local_top: 0,
+            local_width: 64,
+            local_height: 64,
+        },
+    );
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
@@ -682,17 +688,22 @@ fn native_action51_keeps_null_house241_and_gates_foreign_map_changes() {
         *sim.fog = fog;
         *sim.resolved_terrain = Some(terrain);
         let width = row["size_width"].as_u64().unwrap() as u32;
-        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-            theater: "TEMPERATE".into(),
-            fill: "Clear".into(),
-            level: 0,
-            width,
-            height: width,
-            local_left: 0,
-            local_top: 0,
-            local_width: width,
-            local_height: width,
-        });
+        install_playfield_from_map_header(
+            &mut sim.playfield_bounds,
+            &mut sim.playfield_size_height,
+            &mut sim.playfield_revision,
+            &crate::map::map_file::MapHeader {
+                theater: "TEMPERATE".into(),
+                fill: "Clear".into(),
+                level: 0,
+                width,
+                height: width,
+                local_left: 0,
+                local_top: 0,
+                local_width: width,
+                local_height: width,
+            },
+        );
         for (name, owner) in [("player", player), ("foreign", foreign)] {
             sim.houses
                 .get_mut(&owner)

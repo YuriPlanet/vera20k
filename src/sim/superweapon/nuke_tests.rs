@@ -16,6 +16,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::anim_class::AnimId;
 use crate::sim::anim_class::psi_warning_detected_by;
+use crate::sim::anim_class::scalar_delete_anim;
+use crate::sim::anim_class::scalar_delete_load_terrain_anims;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -1214,14 +1216,38 @@ fn nuke_awaited_anim_retirement_routes_release_before_next_bullet_visit() {
                 sim.destroy_anim(ball, &rules);
                 assert_eq!(sim.sound_events.len(), events, "repeat Destroy is inert");
             }
-            "building scalar" => sim.scalar_delete_anim(ball),
+            "building scalar" => scalar_delete_anim(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                ball,
+            ),
             "terrain scalar" => {
                 sim.substrate
                     .anims
                     .get_mut(ball)
                     .unwrap()
                     .set_terrain_attached_for_test(true);
-                assert_eq!(sim.scalar_delete_load_terrain_anims(), 1);
+                assert_eq!(
+                    scalar_delete_load_terrain_anims(
+                        &mut sim.substrate,
+                        &mut sim.terrain_objects,
+                        &mut sim.fog,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.expiry_listeners,
+                        sim.smudge_grid.as_ref(),
+                        &mut sim.alpha_shapes
+                    ),
+                    1
+                );
             }
             "deferred finalizer" => {
                 // Exercise the defensive finalizer without the ordinary
@@ -1336,7 +1362,18 @@ fn nuke_awaited_anim_expiry_after_waiter_retirement_is_safe() {
         .unwrap();
     sim.notify_anim_pointer_expired(unrelated);
     assert_eq!(sim.projectiles.get(id).unwrap().awaited_anim(), Some(ball));
-    sim.scalar_delete_anim(unrelated);
+    scalar_delete_anim(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        unrelated,
+    );
     assert!(sim.retire_non_entity_object(id, crate::sim::world::UninitContext::new(&rules)));
     sim.process_pending_delete();
     assert!(sim.projectiles.get(id).is_none());
@@ -1359,7 +1396,18 @@ fn nuke_shared_anim_waiters_keep_live_cursor_compaction() {
         let (early, ball) = impact_waiting_nuke(&mut sim, &rules);
         let (late, unused_ball) = impact_waiting_nuke(&mut sim, &rules);
         sim.projectiles.await_anim(late, Some(ball));
-        sim.scalar_delete_anim(unused_ball);
+        scalar_delete_anim(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            unused_ball,
+        );
         let middle = if spacer {
             Some(
                 sim.spawn_object_at_height("COW", "Americans", 30, 30, 0, 0, &rules)

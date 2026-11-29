@@ -605,6 +605,7 @@ pub(crate) fn reveal_voxel_anim(
 }
 
 impl Simulation {
+    #[cfg(test)]
     pub(crate) fn reveal_particle_system(&mut self, stable_id: u64) -> bool {
         reveal_particle_system(
             &mut self.substrate,

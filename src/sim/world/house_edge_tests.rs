@@ -7,6 +7,8 @@ use crate::map::playfield::PlayfieldBounds;
 use crate::sim::command::Command;
 use crate::sim::house_state::determine_waypoint_edge;
 use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_bounds_for_test;
 
 const NORTH: u8 = 0;
 const EAST: u8 = 1;
@@ -46,7 +48,7 @@ fn arena(fixture: &NewHeights) -> Simulation {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&fixture.rules, 0x50DB00, 96);
     intern_rule_type_ids(&mut sim.interner, &fixture.rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &fixture.rules);
-    sim.set_playfield_bounds_for_test(Some(fixture.bounds));
+    set_playfield_bounds_for_test(&mut sim.playfield_bounds, Some(fixture.bounds));
     sim
 }
 

@@ -12,6 +12,7 @@
 use glam::IVec3;
 
 use super::{FrameEffects, SimSoundEvent, Simulation, UninitContext};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::voxel_anim_type::VoxelAnimTypeId;
 use crate::sim::anim_class::AnimWorldCoord;
@@ -22,16 +23,29 @@ use crate::sim::combat::{
     TerrainDamageEvent, world_receiver,
 };
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::{object_center_xy, position_world_xy};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimAiStep;
 use crate::sim::voxel_anim::VoxelTypeDamage;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::cell_content::next_cell_object;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_map_services::publish_tiberium_cells;
+use crate::sim::world::sim_object_admission::emit_debris_voxel;
+use crate::sim::world::techno_ai::bounce_cell_is_water;
 use crate::sim::world::trigger_camera::trigger_waypoint_coord;
 
 /// The native caller's packet and target-coordinate contract. Anim423A01
@@ -104,44 +118,67 @@ impl Simulation {
     pub fn retire_voxel_type_damage(&mut self) -> Vec<(String, i32)> {
         self.voxel_type_damage.take()
     }
+}
 
-    /// Original TAction43 PlayVoxelAnimAtWP6E2520, reached at6DECEF: the
-    /// shared signed waypoint/Ground/bridge coordinate, then constructor
-    /// 7493B0(VoxelAnimTypes[+90], coord, null owner); native returns true.
-    /// Invalid Rust input fails instead of taking the original unchecked
-    /// array read.
-    pub(crate) fn trigger_play_voxel_anim_at_waypoint(
-        &mut self,
-        rules: &RuleSet,
-        type_index: i32,
-        waypoint: i32,
-    ) -> bool {
-        let Some(type_id) = u32::try_from(type_index)
-            .ok()
-            .filter(|&index| (index as usize) < rules.voxel_anim_type_count())
-            .map(VoxelAnimTypeId)
-        else {
-            return false;
-        };
-        let Some([x, y, z]) =
-            trigger_waypoint_coord(&self.session, self.resolved_terrain.as_ref(), waypoint)
-        else {
-            return false;
-        };
-        if let Err(error) = self.emit_debris_voxel(
-            type_id,
-            rules.voxel_anim_type(type_id),
-            None,
-            IVec3::new(x, y, z),
-            true,
-            &mut Vec::new(),
-            rules,
-        ) {
-            log::warn!("trigger voxel anim {type_index} left the supported launch domain: {error}");
-        }
-        true
+/// Original TAction43 PlayVoxelAnimAtWP6E2520, reached at6DECEF: the
+/// shared signed waypoint/Ground/bridge coordinate, then constructor
+/// 7493B0(VoxelAnimTypes[+90], coord, null owner); native returns true.
+/// Invalid Rust input fails instead of taking the original unchecked
+/// array read.
+pub(crate) fn trigger_play_voxel_anim_at_waypoint(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    type_index: i32,
+    waypoint: i32,
+) -> bool {
+    let Some(type_id) = u32::try_from(type_index)
+        .ok()
+        .filter(|&index| (index as usize) < rules.voxel_anim_type_count())
+        .map(VoxelAnimTypeId)
+    else {
+        return false;
+    };
+    let Some([x, y, z]) = trigger_waypoint_coord(session, resolved_terrain.as_ref(), waypoint)
+    else {
+        return false;
+    };
+    if let Err(error) = emit_debris_voxel(
+        substrate,
+        interner,
+        terrain_objects,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        resolved_terrain,
+        smudge_grid,
+        alpha_shapes,
+        type_id,
+        rules.voxel_anim_type(type_id),
+        None,
+        IVec3::new(x, y, z),
+        true,
+        &mut Vec::new(),
+        rules,
+    ) {
+        log::warn!("trigger voxel anim {type_index} left the supported launch domain: {error}");
     }
+    true
+}
 
+impl Simulation {
     /// One VoxelAnimClass::AI749F30 visit. Original gamemd: prefix749F67,
     /// expiry749FA2..74A6FC, flight74A7AB..949 and common UnInit74A700.
     /// The caller publishes the returned bridge notification.
@@ -180,7 +217,14 @@ impl Simulation {
         // and its old Location remain observable during all later callbacks.
         let mut body = self.substrate.voxel_anims.get(id).unwrap().bounce();
         let outcome = {
-            let terrain = super::bounce_terrain::ResolvedBounceTerrain { sim: self, rules };
+            let terrain = super::bounce_terrain::ResolvedBounceTerrain {
+                occupancy: &self.substrate.occupancy,
+                entities: &self.substrate.entities,
+                interner: &self.interner,
+                terrain: self.resolved_terrain.as_ref(),
+                overlays: self.overlay_grid.as_ref(),
+                rules,
+            };
             body.update(&terrain)
         };
         //74A7B8..74A7D4: a meteor adds gravity back after Update.
@@ -218,7 +262,15 @@ impl Simulation {
                 let old_location = self.substrate.voxel_anims.get(id).unwrap().world_coord();
                 //74A7EF..829 selects Water from retained Object.Location,
                 // not from the newly integrated Bounce position.
-                if self.bounce_cell_is_water(old_location, rules) {
+                if bounce_cell_is_water(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.interner,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    old_location,
+                    rules,
+                ) {
                     self.substrate
                         .voxel_anims
                         .get_mut(id)
@@ -289,7 +341,15 @@ impl Simulation {
         let location = debris.world_coord();
         let impact = debris.bounce().position_leptons();
         let kind = rules.voxel_anim_type(type_id);
-        let water = self.bounce_cell_is_water(location, rules);
+        let water = bounce_cell_is_water(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            location,
+            rules,
+        );
         let above = location.z
             >= bounce_landing_deck_z(
                 self.resolved_terrain.as_ref(),
@@ -362,7 +422,18 @@ impl Simulation {
                     .next_range_i32_inclusive(0, kind.spawn_count);
                 if let Some(child_id) = rules.voxel_anim_type_id_by_name(child) {
                     for _ in 0..first.wrapping_add(second) {
-                        if let Err(error) = self.emit_debris_voxel(
+                        if let Err(error) = emit_debris_voxel(
+                            &mut self.substrate,
+                            &self.interner,
+                            &mut self.terrain_objects,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.lifecycle_test_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &self.resolved_terrain,
+                            self.smudge_grid.as_ref(),
+                            &mut self.alpha_shapes,
                             child_id,
                             rules.voxel_anim_type(child_id),
                             None,

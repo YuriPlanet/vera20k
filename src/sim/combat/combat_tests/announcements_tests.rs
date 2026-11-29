@@ -829,7 +829,7 @@ fn under_attack_events_fire_for_sourced_structures_and_harvester_types() {
 /// empty pending slot, reversing these warnings changes the next cue.
 #[test]
 fn retail_area_damage_delivers_miner_warning_before_neighboring_base_warning() {
-    use crate::sim::world::{FrameEffects, SimSoundEvent, SoundBoundary};
+    use crate::sim::world::{ClientWorld, FrameEffects, SimSoundEvent, SoundBoundary};
     use std::cell::{Cell, RefCell};
 
     struct Warnings {
@@ -838,7 +838,7 @@ fn retail_area_damage_delivers_miner_warning_before_neighboring_base_warning() {
         building: u64,
     }
     impl SoundBoundary for Warnings {
-        fn consume(&mut self, sim: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, sim: ClientWorld<'_>, _: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 if let SimSoundEvent::UnderAttack { miner, .. } = event {
                     let hp = sim.entities().get(self.building).unwrap().health.current();

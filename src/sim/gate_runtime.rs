@@ -22,6 +22,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::building_enter_idle_mode;
 
 /// Stable-open hold timer (+604), distinct from Door+350 and dispatch+C8.
 /// Every Gate seed writes duration+60C and nominal+610 to the same value;
@@ -175,25 +176,37 @@ fn footprint_has_other_object(
 /// Building Mission_Open44E440, called by the existing Health/cadence
 /// dispatcher inside this object's Building AI. Shared TechnoAI has already
 /// completed a due Door. Executed controls: building_guard_attack oracle.
-pub(crate) fn mission_open(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+pub(crate) fn mission_open(
+    object_placement_scope_depth: u32,
+    buildup_bypass: bool,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let Some(entity) = substrate.entities.get(id) else {
         return 0;
     };
-    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return 0;
     };
-    let now = sim.session.binary_frame();
+    let now = binary_frame;
     let ares = rules.ares_form();
     if !object.gate {
         //44E77C..44E794: non-Gate Open queues Guard without commencing.
         let readiness = LiveReadyInputProvider { rules };
         let _ = mission_queue_exact(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            houses,
+            terrain,
+            binary_frame,
             id,
             MissionId::from_known(MissionType::Guard),
             0,
@@ -210,7 +223,7 @@ pub(crate) fn mission_open(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i3
         0 => {
             //44E46D..44E5CE: open enters hold; otherwise open, retain an
             //opening transition, or reverse a closing one.
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let entity = substrate.entities.get_mut(id).unwrap();
             if phase == DoorPhase::OpenStable {
                 entity.mission.set_handler_state(2);
                 entity
@@ -220,8 +233,8 @@ pub(crate) fn mission_open(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i3
                     .hold_timer
                     .arm(now, hold_ticks);
                 return Simulation::mission_rate_epilogue_for(
-                    &mut sim.scenario_rng,
-                    &sim.substrate,
+                    &mut *rng,
+                    &*substrate,
                     rules,
                     id,
                     MissionType::Open,
@@ -247,9 +260,9 @@ pub(crate) fn mission_open(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i3
             // Ares leaves that stock sound and its redraw a residual.
             if ares && opened {
                 play_gate_sound(
-                    &sim.substrate.entities,
-                    &mut sim.sound_events,
-                    sim.resolved_terrain.as_ref(),
+                    &substrate.entities,
+                    &mut *sounds,
+                    terrain,
                     id,
                     object,
                     false,
@@ -263,15 +276,27 @@ pub(crate) fn mission_open(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i3
             //opening wait observes stable-open and enters state2.
             if status == 1
                 && phase == DoorPhase::OpenStable
-                && let Some(entity) = sim.substrate.entities.get_mut(id)
+                && let Some(entity) = substrate.entities.get_mut(id)
             {
                 entity.mission.set_handler_state(2);
             }
             if phase == DoorPhase::ClosedStable {
                 //44E70C: canonical Building44D6A0(0,1), then state5.
                 //Guard stays queued until the host's Ready check.
-                sim.building_enter_idle_mode(id, false, rules);
-                if let Some(entity) = sim.substrate.entities.get_mut(id) {
+                building_enter_idle_mode(
+                    &substrate.occupancy,
+                    &mut substrate.entities,
+                    interner,
+                    object_placement_scope_depth,
+                    buildup_bypass,
+                    houses,
+                    terrain,
+                    binary_frame,
+                    id,
+                    false,
+                    rules,
+                );
+                if let Some(entity) = substrate.entities.get_mut(id) {
                     entity.mission.set_handler_state(5);
                 }
             }
@@ -281,12 +306,12 @@ pub(crate) fn mission_open(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i3
         }
         2 => {
             let obstructed = footprint_has_other_object(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
+                &substrate.occupancy,
+                &substrate.entities,
                 id,
                 &object.foundation,
             );
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let entity = substrate.entities.get_mut(id).unwrap();
             let gate = entity
                 .building
                 .building_gate
@@ -298,8 +323,8 @@ pub(crate) fn mission_open(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i3
                 entity.mission.set_handler_state(3);
             }
             Simulation::mission_rate_epilogue_for(
-                &mut sim.scenario_rng,
-                &sim.substrate,
+                &mut *rng,
+                &*substrate,
                 rules,
                 id,
                 MissionType::Open,
@@ -307,14 +332,14 @@ pub(crate) fn mission_open(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i3
         }
         3 => {
             //44E5DA: Close, state4, no cadence RNG; then44E61E's GateUp.
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let entity = substrate.entities.get_mut(id).unwrap();
             entity.close_door(deploy_ticks, now);
             entity.mission.set_handler_state(4);
             if ares {
                 play_gate_sound(
-                    &sim.substrate.entities,
-                    &mut sim.sound_events,
-                    sim.resolved_terrain.as_ref(),
+                    &substrate.entities,
+                    &mut *sounds,
+                    terrain,
                     id,
                     object,
                     true,
@@ -325,8 +350,8 @@ pub(crate) fn mission_open(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i3
         }
         //44E464: states above4 share the cadence exit44E4BA.
         _ => Simulation::mission_rate_epilogue_for(
-            &mut sim.scenario_rng,
-            &sim.substrate,
+            &mut *rng,
+            &*substrate,
             rules,
             id,
             MissionType::Open,
@@ -637,7 +662,19 @@ mod tests {
                     &rules,
                 ))
             } else {
-                mission_open(&mut sim, GATE, &rules) as u32
+                mission_open(
+                    sim.object_placement_scope_depth(),
+                    sim.buildup_bypass_active(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &mut sim.scenario_rng,
+                    &mut sim.sound_events,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    GATE,
+                    &rules,
+                ) as u32
             };
             assert_eq!(
                 u64::from(result),
@@ -755,7 +792,19 @@ mod tests {
                 .find(|row| row["input"]["name"] == name)
                 .unwrap();
             let (mut sim, rules) = native_fixture(row);
-            mission_open(&mut sim, GATE, &rules);
+            mission_open(
+                sim.object_placement_scope_depth(),
+                sim.buildup_bypass_active(),
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.scenario_rng,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                GATE,
+                &rules,
+            );
             let entity = sim.substrate.entities.get(GATE).unwrap();
             // GameSnapshot serializes this same entity. This focused wire
             // check deliberately excludes load's process RNG reset/caches.
@@ -1027,7 +1076,22 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(mission_open(&mut sim, GATE, &rules), 0);
+        assert_eq!(
+            mission_open(
+                sim.object_placement_scope_depth(),
+                sim.buildup_bypass_active(),
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.scenario_rng,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                GATE,
+                &rules
+            ),
+            0
+        );
         assert_eq!(played(&mut sim), ["Down"]);
         sim.substrate
             .entities
@@ -1035,7 +1099,19 @@ mod tests {
             .unwrap()
             .mission
             .set_handler_state(3);
-        mission_open(&mut sim, GATE, &rules);
+        mission_open(
+            sim.object_placement_scope_depth(),
+            sim.buildup_bypass_active(),
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.scenario_rng,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            GATE,
+            &rules,
+        );
         assert_eq!(played(&mut sim), ["Rules"]);
     }
 

@@ -13,6 +13,8 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::scenario_session::{ScenarioLightingProfile, ScenarioLightingState};
+use crate::sim::superweapon::lightning_storm::LightningStorm;
+use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::world::Simulation;
 
 /// The palette operation that accompanies a global cell refresh. Native
@@ -295,49 +297,104 @@ impl Simulation {
     /// Logic55B4C6 and profile53C280->53AD00 must remain in order with source
     /// invalidations. A final-frame fingerprint cannot recover that history.
     pub fn publish_global_lighting(&mut self, palette: PaletteUpdate) {
-        let cell_profile = self.lighting_cell_profile();
-        let constructor_rgb = self.palette_constructor_rgb();
-        self.lighting_sources.pending.push(LightingEvent::Global {
-            state: *self.session.lighting(),
-            cell_profile,
+        publish_global_lighting(
+            &self.session,
+            &mut self.lighting_sources,
+            &self.lightning_storm,
+            &self.psychic_dominator,
             palette,
-            constructor_rgb,
-        });
+        )
     }
+}
 
+/// Logic55B4C6 and profile53C280->53AD00 must remain in order with source
+/// invalidations. A final-frame fingerprint cannot recover that history.
+pub fn publish_global_lighting(
+    session: &ScenarioSession,
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+    palette: PaletteUpdate,
+) {
+    let cell_profile = lighting_cell_profile(session, lightning_storm, psychic_dominator);
+    let constructor_rgb = palette_constructor_rgb(session, lightning_storm, psychic_dominator);
+    lighting_sources.pending.push(LightingEvent::Global {
+        state: *session.lighting(),
+        cell_profile,
+        palette,
+        constructor_rgb,
+    });
+}
+
+impl Simulation {
     /// Publish [`LightingEvent::RelightProfile`] after a change of
     /// [`Self::lighting_cell_profile`] or [`Self::palette_constructor_rgb`]
     /// that refreshes no cell. Presentation follows only this stream, so
     /// such a change publishes this itself.
     pub fn publish_relight_profile(&mut self) {
-        let cell_profile = self.lighting_cell_profile();
-        let constructor_rgb = self.palette_constructor_rgb();
-        self.lighting_sources
-            .pending
-            .push(LightingEvent::RelightProfile {
-                cell_profile,
-                constructor_rgb,
-            });
+        publish_relight_profile(
+            &self.session,
+            &mut self.lighting_sources,
+            &self.lightning_storm,
+            &self.psychic_dominator,
+        )
     }
+}
 
+/// Publish [`LightingEvent::RelightProfile`] after a change of
+/// [`Self::lighting_cell_profile`] or [`Self::palette_constructor_rgb`]
+/// that refreshes no cell. Presentation follows only this stream, so
+/// such a change publishes this itself.
+pub fn publish_relight_profile(
+    session: &ScenarioSession,
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+) {
+    let cell_profile = lighting_cell_profile(session, lightning_storm, psychic_dominator);
+    let constructor_rgb = palette_constructor_rgb(session, lightning_storm, psychic_dominator);
+    lighting_sources
+        .pending
+        .push(LightingEvent::RelightProfile {
+            cell_profile,
+            constructor_rgb,
+        });
+}
+
+impl Simulation {
     /// LightConvert555DA0's constructor branches555E50..556067: Storm first,
     /// then fading-in Nuke/Chrono, then active Dominator. This differs from
     /// both UpdateLighting's selection and a Cell's Ground/Level reader.
     pub fn palette_constructor_rgb(&self) -> Option<[i32; 3]> {
-        let profile = if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
-            ScenarioLightingProfile::Ion
-        } else if self.session.lighting().nuke_flash_fading_in()
-            || self.session.chrono_screen().active()
-        {
-            ScenarioLightingProfile::Nuke
-        } else if crate::sim::superweapon::psychic_dominator::active(self) {
-            ScenarioLightingProfile::Dominator
-        } else {
-            return None;
-        };
-        Some(self.session.lighting().profile(profile).alternate_rgb())
+        palette_constructor_rgb(
+            &self.session,
+            &self.lightning_storm,
+            &self.psychic_dominator,
+        )
     }
+}
 
+/// LightConvert555DA0's constructor branches555E50..556067: Storm first,
+/// then fading-in Nuke/Chrono, then active Dominator. This differs from
+/// both UpdateLighting's selection and a Cell's Ground/Level reader.
+pub fn palette_constructor_rgb(
+    session: &ScenarioSession,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+) -> Option<[i32; 3]> {
+    let profile = if crate::sim::superweapon::lightning_storm::raging(lightning_storm) {
+        ScenarioLightingProfile::Ion
+    } else if session.lighting().nuke_flash_fading_in() || session.chrono_screen().active() {
+        ScenarioLightingProfile::Nuke
+    } else if crate::sim::superweapon::psychic_dominator::active(psychic_dominator) {
+        ScenarioLightingProfile::Dominator
+    } else {
+        return None;
+    };
+    Some(session.lighting().profile(profile).alternate_rgb())
+}
+
+impl Simulation {
     /// The profile whose Ground/Level a cell's refresh reads
     /// (`CellClass::RefreshRetainedLightingScalars @ 0x00484680`,
     /// `ProcessColourComponents` at `0x004844C4`): the Ion one while a storm
@@ -348,59 +405,97 @@ impl Simulation {
     /// its flash fades in (`NukeFlash::IsFadingIn @ 0x0053A110`, `0x0048450F`),
     /// else the ordinary one.
     pub fn lighting_cell_profile(&self) -> ScenarioLightingProfile {
-        if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
-            ScenarioLightingProfile::Ion
-        } else if crate::sim::superweapon::psychic_dominator::active(self) {
-            ScenarioLightingProfile::Dominator
-        } else if self.session.lighting().nuke_flash_fading_in() {
-            ScenarioLightingProfile::Nuke
-        } else {
-            ScenarioLightingProfile::Normal
-        }
-    }
-
-    /// `ScenarioClass::UpdateLighting @ 0x0053C280`: the ambient target
-    /// (`+0x3530`) and RecalcLighting's tint come from the nuke's profile
-    /// while its flash fades in (`0x00A9FABC == 1`), else the Ion profile
-    /// while a storm rages (`0x00A9FAB4`), else the Dominator's while its
-    /// status is neither 0 nor 5 (`0x0053C313..0x0053C31F`), else the
-    /// ordinary one (`RecalcLighting(-1, -1, -1, 0)`). Active chrono screen
-    /// (`53BAD0`, set by127/53B460) shares the first nuke arm. Original
-    /// controls: superweapon_oracle.json/update_lighting, chrono=1.
-    pub(crate) fn update_lighting(&mut self) {
-        let profile = if self.session.lighting().nuke_flash_fading_in()
-            || self.session.chrono_screen().active()
-        {
-            ScenarioLightingProfile::Nuke
-        } else if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
-            ScenarioLightingProfile::Ion
-        } else if crate::sim::superweapon::psychic_dominator::tints_scenario(
+        lighting_cell_profile(
+            &self.session,
+            &self.lightning_storm,
             &self.psychic_dominator,
-        ) {
-            ScenarioLightingProfile::Dominator
-        } else {
-            ScenarioLightingProfile::Normal
-        };
-        // Ares hook 53C280 (10037B50): the raging storm's type
-        // (CurrentLightningStorm) and the active Dominator's (CurrentPsyDom)
-        // answer their Light.*; CurrentNukeType is kept only for the flash's
-        // own ChangeLighting.
-        // No Ares storm or Dominator is current in a game without Ares, so
-        // there the stock profile is selected alone.
-        let light = match profile {
-            ScenarioLightingProfile::Ion => self.lightning_storm.ares_light(),
-            ScenarioLightingProfile::Dominator => self.psychic_dominator.ares_light(),
-            _ => None,
-        };
-        self.session.lighting_mut().select_ares(profile, light);
-        self.publish_global_lighting(PaletteUpdate::from_scenario(&self.session.lighting()));
+        )
     }
+}
 
-    /// User-load685120 ->53AB50 reselects from the incoming effect globals.
-    /// The detached client lighting installation consumes this one refresh.
-    pub(crate) fn reinitialize_lighting_after_user_load(&mut self) {
-        debug_assert!(self.lighting_sources.pending().is_empty());
-        self.update_lighting();
-        self.lighting_sources.discard_pending();
+/// The profile whose Ground/Level a cell's refresh reads
+/// (`CellClass::RefreshRetainedLightingScalars @ 0x00484680`,
+/// `ProcessColourComponents` at `0x004844C4`): the Ion one while a storm
+/// rages (`LightningStorm::IsActive @ 0x0053A100`), else the Dominator's
+/// while one is active (`PsyDom::Active @ 0x0053B400`, its fade back
+/// included; a full relight's top scalar then reads NukeLevel,
+/// [`ScenarioLightingState::relight_top_level`]), else the nuke's while
+/// its flash fades in (`NukeFlash::IsFadingIn @ 0x0053A110`, `0x0048450F`),
+/// else the ordinary one.
+pub fn lighting_cell_profile(
+    session: &ScenarioSession,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+) -> ScenarioLightingProfile {
+    if crate::sim::superweapon::lightning_storm::raging(lightning_storm) {
+        ScenarioLightingProfile::Ion
+    } else if crate::sim::superweapon::psychic_dominator::active(psychic_dominator) {
+        ScenarioLightingProfile::Dominator
+    } else if session.lighting().nuke_flash_fading_in() {
+        ScenarioLightingProfile::Nuke
+    } else {
+        ScenarioLightingProfile::Normal
     }
+}
+
+/// `ScenarioClass::UpdateLighting @ 0x0053C280`: the ambient target
+/// (`+0x3530`) and RecalcLighting's tint come from the nuke's profile
+/// while its flash fades in (`0x00A9FABC == 1`), else the Ion profile
+/// while a storm rages (`0x00A9FAB4`), else the Dominator's while its
+/// status is neither 0 nor 5 (`0x0053C313..0x0053C31F`), else the
+/// ordinary one (`RecalcLighting(-1, -1, -1, 0)`). Active chrono screen
+/// (`53BAD0`, set by127/53B460) shares the first nuke arm. Original
+/// controls: superweapon_oracle.json/update_lighting, chrono=1.
+pub(crate) fn update_lighting(
+    session: &mut ScenarioSession,
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+) {
+    let profile = if session.lighting().nuke_flash_fading_in() || session.chrono_screen().active() {
+        ScenarioLightingProfile::Nuke
+    } else if crate::sim::superweapon::lightning_storm::raging(lightning_storm) {
+        ScenarioLightingProfile::Ion
+    } else if crate::sim::superweapon::psychic_dominator::tints_scenario(psychic_dominator) {
+        ScenarioLightingProfile::Dominator
+    } else {
+        ScenarioLightingProfile::Normal
+    };
+    // Ares hook 53C280 (10037B50): the raging storm's type
+    // (CurrentLightningStorm) and the active Dominator's (CurrentPsyDom)
+    // answer their Light.*; CurrentNukeType is kept only for the flash's
+    // own ChangeLighting.
+    // No Ares storm or Dominator is current in a game without Ares, so
+    // there the stock profile is selected alone.
+    let light = match profile {
+        ScenarioLightingProfile::Ion => lightning_storm.ares_light(),
+        ScenarioLightingProfile::Dominator => psychic_dominator.ares_light(),
+        _ => None,
+    };
+    session.lighting_mut().select_ares(profile, light);
+    publish_global_lighting(
+        &*session,
+        lighting_sources,
+        lightning_storm,
+        psychic_dominator,
+        PaletteUpdate::from_scenario(&session.lighting()),
+    );
+}
+
+/// User-load685120 ->53AB50 reselects from the incoming effect globals.
+/// The detached client lighting installation consumes this one refresh.
+pub(crate) fn reinitialize_lighting_after_user_load(
+    session: &mut ScenarioSession,
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+) {
+    debug_assert!(lighting_sources.pending().is_empty());
+    update_lighting(
+        session,
+        lighting_sources,
+        lightning_storm,
+        psychic_dominator,
+    );
+    lighting_sources.discard_pending();
 }

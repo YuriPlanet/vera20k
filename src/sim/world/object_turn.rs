@@ -1117,15 +1117,21 @@ impl Simulation {
         } else {
             0
         };
-        let answer = |world: &Simulation, index: usize| scans.as_ref()?.answer(world, index);
-        let scanned = match self.answer_batched_path_searches(rules, (objects, &answer)) {
+        let scanned = match self.answer_batched_path_searches(
+            rules,
+            (objects, |world: &Simulation, index: usize| {
+                scans.as_ref()?.answer(world, index)
+            }),
+        ) {
             Some(scanned) => scanned,
             // A pass with no search to run answers its scans by themselves.
             None => {
                 let _area =
                     crate::sim::frame_profile::area(crate::sim::frame_profile::phase::TARGETING);
                 let world = &*self;
-                crate::sim::parallel::filter_map_indices(objects, |index| answer(world, index))
+                crate::sim::parallel::filter_map_indices(objects, |index| {
+                    scans.as_ref()?.answer(world, index)
+                })
             }
         };
         if scans.is_some() {
@@ -1180,47 +1186,11 @@ impl Simulation {
         // visits find their types through handles (VERA-only, answers
         // unchanged).
         self.interner.cover_types(rules);
-        let mut visit = |sim: &mut Self, stable_id: u64| -> Result<(), super::FrameAdvanceError> {
-            #[cfg(feature = "debug-tools")]
-            let debug_before = sim
-                .substrate
-                .entities
-                .get(stable_id)
-                .and_then(crate::sim::debug_event_log::DebugObservation::capture);
-            // A sleeping object's visit is counted, not run (`idle_sleep`).
-            let check = match sim.visit_sleeper(stable_id, rules, &mut object_ctx.effects) {
-                super::idle_sleep::SleepVisit::Counted => return Ok(()),
-                super::idle_sleep::SleepVisit::Awake => None,
-                super::idle_sleep::SleepVisit::Check(check) => Some(check),
-            };
-            let turn = sim.advance_live_object_turn(stable_id, rules, &mut object_ctx)?;
-            if let Some(check) = check {
-                sim.finish_sleep_check(stable_id, *check);
-            }
-            // Sleep is asked here, at the end of the object's own turn: its
-            // owner note must be the power this turn ran under. The quiet
-            // and steady marks are asked after the pass
-            // (`mark_resting_after_pass`).
-            sim.sleep_after_turn(stable_id, rules);
-            #[cfg(feature = "debug-tools")]
-            if let Some(before) = debug_before
-                && let Some(entity) = sim.substrate.entities.get_mut(stable_id)
-            {
-                before.record(entity, sim.session.binary_frame());
-            }
-            if turn.tube_turn {
-                outcome.tube_turns.insert(stable_id);
-            }
-            outcome.destroyed_structure |= turn.destroyed_structure;
-            outcome.bridge_state_changed |= turn.bridge_state_changed;
-            outcome.ownership_changed |= turn.ownership_changed;
-            Ok(())
-        };
         let walked = self.try_for_each_live_object::<super::FrameAdvanceError>(|sim, stable_id| {
             // The slot's visit, and everything it calls, draws from its
             // object's own stream (`world::turn_streams`).
             enter_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
-            let visited = visit(sim, stable_id);
+            let visited = visit_live_object(sim, stable_id, rules, &mut object_ctx, &mut outcome);
             leave_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
             visited
         });
@@ -1246,7 +1216,54 @@ impl Simulation {
         );
         Ok(outcome)
     }
+}
 
+/// One object's visit in [`Simulation::advance_live_object_pass`]: its sleep
+/// check, its turn and the turn's marks on the pass's `outcome`.
+fn visit_live_object(
+    sim: &mut Simulation,
+    stable_id: u64,
+    rules: &RuleSet,
+    object_ctx: &mut techno_ai::ObjectAiCtx<'_>,
+    outcome: &mut LiveObjectPassOutcome,
+) -> Result<(), super::FrameAdvanceError> {
+    #[cfg(feature = "debug-tools")]
+    let debug_before = sim
+        .substrate
+        .entities
+        .get(stable_id)
+        .and_then(crate::sim::debug_event_log::DebugObservation::capture);
+    // A sleeping object's visit is counted, not run (`idle_sleep`).
+    let check = match sim.visit_sleeper(stable_id, rules, &mut object_ctx.effects) {
+        super::idle_sleep::SleepVisit::Counted => return Ok(()),
+        super::idle_sleep::SleepVisit::Awake => None,
+        super::idle_sleep::SleepVisit::Check(check) => Some(check),
+    };
+    let turn = sim.advance_live_object_turn(stable_id, rules, object_ctx)?;
+    if let Some(check) = check {
+        sim.finish_sleep_check(stable_id, *check);
+    }
+    // Sleep is asked here, at the end of the object's own turn: its
+    // owner note must be the power this turn ran under. The quiet
+    // and steady marks are asked after the pass
+    // (`mark_resting_after_pass`).
+    sim.sleep_after_turn(stable_id, rules);
+    #[cfg(feature = "debug-tools")]
+    if let Some(before) = debug_before
+        && let Some(entity) = sim.substrate.entities.get_mut(stable_id)
+    {
+        before.record(entity, sim.session.binary_frame());
+    }
+    if turn.tube_turn {
+        outcome.tube_turns.insert(stable_id);
+    }
+    outcome.destroyed_structure |= turn.destroyed_structure;
+    outcome.bridge_state_changed |= turn.bridge_state_changed;
+    outcome.ownership_changed |= turn.ownership_changed;
+    Ok(())
+}
+
+impl Simulation {
     pub(super) fn advance_live_object_turn(
         &mut self,
         stable_id: u64,

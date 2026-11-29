@@ -47,18 +47,23 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_wheel_cell;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::concrete_effects::destination_setter_available;
+use crate::sim::movement::burrowing::burrowing_setter_destination;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::track_fresh::track_stop_band;
+use crate::sim::movement::tunnel_process::unit_tunnel_arm;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -408,19 +413,41 @@ impl Simulation {
             .clear_scold_latch();
         self.finish_track_path_tail(id, rules, registry, frame_effects)
     }
+}
 
-    /// Whether the Foot can fire at its TarCom (vt+0x3AC, TechnoClass::
-    /// CanFireAtTarget 0x6F7780); None without one.
-    pub(super) fn foot_can_fire_at_target(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Option<bool> {
-        let target = self.substrate.entities.get(id)?.attack_target.target()?;
-        Some(self.techno_can_fire_at_target(id, target, rules, registry))
-    }
+/// Whether the Foot can fire at its TarCom (vt+0x3AC, TechnoClass::
+/// CanFireAtTarget 0x6F7780); None without one.
+pub(super) fn foot_can_fire_at_target(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Option<bool> {
+    let target = entities.get(id)?.attack_target.target()?;
+    Some(techno_can_fire_at_target(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        binary_frame,
+        id,
+        target,
+        rules,
+        registry,
+    ))
+}
 
+impl Simulation {
     /// A stopped Foot's failed-route tail (Drive 0x4B2E92, Ship 0x6A24C7,
     /// Hover 0x00516822): a TarCom it cannot fire at sets +688 before a team
     /// member's team drops its targets (TeamClass::Scan_Limit 0x6EC3A0, which
@@ -433,7 +460,20 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if self.foot_can_fire_at_target(id, rules, registry) != Some(false) {
+        if foot_can_fire_at_target(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+            registry,
+        ) != Some(false)
+        {
             return;
         }
         if let Some(actor) = self.substrate.entities.get_mut(id) {
@@ -999,7 +1039,21 @@ impl Simulation {
             super::movement_commands::clear_destination_path_head(actor);
             enter_radio_arm
         };
-        crate::sim::miner::clear_unload_anim_for_destination(self, rules, id);
+        crate::sim::miner::clear_unload_anim_for_destination(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.resolved_terrain.as_ref(),
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            rules,
+            id,
+        );
         // Unit741C4F..741E8E and742C14..742D3F: the UnitRepair and Bunker
         // Building arms belong to this same class setter, including callers
         // that already HELLOed in Foot70D7E0. No caller repeats its handshake.
@@ -1188,9 +1242,28 @@ impl Simulation {
             }
         }
         let requested_clear = clear_queue;
-        let (burrowing_destination, clear_queue) = self
-            .burrowing_setter_destination(id, destination, clear_queue, rules)
-            .unwrap_or_else(|cause| panic!("Unit {id} burrowing destination: {cause}"));
+        let (burrowing_destination, clear_queue) = burrowing_setter_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            destination,
+            clear_queue,
+            rules,
+        )
+        .unwrap_or_else(|cause| panic!("Unit {id} burrowing destination: {cause}"));
         destination = burrowing_destination;
         // Native7422F4/7423CA clears NavQueue after the Enter arm, before
         // the UnitRepair/Bunker tail. A false flag preserves non-NULL requests for
@@ -1356,7 +1429,23 @@ impl Simulation {
                 Some(rules.overlay_registry()),
                 frame_effects,
             );
-        self.unit_tunnel_arm(id, requested, rules);
+        unit_tunnel_arm(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            requested,
+            rules,
+        );
         // UnitClass::Set_Destination 0x00741970: successful UnitRepair/Bunker
         // docking jumps from 0x00742C8E/0x00742D08 to Foot's setter at
         // 0x00742D09 and returns before the WeaponsFactory arm (0x00742D46).

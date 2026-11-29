@@ -345,7 +345,20 @@ fn a_team_only_dummy_target_makes_its_live_coordinate_part_of_the_hash() {
         &rules,
     );
     let team_type = sim.interner.get("TEAM").unwrap();
-    let team = sim.create_team(team_type, Some(owner), &rules).unwrap();
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
     let target = canonical_team_cell(sim.resolved_terrain.as_ref(), (-1, 0));
     sim.team_assign_mission_target(team, Some(target), &rules, &mut FrameEffects::default());
     let before = sim.state_hash();

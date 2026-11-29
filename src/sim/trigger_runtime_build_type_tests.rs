@@ -5,6 +5,8 @@
 use super::*;
 use crate::rules::object_type::ObjectCategory;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::events::has_occurred;
+use crate::sim::trigger_runtime::events::register_live_trigger_event;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
@@ -95,7 +97,16 @@ fn build_type_events_match_native_house_selection_persistence_and_rng() {
         supply_rng(&mut sim, &native["predicate_rng"]["full_seed31"]);
         let mut persistence = integer(&case["initial_persistence"]) != 0;
         let mut evaluate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["raised"]),
@@ -228,7 +239,17 @@ fn build_type_event_latches_before_elapsed_time_as_in_native_register_history() 
             .get_mut(&houses[0])
             .unwrap()
             .record_built_type(ObjectCategory::Building, integer(&row["last_built_value"]));
-        let result = sim.register_live_trigger_event(
+        let result = register_live_trigger_event(
+            sim.buildup_bypass_active(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &mut sim.trigger_runtime,
             live,
             TagEventInput {
                 kind: integer(&row["raised"]),

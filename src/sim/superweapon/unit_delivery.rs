@@ -16,7 +16,9 @@ use crate::rules::superweapon_type::DeliveryType;
 use crate::rules::superweapon_type::{DeliveryOwner, SuperWeaponType};
 use crate::sim::components::DriveCoord;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::powered_by::ares_is_powered;
 use crate::sim::vehicle_theft::ares_is_operated;
@@ -64,11 +66,15 @@ impl UnitDeliveryState {
         Ok(())
     }
 
-    pub(crate) fn validate(&self, sim: &Simulation) -> Result<(), &'static str> {
+    pub(crate) fn validate(
+        &self,
+        interner: &StringInterner,
+        houses: &Houses,
+    ) -> Result<(), &'static str> {
         if self.pending.iter().any(|delivery| {
-            !sim.houses.contains_key(&delivery.owner)
+            !houses.contains_key(&delivery.owner)
                 || delivery.types.is_empty()
-                || sim.interner.try_resolve(delivery.sw_type).is_none()
+                || interner.try_resolve(delivery.sw_type).is_none()
                 || delivery.due_frame.wrapping_sub(delivery.issued_frame) > i32::MAX as u32
         }) {
             return Err(
@@ -109,7 +115,7 @@ fn a_game_without_ares_rejects_pending_unit_delivery_state() {
         Err("pending deliveries require a game Ares plays in")
     );
     assert!(state.validate_ares_compatibility(true).is_ok());
-    assert!(state.validate(&sim).is_ok());
+    assert!(state.validate(&sim.interner, &sim.houses).is_ok());
 }
 
 fn delivery_owner(

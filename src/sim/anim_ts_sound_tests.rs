@@ -6,6 +6,7 @@ use super::{AnimClassSpawnDescriptor, AnimWorldCoord};
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::world::emit_debris_voxel;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// The sound names, upper-cased as the SHP anim slots hold them, of every
@@ -95,7 +96,18 @@ fn a_voxel_piece_plays_its_tiberian_sun_sounds() {
     let mut sim = Simulation::with_seed(3);
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
     let rock = rules.voxel_anim_type_id_by_name("ROCK").unwrap();
-    sim.emit_debris_voxel(
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
         rock,
         rules.voxel_anim_type(rock),
         None,

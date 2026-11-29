@@ -402,7 +402,10 @@ impl SlotScene {
                 overlay_grid: sim.overlay_grid(),
                 overlay_registry: Some(self.scene.runtime.resources.rules.overlay_registry()),
                 alliances: Some(sim.house_alliances()),
-                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(sim)),
+                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
+                    sim.occupancy(),
+                    sim.entities(),
+                )),
             },
         );
         // Observe the unchanged placement before the command: Approach's
@@ -621,7 +624,7 @@ impl SlotScene {
         let viewer_id = sim.session().current_house();
         let viewer = viewer_id.map(|id| sim.interner().resolve(id));
         let mut observer = super::super::helpers::observer_draw_context(
-            sim,
+            sim.client_world(),
             building,
             viewer,
             viewer_id,

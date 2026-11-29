@@ -871,7 +871,22 @@ fn ares_power_plants_fall_back_to_the_first_candidate_without_a_draw() {
     let before = sim.scenario_rng.logical_state();
     let radar = rules.object("RADAR").expect("consumer type");
     assert_eq!(
-        super::power_plant_to_splice(&mut sim, &rules, owner, radar),
+        super::power_plant_to_splice(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            radar
+        ),
         rules.building_type_index("NAAPWR"),
     );
     assert_eq!(sim.scenario_rng.logical_state(), before, "no draw");
@@ -905,7 +920,22 @@ fn phobos_spare_power_puts_a_power_plant_first() {
         );
         let radar = rules.object("RADAR").expect("consumer type");
         assert_eq!(
-            super::power_plant_to_splice(&mut sim, &rules, owner, radar),
+            super::power_plant_to_splice(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.houses,
+                &sim.power_states,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                &rules,
+                owner,
+                radar
+            ),
             plant.and_then(|name| rules.building_type_index(name)),
             "{ai:?}"
         );
@@ -947,7 +977,22 @@ fn ares_retail_soviet_computer_draws_between_both_nod_plants() {
     expected.next_range_i32_inclusive(0, 1);
     let radar = rules.object("NARADR").expect("retail NARADR");
     assert_eq!(
-        super::power_plant_to_splice(&mut sim, &rules, owner, radar),
+        super::power_plant_to_splice(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            radar
+        ),
         rules.building_type_index("NANRCT"),
     );
     assert_eq!(

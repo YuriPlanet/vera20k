@@ -5,6 +5,7 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::factory_owners::grant_factory_plans;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -590,7 +591,16 @@ impl Simulation {
                 rules,
             );
         }
-        crate::sim::superweapon::grant_provided_supers(self, rules, owner);
+        crate::sim::superweapon::grant_provided_supers(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            &self.power_states,
+            &mut self.super_weapons,
+            rules,
+            owner,
+        );
         self.houses.request_house_tech_tree_recheck(owner);
         // Ordinary power-up path has no satellite flag. The satellite-upgrade
         // mechanism remains separate; generic pointer disposal always runs.
@@ -665,7 +675,19 @@ impl Simulation {
         // or Building HasTurret's scan of the entire installed prefix.
         let removed_turret = removed_type.is_some_and(|ty| ty.has_turret);
         let refresh_supers = removed_type.is_some_and(|ty| ty.super_weapon.is_some());
-        self.clear_building_anim_slot(id, if removed_turret { 9 } else { slot as u8 });
+        clear_building_anim_slot(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+            if removed_turret { 9 } else { slot as u8 },
+        );
         //451690 re-reads the live count after scalar deletion before changing
         // the prefix; its turret branch also resets variant5FC to -1 (4516EE).
         let entity = self.substrate.entities.get_mut(id)?;

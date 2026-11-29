@@ -126,6 +126,7 @@ mod ares_prism_forwarding;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::building_art::aim_building_turret_anim;
+use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
@@ -354,7 +355,19 @@ pub(super) fn dispatch(
             Some(delay) => delay,
             None => return,
         },
-        Some(MissionType::Open) => crate::sim::gate_runtime::mission_open(sim, id, rules),
+        Some(MissionType::Open) => crate::sim::gate_runtime::mission_open(
+            sim.object_placement_scope_depth(),
+            sim.buildup_bypass_active(),
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.scenario_rng,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            id,
+            rules,
+        ),
         // BuildingRepair44B780 runs at this visit before the Factory sweep;
         // unsupported repair families leave dispatch with their current owner.
         Some(MissionType::Repair) => match crate::sim::docking::building_dock::mission_repair(
@@ -621,7 +634,19 @@ fn mission_factory_unload(
             entity.mission.set_handler_state(if naval { 4 } else { 1 });
             //44DDBF/44DE16: use the existing animation lifetime owner. The
             //original ART readers leave both names empty for stock GAWEAP.
-            sim.clear_building_anim_slot(id, 18);
+            clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                id,
+                18,
+            );
             let _ = sim.set_building_anim_slot(id, 8, damaged, false, 0, rules);
             //Draw-dirty and activation sound remain presentation dependencies.
         }
@@ -1214,7 +1239,15 @@ fn attack_arm(
         // `0x0044B284`: uncloak, a Gattling type's decay (`0x0044B2AC`), then
         // the `0x0044B14E` tail.
         FireError::Cloaked => {
-            crate::sim::combat::world_fire::start_uncloaking_to_fire(sim, rules, id);
+            crate::sim::combat::world_fire::start_uncloaking_to_fire(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.receiver_fixture,
+                &mut sim.sound_events,
+                rules,
+                id,
+            );
             gattling_step(sim, id, rules, StageCall::Update, &mut ctx.effects);
             aim_turret(
                 &mut sim.substrate.entities,
@@ -1566,7 +1599,19 @@ fn arm_delayed_fire(
     entity.building.pending_building_fire.arm(delay, fire);
     let damaged =
         requested_damage_state(entity.health, obj.strength, rules.general.condition_yellow);
-    sim.clear_building_anim_slot(id, ACTIVE_ANIM_SLOT);
+    clear_building_anim_slot(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        id,
+        ACTIVE_ANIM_SLOT,
+    );
     let _ = sim.set_building_anim_slot(id, SPECIAL_ANIM_SLOT, damaged, false, 0, rules);
 }
 

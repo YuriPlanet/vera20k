@@ -3,6 +3,7 @@
 //! duplicate uninit handling.
 
 use super::*;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::world::lifecycle::reveal_particle_system;
 
 #[test]
@@ -1190,17 +1191,26 @@ fn particle_system_physical_disposal_removes_retained_child_air_entries() {
         ))
         .unwrap();
     let mut sim = Simulation::new();
-    let system_id = sim
-        .spawn_particle_system(
-            crate::rules::particle_system_type::ParticleSystemTypeId(0),
-            IVec3::new(500, 700, 90),
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            &rules,
-        )
-        .unwrap();
+    let system_id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        crate::rules::particle_system_type::ParticleSystemTypeId(0),
+        IVec3::new(500, 700, 90),
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        &rules,
+    )
+    .unwrap();
     assert!(crate::sim::particles::system_ai::tick_particle_system(
         &mut sim,
         &rules,

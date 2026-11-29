@@ -25,9 +25,14 @@ mod entry_facts;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::movement::foot_allows_outside_playfield;
+use crate::sim::movement::tunnel_cell_allows_burrowing;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::cell_content::cell_overlay;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -75,7 +80,17 @@ impl<'a> EntryReadContext<'a> {
         match (cell, self.facts) {
             (Cell::Real(index), Some(facts)) => facts.cell(
                 index,
-                || CellFacts::of(self.sim, index),
+                || {
+                    CellFacts::of(
+                        self.sim.playfield_bounds(),
+                        &self.sim.substrate.occupancy,
+                        &self.sim.substrate.raw_cell_occupation,
+                        &self.sim.terrain_objects,
+                        self.sim.resolved_terrain.as_ref(),
+                        self.sim.overlay_grid.as_ref(),
+                        index,
+                    )
+                },
                 |&kept| EntryCell::Kept(kept),
             ),
             _ => EntryCell::Live(cell),
@@ -87,7 +102,17 @@ impl<'a> EntryReadContext<'a> {
         facts.plain(index, || {
             facts.cell(
                 index,
-                || CellFacts::of(self.sim, index),
+                || {
+                    CellFacts::of(
+                        self.sim.playfield_bounds(),
+                        &self.sim.substrate.occupancy,
+                        &self.sim.substrate.raw_cell_occupation,
+                        &self.sim.terrain_objects,
+                        self.sim.resolved_terrain.as_ref(),
+                        self.sim.overlay_grid.as_ref(),
+                        index,
+                    )
+                },
                 |kept| {
                     PlainCell::new(
                         kept,
@@ -102,7 +127,12 @@ impl<'a> EntryReadContext<'a> {
 
     fn prelude_reads(&self) -> PreludeReads<'a> {
         PreludeReads {
-            sim: self.sim,
+            playfield_bounds: self.sim.playfield_bounds(),
+            occupancy: &self.sim.substrate.occupancy,
+            raw_occupation: &self.sim.substrate.raw_cell_occupation,
+            terrain_objects: &self.sim.terrain_objects,
+            terrain: self.sim.resolved_terrain.as_ref(),
+            overlays: self.sim.overlay_grid.as_ref(),
             facts: self.facts,
             query: crate::map::resolved_terrain::NativeCellQuery::canonical(self.terrain()),
         }
@@ -247,7 +277,12 @@ impl EntryCell {
 /// The Foot4D9C60 prelude's reads: a real cell's kept facts in a search,
 /// otherwise the world, whose lookups off the map stamp the Dummy.
 struct PreludeReads<'a> {
-    sim: &'a Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    occupancy: &'a OccupancyGrid,
+    raw_occupation: &'a RawCellOccupationGrid,
+    terrain_objects: &'a TerrainObjectStore,
+    terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
     facts: Option<&'a EntryFacts>,
     query: crate::map::resolved_terrain::NativeCellQuery<'a>,
 }
@@ -258,7 +293,21 @@ impl PreludeReads<'_> {
         let (Cell::Real(index), Some(facts)) = (cell, self.facts) else {
             return None;
         };
-        Some(facts.cell(index, || CellFacts::of(self.sim, index), see))
+        Some(facts.cell(
+            index,
+            || {
+                CellFacts::of(
+                    self.playfield_bounds,
+                    self.occupancy,
+                    self.raw_occupation,
+                    self.terrain_objects,
+                    self.terrain,
+                    self.overlays,
+                    index,
+                )
+            },
+            see,
+        ))
     }
 }
 
@@ -720,7 +769,13 @@ impl Simulation {
                 .locomotor
                 .as_ref()
                 .is_some_and(|locomotor| locomotor.tunnel_runtime().is_some())
-            && !self.tunnel_cell_allows_burrowing(cell)
+            && !tunnel_cell_allows_burrowing(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                cell,
+            )
         {
             return Ok(7);
         }
@@ -988,7 +1043,17 @@ fn plain_entry(
     if to.overlay() {
         let overlay = facts.cell(
             target,
-            || CellFacts::of(live.sim, target),
+            || {
+                CellFacts::of(
+                    live.sim.playfield_bounds(),
+                    &live.sim.substrate.occupancy,
+                    &live.sim.substrate.raw_cell_occupation,
+                    &live.sim.terrain_objects,
+                    live.sim.resolved_terrain.as_ref(),
+                    live.sim.overlay_grid.as_ref(),
+                    target,
+                )
+            },
             |kept| kept.overlay.overlay_id,
         )?;
         let flags = live.rules.overlay_registry().flags(overlay)?;
@@ -1960,7 +2025,18 @@ fn terrain_impassable(
             .terrain()
             .native_cell_identity((p.0.wrapping_add(offset.0), p.1.wrapping_add(offset.1)));
         if !crate::sim::build_site::is_clear_to_build(
-            live.sim,
+            live.sim.playfield_bounds(),
+            live.sim.object_placement_scope_depth(),
+            &live.sim.substrate.occupancy,
+            &live.sim.substrate.raw_cell_occupation,
+            &live.sim.substrate.entities,
+            &live.sim.interner,
+            &live.sim.terrain_objects,
+            &live.sim.session,
+            &live.sim.debug_tools,
+            &live.sim.houses,
+            live.sim.resolved_terrain.as_ref(),
+            live.sim.overlay_grid.as_ref(),
             live.rules,
             Some(live.rules.overlay_registry()),
             selected,
@@ -1988,7 +2064,18 @@ fn building_impassable(
 ) -> Result<bool, String> {
     let admitted = if obj.undeploys_into.is_some() && e.lifecycle.cell_marked() {
         crate::sim::build_site::is_clear_to_build(
-            live.sim,
+            live.sim.playfield_bounds(),
+            live.sim.object_placement_scope_depth(),
+            &live.sim.substrate.occupancy,
+            &live.sim.substrate.raw_cell_occupation,
+            &live.sim.substrate.entities,
+            &live.sim.interner,
+            &live.sim.terrain_objects,
+            &live.sim.session,
+            &live.sim.debug_tools,
+            &live.sim.houses,
+            live.sim.resolved_terrain.as_ref(),
+            live.sim.overlay_grid.as_ref(),
             live.rules,
             Some(live.rules.overlay_registry()),
             cell,
@@ -2322,7 +2409,7 @@ mod tests {
             };
             infantry_target_admission(
                 &live,
-                live.sim.substrate.entities.get(infantry).unwrap(),
+                sim.substrate.entities.get(infantry).unwrap(),
                 rules.object("ENGINEER").unwrap(),
                 hut,
                 &live.blocker(hut).unwrap().0,

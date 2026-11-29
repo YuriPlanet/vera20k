@@ -20,12 +20,20 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::particle_rng;
+use crate::sim::world::reveal_particle_system;
+use crate::sim::world::unlimbo_alpha_shape;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{
@@ -155,78 +163,106 @@ impl Simulation {
         self.substrate.particle_systems.reinsert_after_tick(system);
         spawned
     }
+}
 
-    /// Cyborg-only TechnoAI6FACD9..6FAEDA. Stock YR leaves Cyborg unset, so
-    /// ordinary damaged vehicles never enter this producer. Both it and
-    /// FireAt use the actual +308 link and the one system constructor.
-    pub(crate) fn update_damage_spark_after_ai(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if !damage_sparks_admit(entity, object, rules)
-            || Self::damage_particle_owner_height(&self.resolved_terrain, entity) <= -10
-            || entity.seldom.spark_particle_system.system().is_some()
-        {
-            return;
-        }
-        // 6FAD51..6FADA1 retains Spark entries in authored list order. They
-        // are counted here and walked again for the one the roll picks: most
-        // rolls refuse, so no list is built for them.
-        let spark_systems = || {
-            object
-                .damage_particle_systems
-                .iter()
-                .filter_map(|name| rules.ps_type_id_by_name(name))
-                .filter(|&type_id| {
-                    rules.particle_system_type(type_id).behaves_like
-                        == ParticleSystemBehavesLike::Spark
-                })
-        };
-        let count = spark_systems().count();
-        if count == 0 {
-            return;
-        }
-        let threshold = if health_below(entity, object, rules.general.condition_red) {
-            rules.general.condition_red_spark_threshold
-        } else {
-            rules.general.condition_yellow_spark_threshold
-        };
-        let offset = damage_particle_offset(object);
-        let origin = crate::sim::movement::ground_pose::object_get_coords(
-            entity,
-            self.resolved_terrain.as_ref(),
-        );
-        let coords = IVec3::new(
-            origin.x.wrapping_add(offset.x),
-            origin.y.wrapping_add(offset.y),
-            origin.z.wrapping_add(offset.z),
-        );
-        // 6FAE11..6FAE40: Scenario ranged probability, then an admitted
-        // list selection. The shared RNG owner handles equal endpoints.
-        if self.scenario_rng.next_range_u32_inclusive(0, 0x7fff_fffe) >= threshold {
-            return;
-        }
-        let selected = self
-            .scenario_rng
-            .next_range_u32_inclusive(0, count as u32 - 1);
-        // The roll stays below the count of the same list; both draws are made.
-        let Some(selected) = spark_systems().nth(selected as usize) else {
-            return;
-        };
-        // 6FAEBC..6FAED1: supplied target NULL, owner=this, zero fifth
-        // Coord (B0EA90 initialized by6F2A50), owner House NULL. Native
-        // constructor target/owner derivation remains centralized below.
-        let system =
-            self.spawn_particle_system(selected, coords, None, Some(id), IVec3::ZERO, None, rules);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            let note = entity.note_names();
-            entity.seldom.spark_particle_system.bind(system, note);
-        }
+/// Cyborg-only TechnoAI6FACD9..6FAEDA. Stock YR leaves Cyborg unset, so
+/// ordinary damaged vehicles never enter this producer. Both it and
+/// FireAt use the actual +308 link and the one system constructor.
+pub(crate) fn update_damage_spark_after_ai(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if !damage_sparks_admit(entity, object, rules)
+        || Simulation::damage_particle_owner_height(resolved_terrain, entity) <= -10
+        || entity.seldom.spark_particle_system.system().is_some()
+    {
+        return;
     }
+    // 6FAD51..6FADA1 retains Spark entries in authored list order. They
+    // are counted here and walked again for the one the roll picks: most
+    // rolls refuse, so no list is built for them.
+    let spark_systems = || {
+        object
+            .damage_particle_systems
+            .iter()
+            .filter_map(|name| rules.ps_type_id_by_name(name))
+            .filter(|&type_id| {
+                rules.particle_system_type(type_id).behaves_like == ParticleSystemBehavesLike::Spark
+            })
+    };
+    let count = spark_systems().count();
+    if count == 0 {
+        return;
+    }
+    let threshold = if health_below(entity, object, rules.general.condition_red) {
+        rules.general.condition_red_spark_threshold
+    } else {
+        rules.general.condition_yellow_spark_threshold
+    };
+    let offset = damage_particle_offset(object);
+    let origin =
+        crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain.as_ref());
+    let coords = IVec3::new(
+        origin.x.wrapping_add(offset.x),
+        origin.y.wrapping_add(offset.y),
+        origin.z.wrapping_add(offset.z),
+    );
+    // 6FAE11..6FAE40: Scenario ranged probability, then an admitted
+    // list selection. The shared RNG owner handles equal endpoints.
+    if rng.next_range_u32_inclusive(0, 0x7fff_fffe) >= threshold {
+        return;
+    }
+    let selected = rng.next_range_u32_inclusive(0, count as u32 - 1);
+    // The roll stays below the count of the same list; both draws are made.
+    let Some(selected) = spark_systems().nth(selected as usize) else {
+        return;
+    };
+    // 6FAEBC..6FAED1: supplied target NULL, owner=this, zero fifth
+    // Coord (B0EA90 initialized by6F2A50), owner House NULL. Native
+    // constructor target/owner derivation remains centralized below.
+    let system = spawn_particle_system(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        resolved_terrain.as_ref(),
+        smudge_grid,
+        alpha_shapes,
+        selected,
+        coords,
+        None,
+        Some(id),
+        IVec3::ZERO,
+        None,
+        rules,
+    );
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        let note = entity.note_names();
+        entity.seldom.spark_particle_system.bind(system, note);
+    }
+}
 
+impl Simulation {
     /// Reached healing tails 45096C,451477: ordered Greater only (the
     /// self-heal tail 6FA75A adds a height arm; see the function below).
     /// This never creates smoke and never clears the retained owner slot.
@@ -337,111 +373,209 @@ impl Simulation {
         owner_house: Option<InternedId>,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let pst = rules.particle_system_type(type_id);
-        // Original62DC50 calls Abstract410230 -> Scenario68BCB0 before
-        // registration. The native numeric identity is not the Rust handle.
-        // Executed constructor/CRC: procedural_drawing_oracle/electric_bolt.
-        // A presentation system takes its own ([`Self::present_particles`]).
-        let (native_unique_id, stable_id) =
-            next_particle_identity(&mut self.substrate, &mut self.native_unique_ids);
-        // 62DD90..62DE14: a supplied target provides GetCoords; a Cell on
-        // a structural bridge additionally receives the native bridge height.
-        // The existing target-coordinate owner supplies that same Cell result.
-        // Only a NULL target copies the fifth constructor Coord argument.
-        let target_coords = target.map_or(Some(target_coords), |target| {
-            crate::sim::movement::ground_pose::target_get_target_coords(
-                target,
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-            )
-            .map(|coord| IVec3::new(coord.x, coord.y, coord.z))
-        })?;
-        // 62DE35..62DE5A: the target pointer and its frozen coordinate are
-        // distinct. An owner Techno contributes its current TarCom; without
-        // an owner the constructor retains the supplied target itself.
-        let target_ref = owner_entity.map_or(target, |owner| {
-            self.substrate
-                .entities
-                .get(owner)
-                .and_then(|owner| owner.attack_target.target())
-        });
-        // Constructor62DE6D..62DEAF: retain Location - owner GetCoords,
-        // not the current type's DamageSmokeOffset. Smoke62ED49 consumes
-        // this stored world-lepton displacement; other behaviors retain it.
-        // Source/control: tools/spatial_oracle/damage_smoke.md (--following).
-        let offset = owner_entity
-            .and_then(|id| {
-                crate::sim::movement::ground_pose::target_get_coords(
-                    crate::sim::combat::TargetKind::Entity(id),
-                    &self.substrate.entities,
-                    &self.substrate.voxel_anims,
-                    &self.terrain_objects,
-                    self.resolved_terrain
-                        .as_ref()
-                        .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
-                        .as_ref(),
-                )
-            })
-            .map_or(IVec3::ZERO, |origin| {
-                IVec3::new(
-                    coords.x.wrapping_sub(origin.x),
-                    coords.y.wrapping_sub(origin.y),
-                    coords.z.wrapping_sub(origin.z),
-                )
-            });
-        let sys = ParticleSystem {
-            stable_id,
-            native_unique_id,
-            in_logic_vector: false,
+        spawn_particle_system(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.resolved_terrain.as_ref(),
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
             type_id,
             coords,
-            offset,
-            particles: Vec::new(),
-            spawn_timer: X87Chop53::store_f32(X87Chop53::load_i32(pst.spawn_frames))
-                .expect("signed SpawnFrames fits stored binary32"),
-            lifetime: pst.lifetime,
-            spark_spawn_frames: pst.spark_spawn_frames as i32,
-            facing: 0x1D,
-            target_ref,
+            target,
             owner_entity,
             target_coords,
             owner_house,
-            done_spawning: false,
-            owner_fire_link: false,
-            alive: true,
-            in_limbo: false,
-            // Ares 3.0 ParticleSystemClass_CTOR (Ares.dll 10028D10, hook
-            // 0x62DF05 at the constructor's end) allocates the extension,
-            // whose constructor (100267E0) picks Ares' own simulation.
-            ares: rules
-                .ares()
-                .then(|| super::ares_system::AresParticleSystemExt::for_system(pst, rules))
-                .flatten()
-                .map(Box::new),
-            presentation_order: presentation_order_of(&self.substrate.display, stable_id),
-        };
-        debug_assert!(
-            !self.substrate.entities.contains(stable_id)
-                && !self.substrate.anims.contains_key(stable_id)
-                && self.particle_systems().get(stable_id).is_none(),
-            "shared object id {stable_id} collided before particle-system insertion"
-        );
-        self.substrate.particle_systems.insert(sys);
-        // A presentation system, which no shared store holds, joins neither
-        // Logic nor Display here.
-        self.reveal_particle_system(stable_id);
-        // A system at 0,0,0 gets no glow even where VERA reveals it
-        // (`unlimbo_alpha_shape`).
-        self.unlimbo_alpha_shape(
-            stable_id,
-            crate::sim::world::ObjectKind::ParticleSystem,
             rules,
-        );
-        Some(stable_id)
+        )
     }
+}
 
+/// Spawn a new particle system and return its stable id.
+///
+/// gamemd-derived: `ParticleSystemClass::Constructor @ 0x0062DC50`, which
+/// has no per-behavior branch. `particles/spark_spawn.rs` owns
+/// `ParticleSystemClass::AI_Spark @ 0x0062E840`'s burst half and
+/// `particles/spark.rs` the per-particle kernel; `particles/railgun.rs`
+/// owns the Railgun system and particle bodies, whose producer is FireAt's
+/// `IsRailgun` arm (`combat::railgun`).
+///
+/// The shared `combat::electric_bolt::create` owner creates one
+/// `[CombatDamage] DefaultSparkSystem` at the bolt's target endpoint,
+/// matching `EBolt::Init @ 0x004C2A60`'s construction at `0x004C2B30`:
+/// no owner house, no attachment, handle discarded, no constructor RNG.
+/// Both system and particle constructors retain their AbstractClass IDs.
+/// It asks through [`Self::spawn_effect_particle_system`], so in a match
+/// a picture-only system is a presentation one.
+/// Ordinary FireAt and SpawnShrapnel call this same owner. The latter
+/// reaches it once per child whose weapon has `IsElectricBolt`, including
+/// retail Electricbounce -> TeslaFragment on elite Tesla discharges.
+///
+/// FireAt6FF1EC uses this constructor for UseSparkParticles and retains
+/// its result in the same Techno+308 owner as the Cyborg AI producer.
+/// Other Spark producers are wired through combat/parasite.rs
+/// (62A103), capture_manager.rs (471C15), and powered_unit.rs (7361A4).
+///
+/// Stock-dormant, and recorded so it is not enabled for vehicles: the
+/// `DamageParticleSystems=` Spark producer in
+/// `TechnoClass::AI_Update @ 0x006FADB3` is Tiberian Sun legacy and never
+/// runs in stock YR, despite 126 of the 141 stock `DamageParticleSystems=`
+/// entries naming a Spark system. Its top gate at `0x006FACD9` reads
+/// `TechnoType+0xC8F`, which only `InfantryTypeClass::ReadINI` writes:
+/// cleared on every Rules pass (`0x005240BD`, not under Ares) and set at
+/// `0x005243E7` on a pass that reads the type's section while `Cyborg=`
+/// holds — and no stock
+/// INI authors `Cyborg=` (`rulesmd.ini:3581` mentions it only in a
+/// TS-inherited comment). Enabling it for vehicles would add
+/// sparks retail does not show and consume `ScenarioClass::Random` draws
+/// gamemd does not take, which desyncs. The `Smoke` producer below is a
+/// different function (`TechnoClass::ReceiveDamage @ 0x00701900`) and is
+/// not affected.
+pub(crate) fn spawn_particle_system(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    type_id: ParticleSystemTypeId,
+    coords: IVec3,
+    target: Option<crate::sim::combat::TargetKind>,
+    owner_entity: Option<u64>,
+    target_coords: IVec3,
+    owner_house: Option<InternedId>,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let pst = rules.particle_system_type(type_id);
+    // Original62DC50 calls Abstract410230 -> Scenario68BCB0 before
+    // registration. The native numeric identity is not the Rust handle.
+    // Executed constructor/CRC: procedural_drawing_oracle/electric_bolt.
+    // A presentation system takes its own ([`Simulation::present_particles`]).
+    let (native_unique_id, stable_id) =
+        next_particle_identity(&mut *substrate, &mut *native_unique_ids_slot);
+    // 62DD90..62DE14: a supplied target provides GetCoords; a Cell on
+    // a structural bridge additionally receives the native bridge height.
+    // The existing target-coordinate owner supplies that same Cell result.
+    // Only a NULL target copies the fifth constructor Coord argument.
+    let target_coords = target.map_or(Some(target_coords), |target| {
+        crate::sim::movement::ground_pose::target_get_target_coords(
+            target,
+            &substrate.entities,
+            &substrate.voxel_anims,
+            &*terrain_objects,
+            terrain,
+        )
+        .map(|coord| IVec3::new(coord.x, coord.y, coord.z))
+    })?;
+    // 62DE35..62DE5A: the target pointer and its frozen coordinate are
+    // distinct. An owner Techno contributes its current TarCom; without
+    // an owner the constructor retains the supplied target itself.
+    let target_ref = owner_entity.map_or(target, |owner| {
+        substrate
+            .entities
+            .get(owner)
+            .and_then(|owner| owner.attack_target.target())
+    });
+    // Constructor62DE6D..62DEAF: retain Location - owner GetCoords,
+    // not the current type's DamageSmokeOffset. Smoke62ED49 consumes
+    // this stored world-lepton displacement; other behaviors retain it.
+    // Source/control: tools/spatial_oracle/damage_smoke.md (--following).
+    let offset = owner_entity
+        .and_then(|id| {
+            crate::sim::movement::ground_pose::target_get_coords(
+                crate::sim::combat::TargetKind::Entity(id),
+                &substrate.entities,
+                &substrate.voxel_anims,
+                &*terrain_objects,
+                terrain
+                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+                    .as_ref(),
+            )
+        })
+        .map_or(IVec3::ZERO, |origin| {
+            IVec3::new(
+                coords.x.wrapping_sub(origin.x),
+                coords.y.wrapping_sub(origin.y),
+                coords.z.wrapping_sub(origin.z),
+            )
+        });
+    let sys = ParticleSystem {
+        stable_id,
+        native_unique_id,
+        in_logic_vector: false,
+        type_id,
+        coords,
+        offset,
+        particles: Vec::new(),
+        spawn_timer: X87Chop53::store_f32(X87Chop53::load_i32(pst.spawn_frames))
+            .expect("signed SpawnFrames fits stored binary32"),
+        lifetime: pst.lifetime,
+        spark_spawn_frames: pst.spark_spawn_frames as i32,
+        facing: 0x1D,
+        target_ref,
+        owner_entity,
+        target_coords,
+        owner_house,
+        done_spawning: false,
+        owner_fire_link: false,
+        alive: true,
+        in_limbo: false,
+        // Ares 3.0 ParticleSystemClass_CTOR (Ares.dll 10028D10, hook
+        // 0x62DF05 at the constructor's end) allocates the extension,
+        // whose constructor (100267E0) picks Ares' own simulation.
+        ares: rules
+            .ares()
+            .then(|| super::ares_system::AresParticleSystemExt::for_system(pst, rules))
+            .flatten()
+            .map(Box::new),
+        presentation_order: presentation_order_of(&substrate.display, stable_id),
+    };
+    debug_assert!(
+        !substrate.entities.contains(stable_id)
+            && !substrate.anims.contains_key(stable_id)
+            && substrate.particle_systems.get(stable_id).is_none(),
+        "shared object id {stable_id} collided before particle-system insertion"
+    );
+    substrate.particle_systems.insert(sys);
+    // A presentation system, which no shared store holds, joins neither
+    // Logic nor Display here.
+    reveal_particle_system(
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *lifecycle_test_events,
+        &mut *projectiles,
+        &mut *waves,
+        smudge_grid,
+        stable_id,
+    );
+    // A system at 0,0,0 gets no glow even where VERA reveals it
+    // (`unlimbo_alpha_shape`).
+    unlimbo_alpha_shape(
+        &substrate.entities,
+        &substrate.anims,
+        &substrate.voxel_anims,
+        &substrate.particle_systems,
+        interner,
+        &*terrain_objects,
+        &*projectiles,
+        terrain,
+        &mut *alpha_shapes,
+        stable_id,
+        crate::sim::world::ObjectKind::ParticleSystem,
+        rules,
+    );
+    Some(stable_id)
+}
+
+impl Simulation {
     /// [`Self::spawn_particle_system`] for a producer that keeps no hold on
     /// the system: a presentation system when the match presents its effects
     /// ([`Self::present_effect_anims`]) and the type changes nothing but its
@@ -468,8 +602,42 @@ impl Simulation {
         owner_house: Option<InternedId>,
         rules: &RuleSet,
     ) {
-        let spawn = |sim: &mut Self| {
-            sim.spawn_particle_system(
+        if effect_anims_presented(&self.effect_anims)
+            && rules.particle_system_presentation_only(type_id)
+        {
+            self.present_particles(|sim| {
+                spawn_particle_system(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &mut sim.terrain_objects,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    sim.resolved_terrain.as_ref(),
+                    sim.smudge_grid.as_ref(),
+                    &mut sim.alpha_shapes,
+                    type_id,
+                    coords,
+                    target,
+                    owner_entity,
+                    target_coords,
+                    owner_house,
+                    rules,
+                );
+            });
+        } else {
+            spawn_particle_system(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.resolved_terrain.as_ref(),
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
                 type_id,
                 coords,
                 target,
@@ -478,13 +646,6 @@ impl Simulation {
                 owner_house,
                 rules,
             );
-        };
-        if effect_anims_presented(&self.effect_anims)
-            && rules.particle_system_presentation_only(type_id)
-        {
-            self.present_particles(spawn);
-        } else {
-            spawn(self);
         }
     }
 
@@ -556,57 +717,79 @@ impl Simulation {
         }
         self.substrate.particle_systems.return_presented_walk(walk);
     }
+}
 
-    /// Execute88 at6DF3F7..6DF49B: signed waypoint center642740, then
-    /// Ground578080 (no bridge lookup), then the existing62DC50 constructor.
-    /// Target/owner/House are NULL; target Coord B0E6A0 is zero from6DCF20.
-    /// Original Execute ignores constructor return and returns AL1.
-    pub(crate) fn trigger_create_particle_system_at_waypoint(
-        &mut self,
-        index: i32,
-        waypoint: i32,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(type_id) = rules.particle_system_type_id_by_index(index) else {
-            // Native indexes unchecked; malformed Rust inputs fail safely.
-            return false;
-        };
-        let Some(cell) = self.session.waypoint_cell(waypoint) else {
-            return false;
-        };
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return false;
-        };
-        let center = crate::sim::cell_kernel::cell_center(
-            crate::sim::cell_kernel::CellCoordinate {
-                x: i32::from(cell.0),
-                y: i32::from(cell.1),
-            },
-            0,
-        );
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let Ok(z) = crate::sim::movement::ground_pose::query_ground_height(
-            &cells,
-            crate::sim::components::DriveCoord {
-                x: center.x,
-                y: center.y,
-                z: 0,
-            },
-        ) else {
-            return false;
-        };
-        self.spawn_particle_system(
-            type_id,
-            IVec3::new(center.x, center.y, z),
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            rules,
-        );
-        true
-    }
+/// Execute88 at6DF3F7..6DF49B: signed waypoint center642740, then
+/// Ground578080 (no bridge lookup), then the existing62DC50 constructor.
+/// Target/owner/House are NULL; target Coord B0E6A0 is zero from6DCF20.
+/// Original Execute ignores constructor return and returns AL1.
+pub(crate) fn trigger_create_particle_system_at_waypoint(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    index: i32,
+    waypoint: i32,
+    rules: &RuleSet,
+) -> bool {
+    let Some(type_id) = rules.particle_system_type_id_by_index(index) else {
+        // Native indexes unchecked; malformed Rust inputs fail safely.
+        return false;
+    };
+    let Some(cell) = session.waypoint_cell(waypoint) else {
+        return false;
+    };
+    let Some(terrain) = resolved_terrain else {
+        return false;
+    };
+    let center = crate::sim::cell_kernel::cell_center(
+        crate::sim::cell_kernel::CellCoordinate {
+            x: i32::from(cell.0),
+            y: i32::from(cell.1),
+        },
+        0,
+    );
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let Ok(z) = crate::sim::movement::ground_pose::query_ground_height(
+        &cells,
+        crate::sim::components::DriveCoord {
+            x: center.x,
+            y: center.y,
+            z: 0,
+        },
+    ) else {
+        return false;
+    };
+    spawn_particle_system(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        resolved_terrain,
+        smudge_grid,
+        alpha_shapes,
+        type_id,
+        IVec3::new(center.x, center.y, z),
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        rules,
+    );
+    true
+}
 
+impl Simulation {
     /// Execute89 at6DF49E..6DF518: all Alive systems whose GetCell41BEA0
     /// equals the waypoint receive virtual F8/6301E0. No type/House filter,
     /// RNG, timer, detach or physical deletion; even an empty list returns1.
@@ -727,7 +910,17 @@ impl Simulation {
                     particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
                         .next_range_u32_inclusive(0, system_types.len().saturating_sub(1) as u32)
                         as usize;
-                if let Some(system) = sim.spawn_particle_system(
+                if let Some(system) = spawn_particle_system(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &mut sim.terrain_objects,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    sim.resolved_terrain.as_ref(),
+                    sim.smudge_grid.as_ref(),
+                    &mut sim.alpha_shapes,
                     system_types[selected],
                     coords,
                     None,
@@ -747,7 +940,17 @@ impl Simulation {
             .scenario_rng
             .next_range_u32_inclusive(0, system_types.len().saturating_sub(1) as u32)
             as usize;
-        let Some(system_id) = self.spawn_particle_system(
+        let Some(system_id) = spawn_particle_system(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.resolved_terrain.as_ref(),
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
             system_types[selected],
             coords,
             None,
@@ -764,47 +967,75 @@ impl Simulation {
             entity.seldom.damage_smoke_system_id.system = Some(system_id);
         }
     }
+}
 
-    /// BuildingClass's `NaturalParticleSystem=` constructor, as Unlimbo
-    /// (`0x00440EBB..0x00440F5B`) and UpdateCloak's fade-in
-    /// (`0x00454F72..0x0045500C`) both run it: a `ParticleSystemClass`
-    /// (`0x0062DC50`) of Type+0x764 at Location (`+0x9C`) plus
-    /// `NaturalParticleLocation=` (Type+0x768), aimed at the cell holding
-    /// Location (`MapClass::GetCellAt @ 0x00565730`), with no owner, the zero
-    /// target coordinate (`0x0089C848`, zeroed by `0x0043B0F0`) and no House.
-    /// `+0x30C` takes the result, NULL too. The callers own their gates; a
-    /// type without a system builds nothing.
-    pub(crate) fn construct_natural_particle_system(&mut self, building_id: u64, rules: &RuleSet) {
-        let Some((type_id, coords, cell)) =
-            self.substrate.entities.get(building_id).and_then(|entity| {
-                let object = self.interner.object_type(entity.type_ref(), rules)?;
-                let type_id =
-                    rules.ps_type_id_by_name(object.natural_particle_system.as_deref()?)?;
-                let location =
-                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-                let offset = object.natural_particle_location;
-                let coords = IVec3::new(
-                    location.x.wrapping_add(offset.x),
-                    location.y.wrapping_add(offset.y),
-                    location.z.wrapping_add(offset.z),
-                );
-                // RESIDUAL: off the map, Map565730 gives the shared dummy
-                // cell to aim at; VERA passes no target there.
-                let cell = Self::map_coord_cell(&self.resolved_terrain, location.x, location.y)
-                    .map(|(x, y)| crate::sim::combat::TargetKind::Cell(x, y));
-                Some((type_id, coords, cell))
-            })
-        else {
-            return;
-        };
-        let system =
-            self.spawn_particle_system(type_id, coords, cell, None, IVec3::ZERO, None, rules);
-        if let Some(entity) = self.substrate.entities.get_mut(building_id) {
-            let note = entity.note_names();
-            entity.building.natural_particle_system.bind(system, note);
-        }
+/// BuildingClass's `NaturalParticleSystem=` constructor, as Unlimbo
+/// (`0x00440EBB..0x00440F5B`) and UpdateCloak's fade-in
+/// (`0x00454F72..0x0045500C`) both run it: a `ParticleSystemClass`
+/// (`0x0062DC50`) of Type+0x764 at Location (`+0x9C`) plus
+/// `NaturalParticleLocation=` (Type+0x768), aimed at the cell holding
+/// Location (`MapClass::GetCellAt @ 0x00565730`), with no owner, the zero
+/// target coordinate (`0x0089C848`, zeroed by `0x0043B0F0`) and no House.
+/// `+0x30C` takes the result, NULL too. The callers own their gates; a
+/// type without a system builds nothing.
+pub(crate) fn construct_natural_particle_system(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    building_id: u64,
+    rules: &RuleSet,
+) {
+    let Some((type_id, coords, cell)) = substrate.entities.get(building_id).and_then(|entity| {
+        let object = interner.object_type(entity.type_ref(), rules)?;
+        let type_id = rules.ps_type_id_by_name(object.natural_particle_system.as_deref()?)?;
+        let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        let offset = object.natural_particle_location;
+        let coords = IVec3::new(
+            location.x.wrapping_add(offset.x),
+            location.y.wrapping_add(offset.y),
+            location.z.wrapping_add(offset.z),
+        );
+        // RESIDUAL: off the map, Map565730 gives the shared dummy
+        // cell to aim at; VERA passes no target there.
+        let cell = Simulation::map_coord_cell(resolved_terrain, location.x, location.y)
+            .map(|(x, y)| crate::sim::combat::TargetKind::Cell(x, y));
+        Some((type_id, coords, cell))
+    }) else {
+        return;
+    };
+    let system = spawn_particle_system(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        resolved_terrain.as_ref(),
+        smudge_grid,
+        alpha_shapes,
+        type_id,
+        coords,
+        cell,
+        None,
+        IVec3::ZERO,
+        None,
+        rules,
+    );
+    if let Some(entity) = substrate.entities.get_mut(building_id) {
+        let note = entity.note_names();
+        entity.building.natural_particle_system.bind(system, note);
     }
+}
 
+impl Simulation {
     /// UpdateCloak's fade-out end (`0x00454E7F..0x00454E9E`): a set `+0x30C`
     /// system is deleted at once through its vt+0x20 with 1, and the link is
     /// cleared.
@@ -826,63 +1057,82 @@ impl Simulation {
             entity.building.natural_particle_system.forget();
         }
     }
+}
 
-    /// BuildingClass::DestructionEffects' destroy smoke
-    /// (`0x00441D69..0x00441EF6`): the `DestroyParticleSystems=` Smoke types
-    /// from the last to the first; then, only while `+0x320` is NULL, the list
-    /// holds one and GetHeight (vt+0x1C8, `ObjectClass::GetHeight @
-    /// 0x005F5F40`) is above -10, one system at Location plus
-    /// `DestroySmokeOffset=` (Type+0x7C0), picked by Scenario
-    /// `RandomRanged(0, count - 1)` (`0x0065C7E0`) and owned by the building,
-    /// with no target, a zero target coordinate and no House. `+0x320` takes
-    /// the result.
-    pub(crate) fn construct_destroy_smoke(&mut self, building_id: u64, rules: &RuleSet) {
-        let Some((coords, system_types)) =
-            self.substrate.entities.get(building_id).and_then(|entity| {
-                let object = self.interner.object_type(entity.type_ref(), rules)?;
-                let smoke = smoke_types_last_first(&object.destroy_particle_systems, rules);
-                if entity
-                    .building
-                    .destroy_smoke_particle_system
-                    .system()
-                    .is_some()
-                    || smoke.is_empty()
-                    || Self::damage_particle_owner_height(&self.resolved_terrain, entity) <= -10
-                {
-                    return None;
-                }
-                let location =
-                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-                let offset = object.destroy_smoke_offset;
-                let coords = IVec3::new(
-                    location.x.wrapping_add(offset.x),
-                    location.y.wrapping_add(offset.y),
-                    location.z.wrapping_add(offset.z),
-                );
-                Some((coords, smoke))
-            })
-        else {
-            return;
-        };
-        let pick = self
-            .scenario_rng
-            .next_range_u32_inclusive(0, system_types.len() as u32 - 1) as usize;
-        let system = self.spawn_particle_system(
-            system_types[pick],
-            coords,
-            None,
-            Some(building_id),
-            IVec3::ZERO,
-            None,
-            rules,
-        );
-        if let Some(entity) = self.substrate.entities.get_mut(building_id) {
-            let note = entity.note_names();
-            entity
-                .building
-                .destroy_smoke_particle_system
-                .bind(system, note);
+/// BuildingClass::DestructionEffects' destroy smoke
+/// (`0x00441D69..0x00441EF6`): the `DestroyParticleSystems=` Smoke types
+/// from the last to the first; then, only while `+0x320` is NULL, the list
+/// holds one and GetHeight (vt+0x1C8, `ObjectClass::GetHeight @
+/// 0x005F5F40`) is above -10, one system at Location plus
+/// `DestroySmokeOffset=` (Type+0x7C0), picked by Scenario
+/// `RandomRanged(0, count - 1)` (`0x0065C7E0`) and owned by the building,
+/// with no target, a zero target coordinate and no House. `+0x320` takes
+/// the result.
+pub(crate) fn construct_destroy_smoke(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    building_id: u64,
+    rules: &RuleSet,
+) {
+    let Some((coords, system_types)) = substrate.entities.get(building_id).and_then(|entity| {
+        let object = interner.object_type(entity.type_ref(), rules)?;
+        let smoke = smoke_types_last_first(&object.destroy_particle_systems, rules);
+        if entity
+            .building
+            .destroy_smoke_particle_system
+            .system()
+            .is_some()
+            || smoke.is_empty()
+            || Simulation::damage_particle_owner_height(resolved_terrain, entity) <= -10
+        {
+            return None;
         }
+        let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        let offset = object.destroy_smoke_offset;
+        let coords = IVec3::new(
+            location.x.wrapping_add(offset.x),
+            location.y.wrapping_add(offset.y),
+            location.z.wrapping_add(offset.z),
+        );
+        Some((coords, smoke))
+    }) else {
+        return;
+    };
+    let pick = rng.next_range_u32_inclusive(0, system_types.len() as u32 - 1) as usize;
+    let system = spawn_particle_system(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        resolved_terrain.as_ref(),
+        smudge_grid,
+        alpha_shapes,
+        system_types[pick],
+        coords,
+        None,
+        Some(building_id),
+        IVec3::ZERO,
+        None,
+        rules,
+    );
+    if let Some(entity) = substrate.entities.get_mut(building_id) {
+        let note = entity.note_names();
+        entity
+            .building
+            .destroy_smoke_particle_system
+            .bind(system, note);
     }
 }
 
@@ -1111,7 +1361,21 @@ mod tests {
             entity.health.set_for_test(20);
             sim.substrate.entities.insert(entity);
             let before = sim.scenario_rng.logical_state();
-            sim.update_damage_spark_after_ai(id, &rules);
+            update_damage_spark_after_ai(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.resolved_terrain,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                id,
+                &rules,
+            );
             sim.scenario_rng.logical_state() != before
         };
         assert!(draws("SPARKY"));
@@ -1147,7 +1411,21 @@ mod tests {
         let roll = expected.next_range_u32_inclusive(0, 0x7fff_fffe);
         assert!(roll < rules.general.condition_red_spark_threshold);
         let pick = ["SparkA", "SparkB"][expected.next_range_u32_inclusive(0, 1) as usize];
-        sim.update_damage_spark_after_ai(id, &rules);
+        update_damage_spark_after_ai(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.resolved_terrain,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            id,
+            &rules,
+        );
         let system = sim.substrate.entities.get(id).unwrap();
         let system = system.seldom.spark_particle_system.system().unwrap();
         let system = sim.substrate.particle_systems.get(system).unwrap();
@@ -1372,17 +1650,26 @@ mod tests {
             );
             let rules = RuleSet::from_ini(&IniFile::from_str(&ini_text)).expect("rules parse");
             let mut sim = Simulation::new();
-            let sys_id = sim
-                .spawn_particle_system(
-                    ParticleSystemTypeId(0),
-                    source,
-                    None,
-                    None,
-                    target,
-                    None,
-                    &rules,
-                )
-                .unwrap();
+            let sys_id = spawn_particle_system(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.resolved_terrain.as_ref(),
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                ParticleSystemTypeId(0),
+                source,
+                None,
+                None,
+                target,
+                None,
+                &rules,
+            )
+            .unwrap();
             let mut sys = sim
                 .substrate
                 .particle_systems
@@ -1472,17 +1759,26 @@ mod tests {
         let rules = build_rules("Smoke", 50);
         let mut sim = Simulation::new();
         let prior_object_id = sim.substrate.allocate_stable_id();
-        let id = sim
-            .spawn_particle_system(
-                ParticleSystemTypeId(0),
-                IVec3::new(100, 100, 0),
-                None,
-                None,
-                IVec3::ZERO,
-                None,
-                &rules,
-            )
-            .expect("smoke system spawns");
+        let id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            ParticleSystemTypeId(0),
+            IVec3::new(100, 100, 0),
+            None,
+            None,
+            IVec3::ZERO,
+            None,
+            &rules,
+        )
+        .expect("smoke system spawns");
         assert_eq!(id, prior_object_id + 1);
         assert_eq!(sim.particle_systems().len(), 1);
         assert_eq!(sim.live_object_order_snapshot(), vec![id]);
@@ -1498,17 +1794,26 @@ mod tests {
     fn explicit_particle_birth_has_no_ai_particle_cap_gate() {
         let rules = build_rules("Smoke", 3);
         let mut sim = Simulation::new();
-        let sys_id = sim
-            .spawn_particle_system(
-                ParticleSystemTypeId(0),
-                IVec3::ZERO,
-                None,
-                None,
-                IVec3::ZERO,
-                None,
-                &rules,
-            )
-            .unwrap();
+        let sys_id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            ParticleSystemTypeId(0),
+            IVec3::ZERO,
+            None,
+            None,
+            IVec3::ZERO,
+            None,
+            &rules,
+        )
+        .unwrap();
         for _ in 0..4 {
             assert!(sim.spawn_particle_in_system(sys_id, IVec3::ZERO, IVec3::ZERO, &rules));
         }
@@ -1533,17 +1838,26 @@ mod tests {
         ))
         .unwrap();
         let mut sim = Simulation::new();
-        let sys_id = sim
-            .spawn_particle_system(
-                ParticleSystemTypeId(0),
-                IVec3::ZERO,
-                None,
-                None,
-                IVec3::ZERO,
-                None,
-                &rules,
-            )
-            .unwrap();
+        let sys_id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            ParticleSystemTypeId(0),
+            IVec3::ZERO,
+            None,
+            None,
+            IVec3::ZERO,
+            None,
+            &rules,
+        )
+        .unwrap();
         *crate::sim::world::particle_rng(
             &mut sim.substrate.particle_systems,
             &mut sim.scenario_rng,
@@ -1582,17 +1896,26 @@ mod tests {
         let ini = IniFile::from_str(ini_text);
         let rules = RuleSet::from_ini(&ini).expect("rules parse");
         let mut sim = Simulation::new();
-        let sys_id = sim
-            .spawn_particle_system(
-                ParticleSystemTypeId(0),
-                IVec3::ZERO,
-                None,
-                None,
-                IVec3::ZERO,
-                None,
-                &rules,
-            )
-            .unwrap();
+        let sys_id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            ParticleSystemTypeId(0),
+            IVec3::ZERO,
+            None,
+            None,
+            IVec3::ZERO,
+            None,
+            &rules,
+        )
+        .unwrap();
         *crate::sim::world::particle_rng(
             &mut sim.substrate.particle_systems,
             &mut sim.scenario_rng,

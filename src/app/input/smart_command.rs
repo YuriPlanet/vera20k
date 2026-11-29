@@ -561,14 +561,13 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                     else {
                         return false;
                     };
-                    crate::sim::passenger::can_dock_occupier_garrison(
+                    sim.can_dock_occupier_garrison(
                         p,
                         b,
                         po,
                         bo,
                         b.passenger_role().occupants(),
                         rules,
-                        sim,
                     )
                 })
                 .map(|(actor, target)| Command::CaptureBuilding {

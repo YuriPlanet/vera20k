@@ -56,19 +56,30 @@ pub(super) fn launch(
     let warhead = rules
         .warhead(settings.warhead.as_deref().expect("bound warhead"))
         .expect("resolved warhead");
-    let source = super::targeting::launch_sites(sim, rules, owner, sw)
-        .into_iter()
-        .find(|(_, site)| {
-            site.admits(
-                (i32::from(cell.0), i32::from(cell.1)),
-                rules
-                    .super_weapon_target_policy(&sw.id)
-                    .expect("extension policy")
-                    .range(),
-            )
-        })
-        .map(|(id, _)| id)
-        .unwrap_or(RAD_NO_ATTACKER);
+    let source = super::targeting::launch_sites(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &sim.super_weapons,
+        rules,
+        owner,
+        sw,
+    )
+    .into_iter()
+    .find(|(_, site)| {
+        site.admits(
+            (i32::from(cell.0), i32::from(cell.1)),
+            rules
+                .super_weapon_target_policy(&sw.id)
+                .expect("extension policy")
+                .range(),
+        )
+    })
+    .map(|(id, _)| id)
+    .unwrap_or(RAD_NO_ATTACKER);
     let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
     let impact = ProjectileCoord::new(x, y, z);
     let warhead_ref = sim.interner.intern(&warhead.id);
@@ -85,9 +96,17 @@ pub(super) fn launch(
     );
     // Ares selects its damage animation and flash after DamageArea (which
     // may synchronously destroy the source or change the target's land).
-    let land = detonation_anim::land_at(sim, impact);
-    if let Some(effect) = detonation_anim::effect(
-        sim,
+    let land = detonation_anim::land_at(
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        impact,
+    );
+    if let Some(effect) = detonation_anim::explosion_effect(
+        &mut sim.interner,
+        &mut sim.scenario_rng,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &sim.lightning_storm,
         rules,
         warhead,
         settings.damage,

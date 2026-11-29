@@ -181,7 +181,13 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     1,
                     "processed stock Easy input through the complete rules reader"
                 );
-                assert!(can_make_money(sim, rules, owner));
+                assert!(can_make_money(
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    rules,
+                    owner
+                ));
                 let miner = sim.entities().get(original).unwrap();
                 assert!(
                     sim.fog
@@ -254,7 +260,17 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
             }
 
             let before_calls = calls.count();
-            let admission = lost && !first_recovery && check_build_need(sim, rules, owner);
+            let admission = lost
+                && !first_recovery
+                && check_build_need(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.production,
+                    &sim.session,
+                    &sim.houses,
+                    rules,
+                    owner,
+                );
             let due = sim.houses[&owner]
                 .strategy_timer()
                 .expired(sim.session.binary_frame() as i32);
@@ -307,7 +323,9 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     MissionId::from_known(MissionType::Selling)
                 );
                 let house = &sim.houses[&owner];
-                let harvester = EconomyTypes::of(sim, rules, house).harvester.unwrap();
+                let harvester = EconomyTypes::of(&sim.interner, &sim.session, rules, house)
+                    .harvester
+                    .unwrap();
                 assert_eq!(house.ai_production().mode(), 2);
                 assert_eq!(
                     Some(house.ai_unit_choices().get(UnitChoiceKind::Unit)),

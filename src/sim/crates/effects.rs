@@ -572,8 +572,12 @@ pub(super) fn apply_explosion_crate(
         // construction). The same owners serve TAction42's DoExplosionAt.
         // `0x0048267D` passes the constant LandType 0 (Clear), so the
         // water-splash branch never fires here.
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            sim,
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &sim.lightning_storm,
             rules,
             warhead,
             amount,

@@ -13,6 +13,10 @@ use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_bounds_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_size_height_for_test;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
@@ -760,10 +764,11 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         &mut sim.ice_cracks,
         terrain,
     );
-    sim.set_playfield_bounds_for_test(Some(
-        crate::map::playfield::PlayfieldBounds::from_normalized_local_size(64, 0, 0, 64, 64),
-    ));
-    sim.set_playfield_size_height_for_test(Some(64));
+    set_playfield_bounds_for_test(
+        &mut sim.playfield_bounds,
+        Some(crate::map::playfield::PlayfieldBounds::from_normalized_local_size(64, 0, 0, 64, 64)),
+    );
+    set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(64));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,

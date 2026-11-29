@@ -20,6 +20,7 @@ use crate::sim::mission::{
 use crate::sim::movement::foot_is_in_same_zone_as;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
+use crate::sim::occupancy::HiddenOccupationGrid;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::FrameChannel;
@@ -51,13 +52,13 @@ fn retail_rules_with_bound_anims() -> Option<RuleSet> {
 
 /// One hiding building's contribution entering or leaving `cell` on a
 /// 32x32 map.
-fn hide(sim: &mut Simulation, enter: bool, cell: (u16, u16)) {
+fn hide(hidden_occupation: &mut HiddenOccupationGrid, enter: bool, cell: (u16, u16)) {
     let profile = crate::rules::object_type::BuildingHiddenOccupancyProfile {
         can_hide_things: true,
         occupy_height: 1,
         ..Default::default()
     };
-    let grid = &mut sim.substrate.hidden_occupation;
+    let grid = &mut *hidden_occupation;
     if enter {
         grid.enter_building(cell, &"1x1".into(), profile, Some((32, 32)), false);
     } else {
@@ -92,10 +93,10 @@ fn a_network_game_builds_no_behind_anim_for_the_local_players_lamp() {
             .spawn_object("INGALITE", "Americans", 10, 10, 0, &rules)
             .expect("retail INGALITE spawns");
         while sim.substrate.hidden_occupation.count(10, 10) != 0 {
-            hide(&mut sim, false, (10, 10));
+            hide(&mut sim.substrate.hidden_occupation, false, (10, 10));
         }
-        hide(&mut sim, true, (10, 10));
-        hide(&mut sim, true, (10, 10));
+        hide(&mut sim.substrate.hidden_occupation, true, (10, 10));
+        hide(&mut sim.substrate.hidden_occupation, true, (10, 10));
         behind_indicator_step(&mut sim, lamp, &rules);
         let lamp = sim.substrate.entities.get(lamp).unwrap();
         assert!(lamp.seldom.discovery.owned_by_current_house());
@@ -140,7 +141,7 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
 
     behind_indicator_step(&mut sim, tank, &rules);
     assert_eq!(behind(&sim), None, "an open Cell");
-    hide(&mut sim, true, (10, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (10, 10));
     behind_indicator_step(&mut sim, tank, &rules);
     let anim = behind(&sim).expect("the Behind anim");
     let object = sim.anim(anim).unwrap();
@@ -152,7 +153,7 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
     );
     behind_indicator_step(&mut sim, tank, &rules);
     assert_eq!(behind(&sim), Some(anim), "one anim");
-    hide(&mut sim, false, (10, 10));
+    hide(&mut sim.substrate.hidden_occupation, false, (10, 10));
     behind_indicator_step(&mut sim, tank, &rules);
     assert_eq!(behind(&sim), None);
     assert!(sim.substrate.pending_delete.contains_object(&anim));
@@ -161,7 +162,7 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
     let orca = sim
         .spawn_object("ORCA", "Americans", 14, 10, 0, &rules)
         .expect("retail ORCA spawns");
-    hide(&mut sim, true, (14, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (14, 10));
     behind_indicator_step(&mut sim, orca, &rules);
     assert_eq!(
         sim.substrate.entities.get(orca).unwrap().behind_anim(),
@@ -173,11 +174,11 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
         .expect("retail GAPOWR spawns");
     assert!(sim.substrate.occupancy.contains_entity(20, 10, power));
     while sim.substrate.hidden_occupation.count(20, 10) != 0 {
-        hide(&mut sim, false, (20, 10));
+        hide(&mut sim.substrate.hidden_occupation, false, (20, 10));
     }
-    hide(&mut sim, true, (20, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (20, 10));
     assert!(!sim.substrate.cell_hides_objects(20, 10), "its own count");
-    hide(&mut sim, true, (20, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (20, 10));
     assert!(sim.substrate.cell_hides_objects(20, 10));
 
     // ReadINI reads CanBeHidden from the type's ART section (0x007121EB):
@@ -195,10 +196,10 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
         .spawn_object("GAPILL", "Americans", 24, 10, 0, &rules)
         .expect("retail GAPILL spawns");
     while sim.substrate.hidden_occupation.count(24, 10) != 0 {
-        hide(&mut sim, false, (24, 10));
+        hide(&mut sim.substrate.hidden_occupation, false, (24, 10));
     }
-    hide(&mut sim, true, (24, 10));
-    hide(&mut sim, true, (24, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (24, 10));
+    hide(&mut sim.substrate.hidden_occupation, true, (24, 10));
     assert!(sim.substrate.cell_hides_objects(24, 10));
     behind_indicator_step(&mut sim, pillbox, &rules);
     assert!(

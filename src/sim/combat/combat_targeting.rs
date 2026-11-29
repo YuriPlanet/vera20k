@@ -144,7 +144,7 @@ pub(crate) fn greatest_threat_for_entity(
     mask: ScanMission,
     zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
     los: super::line_of_fire::LineOfFireInputs<'_>,
-    fire_world: Option<&crate::sim::world::Simulation>,
+    fire_world: Option<super::greatest_threat::ScanWorld<'_>>,
     scan_coord: Option<[i32; 3]>,
 ) -> super::greatest_threat::ThreatScanOutcome {
     let Some(entity) = entities.get(attacker_id) else {

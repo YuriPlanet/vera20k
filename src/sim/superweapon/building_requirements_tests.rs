@@ -68,7 +68,16 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, name: &str, owner: &str, x: u16)
 }
 
 fn allowed(sim: &Simulation, rules: &RuleSet, owner: &str, name: &str) -> bool {
-    super_weapon_available(sim, rules, sim.interner.get(owner).unwrap(), name)
+    super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        rules,
+        sim.interner.get(owner).unwrap(),
+        name,
+    )
 }
 
 fn active(sim: &Simulation, owner: &str, name: &str) -> bool {

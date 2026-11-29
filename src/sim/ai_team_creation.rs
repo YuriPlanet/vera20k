@@ -60,6 +60,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::{super_nearly_ready, super_types_with_type};
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::create_team;
 use crate::sim::team_script_vm::team_type_can_recruit;
 use crate::sim::team_script_vm::{
     TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamMemberTypeIdentity, TeamTypeDefinition,
@@ -168,7 +169,19 @@ pub(crate) fn update_team_creation(
     let admission = AiTriggerAdmission::resolve(&sim.session, house);
     let team_types = select_team_types(sim, rules, owner, admission, frame_effects);
     for team_type in team_types {
-        sim.create_team(team_type, Some(owner), rules);
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(owner),
+            rules,
+        );
     }
     if let Some(house) = sim.houses.get_mut(&owner) {
         let delay = house.difficulty_value(&rules.general.team_delays);

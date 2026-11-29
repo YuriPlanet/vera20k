@@ -11,6 +11,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(any(test, feature = "test-support"))]
@@ -140,20 +141,29 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
         *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(case["initial_scenario_rng"].as_str().unwrap());
         let target = xyz(&case["target"]);
-        let id = sim
-            .spawn_particle_system(
-                type_id,
-                xyz(&case["flh"]),
-                Some(TargetKind::Cell(
-                    (target.x >> 8) as u16,
-                    (target.y >> 8) as u16,
-                )),
-                Some(owner),
-                IVec3::ZERO,
-                None,
-                rules,
-            )
-            .unwrap();
+        let id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            type_id,
+            xyz(&case["flh"]),
+            Some(TargetKind::Cell(
+                (target.x >> 8) as u16,
+                (target.y >> 8) as u16,
+            )),
+            Some(owner),
+            IVec3::ZERO,
+            None,
+            rules,
+        )
+        .unwrap();
 
         let mut world = Replay {
             case,

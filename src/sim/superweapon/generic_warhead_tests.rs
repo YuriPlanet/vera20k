@@ -8,6 +8,7 @@ use crate::rules::superweapon_targeting::AiTargetingMode;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::command::Command;
 use crate::sim::superweapon::SuperWeaponInstance;
+use crate::sim::superweapon::targeting::super_weapon_target_check;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::intern_rule_type_ids;
@@ -392,7 +393,23 @@ fn designation_requires_own_unit_and_includes_the_range_boundary() {
         .unwrap();
     let before = sim.state_hash();
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw, (13, 10), false),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw,
+            (13, 10),
+            false
+        ),
         Err(TargetReject::NoEligibleDesignator),
         "an ally cannot designate"
     );
@@ -405,11 +422,43 @@ fn designation_requires_own_unit_and_includes_the_range_boundary() {
     sim.spawn_object_at_height("SCOUT", "Russians", 10, 11, 0, 0, &rules)
         .unwrap();
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw, (13, 11), false),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw,
+            (13, 11),
+            false
+        ),
         Ok(())
     );
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw, (14, 11), false),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw,
+            (14, 11),
+            false
+        ),
         Err(TargetReject::NoEligibleDesignator)
     );
     assert!(fire(&mut sim, &rules, owner, sw, (13, 11)));
@@ -442,11 +491,43 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
         Some(true)
     );
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw, (17, 15), false),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw,
+            (17, 15),
+            false
+        ),
         Err(TargetReject::InhibitorInRange)
     );
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw, (18, 15), false),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw,
+            (18, 15),
+            false
+        ),
         Ok(())
     );
     assert!(!fire(&mut sim, &rules, owner, sw, (17, 15)));
@@ -467,7 +548,23 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
         Some(false)
     );
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw, (15, 15), true),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw,
+            (15, 15),
+            true
+        ),
         Ok(())
     );
     assert!(fire(&mut sim, &rules, owner, sw, (17, 15)));
@@ -668,8 +765,24 @@ fn mono_invalid_preflight_preserves_charge_health_and_observable_effects() {
         let before = sim.state_hash();
         let events = sim.sound_events.len();
         assert!(
-            sim.super_weapon_target_check(&rules, owner, sw_type, (15, 15), false)
-                .is_err(),
+            super_weapon_target_check(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &sim.super_weapons,
+                &rules,
+                owner,
+                sw_type,
+                (15, 15),
+                false
+            )
+            .is_err(),
             "{extra}"
         );
         assert_eq!(sim.state_hash(), before, "preview is side-effect free");
@@ -699,7 +812,23 @@ fn generic_warhead_range_requires_the_existing_provider_prerequisites() {
         .unwrap()
         .one_time = true;
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw_type, (6, 6), false),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw_type,
+            (6, 6),
+            false
+        ),
         Err(TargetReject::NoEligibleLaunchSite),
     );
     assert!(!fire(&mut sim, &rules, owner, sw_type, (6, 6)));
@@ -708,7 +837,23 @@ fn generic_warhead_range_requires_the_existing_provider_prerequisites() {
     sim.spawn_object_at_height("TARGET", "Russians", 8, 8, 0, 0, &rules)
         .unwrap();
     assert_eq!(
-        sim.super_weapon_target_check(&rules, owner, sw_type, (6, 6), false),
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw_type,
+            (6, 6),
+            false
+        ),
         Ok(())
     );
     assert!(fire(&mut sim, &rules, owner, sw_type, (6, 6)));
@@ -738,8 +883,24 @@ fn mono_player_and_ai_queries_keep_independent_requirements() {
     );
     assert!(!fire(&mut sim, &rules, owner, sw_type, (15, 15)));
     assert!(
-        sim.super_weapon_target_check(&rules, owner, sw_type, (15, 15), true)
-            .is_ok()
+        super_weapon_target_check(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            &rules,
+            owner,
+            sw_type,
+            (15, 15),
+            true
+        )
+        .is_ok()
     );
     let enemy = sim.interner.intern("Americans");
     sim.houses
@@ -896,7 +1057,14 @@ fn successful_ares_launch_history_limits_commands_survives_save_and_keeps_fallba
     );
     assert!(restored.houses[&owner].tech_recheck_pending());
     assert!(!crate::sim::superweapon::super_weapon_available(
-        &restored, &rules, owner, "Strike"
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &restored.houses,
+        &restored.super_weapons,
+        &rules,
+        owner,
+        "Strike"
     ));
     let hp = restored.entities().get(target).unwrap().health.current();
     assert!(!fire(&mut restored, &rules, owner, typ, (15, 15)));

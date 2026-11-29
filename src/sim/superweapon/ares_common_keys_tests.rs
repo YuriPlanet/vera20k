@@ -223,7 +223,16 @@ fn always_granted_needs_no_provider_but_keeps_availability_gates() {
     let plain = sim.interner.get("Plain").unwrap();
     let computer = sim.interner.get("Russians").unwrap();
     for house in [owner, computer] {
-        grant_provided_supers(&mut sim, &rules, house);
+        grant_provided_supers(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.power_states,
+            &mut sim.super_weapons,
+            &rules,
+            house,
+        );
         update_owned_supers(&mut sim, &rules, house, &mut Default::default());
     }
     assert!(sim.super_weapons[&owner][&strike].is_active());
@@ -248,7 +257,16 @@ fn show_cameo_hides_only_an_auto_fire_super_from_the_strip() {
          IsPowered=no\nSW.ShowCameo=no\n",
     );
     let (mut sim, owner, _) = scene(&rules, "Guard");
-    grant_provided_supers(&mut sim, &rules, owner);
+    grant_provided_supers(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.power_states,
+        &mut sim.super_weapons,
+        &rules,
+        owner,
+    );
     update_owned_supers(&mut sim, &rules, owner, &mut Default::default());
     let mut shown: Vec<_> = superweapon_views_for_owner(&sim, &rules, &owner)
         .into_iter()

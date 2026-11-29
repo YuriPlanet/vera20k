@@ -133,7 +133,18 @@ impl Simulation {
             || (entity.attack_target.target().is_some()
                 && (illegal_target_drop_frame(frame)
                     || target_reach_asks(&self.team_script_vm, id, entity)
-                    || allied_target_drops(self, id, rules)))
+                    || allied_target_drops(
+                        self.playfield_bounds(),
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &self.session,
+                        &self.house_alliances,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                        rules,
+                    )))
             || (house_heal_frame(frame, rules)
                 && self
                     .interner

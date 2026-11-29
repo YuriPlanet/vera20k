@@ -1534,27 +1534,65 @@ impl Simulation {
     pub fn playfield_bounds_mut_for_test(
         &mut self,
     ) -> &mut Option<crate::sim::cell_rect::PlayfieldBounds> {
-        &mut self.playfield_bounds
+        playfield_bounds_mut_for_test(&mut self.playfield_bounds)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn playfield_bounds_mut_for_test(
+    playfield_bounds: &mut Option<crate::sim::cell_rect::PlayfieldBounds>,
+) -> &mut Option<crate::sim::cell_rect::PlayfieldBounds> {
+    &mut *playfield_bounds
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_playfield_bounds_for_test(
         &mut self,
         bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     ) {
-        *self.playfield_bounds = bounds;
+        set_playfield_bounds_for_test(&mut self.playfield_bounds, bounds)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_playfield_bounds_for_test(
+    playfield_bounds: &mut Option<crate::sim::cell_rect::PlayfieldBounds>,
+    bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+) {
+    *playfield_bounds = bounds;
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_playfield_size_height_for_test(&mut self, height: Option<i32>) {
-        *self.playfield_size_height = height;
+        set_playfield_size_height_for_test(&mut self.playfield_size_height, height)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_playfield_size_height_for_test(
+    playfield_size_height: &mut Option<i32>,
+    height: Option<i32>,
+) {
+    *playfield_size_height = height;
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn playfield_size_height_mut_for_test(&mut self) -> &mut Option<i32> {
-        &mut self.playfield_size_height
+        playfield_size_height_mut_for_test(&mut self.playfield_size_height)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn playfield_size_height_mut_for_test(
+    playfield_size_height: &mut Option<i32>,
+) -> &mut Option<i32> {
+    &mut *playfield_size_height
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_rule_handles_for_test(
         &mut self,

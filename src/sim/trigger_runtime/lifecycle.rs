@@ -13,245 +13,261 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_value::crt_atoi;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::particles::ParticleSystemStore;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::WaveStore;
 use crate::sim::world::DeferredDeleteQueue;
+use crate::sim::world::LogicVector;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::SpotlightStore;
 use crate::sim::world::classify_object;
 use std::collections::BTreeSet;
 
-impl Simulation {
-    /// Validate this owner's retained identities before the restore coordinator
-    /// publishes a candidate. No map re-read or live constructor runs on load.
-    /// Destruction may leave orphan Triggers until their shared725C70 tickets
-    /// are consumed, so that native intermediate state remains admissible.
-    /// `ares` is the loading game's `RuleSet::ares_form`, which decides the
-    /// Tag flags a registration is checked against.
-    pub(crate) fn validate_restored_trigger_runtime(&self, ares: bool) -> Result<(), String> {
-        let runtime = &self.trigger_runtime;
-        let definitions = &runtime.definitions;
-        runtime.module.validate()?;
-        if definitions.team_tags.len() != definitions.team_types.len()
-            || definitions
-                .team_tags
-                .iter()
-                .flatten()
-                .any(|&tag| tag >= definitions.tag_types.len())
-        {
-            return Err("TeamType has an unresolved retained TagType reference".to_string());
-        }
-        if runtime.globals_set.iter().any(|&index| index >= 50)
-            || runtime.locals_set.iter().any(|&index| index >= 100)
-        {
-            return Err("Scenario variable index is outside its native owner".to_string());
-        }
-        for (index, typ) in definitions.trigger_types.iter().enumerate() {
-            if typ
-                .linked
-                .is_some_and(|linked| linked >= definitions.trigger_types.len())
-            {
-                return Err(format!("TriggerType {index} has an unresolved linked type"));
-            }
-            if typ.events.iter().any(|event| {
-                event
-                    .retained_house
-                    .is_some_and(|house| !self.houses.contains_key(&house))
-            }) {
-                return Err(format!(
-                    "TriggerType {index} has an unresolved retained event House"
-                ));
-            }
-            for action in &typ.actions {
-                let resolves = match action.reference {
-                    Some(DefinitionReference::Team(index)) => index < definitions.team_types.len(),
-                    Some(DefinitionReference::Trigger(index)) => {
-                        index < definitions.trigger_types.len()
-                    }
-                    Some(DefinitionReference::Tag(index)) => index < definitions.tag_types.len(),
-                    None => true,
-                };
-                if !resolves {
-                    return Err(format!(
-                        "TriggerType {index} has an unresolved action reference"
-                    ));
-                }
-            }
-        }
-        for (index, typ) in definitions.tag_types.iter().enumerate() {
-            if typ
-                .trigger
-                .is_some_and(|trigger| trigger >= definitions.trigger_types.len())
-            {
-                return Err(format!("TagType {index} has an unresolved TriggerType"));
-            }
-        }
-        validate_live_registry("Tag", &runtime.tags, &runtime.tag_order)?;
-        validate_live_registry("Trigger", &runtime.triggers, &runtime.trigger_order)?;
-        let mut trigger_parents = BTreeSet::new();
-        for (index, tag) in runtime
-            .tags
+/// Validate this owner's retained identities before the restore coordinator
+/// publishes a candidate. No map re-read or live constructor runs on load.
+/// Destruction may leave orphan Triggers until their shared725C70 tickets
+/// are consumed, so that native intermediate state remains admissible.
+/// `ares` is the loading game's `RuleSet::ares_form`, which decides the
+/// Tag flags a registration is checked against.
+pub(crate) fn validate_restored_trigger_runtime(
+    logic: &LogicVector,
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    pending_delete: &DeferredDeleteQueue,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    teams: &crate::sim::team_script_vm::TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    ares: bool,
+) -> Result<(), String> {
+    let runtime = triggers;
+    let definitions = &runtime.definitions;
+    runtime.module.validate()?;
+    if definitions.team_tags.len() != definitions.team_types.len()
+        || definitions
+            .team_tags
             .iter()
-            .enumerate()
-            .filter_map(|(index, tag)| tag.as_ref().map(|tag| (index, tag)))
-        {
-            let Some(typ) = definitions.tag_types.get(tag.type_index) else {
-                return Err(format!("Tag {index} has an unresolved TagType"));
-            };
-            let mut chain = Vec::new();
-            let mut visited = BTreeSet::new();
-            let mut next = typ.trigger;
-            while let Some(type_index) = next {
-                if !visited.insert(type_index) {
-                    break;
-                }
-                chain.push(type_index);
-                next = definitions.trigger_types[type_index].linked;
-            }
-            chain.reverse();
-            let mut remaining = chain.as_slice();
-            for &trigger in &tag.triggers {
-                let Some(live) = runtime.trigger(trigger) else {
-                    return Err(format!(
-                        "Tag {index} has an unresolved live Trigger {trigger}"
-                    ));
-                };
-                if !trigger_parents.insert(trigger) {
-                    return Err(format!("Trigger {trigger} is linked by multiple live Tags"));
-                }
-                let Some(position) = remaining.iter().position(|&typ| typ == live.type_index)
-                else {
-                    return Err(format!(
-                        "Tag {index} has a Trigger outside its retained linked-type order"
-                    ));
-                };
-                remaining = &remaining[position + 1..];
-            }
-        }
-        let queued_triggers: BTreeSet<_> = self
-            .substrate
-            .pending_delete
-            .retained_tickets()
-            .filter_map(|ticket| match ticket {
-                crate::sim::world::DeferredDeleteTicket::Trigger(index) => Some(index),
-                _ => None,
-            })
-            .collect();
-        for (index, trigger) in runtime
-            .triggers
-            .iter()
-            .enumerate()
-            .filter_map(|(index, trigger)| trigger.as_ref().map(|trigger| (index, trigger)))
-        {
-            if trigger
-                .retained_house
-                .is_some_and(|house| !self.houses.contains_key(&house))
-            {
-                return Err(format!("Trigger {index} has an unresolved retained House"));
-            }
-            if trigger.type_index >= definitions.trigger_types.len() {
-                return Err(format!("Trigger {index} has an unresolved TriggerType"));
-            }
-            if !trigger_parents.contains(&index) && !queued_triggers.contains(&index) {
-                return Err(format!(
-                    "Trigger {index} has neither a live Tag nor a deferred destructor"
-                ));
-            }
-        }
-        for (name, tags, flag) in [
-            ("Logic", &runtime.logic_tags, 16),
-            ("Map", &runtime.map_tags, 4),
-        ] {
-            let mut seen = BTreeSet::new();
-            for &index in tags {
-                let Some(tag) = runtime.tag(index) else {
-                    return Err(format!("{name} references unresolved Tag {index}"));
-                };
-                if !seen.insert(index)
-                    || definitions.classification(tag.type_index, ares) & flag == 0
-                {
-                    return Err(format!(
-                        "{name} has an invalid registration for Tag {index}"
-                    ));
-                }
-            }
-        }
-        for (&house, tags) in &runtime.house_tags {
-            if !self.houses.contains_key(&house) {
-                return Err(format!(
-                    "House Tag list references unresolved House {}",
-                    house.index()
-                ));
-            }
-            let mut seen = BTreeSet::new();
-            for &index in tags {
-                let Some(tag) = runtime.tag(index) else {
-                    return Err(format!("House references unresolved Tag {index}"));
-                };
-                if !seen.insert(index) || definitions.classification(tag.type_index, ares) & 8 == 0
-                {
-                    return Err(format!("House has an invalid registration for Tag {index}"));
-                }
-            }
-        }
-        for (&attachment, &index) in &runtime.attachments {
-            if runtime.tag(index).is_none() {
-                return Err(format!("{attachment:?} references unresolved Tag {index}"));
-            }
-            let resolves = match attachment {
-                TagAttachment::Object(id) => classify_object(
-                    &self.substrate.logic,
-                    &self.substrate.entities,
-                    &self.substrate.anims,
-                    &self.substrate.voxel_anims,
-                    &self.substrate.spotlights,
-                    &self.substrate.particle_systems,
-                    &self.terrain_objects,
-                    &self.projectiles,
-                    &self.waves,
-                    self.smudge_grid.as_ref(),
-                    id,
-                )
-                .is_some(),
-                TagAttachment::Team(id) => self.team_script_vm.team(id).is_some(),
-            };
-            if !resolves {
-                return Err(format!(
-                    "Tag {index} has an unresolved {attachment:?} attachment"
-                ));
-            }
-        }
-        for (&cell, &index) in &runtime.cell_tags {
-            if runtime.tag(index).is_none() {
-                return Err(format!("Cell {cell:?} references unresolved Tag {index}"));
-            }
-            let resolves = self
-                .resolved_terrain
-                .as_ref()
-                .is_some_and(|terrain| match cell {
-                    NativeCellIdentity::Real(index) => {
-                        terrain.cells().get(index).is_some_and(|cell| {
-                            terrain.native_cell_identity((cell.rx as i16, cell.ry as i16))
-                                == NativeCellIdentity::Real(index)
-                        })
-                    }
-                    NativeCellIdentity::Dummy => true,
-                });
-            if !resolves {
-                return Err(format!("Tag {index} has an unresolved {cell:?} attachment"));
-            }
-        }
-        // Original Object5F3B80/Techno6F4500 destructors do not call
-        // SetTag5F5B50(nullptr). A native Tag can therefore retain a counter
-        // after its last attached object is gone. Keep the saved authority;
-        // requiring equality with live indexes rejects valid death snapshots.
-        // Executed: tag_lifecycle --damage-events object_destruction_controls.
-        Ok(())
+            .flatten()
+            .any(|&tag| tag >= definitions.tag_types.len())
+    {
+        return Err("TeamType has an unresolved retained TagType reference".to_string());
     }
+    if runtime.globals_set.iter().any(|&index| index >= 50)
+        || runtime.locals_set.iter().any(|&index| index >= 100)
+    {
+        return Err("Scenario variable index is outside its native owner".to_string());
+    }
+    for (index, typ) in definitions.trigger_types.iter().enumerate() {
+        if typ
+            .linked
+            .is_some_and(|linked| linked >= definitions.trigger_types.len())
+        {
+            return Err(format!("TriggerType {index} has an unresolved linked type"));
+        }
+        if typ.events.iter().any(|event| {
+            event
+                .retained_house
+                .is_some_and(|house| !houses.contains_key(&house))
+        }) {
+            return Err(format!(
+                "TriggerType {index} has an unresolved retained event House"
+            ));
+        }
+        for action in &typ.actions {
+            let resolves = match action.reference {
+                Some(DefinitionReference::Team(index)) => index < definitions.team_types.len(),
+                Some(DefinitionReference::Trigger(index)) => {
+                    index < definitions.trigger_types.len()
+                }
+                Some(DefinitionReference::Tag(index)) => index < definitions.tag_types.len(),
+                None => true,
+            };
+            if !resolves {
+                return Err(format!(
+                    "TriggerType {index} has an unresolved action reference"
+                ));
+            }
+        }
+    }
+    for (index, typ) in definitions.tag_types.iter().enumerate() {
+        if typ
+            .trigger
+            .is_some_and(|trigger| trigger >= definitions.trigger_types.len())
+        {
+            return Err(format!("TagType {index} has an unresolved TriggerType"));
+        }
+    }
+    validate_live_registry("Tag", &runtime.tags, &runtime.tag_order)?;
+    validate_live_registry("Trigger", &runtime.triggers, &runtime.trigger_order)?;
+    let mut trigger_parents = BTreeSet::new();
+    for (index, tag) in runtime
+        .tags
+        .iter()
+        .enumerate()
+        .filter_map(|(index, tag)| tag.as_ref().map(|tag| (index, tag)))
+    {
+        let Some(typ) = definitions.tag_types.get(tag.type_index) else {
+            return Err(format!("Tag {index} has an unresolved TagType"));
+        };
+        let mut chain = Vec::new();
+        let mut visited = BTreeSet::new();
+        let mut next = typ.trigger;
+        while let Some(type_index) = next {
+            if !visited.insert(type_index) {
+                break;
+            }
+            chain.push(type_index);
+            next = definitions.trigger_types[type_index].linked;
+        }
+        chain.reverse();
+        let mut remaining = chain.as_slice();
+        for &trigger in &tag.triggers {
+            let Some(live) = runtime.trigger(trigger) else {
+                return Err(format!(
+                    "Tag {index} has an unresolved live Trigger {trigger}"
+                ));
+            };
+            if !trigger_parents.insert(trigger) {
+                return Err(format!("Trigger {trigger} is linked by multiple live Tags"));
+            }
+            let Some(position) = remaining.iter().position(|&typ| typ == live.type_index) else {
+                return Err(format!(
+                    "Tag {index} has a Trigger outside its retained linked-type order"
+                ));
+            };
+            remaining = &remaining[position + 1..];
+        }
+    }
+    let queued_triggers: BTreeSet<_> = pending_delete
+        .retained_tickets()
+        .filter_map(|ticket| match ticket {
+            crate::sim::world::DeferredDeleteTicket::Trigger(index) => Some(index),
+            _ => None,
+        })
+        .collect();
+    for (index, trigger) in runtime
+        .triggers
+        .iter()
+        .enumerate()
+        .filter_map(|(index, trigger)| trigger.as_ref().map(|trigger| (index, trigger)))
+    {
+        if trigger
+            .retained_house
+            .is_some_and(|house| !houses.contains_key(&house))
+        {
+            return Err(format!("Trigger {index} has an unresolved retained House"));
+        }
+        if trigger.type_index >= definitions.trigger_types.len() {
+            return Err(format!("Trigger {index} has an unresolved TriggerType"));
+        }
+        if !trigger_parents.contains(&index) && !queued_triggers.contains(&index) {
+            return Err(format!(
+                "Trigger {index} has neither a live Tag nor a deferred destructor"
+            ));
+        }
+    }
+    for (name, tags, flag) in [
+        ("Logic", &runtime.logic_tags, 16),
+        ("Map", &runtime.map_tags, 4),
+    ] {
+        let mut seen = BTreeSet::new();
+        for &index in tags {
+            let Some(tag) = runtime.tag(index) else {
+                return Err(format!("{name} references unresolved Tag {index}"));
+            };
+            if !seen.insert(index) || definitions.classification(tag.type_index, ares) & flag == 0 {
+                return Err(format!(
+                    "{name} has an invalid registration for Tag {index}"
+                ));
+            }
+        }
+    }
+    for (&house, tags) in &runtime.house_tags {
+        if !houses.contains_key(&house) {
+            return Err(format!(
+                "House Tag list references unresolved House {}",
+                house.index()
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for &index in tags {
+            let Some(tag) = runtime.tag(index) else {
+                return Err(format!("House references unresolved Tag {index}"));
+            };
+            if !seen.insert(index) || definitions.classification(tag.type_index, ares) & 8 == 0 {
+                return Err(format!("House has an invalid registration for Tag {index}"));
+            }
+        }
+    }
+    for (&attachment, &index) in &runtime.attachments {
+        if runtime.tag(index).is_none() {
+            return Err(format!("{attachment:?} references unresolved Tag {index}"));
+        }
+        let resolves = match attachment {
+            TagAttachment::Object(id) => classify_object(
+                logic,
+                entities,
+                anims,
+                voxel_anims,
+                spotlights,
+                particle_systems,
+                terrain_objects,
+                projectiles,
+                waves,
+                smudge_grid,
+                id,
+            )
+            .is_some(),
+            TagAttachment::Team(id) => teams.team(id).is_some(),
+        };
+        if !resolves {
+            return Err(format!(
+                "Tag {index} has an unresolved {attachment:?} attachment"
+            ));
+        }
+    }
+    for (&cell, &index) in &runtime.cell_tags {
+        if runtime.tag(index).is_none() {
+            return Err(format!("Cell {cell:?} references unresolved Tag {index}"));
+        }
+        let resolves = resolved_terrain.is_some_and(|terrain| match cell {
+            NativeCellIdentity::Real(index) => terrain.cells().get(index).is_some_and(|cell| {
+                terrain.native_cell_identity((cell.rx as i16, cell.ry as i16))
+                    == NativeCellIdentity::Real(index)
+            }),
+            NativeCellIdentity::Dummy => true,
+        });
+        if !resolves {
+            return Err(format!("Tag {index} has an unresolved {cell:?} attachment"));
+        }
+    }
+    // Original Object5F3B80/Techno6F4500 destructors do not call
+    // SetTag5F5B50(nullptr). A native Tag can therefore retain a counter
+    // after its last attached object is gone. Keep the saved authority;
+    // requiring equality with live indexes rejects valid death snapshots.
+    // Executed: tag_lifecycle --damage-events object_destruction_controls.
+    Ok(())
+}
 
+impl Simulation {
     /// Install fixed AIMD plus scenario AI definitions after RuleSet identities
     /// are interned and before the first gameplay tick. This is data ingress
     /// only: the installed VM contains no live TeamClass instances.

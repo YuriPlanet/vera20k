@@ -5,9 +5,12 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -212,15 +215,20 @@ impl Simulation {
 /// Whether a paid pair's source still holds its selection: active, not held,
 /// and kept so by the House hold pass ([`super::super_hold`]) as it stands now.
 pub(super) fn source_available(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     source: InternedId,
     sw: &SuperWeaponType,
 ) -> bool {
     let (Some(house), Some(instance)) = (
-        sim.houses.get(&owner),
-        sim.super_weapons
+        houses.get(&owner),
+        super_weapons
             .get(&owner)
             .and_then(|supers| supers.get(&source)),
     ) else {
@@ -229,9 +237,16 @@ pub(super) fn source_available(
     if !instance.is_active || instance.is_suspended {
         return false;
     }
-    let providers = super::provider_supers(sim, rules, owner);
-    let low_power = sim
-        .power_states
+    let providers = super::provider_supers(
+        entities,
+        interner,
+        session,
+        houses,
+        super_weapons,
+        rules,
+        owner,
+    );
+    let low_power = power_states
         .get(&owner)
         .is_some_and(|power| power.low_power());
     matches!(
@@ -239,7 +254,7 @@ pub(super) fn source_available(
             instance,
             sw,
             house.is_defeated(),
-            sim.session.game_options().super_weapons || !sw.disableable_from_shell,
+            session.game_options().super_weapons || !sw.disableable_from_shell,
             providers.provided.contains(&source),
             !low_power && providers.online.contains(&source),
             providers.charging.contains(&source),

@@ -187,7 +187,7 @@ pub(super) fn mission_patrol(
                 }
                 destination(sim, id, None, rules, ctx);
                 target(sim, id, Some(candidate), rules, ctx);
-                set_state(sim, id, 1);
+                set_state(&mut sim.substrate.entities, id, 1);
             } else {
                 let actor = sim.substrate.entities.get(id).unwrap();
                 if actor.navigation.nav_com().is_none()
@@ -229,7 +229,15 @@ pub(super) fn mission_patrol(
                     rules,
                 ) {
                     target(sim, id, None, rules, ctx);
-                } else if qualifies(sim, id, object, weapon, Some(post(sim, id)), limit, rules) {
+                } else if qualifies(
+                    sim,
+                    id,
+                    object,
+                    weapon,
+                    Some(post_of(&sim.substrate.entities, id)),
+                    limit,
+                    rules,
+                ) {
                     sim.approach_target(id, rules, ctx.overlay_registry, &mut ctx.effects);
                     if sim
                         .substrate
@@ -262,7 +270,7 @@ pub(super) fn mission_patrol(
                 .target()
                 .is_none()
             {
-                let point = post_coords(sim, id);
+                let point = post_coords(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id);
                 let candidate = scan(sim, id, rules, ctx, point);
                 let weapon = target_scan::select_weapon(
                     &sim.substrate.entities,
@@ -282,7 +290,7 @@ pub(super) fn mission_patrol(
                         id,
                         candidate,
                         weapon,
-                        Some(post(sim, id)),
+                        Some(post_of(&sim.substrate.entities, id)),
                         limit,
                         rules,
                     )
@@ -292,10 +300,10 @@ pub(super) fn mission_patrol(
                     return 1;
                 }
             }
-            set_state(sim, id, 2);
+            set_state(&mut sim.substrate.entities, id, 2);
             target(sim, id, None, rules, ctx);
             let Some(archive) = sim.substrate.entities.get(id).unwrap().archive_target() else {
-                set_state(sim, id, 0);
+                set_state(&mut sim.substrate.entities, id, 0);
                 return idle(sim, id, rules, ctx);
             };
             let current = object_navigation_cell_identity(
@@ -328,7 +336,7 @@ pub(super) fn mission_patrol(
             )
             .expect("Patrol archive exists");
             let archive_cell = cells.lookup_world(archive_coord.x, archive_coord.y);
-            let post = post(sim, id);
+            let post = post_of(&sim.substrate.entities, id);
             let post_cost = zone_cost(
                 sim.playfield_bounds(),
                 &sim.substrate.entities,
@@ -368,7 +376,7 @@ pub(super) fn mission_patrol(
             return 1;
         }
         2 => {
-            let point = post_coords(sim, id);
+            let point = post_coords(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id);
             let candidate = scan(sim, id, rules, ctx, point);
             let weapon = target_scan::select_weapon(
                 &sim.substrate.entities,
@@ -388,14 +396,14 @@ pub(super) fn mission_patrol(
                     id,
                     candidate,
                     weapon,
-                    Some(post(sim, id)),
+                    Some(post_of(&sim.substrate.entities, id)),
                     limit,
                     rules,
                 )
             {
                 target(sim, id, Some(candidate), rules, ctx);
                 destination(sim, id, None, rules, ctx);
-                set_state(sim, id, 1);
+                set_state(&mut sim.substrate.entities, id, 1);
             } else if sim
                 .substrate
                 .entities
@@ -407,7 +415,7 @@ pub(super) fn mission_patrol(
             {
                 target(sim, id, None, rules, ctx);
                 let Some(archive) = sim.substrate.entities.get(id).unwrap().archive_target() else {
-                    set_state(sim, id, 0);
+                    set_state(&mut sim.substrate.entities, id, 0);
                     return idle(sim, id, rules, ctx);
                 };
                 destination(sim, id, Some(archive.into()), rules, ctx);
@@ -427,7 +435,7 @@ pub(super) fn mission_patrol(
                 .nav_com()
                 .is_some()
             {
-                set_state(sim, id, 0);
+                set_state(&mut sim.substrate.entities, id, 0);
                 return 1;
             }
         }
@@ -436,9 +444,8 @@ pub(super) fn mission_patrol(
     cadence(&sim.substrate, &mut sim.scenario_rng, id, rules)
 }
 
-fn post(sim: &Simulation, id: u64) -> NativeCellIdentity {
-    sim.substrate
-        .entities
+fn post_of(entities: &EntityStore, id: u64) -> NativeCellIdentity {
+    entities
         .get(id)
         .unwrap()
         .seldom
@@ -447,9 +454,13 @@ fn post(sim: &Simulation, id: u64) -> NativeCellIdentity {
         .expect("Patrol states1/2 require the retained post")
 }
 
-fn post_coords(sim: &Simulation, id: u64) -> DriveCoord {
-    let cells = NativeCellQuery::canonical(sim.resolved_terrain.as_ref().expect("Patrol post map"));
-    crate::sim::cell_rect::native_cell_ref(&cells, post(sim, id)).get_coords()
+fn post_coords(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> DriveCoord {
+    let cells = NativeCellQuery::canonical(terrain.expect("Patrol post map"));
+    crate::sim::cell_rect::native_cell_ref(&cells, post_of(entities, id)).get_coords()
 }
 
 fn cell_bridge(terrain: Option<&ResolvedTerrainGrid>, cell: NativeCellIdentity) -> bool {
@@ -795,9 +806,8 @@ fn healthy_allied_building_for_engineer(
         == crate::util::native_x87::MaskedX87Ordering::Greater
 }
 
-fn set_state(sim: &mut Simulation, id: u64, state: u32) {
-    sim.substrate
-        .entities
+fn set_state(entities: &mut EntityStore, id: u64, state: u32) {
+    entities
         .get_mut(id)
         .unwrap()
         .mission
@@ -826,7 +836,7 @@ fn destination(
 
 fn idle(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut ObjectAiCtx<'_>) -> i32 {
     crate::sim::world::enter_idle_mode(sim, id, rules, ctx.overlay_registry, &mut ctx.effects);
-    set_state(sim, id, 3);
+    set_state(&mut sim.substrate.entities, id, 3);
     1
 }
 

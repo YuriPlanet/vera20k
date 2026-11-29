@@ -26,6 +26,7 @@ use crate::sim::house_threat::spatial_threat_after_unlimbo;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_unlimbo;
 use crate::sim::light_sources::light_building;
+use crate::sim::particles::spawn::construct_natural_particle_system;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::fog_objects::freeze_building_in_fog;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
@@ -939,7 +940,20 @@ impl Simulation {
                     && entity.building.natural_particle_system.system().is_none()
             })
         {
-            self.construct_natural_particle_system(stable_id, context.rules());
+            construct_natural_particle_system(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.resolved_terrain,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                stable_id,
+                context.rules(),
+            );
         }
         // While Ares plays, BuildingClass_Put_DontSpawnSpotlight (1004EA10,
         // hook 0x441163) skips this: TechnoClass's Put hook built the light.

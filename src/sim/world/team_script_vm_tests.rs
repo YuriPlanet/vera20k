@@ -8,6 +8,7 @@ use crate::sim::team_script_vm::{TeamAiInstallDiagnostic, TeamScriptDefinition};
 use crate::util::native_x87::NativeF64Bits;
 
 use super::{FrameStep, Simulation};
+use crate::sim::team_script_vm::create_team;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 #[cfg(any(test, feature = "test-support"))]
@@ -63,9 +64,20 @@ fn recruiting_team_fixture() -> (Simulation, RuleSet, u64, [u64; 2]) {
             .expect("E1 spawns")
     });
     let team_type = sim.interner.get("TT").expect("TT interned");
-    let team = sim
-        .create_team(team_type, Some(owner), &rules)
-        .expect("no Max= limit");
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        Some(owner),
+        &rules,
+    )
+    .expect("no Max= limit");
     (sim, rules, team, members)
 }
 
@@ -708,9 +720,20 @@ fn team_fixture(
             .expect("building spawns")
     });
     let team_type = sim.interner.get("TT").expect("TT interned");
-    let team = sim
-        .create_team(team_type, Some(owner), &rules)
-        .expect("no Max= limit");
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        Some(owner),
+        &rules,
+    )
+    .expect("no Max= limit");
     (sim, rules, team, members, buildings)
 }
 

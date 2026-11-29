@@ -3,7 +3,10 @@
 //! reconstructs the history from the path or a changed terrain layer.
 use super::ground_pose;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::path_grid_snapshot;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::trace_lifecycle_for_test;
 use crate::sim::{
     components::DriveCoord,
     intern::InternedId,
@@ -117,41 +120,53 @@ pub(super) fn finish_fresh_head(
     true
 }
 
-impl crate::sim::world::Simulation {
-    /// Foot4DB260's first Limbo invokes ILocomotion+9C(0). Walk75CA30
-    /// queries the retained head (75AC00 falls back to current XYZ) and calls
-    /// Infantry+F4. It does not retire the stored head; the Lock (+0xB0,
-    /// `LocomotorState::walk_lock`) that follows it does. Repeated Limbo skips
-    /// this destructive raw clear, including when another walker reused it.
-    pub(crate) fn release_walk_occupation_before_foot_limbo(&mut self, id: u64) {
-        let Some((owner, coord)) = self.substrate.entities.get(id).and_then(|e| {
-            if e.lifecycle.in_limbo() {
-                return None;
-            }
-            let loco = e.locomotor.as_ref()?;
-            if loco.active_kind() != crate::rules::locomotor_type::LocomotorKind::Walk {
-                return None;
-            }
-            Some((
-                e.owner(),
-                loco.step_head()
-                    .unwrap_or_else(|| super::ground_pose::position_world_coord(&e.position)),
-            ))
-        }) else {
-            return;
-        };
-        raw_at(
-            &mut self.substrate.raw_cell_occupation,
-            owner,
-            coord,
-            false,
-            self.resolved_terrain.as_ref(),
-            self.path_grid.as_deref(),
-        );
-        #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(crate::sim::world::LifecycleTestEvent::RawOccupationCleared);
-    }
+/// Foot4DB260's first Limbo invokes ILocomotion+9C(0). Walk75CA30
+/// queries the retained head (75AC00 falls back to current XYZ) and calls
+/// Infantry+F4. It does not retire the stored head; the Lock (+0xB0,
+/// `LocomotorState::walk_lock`) that follows it does. Repeated Limbo skips
+/// this destructive raw clear, including when another walker reused it.
+pub(crate) fn release_walk_occupation_before_foot_limbo(
+    raw_occupation: &mut crate::sim::occupancy::RawCellOccupationGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    path_grid: Option<&crate::sim::pathfinding::PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    let Some((owner, coord)) = entities.get(id).and_then(|e| {
+        if e.lifecycle.in_limbo() {
+            return None;
+        }
+        let loco = e.locomotor.as_ref()?;
+        if loco.active_kind() != crate::rules::locomotor_type::LocomotorKind::Walk {
+            return None;
+        }
+        Some((
+            e.owner(),
+            loco.step_head()
+                .unwrap_or_else(|| super::ground_pose::position_world_coord(&e.position)),
+        ))
+    }) else {
+        return;
+    };
+    raw_at(
+        &mut *raw_occupation,
+        owner,
+        coord,
+        false,
+        terrain,
+        path_grid,
+    );
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        &mut *lifecycle_test_events,
+        crate::sim::world::LifecycleTestEvent::RawOccupationCleared,
+    );
+}
 
+impl crate::sim::world::Simulation {
     /// Walk FindSubCellDest (`0x0075C240`), the one port for its three
     /// callers: ProcessMovement's fresh head (`0x0075BC1A`) and arrival
     /// (`0x0075BE18`, a null request) and Force_Immediate_Destination

@@ -275,6 +275,7 @@ use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
 use super::game_entity::GameEntity;
 #[cfg(any(test, feature = "test-support"))]
 use super::occupancy::OccupancyGrid;
+pub(crate) use projectile_delivery::ares_inviso_obstacle;
 pub(crate) use projectile_delivery::ares_shrapnel_flak_placement;
 
 /// One Unit's post-Foot Facing slot output for this tick — the write half of

@@ -71,6 +71,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::ProductionState;
 use crate::sim::production::{SellOrder, can_sell_building, sell_back, techno_refund};
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::cost_of;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -93,9 +94,14 @@ struct EconomyTypes<'r> {
 }
 
 impl<'r> EconomyTypes<'r> {
-    fn of(sim: &Simulation, rules: &'r RuleSet, house: &HouseState) -> Self {
-        let country = sim.interner.resolve(house.house_type_id());
-        let super_weapons = sim.session.game_options().super_weapons;
+    fn of(
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        rules: &'r RuleSet,
+        house: &HouseState,
+    ) -> Self {
+        let country = interner.resolve(house.house_type_id());
+        let super_weapons = session.game_options().super_weapons;
         Self {
             refinery: first_buildable_from_array(
                 rules,
@@ -131,15 +137,21 @@ impl<'r> EconomyTypes<'r> {
 /// - both, with a destination: a war factory and the harvester's price, or a
 ///   base and the war factory's and the harvester's, or the refinery's;
 /// - both, without one: a base and more than the refinery's price.
-fn can_make_money(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
-    let Some(house) = sim.houses.get(&owner) else {
+fn can_make_money(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
         return false;
     };
     let tracking = house.tracking();
     let destinations = tracking.resource_destinations() > 0;
     let gatherers = tracking.resource_gatherers() > 0;
     let war_factories = tracking.war_factories() > 0;
-    let country_bit = rules.country_owner_mask(sim.interner.resolve(house.house_type_id()));
+    let country_bit = rules.country_owner_mask(interner.resolve(house.house_type_id()));
     let base = !house.build_const_order().is_empty()
         || first_owner_compatible(
             rules,
@@ -147,14 +159,14 @@ fn can_make_money(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool 
             ObjectCategory::Vehicle,
             country_bit,
         )
-        .and_then(|unit| sim.interner.get(&unit.id))
+        .and_then(|unit| interner.get(&unit.id))
         .is_some_and(|unit| tracking.active_count(EntityCategory::Unit, unit) != 0);
     if destinations && gatherers {
         return true;
     }
-    let money = available_money(&sim.houses, owner);
-    let types = EconomyTypes::of(sim, rules, house);
-    let price = |object: &ObjectType| cost_of(&sim.interner, &sim.houses, owner, object, rules);
+    let money = available_money(houses, owner);
+    let types = EconomyTypes::of(interner, session, rules, house);
+    let price = |object: &ObjectType| cost_of(interner, houses, owner, object, rules);
     let harvester = types.harvester.map_or(i32::MAX, price);
     let Some(war_factory) = types.war_factory.map(price) else {
         return false;
@@ -191,18 +203,27 @@ fn can_make_money(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool 
 ///   without both): when that is the building choice (`+0x564C`), as for the
 ///   harvester with the factory holding that building; otherwise when its
 ///   price exceeds the money.
-pub(crate) fn check_build_need(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
-    let Some(house) = sim.houses.get(&owner) else {
+pub(crate) fn check_build_need(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
         return false;
     };
-    if house.is_controlled_by_human(sim.session.rule_policy()) || can_make_money(sim, rules, owner)
+    if house.is_controlled_by_human(session.rule_policy())
+        || can_make_money(interner, session, houses, rules, owner)
     {
         return false;
     }
-    let money = available_money(&sim.houses, owner);
-    let types = EconomyTypes::of(sim, rules, house);
+    let money = available_money(houses, owner);
+    let types = EconomyTypes::of(interner, session, rules, house);
     if house.tracking().resource_destinations() > 0 {
-        if refinery_under_construction(&sim.substrate.entities, &sim.interner, rules, house) {
+        if refinery_under_construction(entities, interner, rules, house) {
             return false;
         }
         let Some(harvester) = types.harvester else {
@@ -211,9 +232,9 @@ pub(crate) fn check_build_need(sim: &Simulation, rules: &RuleSet, owner: Interne
         let chosen = rules.type_array_index(ObjectCategory::Vehicle, &harvester.id)
             == Some(house.ai_unit_choices().get(UnitChoiceKind::Unit));
         if !chosen {
-            return money < cost_of(&sim.interner, &sim.houses, owner, harvester, rules);
+            return money < cost_of(interner, houses, owner, harvester, rules);
         }
-        return balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
+        return balance_owed(interner, production, rules, owner, |object| {
             object.category == ObjectCategory::Vehicle && object.resource_gatherer
         })
         .is_none_or(|owed| money < owed);
@@ -222,12 +243,12 @@ pub(crate) fn check_build_need(sim: &Simulation, rules: &RuleSet, owner: Interne
         return true;
     };
     if house.ai_production().building_choice() == building.base_plan_type_index {
-        return balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
+        return balance_owed(interner, production, rules, owner, |object| {
             object.category == ObjectCategory::Building && object.id == building.id
         })
         .is_none_or(|owed| money < owed);
     }
-    money < cost_of(&sim.interner, &sim.houses, owner, building, rules)
+    money < cost_of(interner, houses, owner, building, rules)
 }
 
 /// `0x004FDA56..0x004FDAA7`: among the first buildings of BuildingClass::Array
@@ -315,7 +336,7 @@ pub(crate) fn manage_build_queue(
     let Some(house) = sim.houses.get(&owner) else {
         return;
     };
-    let types = EconomyTypes::of(sim, rules, house);
+    let types = EconomyTypes::of(&sim.interner, &sim.session, rules, house);
     let war_factories = house.tracking().war_factories();
     let refinery_and_factory = house.tracking().resource_destinations() > 0 && war_factories > 0;
     let rebuild = match (types.harvester, types.refinery) {

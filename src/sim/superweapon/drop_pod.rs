@@ -629,8 +629,12 @@ impl Simulation {
             (id, None, warhead_ref),
             effects,
         );
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            self,
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut self.interner,
+            &mut self.scenario_rng,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            &self.lightning_storm,
             rules,
             warhead,
             damage,

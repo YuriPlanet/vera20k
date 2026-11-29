@@ -13,6 +13,7 @@ use crate::rules::particle_system_type::ParticleSystemBehavesLike;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::movement::infantry_action::{DO_PRONE, DO_STRUGGLE};
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
@@ -306,17 +307,26 @@ fn a_web_particle_without_a_webby_warhead_leaves_its_cell_unharmed() {
     let (mut sim, grid, [_, man, _]) = scene(&rules);
     let coords = object_get_coords(sim.entities().get(man).unwrap(), sim.resolved_terrain());
     let point = glam::IVec3::new(coords.x, coords.y, coords.z);
-    let system = sim
-        .spawn_particle_system(
-            rules.ps_type_id_by_name("SAWebSys").unwrap(),
-            point,
-            None,
-            None,
-            glam::IVec3::ZERO,
-            None,
-            &rules,
-        )
-        .unwrap();
+    let system = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules.ps_type_id_by_name("SAWebSys").unwrap(),
+        point,
+        None,
+        None,
+        glam::IVec3::ZERO,
+        None,
+        &rules,
+    )
+    .unwrap();
     sim.spawn_particle_in_system(system, point, point, &rules);
     for _ in 0..5 {
         step(&mut sim, &rules, &grid);

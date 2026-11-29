@@ -298,7 +298,26 @@ fn superweapon_money_busy_storm_refuses_without_a_second_charge() {
     let rules = rules("[Storm]\nMoney.Amount=-500\n");
     let (mut sim, owner) = world(&rules, 1000, true);
     let id = ready(&mut sim, &rules, owner, "Storm", false);
-    superweapon::lightning_storm::start(&mut sim, &rules, 180, 250, (3, 3), Some(owner));
+    superweapon::lightning_storm::start(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.interner,
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.power_states,
+        &mut sim.lightning_storm,
+        &sim.psychic_dominator,
+        &rules,
+        180,
+        250,
+        (3, 3),
+        Some(owner),
+    );
     sim.sound_events.clear_for_test();
     let before = sim.state_hash();
     assert!(!fire(&mut sim, &rules, owner, id, (10, 10)));

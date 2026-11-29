@@ -125,6 +125,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::game_entity::GameEntity;
@@ -388,7 +389,7 @@ impl Simulation {
                                 rules.npatch_fixes(),
                             )
                         {
-                            self.assign_target_fire_teardown(firer, rules, registry);
+                            assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.resolved_terrain.as_ref(), self.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
                         }
                         // Wasm module `TargetChanged` (`ext_modules::control`).
                         self.raise_module_target_changed(rules, effects, firer, before);

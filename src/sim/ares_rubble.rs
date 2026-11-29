@@ -21,6 +21,7 @@ use crate::rules::ares_building_type::RubbleSwitch;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::clear_all_building_anim_slots;
 use crate::sim::combat::destruction_effects::DeathAnimSpawn;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
@@ -67,7 +68,18 @@ impl Simulation {
         let facing = building.body_facing_dir(self.session.binary_frame());
         let context = UninitContext::new(rules).with_effects(effects);
         let _ = self.techno_limbo_with_context(building_id, context);
-        self.clear_all_building_anim_slots(building_id);
+        clear_all_building_anim_slots(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            building_id,
+        );
 
         let mut new = None;
         if !switch.remove {

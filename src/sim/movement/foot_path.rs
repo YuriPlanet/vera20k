@@ -74,7 +74,11 @@ use crate::util::fixed_math::SIM_ZERO;
 /// code 2 is priced by the chain over the live cell lists
 /// ([`Simulation::astar_code2_chain`]).
 struct FootSearchEntry<'a> {
-    sim: &'a Simulation,
+    occupancy: &'a OccupancyGrid,
+    entities: &'a EntityStore,
+    terrain_objects: &'a TerrainObjectStore,
+    terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
     receiver: Result<crate::sim::world::FootEntryReceiver<'a>, String>,
     /// The batch's kept code-2 chains
     /// ([`crate::sim::world::EntryFacts::code2_chain`]); none for a search
@@ -163,11 +167,7 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     }
 
     fn classify(&self, query: crate::sim::pathfinding::SearchEntryQuery) -> Result<u8, String> {
-        let terrain = self
-            .sim
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Foot search requires map cells")?;
+        let terrain = self.terrain.ok_or("Foot search requires map cells")?;
         let receiver = self.receiver.as_ref().map_err(Clone::clone)?;
         let previous = query.from.map(|coord| self.previous.lookup(terrain, coord));
         let candidate = match query.candidate {
@@ -206,11 +206,11 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     fn code2_chain_jams(&self, cell: (u16, u16), layer: MovementLayer) -> Result<bool, String> {
         let walk = || {
             astar_code2_chain(
-                &self.sim.substrate.occupancy,
-                &self.sim.substrate.entities,
-                &self.sim.terrain_objects,
-                self.sim.resolved_terrain.as_ref(),
-                self.sim.session.binary_frame(),
+                self.occupancy,
+                self.entities,
+                self.terrain_objects,
+                self.terrain,
+                self.binary_frame,
                 cell,
                 layer,
                 self.unlisted,
@@ -219,9 +219,7 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         // The kept answers go by real cell index, which on a regular terrain
         // belongs to the cell at `cell` alone.
         let index = self
-            .sim
-            .resolved_terrain
-            .as_ref()
+            .terrain
             .and_then(|terrain| terrain.regular_cell_index((cell.0 as i16, cell.1 as i16)));
         match self.chains.zip(index) {
             Some((chains, index)) => chains.code2_chain(index, layer, self.unlisted, walk),
@@ -249,11 +247,7 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         Ok(self.threat_coefficient)
     }
     fn finishing_house_threat(&self, coord: (i16, i16)) -> Result<i32, String> {
-        let terrain = self
-            .sim
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Foot finishing requires map cells")?;
+        let terrain = self.terrain.ok_or("Foot finishing requires map cells")?;
         //56BCD0 first resolves a Cell, including fixed-stride aliases and
         // shared Dummy replacement. Keep that observable query even when the
         // product cannot depend on House+59F0: signed-i32 * exact +/-0 is zero.
@@ -1083,7 +1077,11 @@ impl Simulation {
         let object = self.interner.object_type(actor.type_ref(), rules);
         let is_train = object.is_some_and(|object| object.is_train);
         let entry = FootSearchEntry {
-            sim: self,
+            occupancy: &self.substrate.occupancy,
+            entities: &self.substrate.entities,
+            terrain_objects: &self.terrain_objects,
+            terrain: self.resolved_terrain.as_ref(),
+            binary_frame: self.session.binary_frame(),
             markers: marker_search,
             receiver: self.foot_entry_receiver(id, rules, facts),
             chains: facts.filter(|_| lift == MoverLift::Emulated),

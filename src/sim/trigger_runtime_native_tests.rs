@@ -49,9 +49,13 @@ fn team_lookup_events_preserve_names_order_and_do_not_allocate() {
     );
 }
 use crate::rules::rule_policy::RulePolicy;
+use crate::sim::team_script_vm::create_team;
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
+use crate::sim::trigger_runtime::events::has_occurred;
+use crate::sim::trigger_runtime::events::register_live_trigger_event;
 use crate::sim::trigger_runtime::lifecycle::construct_trigger_tag;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::trigger_runtime::lifecycle::validate_restored_trigger_runtime;
 use crate::sim::world::classify_object;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::house_by_country_index;
@@ -64,6 +68,8 @@ use crate::sim::world::{DeferredDeleteQueue, DeferredDeleteTicket};
 use crate::util::save_codec;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+#[path = "trigger_runtime_native_reveal_tests.rs"]
+mod reveal_dispatch;
 
 fn integer(value: &Value) -> i32 {
     value.as_i64().unwrap() as i32
@@ -128,7 +134,16 @@ fn loss_threshold_events_match_original_incoming_house_and_signed_counters() {
             .map(|index| houses[index as usize]);
         let mut persistence = integer(&case["initial_persistence"]) != 0;
         let mut predicate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["raised"]),
@@ -298,7 +313,16 @@ fn loss_threshold_events_bind_retail_all04_reinforcement_operands() {
             );
             let mut persistence = false;
             assert_eq!(
-                sim.has_occurred(
+                has_occurred(
+                    sim.buildup_bypass_active(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    &sim.power_states,
+                    &mut sim.trigger_runtime,
                     0,
                     TagEventInput {
                         kind: EVENT_ANY,
@@ -392,7 +416,16 @@ fn naval_land_events_match_original_signed_tracking_and_country_selection() {
         );
         let mut persistence = integer(&case["initial_persistence"]) != 0;
         let mut evaluate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["raised"]),
@@ -717,7 +750,16 @@ fn funds_events_match_original_signed_wallet_predicates() {
         );
         let mut persistence = integer(&case["initial_persistence"]) != 0;
         let mut predicate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["raised"]),
@@ -1043,7 +1085,16 @@ fn building_loss_event_matches_original_tracked_count_and_country_order() {
         );
         let mut persistence = integer(&case["initial_persistence"]) != 0;
         let mut predicate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["raised"]),
@@ -1243,7 +1294,16 @@ fn damage_source_event44_matches_original_registered_house_index() {
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let mut persistence = false;
         let mut predicate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["inputs"]["raised"]),
@@ -1429,7 +1489,16 @@ fn entered_cell_predicates_match_original_country_and_retained_house_identity() 
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let mut persistence = false;
         let mut predicate = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: integer(&case["inputs"]["raised"]),
@@ -3213,7 +3282,25 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
     sim.trigger_runtime
         .replace_cell_trigger_tag(cell, Some(tag));
     sim.trigger_runtime.logic_tags.push(tag);
-    sim.validate_restored_trigger_runtime(ares).unwrap();
+    validate_restored_trigger_runtime(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.substrate.pending_delete,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &sim.trigger_runtime,
+        ares,
+    )
+    .unwrap();
     let owner = (*sim.trigger_runtime).clone();
     let corruptions: [(&str, fn(&mut Simulation)); 9] = [
         ("definition link", |sim| {
@@ -3255,7 +3342,25 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         *sim.trigger_runtime = owner.clone();
         corrupt(&mut sim);
         assert!(
-            sim.validate_restored_trigger_runtime(ares).is_err(),
+            validate_restored_trigger_runtime(
+                &sim.substrate.logic,
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.substrate.voxel_anims,
+                &sim.substrate.spotlights,
+                &sim.substrate.particle_systems,
+                &sim.substrate.pending_delete,
+                &sim.terrain_objects,
+                &sim.projectiles,
+                &sim.waves,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.smudge_grid.as_ref(),
+                &sim.trigger_runtime,
+                ares
+            )
+            .is_err(),
             "{name}"
         );
     }
@@ -3265,7 +3370,25 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         &mut sim.trigger_runtime,
         tag,
     );
-    sim.validate_restored_trigger_runtime(ares).unwrap();
+    validate_restored_trigger_runtime(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.substrate.pending_delete,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &sim.trigger_runtime,
+        ares,
+    )
+    .unwrap();
     // The Tag deleting destructor leaves its Triggers in the common queue.
     // This valid saved intermediate state must not reconstruct or reject them.
     sim.substrate
@@ -3282,7 +3405,25 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         0,
         false,
     );
-    sim.validate_restored_trigger_runtime(ares).unwrap();
+    validate_restored_trigger_runtime(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.substrate.pending_delete,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &sim.trigger_runtime,
+        ares,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -3476,7 +3617,20 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
                 .then_some(team_type),
         ];
         let typ = sim.interner.get("TT").unwrap();
-        let team = sim.create_team(typ, Some(owner), &rules).unwrap();
+        let team = create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            typ,
+            Some(owner),
+            &rules,
+        )
+        .unwrap();
         let member = sim
             .with_object_placement_scope(|sim| {
                 sim.construct_object_limbo_at_height(
@@ -3981,7 +4135,17 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
                         &mut FrameEffects::default(),
                     )
                 } else {
-                    sim.register_live_trigger_event(
+                    register_live_trigger_event(
+                        sim.buildup_bypass_active(),
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        &sim.power_states,
+                        &mut sim.trigger_runtime,
                         intro,
                         TagEventInput {
                             kind: 13,
@@ -4703,8 +4867,25 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                 // Original destruction keeps Tag+2C after the last object
                 // is gone. Preserve it across restore without retaining a
                 // Rust attachment to vanished object storage.
-                sim.validate_restored_trigger_runtime(rules.ares_form())
-                    .unwrap();
+                validate_restored_trigger_runtime(
+                    &sim.substrate.logic,
+                    &sim.substrate.entities,
+                    &sim.substrate.anims,
+                    &sim.substrate.voxel_anims,
+                    &sim.substrate.spotlights,
+                    &sim.substrate.particle_systems,
+                    &sim.substrate.pending_delete,
+                    &sim.terrain_objects,
+                    &sim.projectiles,
+                    &sim.waves,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.smudge_grid.as_ref(),
+                    &sim.trigger_runtime,
+                    rules.ares_form(),
+                )
+                .unwrap();
             }
         }
         if let Some(states) = row.get("full_rng_after_history") {
@@ -4732,113 +4913,4 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
         compared += 1;
     }
     compared
-}
-
-#[test]
-fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch() {
-    use crate::sim::game_entity::GameEntity;
-    use crate::sim::house_state::HouseState;
-    use crate::sim::world::UninitContext;
-    let Some(raw_map) = crate::rules::retail_ini_fixture::retail_archive_bytes("SOV01UMD.MAP")
-    else {
-        return;
-    };
-    let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
-        return;
-    };
-    let map = crate::map::map_file::MapFile::from_bytes(&raw_map).unwrap();
-    let corpus = crate::sim::vision::discovery_corpus();
-    let footprint = &corpus["full_startup_footprint"];
-    assert_eq!(
-        crate::util::sha256::sha256_hex(&raw_map),
-        footprint["sources"]["sov01umd.map"]["sha256"]
-    );
-    assert!(
-        footprint["event4_lead_intersection"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-    let mut compared = 0;
-    for lead in footprint["admitted_structure_anchor_leads"]
-        .as_array()
-        .unwrap()
-    {
-        if lead["type"] != "GTGCAN" {
-            continue;
-        }
-        let mut sim = Simulation::with_seed(31);
-        let player = sim.interner.intern("Player");
-        let owner = sim.interner.intern(lead["owner"].as_str().unwrap());
-        sim.session.set_current_house_for_test(Some(player));
-        sim.session.set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false),
-        );
-        sim.houses
-            .register(HouseState::new(player, 0, None, true, 0, 10));
-        sim.houses
-            .register(HouseState::new(owner, 0, None, false, 0, 10));
-        initialize_trigger_definitions(
-            &sim.session,
-            &mut sim.trigger_runtime,
-            &map,
-            &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
-            None,
-            None,
-            None,
-        );
-        let typ = sim.interner.intern("GTGCAN");
-        let id = sim.substrate.allocate_stable_id();
-        let mut entity = GameEntity::new_at_frame_for_test(
-            id,
-            integer(&lead["cell"][0]) as u16,
-            integer(&lead["cell"][1]) as u16,
-            4,
-            0,
-            owner,
-            crate::sim::combat::Health::new(100),
-            typ,
-            crate::map::entities::EntityCategory::Structure,
-            0,
-            0,
-            false,
-            0,
-        );
-        entity.building_art.set_actually_placed_for_test(true);
-        sim.substrate.entities.insert(entity);
-        attach_object_trigger_tag(
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.trigger_runtime,
-            id,
-            Some(lead["tag"].as_str().unwrap()),
-        );
-        let tag = sim.trigger_runtime.attachments[&TagAttachment::Object(id)];
-        let chain = sim.trigger_runtime.tag(tag).unwrap().triggers.clone();
-        assert_eq!(chain.len(), 1);
-        let trigger = sim.trigger_runtime.trigger(chain[0]).unwrap();
-        let events = &sim.trigger_runtime.definitions.trigger_types[trigger.type_index].events;
-        assert_eq!(events.len(), 1);
-        assert_eq!(
-            json!(events[0].condition.kind),
-            lead["native_trigger"]["events"][0]["kind"]
-        );
-        assert_eq!(events[0].condition.kind, 48);
-        let before = (*sim.trigger_runtime).clone();
-        let (_, draws) = crate::sim::rng::trace_draws(|| {
-            sim.with_object_placement_scope(|sim| {
-                assert!(sim.discover_techno(id, owner, UninitContext::new(&rules)));
-            });
-            assert!(sim.trigger_runtime.dispatch_trace.is_empty());
-            assert!(sim.discover_techno(id, player, UninitContext::new(&rules)));
-        });
-        assert!(draws.is_empty());
-        assert_eq!(sim.trigger_runtime.dispatch_trace, [(tag, 4)]);
-        assert_eq!(*sim.trigger_runtime, before);
-        assert!(sim.drain_trigger_effects().is_empty());
-        assert!(!sim.discover_techno(id, player, UninitContext::new(&rules)));
-        assert_eq!(sim.trigger_runtime.dispatch_trace, [(tag, 4)]);
-        compared += 1;
-    }
-    assert_eq!(compared, 2);
 }
