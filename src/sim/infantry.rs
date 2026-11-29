@@ -29,8 +29,8 @@ use crate::sim::combat::veterancy::has_weapon_ability;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::timer::MissionTimer;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::owner_is_human;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
-use crate::util::forked::Forked;
 
 /// An infantryman's fear, stance, idle timer and failed-path answer.
 /// - Fear: this module's fear receiver raises and decays it.
@@ -695,7 +695,7 @@ fn select_idle_action(
     object: &ObjectType,
     controlled_by_human: bool,
     frequency: f64,
-    rng: &mut Forked<crate::sim::rng::SimRng>,
+    rng: &mut crate::sim::rng::SimRng,
     frame: u32,
     ares: bool,
 ) -> Result<IdleTurn, String> {
@@ -773,7 +773,7 @@ impl crate::sim::world::Simulation {
         let object = self
             .object_type(actor.type_ref(), rules)
             .ok_or("Infantry idle action requires its native type")?;
-        let controlled_by_human = self.owner_is_human(actor.owner());
+        let controlled_by_human = owner_is_human(&self.session, &self.houses, actor.owner());
         let turn = select_idle_action(
             self.substrate
                 .entities
@@ -862,7 +862,7 @@ pub(crate) fn tick_idle_actions(
     houses: &crate::sim::houses::Houses,
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut Forked<crate::sim::rng::SimRng>,
+    rng: &mut crate::sim::rng::SimRng,
     frame: u32,
 ) -> Vec<(u64, i32)> {
     let mut fidgets = Vec::new();

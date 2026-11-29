@@ -7,7 +7,10 @@
 use super::{Simulation, techno_ai};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::{self, teleport_movement};
+use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::world_spawn::entity_object_type;
 
 /// Whether this Foot visit reaches the shared body-counter cadence.
 ///
@@ -134,7 +137,7 @@ fn frozen_for_movement(sim: &Simulation, stable_id: u64, rules: &RuleSet) -> boo
             .substrate
             .entities
             .get(stable_id)
-            .and_then(|entity| sim.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
             .is_some_and(|object| object.kratos_freeze().frozen())
 }
 
@@ -1080,7 +1083,7 @@ impl Simulation {
                 .houses
                 .keys()
                 .copied()
-                .filter(|&house| self.owner_is_human(house))
+                .filter(|&house| owner_is_human(&self.session, &self.houses, house))
                 .chain([current])
                 .collect();
             self.fog.defer_plane_writes(kept);
@@ -1145,7 +1148,7 @@ impl Simulation {
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();
         self.civilian_house_memo.end();
-        self.finish_batched_path_searches();
+        finish_batched_path_searches(&mut self.path_batch);
         self.finish_batched_scans();
         self.end_turn_streams();
         walked?;

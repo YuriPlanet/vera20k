@@ -2,6 +2,7 @@
 //! and the coordinates and distances read from it.
 
 use super::*;
+use crate::sim::terrain_object::TerrainObjectStore;
 
 /// What a [`TarCom`] points at: an Object stable ID or a ground cell.
 ///
@@ -244,24 +245,21 @@ pub(crate) fn target_present(
 /// Read by the combat tick, the fire coordinate and the Temporal weapon.
 pub(crate) fn resolve_target_coords(
     target: &TargetKind,
-    world: &crate::sim::world::Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<(u16, u16, SimFixed, SimFixed)> {
     match *target {
         TargetKind::Entity(id) => {
-            world
-                .substrate
-                .entities
-                .get(id)
-                .map(target_coords)
-                .or_else(|| {
-                    // Terrain7F522C+48 inherits Object5F65A0. Keep its retained
-                    // coordinate readable during expiry, before Limbo/unlink.
-                    let target = world.terrain_objects.objects().get(&id)?.world_coord();
-                    Some(target_xy_coords([target.x, target.y]))
-                })
+            entities.get(id).map(target_coords).or_else(|| {
+                // Terrain7F522C+48 inherits Object5F65A0. Keep its retained
+                // coordinate readable during expiry, before Limbo/unlink.
+                let target = terrain_objects.objects().get(&id)?.world_coord();
+                Some(target_xy_coords([target.x, target.y]))
+            })
         }
         TargetKind::Cell(..) => target
-            .tarcom_cell(world.resolved_terrain.as_ref())
+            .tarcom_cell(terrain)
             .map(|(rx, ry)| cell_center_coords(rx, ry)),
     }
 }
@@ -294,9 +292,19 @@ pub fn object_distance_to(
         let coord = bullet.position();
         [coord.x, coord.y]
     } else {
-        planar(resolve_target_coords(&TargetKind::Entity(source), world)?)
+        planar(resolve_target_coords(
+            &TargetKind::Entity(source),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.resolved_terrain.as_ref(),
+        )?)
     };
-    let to = planar(resolve_target_coords(target, world)?);
+    let to = planar(resolve_target_coords(
+        target,
+        &world.substrate.entities,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
+    )?);
     // The discount reads the same stamped foundation as the target's GetCoords.
     let foundation = match *target {
         TargetKind::Entity(id) => world
@@ -459,7 +467,13 @@ mod tests {
         let coord = target.cell_target_coord(Some(terrain)).unwrap();
         assert_eq!((coord.x, coord.y), (45 * 256 + 128, 46 * 256 + 128));
         assert_eq!(
-            resolve_target_coords(&target, &sim).map(|(rx, ry, ..)| (rx, ry)),
+            resolve_target_coords(
+                &target,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref()
+            )
+            .map(|(rx, ry, ..)| (rx, ry)),
             Some((45, 46))
         );
         assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (45, 46));

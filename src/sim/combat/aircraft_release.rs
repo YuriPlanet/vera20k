@@ -36,7 +36,10 @@ fn live_shot<'r>(
         obj,
         &combat_weapon::attacker_facts(entity, obj),
         target.as_ref(),
-        world,
+        &world.substrate.entities,
+        &world.terrain_objects,
+        world.overlay_grid.as_ref(),
+        world.session.binary_frame(),
         &world.interner,
         world.resolved_terrain.as_ref(),
         Some(&world.house_alliances),
@@ -52,13 +55,22 @@ fn live_shot<'r>(
             .or_else(|| {
                 let terrain = world.terrain_objects.objects().get(&id)?;
                 Some((
-                    resolve_target_coords(&TargetKind::Entity(id), world)?,
+                    resolve_target_coords(
+                        &TargetKind::Entity(id),
+                        &world.substrate.entities,
+                        &world.terrain_objects,
+                        world.resolved_terrain.as_ref(),
+                    )?,
                     terrain.type_ref(),
                 ))
             }),
-        Some(target @ TargetKind::Cell(..)) => {
-            resolve_target_coords(&target, world).map(|coords| (coords, entity.type_ref()))
-        }
+        Some(target @ TargetKind::Cell(..)) => resolve_target_coords(
+            &target,
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.resolved_terrain.as_ref(),
+        )
+        .map(|coords| (coords, entity.type_ref())),
         None => None,
     };
     let shot = coordinates.map(|(target_coords, target_type_ref)| AdmittedFire {
@@ -180,7 +192,10 @@ impl CombatStrike<'_, '_, '_> {
             self.obj,
             &combat_weapon::attacker_facts(firer, self.obj),
             Some(&target),
-            world,
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.overlay_grid.as_ref(),
+            world.session.binary_frame(),
             &world.interner,
             cells.as_ref(),
             Some(&world.house_alliances),
@@ -326,7 +341,13 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         self.target
             .and_then(|target| {
-                crate::sim::movement::ground_pose::target_get_coords(target, world, cells.as_ref())
+                crate::sim::movement::ground_pose::target_get_coords(
+                    target,
+                    &world.substrate.entities,
+                    &world.substrate.voxel_anims,
+                    &world.terrain_objects,
+                    cells.as_ref(),
+                )
             })
             .map_or(ProjectileCoord::new(0, 0, 0), |coord| {
                 ProjectileCoord::new(coord.x, coord.y, coord.z)
@@ -474,7 +495,13 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
         };
         let world = &mut *self.world;
         let Some(desired) = world.substrate.entities.get(id).and_then(|entity| {
-            crate::sim::movement::turret::facing_toward_target(entity, &target, world)
+            crate::sim::movement::turret::facing_toward_target(
+                entity,
+                &target,
+                &world.substrate.entities,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+            )
         }) else {
             return;
         };

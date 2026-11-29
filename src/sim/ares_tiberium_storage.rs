@@ -48,6 +48,7 @@ use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::economy::Economy;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_grid;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits};
 
 /// `OwnedTiberiumStruct::Size`: a StorageClass holds four slots, one per
@@ -739,7 +740,11 @@ impl Simulation {
         if !spill || removed.iter().all(|&bales| bales <= 0) {
             return;
         }
-        let grid = self.cell_grid();
+        let grid = cell_grid(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.resolved_terrain.as_ref(),
+        );
         self.ares_increase_tiberium_cells(rules, |sim, placed| {
             for (slot, bales) in removed.into_iter().enumerate() {
                 for _ in 0..bales.max(0) {

@@ -596,7 +596,12 @@ impl<'a> FireSubject<'a> {
         crate::util::fixed_math::SimFixed,
         crate::util::fixed_math::SimFixed,
     )> {
-        super::resolve_target_coords(&self.target?, self.world)
+        super::resolve_target_coords(
+            &self.target?,
+            &self.world.substrate.entities,
+            &self.world.terrain_objects,
+            self.world.resolved_terrain.as_ref(),
+        )
     }
 
     /// Native receives an already resolved Cell pointer. TargetKind stores the
@@ -784,7 +789,9 @@ impl FireQuery for WorldQuery<'_, '_> {
                     Some(entity) => in_range::MaplessTarget::Techno(entity),
                     None => match crate::sim::movement::ground_pose::target_get_coords(
                         target,
-                        subject.world,
+                        &subject.world.substrate.entities,
+                        &subject.world.substrate.voxel_anims,
+                        &subject.world.terrain_objects,
                         None,
                     ) {
                         Some(point) => in_range::MaplessTarget::Point(point),
@@ -1184,7 +1191,10 @@ mod terrain_target_tests {
             obj,
             &combat_weapon::attacker_facts(firer, obj),
             Some(&target),
-            &world,
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.overlay_grid.as_ref(),
+            world.session.binary_frame(),
             &world.interner,
             world.resolved_terrain.as_ref(),
             Some(&world.house_alliances),
@@ -1205,7 +1215,12 @@ mod terrain_target_tests {
         assert_eq!(facts.target.health.current(), tree.health());
         assert_eq!(
             subject.target_point(),
-            super::super::resolve_target_coords(&target, &world)
+            super::super::resolve_target_coords(
+                &target,
+                &world.substrate.entities,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref()
+            )
         );
         assert!(
             subject.in_range(),

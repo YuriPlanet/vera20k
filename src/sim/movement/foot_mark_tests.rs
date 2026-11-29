@@ -3,6 +3,7 @@ use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::next_cell_object;
 use crate::util::fixed_math::SimFixed;
 
 /// An unmarked, grounded object out of Limbo at cell (4, 4).
@@ -507,7 +508,17 @@ fn a_list_walk_passes_through_a_listed_landed_jumpjet() {
         ));
     }
     assert!(sim.substrate.occupancy.contains_entity(4, 4, 2));
-    let next = |sim: &Simulation, id| sim.next_cell_object(CellObjectMember::Entity(id));
+    let next = |sim: &Simulation, id| {
+        next_cell_object(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            CellObjectMember::Entity(id),
+        )
+    };
     assert_eq!(next(&sim, 3), Some(CellObjectMember::Entity(2)));
     assert_eq!(next(&sim, 2), Some(CellObjectMember::Entity(1)));
 }

@@ -9,12 +9,14 @@ use crate::rules::object_type::FactoryType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{
     NearbyArgs, NearbyFootprint, NearbyQuery, PassabilityArgs, find_nearby_passable_cell,
     map_owned_radius_cap,
 };
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::world::sim_map_services::map_size_diamond;
 
 impl Simulation {
     /// BuildingClass::SetRallyPoint443860 prepares each factory's cell before
@@ -68,8 +70,7 @@ impl Simulation {
         let bounds = self
             .playfield_bounds
             .ok_or("rally input lacks playfield bounds")?;
-        let size = self
-            .map_size_diamond()
+        let size = map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
             .ok_or("rally input lacks native map dimensions")?;
         let cells = if control.is_none() {
             NativeCellQuery::canonical(terrain)
@@ -145,20 +146,30 @@ impl Simulation {
             i32::from((location.x / 256) as i16),
             i32::from((location.y / 256) as i16),
         );
-        let found = self
-            .nearby_passable_cell(
-                origin,
-                NearbyArgs::plain(
-                    PassabilityArgs {
-                        speed_type: SpeedType::Float,
-                        required_zone_id: None,
-                        movement_zone: MovementZone::Water,
-                        bridge_aware_zone: false,
-                    },
-                    NearbyFootprint::new(5, 5),
-                ),
-            )
-            .unwrap_or((0, 0));
+        let found = nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            origin,
+            NearbyArgs::plain(
+                PassabilityArgs {
+                    speed_type: SpeedType::Float,
+                    required_zone_id: None,
+                    movement_zone: MovementZone::Water,
+                    bridge_aware_zone: false,
+                },
+                NearbyFootprint::new(5, 5),
+            ),
+        )
+        .unwrap_or((0, 0));
         let clicked = (found.0.wrapping_add(2), found.1.wrapping_add(2));
         if clicked == (0, 0) {
             return;
@@ -488,13 +499,31 @@ mod npatch_rally_tests {
             factory: Some(FactoryType::UnitType),
             naval: true,
         };
-        let stock =
-            resolve_rally_cell_click(&cells, &zones, &raw, None, bounds(), (8, 8), 100, false, &naval)
-                .unwrap();
+        let stock = resolve_rally_cell_click(
+            &cells,
+            &zones,
+            &raw,
+            None,
+            bounds(),
+            (8, 8),
+            100,
+            false,
+            &naval,
+        )
+        .unwrap();
         assert!(stock.is_some(), "stock accepts the land click");
-        let npatch =
-            resolve_rally_cell_click(&cells, &zones, &raw, None, bounds(), (8, 8), 100, true, &naval)
-                .unwrap();
+        let npatch = resolve_rally_cell_click(
+            &cells,
+            &zones,
+            &raw,
+            None,
+            bounds(),
+            (8, 8),
+            100,
+            true,
+            &naval,
+        )
+        .unwrap();
         assert_eq!(npatch, None, "a land click is refused");
     }
 }

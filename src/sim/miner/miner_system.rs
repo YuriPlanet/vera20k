@@ -29,6 +29,7 @@ use crate::sim::intern::InternedId;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::movement::ground_pose::{object_get_coords, object_world_z_leptons};
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -864,7 +865,18 @@ fn refinery_staging_cell(sim: &Simulation, rules: &RuleSet, bay: u64) -> Option<
         i32::from((building.position.rx() as i16).wrapping_add(queueing[0] as i16)),
         i32::from((building.position.ry() as i16).wrapping_add(queueing[1] as i16)),
     );
-    sim.nearby_passable_cell(
+    nearby_passable_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
         seed,
         NearbyArgs::plain(
             PassabilityArgs {

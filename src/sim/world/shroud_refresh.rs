@@ -6,8 +6,11 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::{AllocatedCellOrder, ROW_NEIGHBORS};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::intern::InternedId;
 use crate::sim::vision::FogState;
+use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::{pathfinding::PathGrid, vision};
 
 /// The clients on which `HouseClass::IsHumanPlayer @ 0x0050B6F0` passes for
@@ -455,8 +458,7 @@ impl Simulation {
         mut context: UninitContext<'_>,
         notify: &mut dyn FnMut(&mut Self, vision::MapCellNotification, &mut UninitContext<'_>),
     ) {
-        let order = self
-            .map_size_diamond()
+        let order = map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
             .filter(|_| !vision::visit_every_cell())
             .and_then(|(width, _)| {
                 let terrain = context.terrain().or(self.resolved_terrain.as_ref())?;
@@ -1143,7 +1145,9 @@ impl Simulation {
                     trace.discovery_queries.insert(candidate);
                 }
             });
-            if let Some(id) = self.nearest_cell_object(
+            if let Some(id) = nearest_cell_object(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
                 candidate,
                 crate::sim::movement::locomotor::MovementLayer::Ground,
                 None,
@@ -1235,7 +1239,7 @@ impl Simulation {
             .terrain()
             .or(self.resolved_terrain.as_ref())
             .is_none()
-            || self.map_size_diamond().is_none()
+            || map_size_diamond(self.playfield_bounds(), self.playfield_size_height()).is_none()
         {
             return false;
         }
@@ -1290,7 +1294,9 @@ impl Simulation {
     }
 
     pub(super) fn reset_allocated_map_cell_cursor(&mut self) -> bool {
-        let Some((width, _)) = self.map_size_diamond() else {
+        let Some((width, _)) =
+            map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
+        else {
             return false;
         };
         *self.native_allocated_cell_cursor =
@@ -1304,7 +1310,7 @@ impl Simulation {
         &mut self,
         context: &UninitContext<'_>,
     ) -> Option<(u16, u16)> {
-        let (width, _) = self.map_size_diamond()?;
+        let (width, _) = map_size_diamond(self.playfield_bounds(), self.playfield_size_height())?;
         let terrain = context.terrain().or(self.resolved_terrain.as_ref())?;
         let identity = self
             .native_allocated_cell_cursor
@@ -1465,7 +1471,8 @@ impl Simulation {
     /// Tags. AbstractFlags14/1 admits every GameEntity, with no Alive90 gate.
     pub(crate) fn grow_shroud(&mut self, mut context: UninitContext<'_>) {
         let viewers = self.represented_player_maps();
-        if let Some(size) = self.map_size_diamond() {
+        if let Some(size) = map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
+        {
             let cells = context
                 .terrain()
                 .or(self.resolved_terrain.as_ref())
@@ -1625,7 +1632,9 @@ impl Simulation {
             .order()
             .iter()
             .copied()
-            .filter(|house| Some(*house) == current || self.owner_is_human(*house))
+            .filter(|house| {
+                Some(*house) == current || owner_is_human(&self.session, &self.houses, *house)
+            })
             .collect();
         if let Some(current) = current
             && !viewers.contains(&current)
@@ -1650,7 +1659,7 @@ impl Simulation {
     pub(crate) fn human_player_client_set(&self, house: InternedId) -> HumanPlayerClients {
         let control = super::ControlProjection::for_native_view(&self.session, &self.houses);
         if control.uses_player_pointer() {
-            if self.owner_is_human(house) {
+            if owner_is_human(&self.session, &self.houses, house) {
                 HumanPlayerClients::Own(house)
             } else {
                 HumanPlayerClients::None
@@ -1701,7 +1710,7 @@ impl Simulation {
         mut context: UninitContext<'_>,
     ) {
         let in_bounds = |cell: (u16, u16)| {
-            self.map_size_diamond().map_or(
+            map_size_diamond(self.playfield_bounds(), self.playfield_size_height()).map_or(
                 cell.0 < self.fog.width() && cell.1 < self.fog.height(),
                 |(w, h)| {
                     crate::map::playfield::size_diamond_contains(
@@ -1746,16 +1755,17 @@ impl Simulation {
                 self.fog
                     .refresh_regrown_fog_neighbor(viewer, next, cells.as_ref())
             };
-            let in_bounds = self.map_size_diamond().map_or(
-                next.0 < self.fog.width() && next.1 < self.fog.height(),
-                |(w, h)| {
-                    crate::map::playfield::size_diamond_contains(
-                        w,
-                        h,
-                        (next.0 as i16, next.1 as i16),
-                    )
-                },
-            );
+            let in_bounds = map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
+                .map_or(
+                    next.0 < self.fog.width() && next.1 < self.fog.height(),
+                    |(w, h)| {
+                        crate::map::playfield::size_diamond_contains(
+                            w,
+                            h,
+                            (next.0 as i16, next.1 as i16),
+                        )
+                    },
+                );
             if recurse && in_bounds {
                 stack.push((next, 0, begin(self, next)));
             }
@@ -2721,7 +2731,7 @@ impl Simulation {
             .map(|(&owner, _)| owner);
         vision::VisionConfig::new(
             rules,
-            self.map_size_diamond(),
+            map_size_diamond(self.playfield_bounds(), self.playfield_size_height()),
             self.playfield_bounds.is_some(),
             passive_owners,
         )

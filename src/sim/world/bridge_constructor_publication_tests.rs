@@ -2,6 +2,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::cell_content::cell_overlay;
 use serde_json::{Value, json};
 
 fn fixture() -> (
@@ -190,7 +191,15 @@ fn live_bridge_constructor_restores_raised_deck_on_steep_slope() {
     .unwrap();
 
     let terrain = sim.resolved_terrain.as_ref().unwrap();
-    assert_eq!(sim.cell_overlay(anchor).overlay_id, Some(24));
+    assert_eq!(
+        cell_overlay(
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            anchor
+        )
+        .overlay_id,
+        Some(24)
+    );
     assert_eq!(terrain.corrected_high_bridge_deck_level(coord), Some(14));
 }
 

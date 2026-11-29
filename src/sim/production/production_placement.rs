@@ -19,6 +19,9 @@ use super::production_tech::{
 };
 use super::production_types::*;
 use super::wall_placement;
+use crate::sim::world::cell_objects;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::owner_is_human;
 
 pub fn placement_preview_for_owner_with_overlays(
     sim: &Simulation,
@@ -321,7 +324,7 @@ pub(crate) fn place_production_with_overlays<'k>(
             .substrate
             .entities
             .get(entity_id)
-            .and_then(|entity| sim.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
         else {
             return Err(CommandRefusal::Other);
         };
@@ -363,7 +366,7 @@ pub(crate) fn place_production_with_overlays<'k>(
             // then4FB600..FB622 truncates XY into packed CellStruct words.
             // Source: factory_infantry_output native notification controls;
             // a fallback GI can occupy14,15 while radar6 names15,15.
-            if sim.owner_is_human(owner_id)
+            if owner_is_human(&sim.session, &sim.houses, owner_id)
                 && let Some(factory_entity) = sim.substrate.entities.get(producer)
             {
                 let coords = crate::sim::movement::ground_pose::object_get_coords(
@@ -750,7 +753,9 @@ fn evaluate_resolved_building_placement(
         ) {
             // The error variant only labels the refusal for presentation.
             let overlaps_structure = obj.foundation.cell_offsets().into_iter().any(|(dx, dy)| {
-                sim.cell_objects(
+                cell_objects(
+                    &sim.substrate.occupancy,
+                    &sim.terrain_objects,
                     (rx.wrapping_add(dx as u16), ry.wrapping_add(dy as u16)),
                     MovementLayer::Ground,
                 )
@@ -818,7 +823,7 @@ pub fn is_within_build_area(
             continue;
         }
         let provider_owner = sim.interner.resolve(e.owner());
-        let Some(existing) = sim.entity_object_type(e, rules) else {
+        let Some(existing) = entity_object_type(&sim.interner, e, rules) else {
             continue;
         };
         // Ares 3.0 MapClass_CanBuildingTypeBePlacedHere_Ignore 10014890

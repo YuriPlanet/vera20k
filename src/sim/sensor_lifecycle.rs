@@ -14,6 +14,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::Simulation;
+use crate::sim::world::entity_object_type;
 
 /// Ares BuildingExt+4C SensorArrayActiveCounter: Activate (10016D60) counts
 /// every call and adds the sensors only from zero; Deactivate (10016DB0)
@@ -91,7 +92,7 @@ impl Simulation {
         rules: &RuleSet,
     ) -> Option<(InternedId, (u16, u16), u16)> {
         let entity = self.substrate.entities.get(id)?;
-        let object = self.entity_object_type(entity, rules)?;
+        let object = entity_object_type(&self.interner, entity, rules)?;
         Some((
             entity.owner(),
             (entity.position.rx(), entity.position.ry()),

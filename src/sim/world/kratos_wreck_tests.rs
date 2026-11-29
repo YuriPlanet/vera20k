@@ -144,7 +144,16 @@ fn a_wreck_does_not_spin_its_turret() {
         entity.barrel_facing = Some(FacingClass::new(0, 100));
 
         assert_eq!(
-            facing_update(&entity, &sim, &rules, &sim.interner, 0).turret_spins,
+            facing_update(
+                &entity,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                &rules,
+                &sim.interner,
+                0
+            )
+            .turret_spins,
             expected,
             "wreck_ini = {wreck_ini:?}"
         );

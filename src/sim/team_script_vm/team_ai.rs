@@ -30,6 +30,8 @@ use crate::sim::world::Simulation;
 
 use super::{TeamScriptState, TeamTarget, script_action_at};
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::ground_pose::object_distance_to;
+use crate::sim::world::owner_is_human;
 
 /// Script actions 53 and 54 relax the stray distance (`Rules+0x1720`
 /// instead of `+0x171C`) for Regroup and Coordinate_Move.
@@ -478,7 +480,7 @@ impl Simulation {
             .team_type_id
             .is_some_and(|team_type| self.team_script_vm.reinforce(team_type));
         (!team.formed || (!team.full_strength && reinforce))
-            && !(self.owner_is_human(team.owner) && team.has_been_full)
+            && !(owner_is_human(&self.session, &self.houses, team.owner) && team.has_been_full)
     }
 
     /// `0x006E9227..0x006E9299`: a team that recruits
@@ -745,7 +747,7 @@ impl Simulation {
             if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
                 continue;
             }
-            let stray = self.team_stray(team_id, rules);
+            let stray = team_stray(&self.team_script_vm, team_id, rules);
             let mission = entity.mission.effective().known();
             let area_guarding_target =
                 mission == Some(MissionType::AreaGuard) && entity.attack_target.target().is_some();
@@ -991,7 +993,9 @@ impl Simulation {
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             let Some(centre) = crate::sim::movement::ground_pose::target_get_coords(
                 zone.target_kind(),
-                self,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
                 cells.as_ref(),
             ) else {
                 return;
@@ -1075,16 +1079,22 @@ impl Simulation {
             .get(&team_id)
             .is_some_and(|team| team.member_initiated(position, member))
     }
+}
 
-    /// Team `team_id`'s stray distance ([`TeamScriptState::stray`]); `Stray=`
-    /// for a missing team.
-    pub(crate) fn team_stray(&self, team_id: u64, rules: &RuleSet) -> i32 {
-        let vm = &self.team_script_vm;
-        vm.teams
-            .get(&team_id)
-            .map_or(rules.general.stray, |team| team.stray(vm, rules))
-    }
+/// Team `team_id`'s stray distance ([`TeamScriptState::stray`]); `Stray=`
+/// for a missing team.
+pub(crate) fn team_stray(
+    teams: &crate::sim::team_script_vm::TeamScriptVm,
+    team_id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let vm = teams;
+    vm.teams
+        .get(&team_id)
+        .map_or(rules.general.stray, |team| team.stray(vm, rules))
+}
 
+impl Simulation {
     /// A team target's coordinate (`vt+0x48`): a cell's centre at its floor
     /// height (`0x00486840`), else the object's GetCoords
     /// ([`object_get_coords`]): a building's foundation centre
@@ -1094,7 +1104,9 @@ impl Simulation {
         // keeps a Dummy's live coordinate instead of performing a new lookup.
         crate::sim::movement::ground_pose::target_get_coords(
             target.target_kind(),
-            self,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
             self.resolved_terrain
                 .as_ref()
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
@@ -1126,7 +1138,16 @@ impl Simulation {
         target: Option<TeamTarget>,
     ) -> i32 {
         target
-            .and_then(|target| self.object_distance_to(member.stable_id(), target.target_kind()))
+            .and_then(|target| {
+                object_distance_to(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    member.stable_id(),
+                    target.target_kind(),
+                )
+            })
             .unwrap_or(0)
     }
 }

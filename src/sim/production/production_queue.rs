@@ -19,6 +19,7 @@ use super::production_spawn::{
 };
 use super::production_tech::production_category_for_object;
 use super::production_types::*;
+use crate::sim::world::entity_object_type;
 
 /// `owner`'s Available_Money, by house name; 0 for a house that does not
 /// exist.
@@ -90,7 +91,7 @@ pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -
                     "[BUILD-DIAG]   structure '{}' building_up={} factory_type={:?}",
                     ts,
                     e.building_up(),
-                    sim.entity_object_type(e, rules)
+                    entity_object_type(&sim.interner, e, rules)
                         .and_then(|object| object.factory_type())
                 );
             }
@@ -148,7 +149,7 @@ pub fn publish_production_changes(
         if let Some(stable_id) = factory_lifecycle::active_entity_id(sim, owner, visit.category)
             && let Some(entity) = sim.substrate.entities.get(stable_id)
             && entity.category() == EntityCategory::Structure
-            && let Some(object_type) = sim.entity_object_type(entity, rules)
+            && let Some(object_type) = entity_object_type(&sim.interner, entity, rules)
         {
             sim.lifecycle_outputs.emit(
                 crate::sim::world::LifecycleOutput::ProductionBuildingReady {
@@ -261,7 +262,7 @@ pub(in crate::sim) fn exit_produced_object(
             .entities
             .get(producer_id)
             .and_then(|producer| {
-                sim.entity_object_type(producer, rules)
+                entity_object_type(&sim.interner, producer, rules)
                     .map(|object| (producer.owner(), object))
             })
     else {
@@ -793,7 +794,7 @@ fn kick_out_ares_clones(
         return;
     };
     let owner = producer.owner();
-    let Some(producer_type) = sim.entity_object_type(producer, rules) else {
+    let Some(producer_type) = entity_object_type(&sim.interner, producer, rules) else {
         return;
     };
     let factory = producer_type.factory_type();
@@ -805,7 +806,7 @@ fn kick_out_ares_clones(
         .substrate
         .entities
         .get(product_id)
-        .and_then(|product| sim.entity_object_type(product, rules))
+        .and_then(|product| entity_object_type(&sim.interner, product, rules))
     else {
         return;
     };
@@ -836,7 +837,7 @@ fn kick_out_ares_clones(
             sim.substrate
                 .entities
                 .get(id)
-                .and_then(|building| sim.entity_object_type(building, rules))
+                .and_then(|building| entity_object_type(&sim.interner, building, rules))
                 .is_some_and(|source| {
                     if !ext.cloned_at().is_empty() {
                         source.category == ObjectCategory::Building
@@ -907,13 +908,10 @@ fn exit_cloning_vat_copies(
         return;
     };
     let owner = producer.owner();
-    let clones = sim
-        .entity_object_type(producer, rules)
-        .is_some_and(|producer_type| {
-            producer_type.factory_type()
-                == Some(crate::rules::object_type::FactoryType::InfantryType)
-                && !producer_type.cloning
-        });
+    let clones = entity_object_type(&sim.interner, producer, rules).is_some_and(|producer_type| {
+        producer_type.factory_type() == Some(crate::rules::object_type::FactoryType::InfantryType)
+            && !producer_type.cloning
+    });
     if !clones {
         return;
     }
@@ -928,7 +926,7 @@ fn exit_cloning_vat_copies(
     for vat_id in vat_ids {
         let Some((vat_owner, is_cloning_vat)) =
             sim.substrate.entities.get(vat_id).and_then(|vat| {
-                let object = sim.entity_object_type(vat, rules)?;
+                let object = entity_object_type(&sim.interner, vat, rules)?;
                 Some((vat.owner(), object.cloning))
             })
         else {
@@ -1082,7 +1080,7 @@ impl ExitProducer {
     fn of(sim: &Simulation, rules: &RuleSet, producer_id: u64) -> Option<Self> {
         let producer = sim.substrate.entities.get(producer_id)?;
         let house = producer.owner();
-        let object = sim.entity_object_type(producer, rules);
+        let object = entity_object_type(&sim.interner, producer, rules);
         Some(Self {
             house,
             computer: sim

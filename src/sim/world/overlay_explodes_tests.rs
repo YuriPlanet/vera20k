@@ -384,7 +384,8 @@ fn retail_voxel_contact_cap_survives_snapshot_and_piece_retirement() {
     // Match Runtime's native per-Type initialization before a save. The arena
     // starts with no ore classes; native map restore rebuilds all registered
     // classes even on this empty overlay grid (runtime1123 / snapshot2204).
-    let (width, height) = sim.map_size_diamond().unwrap();
+    let (width, height) =
+        map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height()).unwrap();
     sim.ore_growth_state.reset_native_tiberium_classes_for_rect(
         (width as u16, height as u16),
         rules.tiberium_types.len(),

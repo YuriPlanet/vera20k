@@ -65,6 +65,7 @@ use super::substrate::ObjectKind;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::ground_pose;
+use crate::sim::world::world_spawn::entity_object_type;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -223,7 +224,7 @@ impl Simulation {
         let (image, coord) = match kind {
             ObjectKind::Entity => {
                 let entity = self.substrate.entities.get(object)?;
-                let image = named(&self.entity_object_type(entity, rules)?.alpha_image)?;
+                let image = named(&entity_object_type(&self.interner, entity, rules)?.alpha_image)?;
                 let coord = ground_pose::object_get_coords(entity, self.resolved_terrain.as_ref());
                 (image, [coord.x, coord.y, coord.z])
             }
@@ -504,7 +505,7 @@ impl Simulation {
                 return None;
             }
             if let Some(techno) = self.substrate.entities.get(shape.object) {
-                let object = self.entity_object_type(techno, rules);
+                let object = entity_object_type(&self.interner, techno, rules);
                 let cloaking_stages = object.map_or(rules.general.cloaking_stages, |object| {
                     object.cloaking_stages(rules.general.cloaking_stages)
                 });

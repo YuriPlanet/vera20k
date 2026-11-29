@@ -30,6 +30,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::LifecycleOutput;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// An admitted HouseAbandon4FAA10 keeps this registry identity through
@@ -435,7 +436,7 @@ pub(super) fn settle_abandoned(
     if rules.npatch()
         && let Some((owner, category, naval)) = abandoned.entity_id.and_then(|id| {
             let entity = sim.substrate.entities.get(id)?;
-            let ty = sim.entity_object_type(entity, rules)?;
+            let ty = entity_object_type(&sim.interner, entity, rules)?;
             Some((entity.owner(), ty.category, ty.naval))
         })
         && let Some(house) = sim.houses.get_mut(&owner)
@@ -581,7 +582,12 @@ fn refund_abandoned(
                     ),
                 )
             },
-            |entity| (entity.owner(), sim.entity_object_type(entity, rules)),
+            |entity| {
+                (
+                    entity.owner(),
+                    entity_object_type(&sim.interner, entity, rules),
+                )
+            },
         );
     let Some(object) = object else {
         return;
@@ -1233,7 +1239,7 @@ pub(in crate::sim) fn detach_building_production(
     super::factory_ai::detach_all(sim, rules, building, effects);
     let Some((owner, category, factory_rtti)) =
         sim.substrate.entities.get(building).and_then(|entity| {
-            let object = sim.entity_object_type(entity, rules)?;
+            let object = entity_object_type(&sim.interner, entity, rules)?;
             Some((
                 entity.owner(),
                 factory_category_for_building(object)?,

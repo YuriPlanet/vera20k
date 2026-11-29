@@ -19,6 +19,7 @@ use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::{AnimConstructorInput, AnimId, AnimSpawnError, AnimWorldCoord};
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::cell_rect::{CellPassabilityArgs, canonical_cell_ref, check_cell_passability};
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
 use crate::sim::world::{Simulation, SimulationWallRuntimeHost};
@@ -409,7 +410,12 @@ pub(crate) fn mark_cell_passable(
     check_cell_passability(
         &canonical_cell_ref(terrain, cell),
         mark_passability_args(speed, ignore_occupants),
-        &sim.cell_passability_map(),
+        &cell_passability_map(
+            &sim.substrate.raw_cell_occupation,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+        ),
     )
     .admits()
 }

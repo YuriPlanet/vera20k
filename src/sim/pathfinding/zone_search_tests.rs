@@ -14,6 +14,7 @@ use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
 use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
+use crate::sim::movement::foot_path_zone_precheck;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
 
@@ -441,8 +442,20 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         .walk_destination()
         .unwrap();
     assert!(
-        sim.foot_path_zone_precheck(engineer_id, destination, &rules)
-            .expect("native source and destination row query"),
+        foot_path_zone_precheck(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            engineer_id,
+            destination,
+            &rules
+        )
+        .expect("native source and destination row query"),
         "the live Foot precheck admits the supplied map/zone inputs"
     );
     // REPAIR above deliberately bypasses height/direction checks. Exercise

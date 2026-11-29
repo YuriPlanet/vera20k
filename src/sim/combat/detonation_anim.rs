@@ -477,7 +477,11 @@ pub(crate) fn bullet_effects(
                 32
             };
             let (x, y) = super::inviso_scatter::random_direction_coord(
-                world.cell_grid(),
+                crate::sim::world::cell_grid(
+                    world.playfield_bounds(),
+                    world.playfield_size_height(),
+                    world.resolved_terrain.as_ref(),
+                ),
                 &mut world.scenario_rng,
                 placement.x,
                 placement.y,

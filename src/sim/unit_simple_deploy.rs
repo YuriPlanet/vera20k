@@ -10,6 +10,7 @@ use crate::sim::components::{AnimClassSpawnDescriptor, NavTargetRef};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
 pub(crate) fn is_simple_deployer(sim: &Simulation, entity: &GameEntity, rules: &RuleSet) -> bool {
@@ -69,8 +70,7 @@ impl Simulation {
                 .get(id)
                 .ok_or("simple deploy receiver retired")?;
             if entity.is_fully_deployed()
-                && let Some(target) = self
-                    .entity_object_type(entity, rules)
+                && let Some(target) = entity_object_type(&self.interner, entity, rules)
                     .and_then(|object| object.techno_combat().convert_deploy())
                     .cloned()
                 && self.convert_techno_type(id, &target, rules, effects)

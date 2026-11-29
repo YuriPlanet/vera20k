@@ -8,6 +8,7 @@ use super::Simulation;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::combat::combat_weapon;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::movement::{ground_pose, target_cell_coord};
@@ -148,7 +149,9 @@ impl Simulation {
             NavTargetRef::Cell { rx, ry } => Some(target_cell_coord(rx, ry, cells.as_ref())),
             NavTargetRef::Object { id } => ground_pose::target_get_coords(
                 crate::sim::combat::TargetKind::Entity(id),
-                self,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
                 cells.as_ref(),
             ),
         }
@@ -286,21 +289,21 @@ impl Simulation {
                 .resolved_terrain
                 .as_ref()
                 .map_or(cell, |t| t.native_cell_coord(t.native_cell_identity(cell)));
-            if self
-                .nearest_cell_object(
-                    (resolved.0 as u16, resolved.1 as u16),
-                    crate::sim::movement::locomotor::MovementLayer::Ground,
-                    None,
-                )
-                .and_then(|other| self.substrate.entities.get(other))
-                .is_some_and(|other| {
-                    other.spawn_manager.is_some()
-                        || self
-                            .interner
-                            .object_type(other.type_ref(), rules)
-                            .is_some_and(|object| object.spawned)
-                })
-            {
+            if nearest_cell_object(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                (resolved.0 as u16, resolved.1 as u16),
+                crate::sim::movement::locomotor::MovementLayer::Ground,
+                None,
+            )
+            .and_then(|other| self.substrate.entities.get(other))
+            .is_some_and(|other| {
+                other.spawn_manager.is_some()
+                    || self
+                        .interner
+                        .object_type(other.type_ref(), rules)
+                        .is_some_and(|object| object.spawned)
+            }) {
                 return true;
             }
         }

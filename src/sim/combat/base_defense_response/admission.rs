@@ -28,7 +28,9 @@ pub(super) fn destination_cell(
     let coord = crate::sim::movement::nav_target_coordinate(
         crate::sim::components::NavTargetRef::object(entity.stable_id()),
         None,
-        sim,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
         terrain,
         Some((rules, interner)),
     )?;

@@ -107,7 +107,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{SimSoundEvent, Simulation};
-use crate::util::forked::Forked;
 
 /// `BombListClass` (`0x0087F5D8`): the carriers of the live bombs and the
 /// BombVisible countdown. Nothing here is saved: the records live on their
@@ -688,7 +687,13 @@ impl Simulation {
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         let center = target
             .and_then(|target| {
-                crate::sim::movement::ground_pose::target_get_coords(target, self, cells.as_ref())
+                crate::sim::movement::ground_pose::target_get_coords(
+                    target,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    cells.as_ref(),
+                )
             })
             .unwrap_or(crate::sim::components::DriveCoord {
                 x: detonation.impact.x,
@@ -842,7 +847,7 @@ impl Simulation {
     pub(crate) fn bomb_defuse(
         substrate: &mut ObjectSubstrate,
         bombs: &mut BombList,
-        sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
+        sound_events: &mut FrameChannel<SimSoundEvent>,
         carrier: u64,
     ) {
         if bombs.carriers.remove(&carrier)

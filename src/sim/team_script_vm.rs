@@ -51,6 +51,8 @@ mod super_actions;
 mod team_ai;
 mod team_array;
 
+pub(crate) use actions::member_team_is_moving_outside_playfield;
+pub(crate) use team_ai::team_stray;
 use team_array::TeamArray;
 
 #[cfg(all(test, tests_sim_t_z))]

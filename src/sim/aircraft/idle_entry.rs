@@ -72,6 +72,8 @@ use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::owner_is_human;
 
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "idle_entry_tests.rs"]
@@ -377,7 +379,7 @@ fn enter_idle_mode_with(
     let Some(entity) = sim.substrate.entities.get(id) else {
         return false;
     };
-    let Some(object) = sim.entity_object_type(entity, rules) else {
+    let Some(object) = entity_object_type(&sim.interner, entity, rules) else {
         return false;
     };
     let landing = super::landing_base::landing_base(
@@ -399,7 +401,7 @@ fn enter_idle_mode_with(
             .passenger_role()
             .cargo()
             .is_some_and(|cargo| cargo.count() != 0),
-        human: sim.owner_is_human(entity.owner()),
+        human: owner_is_human(&sim.session, &sim.houses, entity.owner()),
         armed: crate::sim::combat::combat_weapon::is_armed(
             entity,
             object,

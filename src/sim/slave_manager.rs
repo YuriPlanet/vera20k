@@ -79,6 +79,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::{OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::miner::CargoBale;
@@ -89,6 +90,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{
     PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, SimSoundEvent, Simulation,
     UninitContext,
@@ -454,7 +456,7 @@ impl Simulation {
     ) {
         let Some((slave_type, count, regen, reload, owner, cell, facing, z)) =
             self.substrate.entities.get(master).and_then(|parent| {
-                let object = self.entity_object_type(parent, rules)?;
+                let object = entity_object_type(&self.interner, parent, rules)?;
                 let slave_type = object.enslaves.as_deref()?;
                 // Enslaves714DD7 uses InfantryType reader67BAC0.
                 let slave_object = rules.object_in_category(
@@ -591,7 +593,7 @@ impl Simulation {
                         self.substrate
                             .entities
                             .get(slave)
-                            .and_then(|entity| self.entity_object_type(entity, rules)),
+                            .and_then(|entity| entity_object_type(&self.interner, entity, rules)),
                         crate::sim::miner::ore_scan::HarvesterKey::ShortScan,
                         rules.general.slave_miner_slave_scan,
                     ),
@@ -722,7 +724,9 @@ impl Simulation {
             let Ok(coord) = crate::sim::movement::nav_target_coordinate(
                 target,
                 Some(slave),
-                self,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
                 self.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ) else {
@@ -793,7 +797,7 @@ impl Simulation {
                         self.substrate
                             .entities
                             .get(master)
-                            .and_then(|entity| self.entity_object_type(entity, rules)),
+                            .and_then(|entity| entity_object_type(&self.interner, entity, rules)),
                         crate::sim::miner::ore_scan::HarvesterKey::LongScan,
                         rules.general.slave_miner_long_scan,
                     ),
@@ -872,7 +876,7 @@ impl Simulation {
                         self.substrate
                             .entities
                             .get(master)
-                            .and_then(|entity| self.entity_object_type(entity, rules)),
+                            .and_then(|entity| entity_object_type(&self.interner, entity, rules)),
                         crate::sim::miner::ore_scan::HarvesterKey::ShortScan,
                         rules.general.slave_miner_short_scan,
                     ),
@@ -944,7 +948,7 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get(master)
-                    .and_then(|entity| self.entity_object_type(entity, rules)),
+                    .and_then(|entity| entity_object_type(&self.interner, entity, rules)),
                 crate::sim::miner::ore_scan::HarvesterKey::LongScan,
                 rules.general.slave_miner_long_scan,
             ));
@@ -971,7 +975,7 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get(master)
-                    .and_then(|entity| self.entity_object_type(entity, rules)),
+                    .and_then(|entity| entity_object_type(&self.interner, entity, rules)),
                 crate::sim::miner::ore_scan::HarvesterKey::ScanCorrection,
                 rules.general.slave_miner_scan_correction,
             ));
@@ -1097,7 +1101,7 @@ impl Simulation {
             .substrate
             .entities
             .get(master)
-            .and_then(|entity| self.entity_object_type(entity, rules));
+            .and_then(|entity| entity_object_type(&self.interner, entity, rules));
         let delay = crate::sim::miner::ore_scan::harvester_value(
             object,
             crate::sim::miner::ore_scan::HarvesterKey::KickDelay,
@@ -1194,7 +1198,9 @@ impl Simulation {
                 crate::sim::movement::nav_target_coordinate(
                     target,
                     Some(master),
-                    self,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
                     self.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )
@@ -1270,7 +1276,18 @@ impl Simulation {
                 search.zone_check_bridge,
             )
         })?;
-        let found = self.nearby_passable_cell(
+        let found = nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             search.seed,
             NearbyArgs {
                 passability: PassabilityArgs {
@@ -1326,7 +1343,7 @@ impl Simulation {
             self.substrate
                 .entities
                 .get(id)
-                .and_then(|entity| self.entity_object_type(entity, rules)),
+                .and_then(|entity| entity_object_type(&self.interner, entity, rules)),
             crate::sim::miner::ore_scan::HarvesterKey::KickDelay,
             rules.general.slave_miner_kick_frame_delay,
         );

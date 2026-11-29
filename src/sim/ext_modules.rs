@@ -81,9 +81,9 @@ use vera20k_wasm_ext::{
 mod actions;
 mod cells;
 mod chains;
-pub mod client_reads;
 mod claims;
 mod client_outbox;
+pub mod client_reads;
 mod control;
 mod decide;
 mod events;
@@ -109,8 +109,8 @@ pub(crate) use client_outbox::CLIENT_FORWARDED_EVENTS;
 pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
 pub(crate) use decide::CommandAdmission;
 use modifiers::{Modifier, ModifierOp, ModifierStore, Stat};
-pub use orders::{CheckedOrder, check_client_order};
 pub(crate) use orders::take_due_orders;
+pub use orders::{CheckedOrder, check_client_order};
 pub(crate) use props::View;
 use props::type_property;
 use rules::check_notify_collision;
@@ -126,6 +126,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::world::{FrameEffects, Simulation};
 
 mod triggers;
+use crate::sim::world::entity_object_type;
 pub(crate) use triggers::ModuleEvent;
 
 /// The frame budget B at most and the mod module's default (RFC 15.4,
@@ -356,7 +357,13 @@ impl PageDigests {
         self.0.resize(len / PAGE, 0);
         let phase = frame as usize % DIGEST_ROTATION;
         let mut page = vec![0u8; PAGE];
-        for (index, digest) in self.0.iter_mut().enumerate().skip(phase).step_by(DIGEST_ROTATION) {
+        for (index, digest) in self
+            .0
+            .iter_mut()
+            .enumerate()
+            .skip(phase)
+            .step_by(DIGEST_ROTATION)
+        {
             if read(index * PAGE, &mut page) {
                 *digest = page_digest(&page);
             }
@@ -583,7 +590,10 @@ impl ExtModules {
     /// instance cannot be copied, so a turn on a fork must not call one; the
     /// forked object pass runs only while no module is loaded.
     pub(crate) fn fork_empty(&self) -> Self {
-        debug_assert!(self.slots.is_empty(), "a world with Wasm modules was forked");
+        debug_assert!(
+            self.slots.is_empty(),
+            "a world with Wasm modules was forked"
+        );
         Self::default()
     }
 
@@ -1243,7 +1253,10 @@ impl SimHost for Host<'_, '_> {
             && let Some(text) = self.reader().property_text(decoded, name)?
         {
             return Ok(match text {
-                Ok(text) => (i64::from(self.sim.ext_modules.ini.intern(&text)), Status::Ok),
+                Ok(text) => (
+                    i64::from(self.sim.ext_modules.ini.intern(&text)),
+                    Status::Ok,
+                ),
                 Err(status) => (0, status),
             });
         }
@@ -1791,7 +1804,7 @@ impl Reader<'_> {
 
     /// An object's property (appendix 7.1).
     fn object_property(&self, entity: &GameEntity, name: &str) -> (i64, Status) {
-        let object = || self.sim.entity_object_type(entity, self.rules);
+        let object = || entity_object_type(&self.sim.interner, entity, self.rules);
         let value = match name {
             "Type" => match object().and_then(|o| self.rules.type_handle(&o.id)) {
                 Some(handle) => type_ref(NAME_TECHNO_TYPE, handle.0),
@@ -2053,9 +2066,8 @@ impl Host<'_, '_> {
         let Some(entity) = sim.substrate.entities.get(id) else {
             return Status::Gone;
         };
-        let Some(strength) = sim
-            .entity_object_type(entity, self.rules)
-            .map(|o| o.strength)
+        let Some(strength) =
+            entity_object_type(&sim.interner, entity, self.rules).map(|o| o.strength)
         else {
             return Status::Refused;
         };
@@ -2118,9 +2130,7 @@ impl Host<'_, '_> {
             return Ok(Status::Gone);
         };
         let drawn = entity.category() == crate::map::entities::EntityCategory::Structure
-            && self
-                .sim
-                .entity_object_type(entity, self.rules)
+            && entity_object_type(&self.sim.interner, entity, self.rules)
                 .is_some_and(|object| object.weapons_factory || object.gate);
         if !drawn {
             return Ok(Status::Unsupported);
@@ -2155,7 +2165,7 @@ impl Host<'_, '_> {
         let Some(entity) = self.sim.entities().get(id) else {
             return Ok(Status::Gone);
         };
-        let own = self.sim.entity_object_type(entity, self.rules);
+        let own = entity_object_type(&self.sim.interner, entity, self.rules);
         let fits = image.is_none_or(|image| {
             own.is_some_and(|own| {
                 own.category == image.category
@@ -2640,7 +2650,9 @@ impl Simulation {
         for slot in &mut self.ext_modules.slots {
             let module = &slot.module;
             slot.digests
-                .refresh(module.memory_len(), frame, |at, page| module.read_memory(at, page));
+                .refresh(module.memory_len(), frame, |at, page| {
+                    module.read_memory(at, page)
+                });
         }
     }
 

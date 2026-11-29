@@ -11,6 +11,8 @@ use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellObjectMember, entity_occupancy_cells};
 use crate::sim::vision::{FoggedDrawKind, FoggedDrawRecord, FrozenBuilding};
+use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::cell_content::next_cell_object;
 
 impl Simulation {
     /// `CellClass::FogCell @ 0x00486A70`: eight height-admitted diagonal
@@ -51,7 +53,13 @@ impl Simulation {
                     .set_cell_object_fogged(viewer, candidate, Some(&cells), true);
                 candidate
             };
-            let mut member = self.cell_objects(candidate, MovementLayer::Ground).next();
+            let mut member = cell_objects(
+                &self.substrate.occupancy,
+                &self.terrain_objects,
+                candidate,
+                MovementLayer::Ground,
+            )
+            .next();
             while let Some(current) = member {
                 if let CellObjectMember::Entity(id) = current {
                     match self
@@ -74,7 +82,15 @@ impl Simulation {
                     }
                 }
                 // FogCell486BA4 reads NextObject after the virtual call.
-                member = self.next_cell_object(current);
+                member = next_cell_object(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    current,
+                );
             }
         }
     }

@@ -19,6 +19,7 @@ use crate::sim::movement::ScatterFlags;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::owner_is_human;
 
 /// Unit+0x68C, the runtime Deploy continuation (not the type's
 /// DeployToFire). `UnitClass::Deploy @ 0x007393C0` raises it when the unit
@@ -160,7 +161,7 @@ pub(crate) fn hunt_deploys(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
     deploys_into(sim, entity, rules).is_some_and(|yard| {
         yard.build_const_eligible()
             || entity.attack_target.target().is_some()
-            || sim.owner_is_human(entity.owner())
+            || owner_is_human(&sim.session, &sim.houses, entity.owner())
     })
 }
 
@@ -290,7 +291,7 @@ pub(crate) fn try_to_deploy(
     // 0x00739372..0x00739394: vt+0x174 Scatter(&ZeroCoord, 0, 0), the Unit
     // receiver's null arm.
     if !has_destination(sim)
-        && !sim.owner_is_human(owner)
+        && !owner_is_human(&sim.session, &sim.houses, owner)
         && let Err(cause) = sim.scatter(
             id,
             None,

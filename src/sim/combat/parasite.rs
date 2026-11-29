@@ -68,6 +68,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::DriveCoord;
 use crate::sim::movement::{ground_pose, target_cell_coord};
 use crate::sim::timer::CdTimer;
@@ -1102,7 +1103,12 @@ impl Simulation {
                 level: None,
                 is_bridge: true,
             },
-            &self.cell_passability_map(),
+            &cell_passability_map(
+                &self.substrate.raw_cell_occupation,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+            ),
         )
         .admits()
     }
@@ -1286,11 +1292,7 @@ impl Simulation {
         // link (the scenario-ended arm has no represented state).
         if eater == expired && eater_health(self, eater) == 0 {
             let frame = self.session.binary_frame();
-            let entity = self
-                .substrate
-                .entities
-                .get_mut(listener)
-                .unwrap();
+            let entity = self.substrate.entities.get_mut(listener).unwrap();
             entity.parasite.eater = None;
             if rules.npatch_fixes() {
                 entity.parasite.end_paralysis(frame);

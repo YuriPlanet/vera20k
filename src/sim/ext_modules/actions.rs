@@ -137,6 +137,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
 /// Atomic action IDs (appendix 5.3 order from 1000; open question 5).
@@ -804,7 +805,13 @@ impl Run<'_, '_, '_, '_> {
             DETACH_ANIM => {
                 let id = self.object(target)?;
                 let anim_type = self.params.id;
-                if anim_type != -1 && self.ctx.rules.anim_type_runtime_key_by_index(anim_type).is_none() {
+                if anim_type != -1
+                    && self
+                        .ctx
+                        .rules
+                        .anim_type_runtime_key_by_index(anim_type)
+                        .is_none()
+                {
                     return invalid(format!("no animation {anim_type}"));
                 }
                 let taken = self
@@ -923,7 +930,7 @@ impl Run<'_, '_, '_, '_> {
             .sim
             .entities()
             .get(id)
-            .and_then(|entity| self.sim.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&self.sim.interner, entity, rules))
             .map(
                 |object| crate::rules::superweapon_type::TechnoTypeReference {
                     category: object.category,
@@ -1066,7 +1073,11 @@ impl Run<'_, '_, '_, '_> {
             return invalid(format!("no animation {index}"));
         }
         let frames = self.params.value2;
-        let target = self.sim.entities().get(id).filter(|entity| entity.lifecycle.object_alive());
+        let target = self
+            .sim
+            .entities()
+            .get(id)
+            .filter(|entity| entity.lifecycle.object_alive());
         let Some(target) = target else {
             return status(Status::Refused);
         };
@@ -1170,7 +1181,7 @@ impl Run<'_, '_, '_, '_> {
             .substrate
             .entities
             .get(id)
-            .and_then(|entity| sim.entity_object_type(entity, rules));
+            .and_then(|entity| entity_object_type(&sim.interner, entity, rules));
         let Some(object) = object.filter(|object| object.trainable) else {
             return status(Status::Refused);
         };

@@ -91,6 +91,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
+use crate::sim::movement::foot_current_coordinate;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
@@ -512,8 +513,7 @@ impl Simulation {
         let Some(infantry) = self.substrate.entities.get(id) else {
             return Ok(C4Arrival::default());
         };
-        let location = self
-            .foot_current_coordinate(id)
+        let location = foot_current_coordinate(&self.substrate.entities, id)
             .map_err(|cause| frame_error(self, cause))?;
         let own_cell = self.resolved_terrain.as_ref().map(|terrain| {
             let cells = NativeCellQuery::canonical(terrain);
@@ -533,8 +533,7 @@ impl Simulation {
         // Native re-reads Location (+0x9C) and the facing (+0x388) after the
         // first blast and Stop_Driver (`0x0051A6D0..0x0051A71D`), and again
         // before each sourceless blast (`0x0051A76C`, `0x0051A7A3`).
-        let location = self
-            .foot_current_coordinate(id)
+        let location = foot_current_coordinate(&self.substrate.entities, id)
             .map_err(|cause| frame_error(self, cause))?;
         let frame = self.session.binary_frame();
         let octant = crate::util::direction_tables::dir_from_facing16(
@@ -580,8 +579,7 @@ impl Simulation {
             self.foot_mark_put(id, rules, registry, effects);
         }
         for _ in 0..2 {
-            let location = self
-                .foot_current_coordinate(id)
+            let location = foot_current_coordinate(&self.substrate.entities, id)
                 .map_err(|cause| frame_error(self, cause))?;
             bridge_state_changed |= self.c4_cell_blast(None, location, rules, registry, effects);
         }
@@ -644,11 +642,17 @@ impl Simulation {
             NavTargetRef::Cell { rx, ry } => TargetKind::Cell(rx, ry),
             NavTargetRef::Object { id } => TargetKind::Entity(id),
         };
-        crate::sim::movement::ground_pose::target_get_coords(target, self, Some(&cells))
-            .is_some_and(|coord| {
-                cells.land_type(cells.lookup_world(coord.x, coord.y))
-                    == i32::from(LandType::Water.as_index())
-            })
+        crate::sim::movement::ground_pose::target_get_coords(
+            target,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            Some(&cells),
+        )
+        .is_some_and(|coord| {
+            cells.land_type(cells.lookup_world(coord.x, coord.y))
+                == i32::from(LandType::Water.as_index())
+        })
     }
 
     /// The planter's `RearmTimer.Start(GetROF(1))` (vt+0x318;

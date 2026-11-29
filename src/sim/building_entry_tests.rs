@@ -17,6 +17,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
+use crate::sim::world::owner_is_human;
 
 const RULES: &str = "\
 [InfantryTypes]
@@ -1415,7 +1416,7 @@ fn a_player_control_only_bio_reactor_owner_does_not_clear_the_seek_latch() {
     house.set_player_control_for_test(true);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));
-    assert!(sim.owner_is_human(owner));
+    assert!(owner_is_human(&sim.session, &sim.houses, owner));
     assert!(!sim.houses[&owner].is_human());
 
     let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 16, 10);
@@ -2967,7 +2968,6 @@ fn ares_armory_unload_kicks_out_its_trainee_on_guard() {
     let area_guard = MissionId::from_known(MissionType::AreaGuard);
     assert!(trainee.mission.current() == area_guard || trainee.mission.queued() == area_guard);
 }
-
 
 /// NPatch #2966 (NPExt changelog item 34): `BuildingClass::CanBeOccupiedBy`
 /// @ 0x00457CE0 refuses any `CanBeOccupied=` building at or below red health

@@ -109,7 +109,12 @@ fn terminal_horizontal_gate_uses_installed_owner_and_retires_with_class() {
             .store_track_head(TrackFamily::Drive, None)
     );
     assert!(
-        !sim.track_reached_destination(
+        !track_reached_destination(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
             1,
             TrackFamily::Drive,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -123,7 +128,12 @@ fn terminal_horizontal_gate_uses_installed_owner_and_retires_with_class() {
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(10, 10)));
     assert!(
-        sim.track_reached_destination(
+        track_reached_destination(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
             1,
             TrackFamily::Drive,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -135,7 +145,12 @@ fn terminal_horizontal_gate_uses_installed_owner_and_retires_with_class() {
     // entire class removes it before the terminal owner-coordinate query.
     sim.substrate.entities.get_mut(1).unwrap().locomotor = None;
     assert!(
-        !sim.track_reached_destination(
+        !track_reached_destination(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
             1,
             TrackFamily::Drive,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -149,7 +164,12 @@ fn terminal_horizontal_gate_uses_installed_owner_and_retires_with_class() {
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(20, 20)));
     assert!(
-        !sim.track_reached_destination(
+        !track_reached_destination(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
             1,
             TrackFamily::Drive,
             crate::rules::ruleset::RuleSet::empty_for_test()
@@ -2395,7 +2415,10 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         *sim.substrate.occupancy =
             crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
         *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
-        assert!(sim.track_survives(tank), "{context}: admitted live Unit");
+        assert!(
+            track_survives(&sim.substrate.entities, tank),
+            "{context}: admitted live Unit"
+        );
         let building = sim.substrate.entities.get(depot).unwrap();
         let center =
             super::super::ground_pose::object_get_coords(building, sim.resolved_terrain.as_ref());

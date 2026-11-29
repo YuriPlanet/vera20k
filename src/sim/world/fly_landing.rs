@@ -2,11 +2,14 @@
 //! The surrounding Mark/Display pair belongs to lifecycle::complete_fly_phase.
 //! Native executable corpus: tools/spatial_oracle/fly_landing_phase.*.
 use super::{Simulation, display_layers::DisplayLayer};
-use crate::map::entities::EntityCategory;
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::{air_movement, ground_pose, locomotor::MovementLayer};
 use crate::sim::scenario_session::ScenarioSession;
@@ -14,6 +17,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::util::fixed_math::SIM_ZERO;
 
 impl Simulation {
@@ -134,7 +138,9 @@ impl Simulation {
         if entity.on_bridge() && !landing {
             return height;
         }
-        let Some(terrain) = terrain else { return height };
+        let Some(terrain) = terrain else {
+            return height;
+        };
         let coord = ground_pose::position_world_coord(&entity.position);
         let cells = NativeCellQuery::canonical(terrain);
         let cell = cells.lookup_world(coord.x, coord.y);
@@ -143,7 +149,9 @@ impl Simulation {
         }
         let rise = match ground_pose::corrected_deck_z(terrain, cell) {
             Some(_) if entity.on_bridge() => return height,
-            Some(deck) => deck.wrapping_sub(ground_pose::query_ground_height(&cells, coord).unwrap_or(0)),
+            Some(deck) => {
+                deck.wrapping_sub(ground_pose::query_ground_height(&cells, coord).unwrap_or(0))
+            }
             None => crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS,
         };
         if height >= rise {
@@ -295,11 +303,12 @@ impl Simulation {
             let cells = NativeCellQuery::canonical(terrain);
             let cell = cells.lookup_world(coord.x, coord.y);
             if cells.flags(cell) & BRIDGE_FLAG_STRUCTURAL != 0
-                && coord.z >= ground_pose::deck_surface_z(
-                    &cells,
-                    cell,
-                    ground_pose::query_ground_height(&cells, coord).unwrap_or(0),
-                )
+                && coord.z
+                    >= ground_pose::deck_surface_z(
+                        &cells,
+                        cell,
+                        ground_pose::query_ground_height(&cells, coord).unwrap_or(0),
+                    )
             {
                 self.substrate
                     .entities
@@ -451,7 +460,9 @@ impl Simulation {
         ) {
             return false;
         }
-        if let Some(other) = self.nearest_cell_object(
+        if let Some(other) = nearest_cell_object(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
             (cell.0 as u16, cell.1 as u16),
             crate::sim::movement::locomotor::MovementLayer::Ground,
             None,
@@ -486,7 +497,12 @@ impl Simulation {
                 level: None,
                 is_bridge: true,
             },
-            &self.cell_passability_map(),
+            &cell_passability_map(
+                &self.substrate.raw_cell_occupation,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+            ),
         )
         .admits()
         {
@@ -580,10 +596,21 @@ impl Simulation {
             id,
             rules,
         );
-        if self.map_size_diamond().is_none() {
+        if map_size_diamond(self.playfield_bounds(), self.playfield_size_height()).is_none() {
             return false;
         }
-        let target = self.nearby_passable_cell(
+        let target = nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             ((coord.x / 256) as i16 as i32, (coord.y / 256) as i16 as i32),
             NearbyArgs::plain(
                 PassabilityArgs {
@@ -1080,7 +1107,9 @@ mod tests {
                     .insert(2);
             }
             assert_eq!(
-                sim.nearest_cell_object(
+                crate::sim::cell_kernel::nearest_cell_object(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
                     (64, 64),
                     crate::sim::movement::locomotor::MovementLayer::Ground,
                     None

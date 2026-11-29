@@ -10,9 +10,13 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::mission::MissionType;
+use crate::sim::movement::estimate_zone_cost_in_query;
 use crate::sim::movement::ground_pose;
+use crate::sim::movement::ground_pose::object_navigation_cell_identity;
+use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
 
 #[cfg(all(test, tests_sim_world_techno))]
@@ -75,9 +79,16 @@ pub(super) fn mission_patrol(
             if let Some(candidate) = candidate
                 && qualifies(sim, id, candidate, weapon, None, limit, rules)
             {
-                let mut post = sim
-                    .object_navigation_cell_identity(id, rules)
-                    .expect("Patrol post requires its navigation cell");
+                let mut post = object_navigation_cell_identity(
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                )
+                .expect("Patrol post requires its navigation cell");
                 sim.substrate
                     .entities
                     .get_mut(id)
@@ -204,14 +215,27 @@ pub(super) fn mission_patrol(
                 set_state(sim, id, 0);
                 return idle(sim, id, rules, ctx);
             };
-            let current = sim
-                .object_navigation_cell_identity(id, rules)
-                .expect("Patrol return navigation cell");
+            let current = object_navigation_cell_identity(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                id,
+                rules,
+            )
+            .expect("Patrol return navigation cell");
             let current_bridge = should_bridge(sim, id, rules);
             let terrain = sim.resolved_terrain.as_ref().expect("Patrol return map");
             let cells = NativeCellQuery::canonical(terrain);
-            let archive_coord = ground_pose::target_get_coords(archive, sim, Some(&cells))
-                .expect("Patrol archive exists");
+            let archive_coord = ground_pose::target_get_coords(
+                archive,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                Some(&cells),
+            )
+            .expect("Patrol archive exists");
             let archive_cell = cells.lookup_world(archive_coord.x, archive_coord.y);
             let post = post(sim, id);
             let post_cost = zone_cost(
@@ -391,15 +415,29 @@ fn should_bridge(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
     if actor.is_some_and(|a| a.category().is_foot() && a.active_tube().is_some()) {
         return false;
     }
-    let navigation = sim
-        .navigation_target_coordinate(NavTargetRef::object(id), None, rules)
-        .expect("Patrol bridge navigation");
+    let navigation = navigation_target_coordinate(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        NavTargetRef::object(id),
+        None,
+        rules,
+    )
+    .expect("Patrol bridge navigation");
     let cells =
         NativeCellQuery::canonical(sim.resolved_terrain.as_ref().expect("Patrol bridge map"));
     let current = actor.map_or_else(
         || {
-            ground_pose::target_get_coords(TargetKind::Entity(id), sim, Some(&cells))
-                .expect("Patrol bridge Terrain")
+            ground_pose::target_get_coords(
+                TargetKind::Entity(id),
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                Some(&cells),
+            )
+            .expect("Patrol bridge Terrain")
         },
         |actor| ground_pose::position_world_coord(&actor.position),
     );
@@ -428,15 +466,31 @@ fn qualifies(
     let TargetKind::Entity(candidate) = candidate else {
         return false;
     };
-    let goal = sim
-        .navigation_target_coordinate(NavTargetRef::object(candidate), None, rules)
-        .expect("Patrol candidate navigation");
+    let goal = navigation_target_coordinate(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        NavTargetRef::object(candidate),
+        None,
+        rules,
+    )
+    .expect("Patrol candidate navigation");
     let goal = ZoneQueryCell::Copied(((goal.x / 256) as i16, (goal.y / 256) as i16));
     let start = post.map_or_else(
         || {
-            let own = sim
-                .navigation_target_coordinate(NavTargetRef::object(id), None, rules)
-                .expect("Patrol actor navigation");
+            let own = navigation_target_coordinate(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                NavTargetRef::object(id),
+                None,
+                rules,
+            )
+            .expect("Patrol actor navigation");
             ZoneQueryCell::Copied(((own.x / 256) as i16, (own.y / 256) as i16))
         },
         ZoneQueryCell::Retained,
@@ -458,8 +512,23 @@ fn zone_cost(
     goal_bridge: bool,
     rules: &RuleSet,
 ) -> i32 {
-    sim.estimate_zone_cost_in_query(id, start, goal, start_bridge, goal_bridge, rules, None)
-        .expect("Patrol zone-cost topology")
+    estimate_zone_cost_in_query(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        id,
+        start,
+        goal,
+        start_bridge,
+        goal_bridge,
+        rules,
+        None,
+    )
+    .expect("Patrol zone-cost topology")
 }
 
 fn bridge_post(
@@ -486,24 +555,34 @@ fn bridge_post(
         );
     //GetZoneID can stamp Dummy before FNPC reads the retained seed.
     let seed = terrain.native_cell_coord(post);
-    let found = sim
-        .nearby_passable_cell(
-            (i32::from(seed.0), i32::from(seed.1)),
-            NearbyArgs {
-                allow_bridge_cells: false,
-                check_height: true,
-                ..NearbyArgs::plain(
-                    PassabilityArgs {
-                        speed_type: object.speed_type,
-                        required_zone_id: zone,
-                        movement_zone: object.movement_zone,
-                        bridge_aware_zone: false,
-                    },
-                    NearbyFootprint::SINGLE,
-                )
-            },
-        )
-        .filter(|cell| *cell != (0, 0))?;
+    let found = nearby_passable_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        (i32::from(seed.0), i32::from(seed.1)),
+        NearbyArgs {
+            allow_bridge_cells: false,
+            check_height: true,
+            ..NearbyArgs::plain(
+                PassabilityArgs {
+                    speed_type: object.speed_type,
+                    required_zone_id: zone,
+                    movement_zone: object.movement_zone,
+                    bridge_aware_zone: false,
+                },
+                NearbyFootprint::SINGLE,
+            )
+        },
+    )
+    .filter(|cell| *cell != (0, 0))?;
     Some(NativeCellQuery::canonical(terrain).lookup((found.0 as i16, found.1 as i16)))
 }
 

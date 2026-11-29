@@ -32,10 +32,12 @@ use crate::sim::house_state::HouseState;
 use crate::sim::infantry::InfantryRuntime;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionTimer};
+use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::rng::SimRng;
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::MaskedX87Chop53;
 
@@ -1371,7 +1373,10 @@ fn install_recorded_anytown_query_state(
         &path,
         terrain,
         &[],
-        fixture.sim.map_size_diamond(),
+        map_size_diamond(
+            fixture.sim.playfield_bounds(),
+            fixture.sim.playfield_size_height(),
+        ),
         *fixture.sim.playfield_bounds,
     );
     // Initial7 is replaced by the native fixture's supplied crop values.
@@ -1690,7 +1695,14 @@ fn run_recorded_handler(
             let pointer = Value::String(format!("0x{:x}", event["args"][0].as_u64().unwrap()));
             let target = fixture.target(&pointer).unwrap();
             assert_eq!(
-                fixture.sim.object_distance_to(fixture.actor, target),
+                object_distance_to(
+                    &fixture.sim.substrate.entities,
+                    &fixture.sim.substrate.voxel_anims,
+                    &fixture.sim.terrain_objects,
+                    fixture.sim.resolved_terrain.as_ref(),
+                    fixture.actor,
+                    target
+                ),
                 Some(signed(&event["result_eax"])),
                 "{name}: original physical distance"
             );
@@ -1703,15 +1715,13 @@ fn run_recorded_handler(
             // The Rescue body is the shared owner
             // (`sim::mission::rescue`), which the Foot dispatcher and the
             // aircraft dispatcher both run.
-            super::MissionHandlerEvaluation::cadence(
-                crate::sim::mission::rescue::mission_rescue(
-                    &mut fixture.sim,
-                    rules,
-                    ctx.overlay_registry,
-                    fixture.actor,
-                    &mut ctx.effects,
-                ),
-            )
+            super::MissionHandlerEvaluation::cadence(crate::sim::mission::rescue::mission_rescue(
+                &mut fixture.sim,
+                rules,
+                ctx.overlay_registry,
+                fixture.actor,
+                &mut ctx.effects,
+            ))
         } else {
             assert_eq!(
                 row["input"]["mission"], 11,
@@ -1954,7 +1964,11 @@ fn original_full_retail_supplied_rescue_gates_compare_distance_and_range_prerequ
             .find(|event| event["kind"] == "math" && event["pc"] == "0x4de0db")
             .unwrap();
         assert_eq!(
-            fixture.sim.object_distance_to(
+            object_distance_to(
+                &fixture.sim.substrate.entities,
+                &fixture.sim.substrate.voxel_anims,
+                &fixture.sim.terrain_objects,
+                fixture.sim.resolved_terrain.as_ref(),
                 fixture.id(&row["before"]["archive"]).unwrap(),
                 fixture
                     .target(&row["input"]["supplied_scanner_result"])

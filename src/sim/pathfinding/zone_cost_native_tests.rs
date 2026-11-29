@@ -3,6 +3,7 @@
 use super::*;
 use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::movement::estimate_zone_cost;
 use crate::sim::pathfinding::{
     PathGrid,
     zone_map::{ZoneGrid, ZoneId},
@@ -411,17 +412,23 @@ fn native_controls_cover_heap_ties_head_admission_and_binary32_costs() {
             );
         }
         sim.zone_grid.as_mut().unwrap().set_hierarchy(graph);
-        let result = sim
-            .estimate_zone_cost(
-                id,
-                start,
-                goal,
-                row["source_bridge"].as_bool().unwrap(),
-                row["target_bridge"].as_bool().unwrap(),
-                &rules,
-                None,
-            )
-            .unwrap();
+        let result = estimate_zone_cost(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            id,
+            start,
+            goal,
+            row["source_bridge"].as_bool().unwrap(),
+            row["target_bridge"].as_bool().unwrap(),
+            &rules,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             i64::from(result),
             row["returned"].as_i64().unwrap(),
@@ -483,17 +490,23 @@ fn physical_fv_candidate_and_fallback_costs_match_four_native_bridge_states() {
             );
         }
         sim.zone_grid.as_mut().unwrap().set_hierarchy(graph);
-        let actual = sim
-            .estimate_zone_cost(
-                id,
-                start,
-                goal,
-                row["source_bridge"].as_bool().unwrap(),
-                row["target_bridge"].as_bool().unwrap(),
-                &rules,
-                None,
-            )
-            .unwrap();
+        let actual = estimate_zone_cost(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            id,
+            start,
+            goal,
+            row["source_bridge"].as_bool().unwrap(),
+            row["target_bridge"].as_bool().unwrap(),
+            &rules,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             i64::from(actual),
             row["cost"].as_i64().unwrap(),

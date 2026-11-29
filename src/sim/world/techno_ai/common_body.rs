@@ -19,11 +19,12 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::movement::foot_is_in_same_zone_as;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
-use crate::util::forked::Forked;
+use crate::sim::world::sim_house_ownership::owner_is_human;
 
 /// The promotion detector of `TechnoClass::AI_Update @ 0x006FA054..0x006FA145`,
 /// run once per live-object visit for every category (the common body is
@@ -42,10 +43,10 @@ use crate::util::forked::Forked;
 /// The interner and the sound channel are written only by a promotion
 /// (`util::forked`).
 fn veterancy_promotion_step(
-    interner: &mut Forked<StringInterner>,
+    interner: &mut StringInterner,
     substrate: &mut ObjectSubstrate,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
     id: u64,
     rules: &RuleSet,
 ) -> Option<crate::sim::combat::veterancy::Promotion> {
@@ -781,7 +782,7 @@ pub(super) fn berserk_step(
 /// [`InvulnerabilityState::update_tint`]: crate::sim::superweapon::invulnerability::InvulnerabilityState::update_tint
 pub(super) fn iron_tint_step(
     session: &ScenarioSession,
-    scenario_rng: &mut Forked<SimRng>,
+    scenario_rng: &mut SimRng,
     substrate: &mut ObjectSubstrate,
     id: u64,
 ) {
@@ -860,7 +861,13 @@ pub(super) fn illegal_target_drop_step(sim: &mut Simulation, id: u64, rules: &Ru
     // (`PointerExpired` clears it first); the Attack handler owns VERA's
     // clear of such a stale target.
     if matches!(target, TargetKind::Entity(_))
-        && crate::sim::combat::resolve_target_coords(&target, sim).is_none()
+        && crate::sim::combat::resolve_target_coords(
+            &target,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+        )
+        .is_none()
     {
         return;
     }
@@ -953,7 +960,13 @@ pub(super) fn target_reach_step(
     // A target that no longer resolves is cleared natively (`PointerExpired`)
     // before this block; the Attack handler owns VERA's clear of it.
     if matches!(target, TargetKind::Entity(_))
-        && crate::sim::combat::resolve_target_coords(&target, sim).is_none()
+        && crate::sim::combat::resolve_target_coords(
+            &target,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+        )
+        .is_none()
     {
         return;
     }
@@ -962,7 +975,21 @@ pub(super) fn target_reach_step(
     // The query needs the map's cells, zones, bounds and size and a Foot's
     // locomotor, which a loaded scenario always has; a fixture without them
     // cannot ask and answers reachable.
-    let reachable = match sim.foot_is_in_same_zone_as(id, target, rules) {
+    let reachable = match foot_is_in_same_zone_as(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.team_script_vm,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        id,
+        target,
+        rules,
+    ) {
         Ok(reachable) => reachable,
         Err(cause) => {
             log::debug!("object {id} cannot ask IsInSameZoneAs: {cause}");
@@ -1051,7 +1078,7 @@ pub(in crate::sim::world) fn allied_target_drops(
         entity,
     )
     .unwrap_or(entity.owner());
-    if sim.owner_is_human(house) {
+    if owner_is_human(&sim.session, &sim.houses, house) {
         return false;
     }
     let Some(obj) = sim.interner.object_type(entity.type_ref(), rules) else {
@@ -1485,7 +1512,7 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
     }
     if let Some(current) = target(sim)
         && sim.session.game_mode_nonzero()
-        && sim.owner_is_human(owner)
+        && owner_is_human(&sim.session, &sim.houses, owner)
         && healer(sim)
         && !allied(sim, current)
     {

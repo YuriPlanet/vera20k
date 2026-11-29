@@ -20,6 +20,7 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::{OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::ground_pose;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
 use crate::sim::world::FrameEffects;
@@ -215,9 +216,12 @@ fn techno_scan_for_tiberium(
     id: u64,
     range: i32,
 ) -> Result<Option<(u16, u16)>, TiberiumImageError> {
-    let Some((x, y, _, _)) =
-        crate::sim::combat::resolve_target_coords(&crate::sim::combat::TargetKind::Entity(id), sim)
-    else {
+    let Some((x, y, _, _)) = crate::sim::combat::resolve_target_coords(
+        &crate::sim::combat::TargetKind::Entity(id),
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+    ) else {
         return Ok(None);
     };
     let own = (x, y);
@@ -343,7 +347,9 @@ pub(crate) fn harvest_reach(sim: &Simulation, rules: &RuleSet, id: u64) -> Optio
     let entity = sim.substrate.entities.get(id)?;
     // `CDQ; AND EDX,0xFF; ADD; SAR 8` (`0x004DCF3E..0x004DCF5D`).
     let cell = crate::util::lepton::lepton_to_cell_packed;
-    let navigation = sim.foot_navigation_coordinate(id).ok()?;
+    let navigation =
+        foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id)
+            .ok()?;
     let source = (i32::from(cell(navigation.x)), i32::from(cell(navigation.y)));
     let cells = NativeCellQuery::canonical(sim.resolved_terrain.as_ref()?);
     // Original4DCF6F queries the source layer for each admitted probe. These

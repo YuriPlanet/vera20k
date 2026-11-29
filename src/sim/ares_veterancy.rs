@@ -7,6 +7,7 @@
 use crate::rules::ares_veterancy::PromotedRank;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::veterancy::{LEVEL_ELITE, LEVEL_UNSAMPLED, LEVEL_VETERAN};
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 impl Simulation {
@@ -50,7 +51,7 @@ impl Simulation {
         // The rank a promotion reached, for the Wasm module `Promoted`.
         let mut promoted = None;
         if cached != LEVEL_UNSAMPLED
-            && let Some(object) = self.entity_object_type(entity, rules)
+            && let Some(object) = entity_object_type(&self.interner, entity, rules)
         {
             let ext = object.ares_veterancy();
             if ext.include_passengers() {
@@ -68,7 +69,7 @@ impl Simulation {
                         .substrate
                         .entities
                         .get(passenger)
-                        .and_then(|entity| self.entity_object_type(entity, rules))
+                        .and_then(|entity| entity_object_type(&self.interner, entity, rules))
                         .is_some_and(|object| object.trainable);
                     if !trainable {
                         continue;
@@ -181,8 +182,7 @@ impl Simulation {
         };
         if entity.category() != crate::map::entities::EntityCategory::Structure
             || (!added && !entity.lifecycle.cell_marked())
-            || !self
-                .entity_object_type(entity, rules)
+            || !entity_object_type(&self.interner, entity, rules)
                 .is_some_and(|object| object.academy().is_academy())
         {
             return;
@@ -234,7 +234,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(academy)
-                .and_then(|building| self.entity_object_type(building, rules))
+                .and_then(|building| entity_object_type(&self.interner, building, rules))
                 .and_then(|building| building.academy().bonus_for(&reference, class))
             else {
                 continue;

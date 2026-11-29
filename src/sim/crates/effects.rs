@@ -16,6 +16,7 @@ use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::veterancy;
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -25,6 +26,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_grid;
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits, distance_3d_leptons};
 
@@ -406,7 +408,11 @@ pub(super) fn apply_tiberium_crate(
     // edi,edi` at `0x00481ECC..0x00481ED1`) — both paths fall into the same
     // `IncreaseTiberium(type, 1)` at `0x00481ED3..0x00481ED8`, so the arm
     // never abandons on the draw.
-    let cell_grid = sim.cell_grid();
+    let cell_grid = crate::sim::world::cell_grid(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.resolved_terrain.as_ref(),
+    );
     let tiberium_count = rules.tiberium_types.len();
     if tiberium_count == 0 {
         // Unpinned defensive edge: with no registered ore type native would
@@ -534,7 +540,11 @@ pub(super) fn apply_explosion_crate(
         // one raw direction draw, no cell snap.
         let distance = sim.scenario_rng.next_range_i32_inclusive(0, 0x200);
         let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
-            sim.cell_grid(),
+            cell_grid(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.resolved_terrain.as_ref(),
+            ),
             &mut sim.scenario_rng,
             center.x,
             center.y,
@@ -884,7 +894,18 @@ pub(super) fn place_unit_crate(
             // `0x0048231E..0x00482366` push `(cell, Type+0x67C, -1, 0, 0, 1,
             // 1, 0, 0, 0, 1, &0, 0, 0)`: the type's SpeedType, zone -1 and
             // MovementZone Normal in the NearbyLocation shape.
-            sim.nearby_passable_cell(
+            nearby_passable_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
                 (i32::from(rx), i32::from(ry)),
                 NearbyArgs::plain(
                     PassabilityArgs {

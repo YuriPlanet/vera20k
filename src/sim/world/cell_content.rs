@@ -8,9 +8,16 @@
 
 use super::Simulation;
 use crate::map::cell_index::NativeCellIdentity;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayCell;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::sim_map_services::cell_grid;
 
 impl Simulation {
     /// AreaDamage48A2C4..48A319 (original gamemd.exe): redraw, clear only
@@ -24,11 +31,14 @@ impl Simulation {
         registry: &crate::rules::overlay_types::OverlayTypeRegistry,
         effects: &mut super::FrameEffects<'_>,
     ) -> bool {
-        if !self
-            .cell_overlay(cell)
-            .overlay_id
-            .and_then(|id| registry.flags(id))
-            .is_some_and(|flags| flags.explodes)
+        if !cell_overlay(
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            cell,
+        )
+        .overlay_id
+        .and_then(|id| registry.flags(id))
+        .is_some_and(|flags| flags.explodes)
         {
             return false;
         }
@@ -59,47 +69,62 @@ impl Simulation {
         self.stop_all_targeting_cell(coord.0, coord.1, rules, effects);
         true
     }
+}
 
-    /// Cell+0x44 overlay index, +0x11E data and +0x50 wall owner of a cell
-    /// already looked up, as Mark (0x005FC570), DestroyOverlay (0x00480CB0),
-    /// ore growth and the bridge writers leave them during play. OverlayGrid
-    /// owns a real cell's; the shared dummy keeps its own index and data.
-    pub(crate) fn cell_overlay(&self, cell: NativeCellIdentity) -> OverlayCell {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return OverlayCell::default();
-        };
-        match cell {
-            NativeCellIdentity::Real(index) => {
-                let c = &terrain.cells()[index];
-                self.overlay_grid
-                    .as_ref()
-                    .map_or_else(OverlayCell::default, |grid| *grid.cell(c.rx, c.ry))
-            }
-            NativeCellIdentity::Dummy => {
-                let (identity, state) = terrain.shared_cell_dummy().overlay_identity_state();
-                OverlayCell {
-                    overlay_id: u8::try_from(identity).ok(),
-                    overlay_data: state,
-                    wall_owner: None,
-                    rubble_building_type: None,
-                }
+/// Cell+0x44 overlay index, +0x11E data and +0x50 wall owner of a cell
+/// already looked up, as Mark (0x005FC570), DestroyOverlay (0x00480CB0),
+/// ore growth and the bridge writers leave them during play. OverlayGrid
+/// owns a real cell's; the shared dummy keeps its own index and data.
+pub(crate) fn cell_overlay(
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    cell: NativeCellIdentity,
+) -> OverlayCell {
+    let Some(terrain) = resolved_terrain else {
+        return OverlayCell::default();
+    };
+    match cell {
+        NativeCellIdentity::Real(index) => {
+            let c = &terrain.cells()[index];
+            overlays.map_or_else(OverlayCell::default, |grid| *grid.cell(c.rx, c.ry))
+        }
+        NativeCellIdentity::Dummy => {
+            let (identity, state) = terrain.shared_cell_dummy().overlay_identity_state();
+            OverlayCell {
+                overlay_id: u8::try_from(identity).ok(),
+                overlay_data: state,
+                wall_owner: None,
+                rubble_building_type: None,
             }
         }
     }
+}
 
+impl Simulation {
     pub fn cell_objects(
         &self,
         cell: (u16, u16),
         layer: MovementLayer,
     ) -> impl Iterator<Item = CellObjectMember> + '_ {
-        self.substrate.occupancy.cell_objects(
-            cell.0,
-            cell.1,
+        cell_objects(
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            cell,
             layer,
-            self.terrain_objects.members_at(cell),
         )
     }
+}
 
+pub fn cell_objects<'w>(
+    occupancy: &'w OccupancyGrid,
+    terrain_objects: &'w TerrainObjectStore,
+    cell: (u16, u16),
+    layer: MovementLayer,
+) -> impl Iterator<Item = CellObjectMember> + 'w {
+    occupancy.cell_objects(cell.0, cell.1, layer, terrain_objects.members_at(cell))
+}
+
+impl Simulation {
     /// `CellClass::GetContent`: the deck list (`+0xE8`) when the cell has a
     /// `BridgeHead` (`+0x140 & 0x100`), otherwise the ground list (`+0xE4`).
     pub(crate) fn native_cell_content(
@@ -111,7 +136,12 @@ impl Simulation {
         } else {
             MovementLayer::Ground
         };
-        self.cell_objects(cell, layer)
+        cell_objects(
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            cell,
+            layer,
+        )
     }
 
     /// `CellClass::ContainsBridge`: the cell's `BridgeHead` flag.
@@ -132,64 +162,105 @@ impl Simulation {
     /// `Tactical::PickObjectAtScreenPoint @ 0x006DA380` falls back to when no
     /// registered object is near the point (`0x006DA4B8..0x006DA4FB`).
     pub fn first_ground_cell_object(&self, cell: (u16, u16)) -> Option<CellObjectMember> {
-        self.cell_objects(cell, MovementLayer::Ground).next()
+        cell_objects(
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            cell,
+            MovementLayer::Ground,
+        )
+        .next()
     }
+}
 
-    pub(crate) fn cell_object_list_location(
-        &self,
-        object: CellObjectMember,
-    ) -> Option<((u16, u16), MovementLayer)> {
-        match object {
-            CellObjectMember::Entity(id) => {
-                let entity = self.substrate.entities.get(id)?;
-                let cell = (entity.position.rx(), entity.position.ry());
-                // Object+30 links the list the object's Mark put it in, which
-                // follows the object's own layer query, not its path layer:
-                // a landed Jumpjet is listed on the ground.
-                let layer = self.substrate.occupancy.listed_layer(cell.0, cell.1, id)?;
-                entity.lifecycle.cell_marked().then_some((cell, layer))
+pub(crate) fn cell_object_list_location(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    object: CellObjectMember,
+) -> Option<((u16, u16), MovementLayer)> {
+    match object {
+        CellObjectMember::Entity(id) => {
+            let entity = entities.get(id)?;
+            let cell = (entity.position.rx(), entity.position.ry());
+            // Object+30 links the list the object's Mark put it in, which
+            // follows the object's own layer query, not its path layer:
+            // a landed Jumpjet is listed on the ground.
+            let layer = occupancy.listed_layer(cell.0, cell.1, id)?;
+            entity.lifecycle.cell_marked().then_some((cell, layer))
+        }
+        CellObjectMember::Terrain(id) => {
+            let terrain = terrain_objects.objects().get(&id)?;
+            if !terrain.is_live() {
+                return None;
             }
-            CellObjectMember::Terrain(id) => {
-                let terrain = self.terrain_objects.objects().get(&id)?;
-                if !terrain.is_live() {
-                    return None;
-                }
-                // CellAddContent47E8D2 appends Buildings to the actual Cell
-                // list; FogCell486BA4/contact483495 follow Object+30. The
-                // list identity of an alias differs from Get_Cell_Packed.
-                let (x, y) = terrain.cell();
-                let cell = self
-                    .cell_grid()
-                    .canonical_coord(i32::from(x), i32::from(y))?;
-                Some((cell, MovementLayer::Ground))
-            }
+            // CellAddContent47E8D2 appends Buildings to the actual Cell
+            // list; FogCell486BA4/contact483495 follow Object+30. The
+            // list identity of an alias differs from Get_Cell_Packed.
+            let (x, y) = terrain.cell();
+            let cell = cell_grid(playfield_bounds, playfield_size_height, resolved_terrain)
+                .canonical_coord(i32::from(x), i32::from(y))?;
+            Some((cell, MovementLayer::Ground))
         }
     }
+}
 
+impl Simulation {
     /// Read Object+30 at the caller's before/after-hit continuation. Movement
     /// replaces the link; a found removal clears it. Never retain a snapshot
     /// of all targets across a synchronous receiver.
     pub(crate) fn next_cell_object(&self, object: CellObjectMember) -> Option<CellObjectMember> {
-        if let CellObjectMember::Terrain(id) = object {
-            // A non-head Terrain bypassed by PointerExpired5F5262 can
-            // retain Next after Limbo (RemoveContent47EAF7). An after-hit
-            // walker still follows that retained Terrain successor.
-            if let Some(next) = self.terrain_objects.next_in_cell(id) {
-                return Some(CellObjectMember::Terrain(next));
-            }
-        }
-        let (cell, layer) = self.cell_object_list_location(object)?;
-        if matches!(object, CellObjectMember::Terrain(_)) {
-            // The represented Terrain-before-Techno subsequence ends at
-            // the first appended Building on a live object's ground list.
-            return self
-                .substrate
-                .occupancy
-                .first_building_on_layer(cell.0, cell.1, layer)
-                .map(CellObjectMember::Entity);
-        }
-        let mut members = self.cell_objects(cell, layer);
-        members.find(|candidate| *candidate == object)?;
-        members.next()
+        next_cell_object(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            object,
+        )
     }
+}
+
+/// Read Object+30 at the caller's before/after-hit continuation. Movement
+/// replaces the link; a found removal clears it. Never retain a snapshot
+/// of all targets across a synchronous receiver.
+pub(crate) fn next_cell_object(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    object: CellObjectMember,
+) -> Option<CellObjectMember> {
+    if let CellObjectMember::Terrain(id) = object {
+        // A non-head Terrain bypassed by PointerExpired5F5262 can
+        // retain Next after Limbo (RemoveContent47EAF7). An after-hit
+        // walker still follows that retained Terrain successor.
+        if let Some(next) = terrain_objects.next_in_cell(id) {
+            return Some(CellObjectMember::Terrain(next));
+        }
+    }
+    let (cell, layer) = cell_object_list_location(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        entities,
+        terrain_objects,
+        terrain,
+        object,
+    )?;
+    if matches!(object, CellObjectMember::Terrain(_)) {
+        // The represented Terrain-before-Techno subsequence ends at
+        // the first appended Building on a live object's ground list.
+        return occupancy
+            .first_building_on_layer(cell.0, cell.1, layer)
+            .map(CellObjectMember::Entity);
+    }
+    let mut members = cell_objects(occupancy, terrain_objects, cell, layer);
+    members.find(|candidate| *candidate == object)?;
+    members.next()
 }

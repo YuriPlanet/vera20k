@@ -46,6 +46,7 @@ use crate::sim::movement::ground_pose;
 use crate::sim::rng::SimRng;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::util::native_x87::NativeF64Bits;
 
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -477,7 +478,7 @@ impl Simulation {
         object: Option<&ObjectType>,
     ) -> Option<DriveCoord> {
         let (Some((width, height)), Some(bounds), Some([_, _, span, _])) = (
-            self.map_size_diamond(),
+            map_size_diamond(self.playfield_bounds(), self.playfield_size_height()),
             *self.playfield_bounds,
             self.map_rect(),
         ) else {
@@ -678,7 +679,13 @@ impl Simulation {
                             .resolved_terrain
                             .as_ref()
                             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                        ground_pose::target_get_coords(TargetKind::from(cell), self, cells.as_ref())
+                        ground_pose::target_get_coords(
+                            TargetKind::from(cell),
+                            &self.substrate.entities,
+                            &self.substrate.voxel_anims,
+                            &self.terrain_objects,
+                            cells.as_ref(),
+                        )
                     })
                     .unwrap_or(NULL_COORD);
             }
@@ -708,8 +715,14 @@ impl Simulation {
                 Some(target) => (!locked).then(|| {
                     let cells =
                         terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                    let at = ground_pose::target_get_coords(target, self, cells.as_ref())
-                        .unwrap_or(owner);
+                    let at = ground_pose::target_get_coords(
+                        target,
+                        &self.substrate.entities,
+                        &self.substrate.voxel_anims,
+                        &self.terrain_objects,
+                        cells.as_ref(),
+                    )
+                    .unwrap_or(owner);
                     crate::util::direction_tables::facing16_between(
                         [owner.x, owner.y],
                         [at.x, at.y],

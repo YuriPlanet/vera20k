@@ -12,6 +12,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::sim_house_ownership::owner_is_human;
 
 fn bound_retail_rules(
     patch: Option<&crate::rules::ini_parser::IniFile>,
@@ -1068,7 +1069,10 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
                 prior["session_mode"].as_u64().unwrap() != 0,
             ),
         );
-        assert_eq!(json!(world.owner_is_human(owner)), prior["owner_human"]);
+        assert_eq!(
+            json!(owner_is_human(&world.session, &world.houses, owner)),
+            prior["owner_human"]
+        );
 
         // Import all streams AFTER ordinary fixture startup. No seeded-Rust
         // output or guessed constructor state supplies a native comparison.

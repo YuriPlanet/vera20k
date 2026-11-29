@@ -16,6 +16,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_kernel::CellQueryPoint;
+use crate::sim::cell_kernel::nearest_cell_object_from;
 use crate::sim::docking::bunker_link;
 use crate::sim::movement;
 use crate::sim::movement::ScatterFlags;
@@ -248,7 +249,9 @@ fn arrived_and_stopped(sim: &Simulation, building_id: u64, unit_id: u64) -> bool
 /// ground-list `Find_Nearest_Object` (`0x0047C3D0`) to
 /// [`OCCUPY_SCAN_POINT`], the bunker excluded.
 fn occupy_cell_object(sim: &Simulation, building_id: u64, cell: (u16, u16)) -> Option<u64> {
-    sim.nearest_cell_object_from(
+    nearest_cell_object_from(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
         cell,
         OCCUPY_SCAN_POINT,
         MovementLayer::Ground,

@@ -65,6 +65,7 @@ use crate::sim::combat::combat_weapon::is_ally_by_object;
 use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{TargetKind, UnderAttackEvent, resolve_target_coords};
 use crate::sim::mission::MissionType;
+use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 
 impl Simulation {
@@ -88,7 +89,12 @@ impl Simulation {
         if obj.insignificant || obj.is_1x1_with_undeploy() {
             return;
         }
-        let Some((rx, ry, _, _)) = resolve_target_coords(&TargetKind::Entity(id), self) else {
+        let Some((rx, ry, _, _)) = resolve_target_coords(
+            &TargetKind::Entity(id),
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+        ) else {
             return;
         };
         let ping = UnderAttackEvent {
@@ -130,7 +136,12 @@ impl Simulation {
         let obj = self.object_type(building.type_ref(), rules)?;
         // The radar cell is the building's GetCoords (vt+0x48, `0x00447AC0`,
         // the foundation centre; `0x004F94AE`, `0x004F950E`, `0x004F956A`).
-        let (rx, ry, _, _) = resolve_target_coords(&TargetKind::Entity(id), self)?;
+        let (rx, ry, _, _) = resolve_target_coords(
+            &TargetKind::Entity(id),
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+        )?;
         let ping = (!obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
             rx,
             ry,
@@ -175,7 +186,7 @@ impl Simulation {
         {
             return ping;
         }
-        let human = self.owner_is_human(building.owner());
+        let human = owner_is_human(&self.session, &self.houses, building.owner());
         if source_category == EntityCategory::Aircraft
             || (human && !rules.general.player_return_fire)
         {

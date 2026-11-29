@@ -568,6 +568,9 @@ mod sim_navigation_rebuild;
 mod sim_object_admission;
 mod sim_state_access;
 
+pub(crate) use cell_content::cell_objects;
+pub(crate) use cell_content::cell_overlay;
+pub(crate) use cell_content::next_cell_object;
 pub use sim_events::AllianceEva;
 pub use sim_events::AresTechCaptureLines;
 pub use sim_events::AresUnitLostLine;
@@ -576,6 +579,10 @@ pub use sim_events::FireOriginSnapshot;
 pub use sim_events::SimFireEvent;
 pub use sim_events::SimSoundEvent;
 pub use sim_events::TriggerSoundTarget;
+pub(crate) use sim_house_ownership::owner_is_human;
+pub(crate) use sim_map_services::cell_grid;
+pub(crate) use sim_map_services::map_size_diamond;
+pub(crate) use world_spawn::entity_object_type;
 
 /// Named observations of the three native RNG authorities. Main is an owned
 /// coherent boundary because retained playback may draw on another thread.

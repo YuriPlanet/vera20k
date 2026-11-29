@@ -53,6 +53,7 @@ use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
 
 use super::production_sell::{SellOrder, sell_back, undeploys};
+use crate::sim::world::entity_object_type;
 
 /// A building's repair byte, `BuildingClass+0x6E8`: the repair step pays for
 /// each `RepairStep=` of health while it is on. The constructor clears it;
@@ -300,7 +301,7 @@ fn wrench_admits(sim: &Simulation, rules: &RuleSet, id: u64, require_damage: boo
     if entity.category() != EntityCategory::Structure || entity.health.current() == 0 {
         return false;
     }
-    let Some(object) = sim.entity_object_type(entity, rules) else {
+    let Some(object) = entity_object_type(&sim.interner, entity, rules) else {
         return false;
     };
     object.click_repairable

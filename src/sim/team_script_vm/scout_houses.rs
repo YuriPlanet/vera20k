@@ -3,6 +3,7 @@
 use super::{FrameEffects, NearbyArgs, NearbyFootprint, PassabilityArgs, RuleSet, Simulation};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::position_world_coord;
 
@@ -93,7 +94,18 @@ impl Simulation {
                         .and_then(|entity| self.object_type(entity.type_ref(), rules))
                         .map(|object| object.speed_type);
                     let cell = speed.and_then(|speed_type| {
-                        self.nearby_passable_cell(
+                        nearby_passable_cell(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            &self.substrate.occupancy,
+                            &self.substrate.raw_cell_occupation,
+                            &self.substrate.entities,
+                            &self.terrain_objects,
+                            self.zone_grid.as_ref(),
+                            self.path_grid.as_deref(),
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            self.session.binary_frame(),
                             seed,
                             NearbyArgs::plain(
                                 PassabilityArgs {

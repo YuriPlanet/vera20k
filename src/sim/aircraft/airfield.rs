@@ -6,6 +6,7 @@
 
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::movement::ground_pose;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -191,7 +192,18 @@ impl Simulation {
                 false,
             )
         });
-        self.nearby_passable_cell(
+        nearby_passable_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             (i32::from(seed.0), i32::from(seed.1)),
             NearbyArgs::plain(
                 PassabilityArgs {

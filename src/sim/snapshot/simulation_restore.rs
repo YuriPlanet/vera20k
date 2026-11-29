@@ -10,6 +10,7 @@ use super::object_references::{
 };
 use super::{SnapshotMapRestoreOutput, SnapshotRestoreError, SnapshotTerrainAssetPreparation};
 use crate::sim::world::Simulation;
+use crate::sim::world::map_size_diamond;
 
 impl Simulation {
     /// An ordinary player-file load re-anchors object-owned clocks after the
@@ -304,7 +305,11 @@ impl Simulation {
                 }
             }
         }
-        let cell_grid = self.cell_grid();
+        let cell_grid = crate::sim::world::cell_grid(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.resolved_terrain.as_ref(),
+        );
         self.terrain_objects.configure_cell_grid(cell_grid);
         self.houses.configure_cell_grid(cell_grid);
         self.terrain_objects
@@ -627,11 +632,12 @@ impl Simulation {
         // app callback binds retail assets and can consume only this candidate's
         // Main draws; legacy/headless callers already carry their catalogs.
         if let Some(prepare_terrain_assets) = prepare_terrain_assets {
-            let (size_width, _) = self.map_size_diamond().ok_or(
-                SnapshotRestoreError::MissingMapAuthorityComponent {
-                    component: "Map Size",
-                },
-            )?;
+            let (size_width, _) =
+                map_size_diamond(self.playfield_bounds(), self.playfield_size_height()).ok_or(
+                    SnapshotRestoreError::MissingMapAuthorityComponent {
+                        component: "Map Size",
+                    },
+                )?;
             prepare_terrain_assets(
                 self.resolved_terrain
                     .as_mut()

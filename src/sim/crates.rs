@@ -58,11 +58,13 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::cell_rect::cell_is_in_playfield_height_aware;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 pub use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::overlay_mark_host::{OverlayRecalc, SimulationMarkHost};
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_grid;
 
 /// Retry budget inside one placer call. Every attempt spends its two draws
 /// whether or not the cell works out; after this many failures the call gives up
@@ -585,7 +587,12 @@ enum CrateMarkCellRef {
 fn resolve_crate_mark_cell(sim: &Simulation, cell: (i16, i16)) -> CrateMarkCellRef {
     let x = i32::from(cell.0);
     let y = i32::from(cell.1);
-    if let Some((rx, ry)) = sim.cell_grid().canonical_coord(x, y)
+    if let Some((rx, ry)) = cell_grid(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.resolved_terrain.as_ref(),
+    )
+    .canonical_coord(x, y)
         && sim
             .resolved_terrain
             .as_ref()
@@ -645,7 +652,12 @@ fn crate_surface_at(sim: &Simulation, cell: (u16, u16)) -> CrateSurface {
 }
 
 fn crate_surface_at_packed(sim: &Simulation, cell: (i32, i32)) -> CrateSurface {
-    let Some((rx, ry)) = sim.cell_grid().canonical_coord(cell.0, cell.1) else {
+    let Some((rx, ry)) = cell_grid(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.resolved_terrain.as_ref(),
+    )
+    .canonical_coord(cell.0, cell.1) else {
         return CrateSurface::Land;
     };
     crate_surface_at(sim, (rx, ry))
@@ -666,7 +678,18 @@ fn snap_to_passable(
     // CellRect passability (caller PlaceCrateAtRandomCell @ 0x0056BD40), and
     // PlaceCrateAtRandomCell initializes the reference to the engine zero
     // cell, which FNPC @ 0x0056DC20 reads as "no target": the plain shape.
-    sim.nearby_passable_cell(
+    nearby_passable_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
         drawn,
         NearbyArgs::plain(
             PassabilityArgs {

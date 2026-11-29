@@ -199,7 +199,9 @@ impl PatrolHost for WorldPatrol<'_> {
         let coord = nav_target_coordinate(
             self.nav().expect("Patrol state1 NavCom"),
             Some(self.id),
-            self.sim,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
             self.sim.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )

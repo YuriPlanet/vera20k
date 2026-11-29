@@ -73,6 +73,7 @@ use crate::sim::movement::ground_pose::object_location;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// String `0x00824E4C`.
@@ -402,7 +403,7 @@ impl Simulation {
                 return;
             };
             if !actor.category().is_foot()
-                || self.entity_object_type(actor, rules).is_none_or(|kind| {
+                || entity_object_type(&self.interner, actor, rules).is_none_or(|kind| {
                     matches!(
                         kind.driver_rules().operator(),
                         crate::rules::ares_driver::OperatorRequirement::None

@@ -8,6 +8,7 @@ use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER};
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, UninitContext};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X, MaskedX87Ordering as Ordering, NativeF32Bits, NativeF64Bits,
@@ -68,7 +69,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(event.target_id)
-                .and_then(|target| self.entity_object_type(target, rules))
+                .and_then(|target| entity_object_type(&self.interner, target, rules))
                 .map_or(0, |kind| kind.techno_combat().self_healing().combat_delay());
             if delay > 0
                 && let Some(target) = self.substrate.entities.get_mut(event.target_id)
@@ -99,7 +100,7 @@ impl Simulation {
         let Some(target) = self.substrate.entities.get(event.target_id) else {
             return;
         };
-        let Some(kind) = self.entity_object_type(target, rules) else {
+        let Some(kind) = entity_object_type(&self.interner, target, rules) else {
             return;
         };
         //1004AC25: positive Verses cutoff, not an absolute-value test.
@@ -254,7 +255,7 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return false;
         };
-        let Some(kind) = self.entity_object_type(actor, rules) else {
+        let Some(kind) = entity_object_type(&self.interner, actor, rules) else {
             return false;
         };
         //100434D8..100434F7 tests WhatAmI==2 (Aircraft41C180), not
@@ -300,7 +301,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(building)
-                    .and_then(|building| self.entity_object_type(building, rules))
+                    .and_then(|building| entity_object_type(&self.interner, building, rules))
                     .is_some_and(|kind| kind.weapons_factory && !kind.naval)
             {
                 return false;
@@ -367,7 +368,7 @@ impl Simulation {
             .substrate
             .entities
             .get(target)
-            .and_then(|actor| self.entity_object_type(actor, rules))
+            .and_then(|actor| entity_object_type(&self.interner, actor, rules))
             .map(|kind| kind.driver_rules().operator());
         let passengers = || {
             self.substrate
@@ -404,7 +405,7 @@ impl Simulation {
                     self.substrate
                         .entities
                         .get(passenger)
-                        .and_then(|actor| self.entity_object_type(actor, rules))
+                        .and_then(|actor| entity_object_type(&self.interner, actor, rules))
                         .is_some_and(|kind| {
                             types.iter().any(|required| {
                                 required.category == kind.category

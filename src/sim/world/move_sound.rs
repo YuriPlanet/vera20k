@@ -11,7 +11,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
-use crate::util::forked::Forked;
 
 /// Foot+0x53C and signed dword+0x540. The sound may have finished (or playback
 /// may have been rejected) while the latch remains set. Device state must
@@ -54,9 +53,9 @@ impl Simulation {
     pub(super) fn tick_move_sound_after_process(
         interner: &StringInterner,
         session: &ScenarioSession,
-        main_rng: &mut Forked<SimRng>,
+        main_rng: &mut SimRng,
         substrate: &mut ObjectSubstrate,
-        sound_events: &mut Forked<FrameChannel<SimSoundEvent>>,
+        sound_events: &mut FrameChannel<SimSoundEvent>,
         houses: &Houses,
         stable_id: u64,
         body_frame_before_process: u32,

@@ -8,6 +8,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::components::{FootPathQueue, NavTargetRef};
 use crate::sim::movement::FacingClass;
 use crate::sim::pathfinding::code2_multiplier;
+use crate::sim::world::cell_objects;
 use crate::util::fixed_math::SIM_ONE;
 
 const NORTH: u8 = 0;
@@ -89,7 +90,13 @@ fn a_building_jams_and_an_empty_cell_clears() {
     let mut sim = arena(&rules);
     let hut = spawn(&mut sim, &rules, "HUT", (11, 10));
     assert_eq!(
-        sim.cell_objects((11, 10), MovementLayer::Ground).next(),
+        cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            (11, 10),
+            MovementLayer::Ground
+        )
+        .next(),
         Some(CellObjectMember::Entity(hut))
     );
 

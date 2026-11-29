@@ -3,6 +3,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::movement::FacingClass;
 use crate::sim::world::TickResult;
 
@@ -1158,20 +1159,30 @@ fn a_computer_yard_deploy_sends_its_ground_force_to_the_base() {
         let origin = sim.houses[&owner].base_origin();
         let frame = sim.session.binary_frame();
         sim.session.set_binary_frame_for_test(deploy_frame);
-        let destination = sim
-            .nearby_passable_cell(
-                (i32::from(origin.0), i32::from(origin.1)),
-                crate::sim::find_nearby_cell::NearbyArgs::plain(
-                    crate::sim::find_nearby_cell::PassabilityArgs {
-                        speed_type: crate::rules::locomotor_type::SpeedType::Foot,
-                        required_zone_id: None,
-                        movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-                        bridge_aware_zone: false,
-                    },
-                    crate::sim::find_nearby_cell::NearbyFootprint::new(4, 4),
-                ),
-            )
-            .map(|(x, y)| NavTargetRef::cell(x + 1, y + 1));
+        let destination = nearby_passable_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            (i32::from(origin.0), i32::from(origin.1)),
+            crate::sim::find_nearby_cell::NearbyArgs::plain(
+                crate::sim::find_nearby_cell::PassabilityArgs {
+                    speed_type: crate::rules::locomotor_type::SpeedType::Foot,
+                    required_zone_id: None,
+                    movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                    bridge_aware_zone: false,
+                },
+                crate::sim::find_nearby_cell::NearbyFootprint::new(4, 4),
+            ),
+        )
+        .map(|(x, y)| NavTargetRef::cell(x + 1, y + 1));
         sim.session.set_binary_frame_for_test(frame);
         let entity = |id| sim.substrate.entities.get(id).unwrap();
         let ordered = |id| {

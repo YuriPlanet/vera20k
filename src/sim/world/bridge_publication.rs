@@ -36,6 +36,7 @@ mod ordinary_publication;
 
 pub(crate) use ordinary_publication::{damage_ordinary, repair_from_engineer};
 
+use crate::sim::world::cell_content::cell_overlay;
 #[cfg(test)]
 pub(in crate::sim::world) use ordinary_publication::tests::{
     ready_engineer, ready_repair_fixture, repair_frame,
@@ -100,7 +101,12 @@ pub(super) fn run_state_machine(
             None => return BodyResult::no_change(),
         }
     };
-    let overlay = sim.cell_overlay(anchor).overlay_id;
+    let overlay = cell_overlay(
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        anchor,
+    )
+    .overlay_id;
     // Residual: ApplyDamageToCell 0x00587180 also admits a state machine by
     // a middle tile, and neither driver tests the anchor overlay before its
     // +11E switch. This gate keeps the pre-existing concrete behavior for
@@ -201,7 +207,12 @@ impl BridgePublicationHost for LivePublication<'_> {
         self.terrain().native_cell_flags(cell)
     }
     fn state(&self, cell: Cell) -> u8 {
-        self.sim.cell_overlay(cell).overlay_data
+        cell_overlay(
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            cell,
+        )
+        .overlay_data
     }
     fn write_flags(&mut self, cell: Cell, flags: u32) {
         self.sim

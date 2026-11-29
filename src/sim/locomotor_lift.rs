@@ -70,6 +70,8 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::world::cell_objects;
+use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// Magnetron shot admission compares signed Bullet strength to the current
@@ -821,9 +823,23 @@ impl Simulation {
         else {
             return DroppedImpact::default();
         };
-        let mut first = self.cell_objects((rx, ry), MovementLayer::Ground).next();
+        let mut first = cell_objects(
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            (rx, ry),
+            MovementLayer::Ground,
+        )
+        .next();
         if first == Some(CellObjectMember::Entity(id)) {
-            first = self.next_cell_object(CellObjectMember::Entity(id));
+            first = next_cell_object(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                CellObjectMember::Entity(id),
+            );
         }
         let Some(first) = first else {
             return DroppedImpact::default();
@@ -870,7 +886,15 @@ impl Simulation {
             if victim == id {
                 break;
             }
-            cursor = self.next_cell_object(member);
+            cursor = next_cell_object(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                member,
+            );
             let Some(owner) = self.substrate.entities.get(id) else {
                 return;
             };

@@ -35,18 +35,17 @@ pub(super) enum ComponentOrigin {
     Runtime,
 }
 
-impl Simulation {
-    /// Actual receiver's constructor type; unlike the name-only convenience
-    /// lookup, this preserves GetTechnoType's class registry (Infantry51FAF0).
-    pub fn entity_object_type<'r>(
-        &self,
-        entity: &GameEntity,
-        rules: &'r RuleSet,
-    ) -> Option<&'r ObjectType> {
-        self.interner
-            .object_type_in_category(entity.type_ref(), entity.category().into(), rules)
-    }
+/// Actual receiver's constructor type; unlike the name-only convenience
+/// lookup, this preserves GetTechnoType's class registry (Infantry51FAF0).
+pub fn entity_object_type<'r>(
+    interner: &StringInterner,
+    entity: &GameEntity,
+    rules: &'r RuleSet,
+) -> Option<&'r ObjectType> {
+    interner.object_type_in_category(entity.type_ref(), entity.category().into(), rules)
+}
 
+impl Simulation {
     /// Eligibility helper FUN_00413CD0: only an actual InfantryType's Civilian+EC1 and
     /// the instance's clear nominal-survivor+6D9 qualify. Neither health nor
     /// limbo adds a gate. Shared by Fly evacuation and Aircraft DOCK_NOW;
@@ -55,8 +54,7 @@ impl Simulation {
         self.substrate.entities.get(id).is_some_and(|entity| {
             entity.category() == EntityCategory::Infantry
                 && !entity.is_nominal_survivor()
-                && self
-                    .entity_object_type(entity, rules)
+                && entity_object_type(&self.interner, entity, rules)
                     .is_some_and(|object| object.civilian)
         })
     }

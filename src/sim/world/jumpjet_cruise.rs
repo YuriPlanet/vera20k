@@ -22,6 +22,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::DriveCoord;
 use crate::sim::movement::air_movement::AirMovementTickStats;
 use crate::sim::movement::ground_pose::{
@@ -36,6 +37,7 @@ use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::util::lepton::{ground_height_leptons, lepton_to_cell_packed};
 use crate::util::retail_trig::TrigTable;
 
@@ -378,7 +380,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         crate::sim::movement::turret::facing_toward_target(
             owner,
             &owner.attack_target.target()?,
-            self.sim,
+            &self.sim.substrate.entities,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
         )
     }
     fn cell_of(&self, xy: [i32; 2]) -> (i16, i16) {
@@ -631,7 +635,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         self.owner().crash.is_crashing()
     }
     fn in_bounds(&self, cell: (i16, i16)) -> bool {
-        self.sim.map_size_diamond().is_some_and(|(width, height)| {
+        map_size_diamond(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+        )
+        .is_some_and(|(width, height)| {
             crate::map::playfield::size_diamond_contains(width, height, cell)
         })
     }
@@ -717,7 +725,12 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                     level: None,
                     is_bridge: true,
                 },
-                &self.sim.cell_passability_map(),
+                &cell_passability_map(
+                    &self.sim.substrate.raw_cell_occupation,
+                    self.sim.zone_grid.as_ref(),
+                    self.sim.resolved_terrain.as_ref(),
+                    self.sim.overlay_grid.as_ref(),
+                ),
             )
             .admits()
         })

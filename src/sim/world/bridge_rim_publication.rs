@@ -6,6 +6,7 @@
 use super::*;
 use crate::map::bridge_rim_tiles::HighBridgeRimTiles;
 use crate::sim::bridge_state::rim::{self, HighBridgeRimHost, RimBounds, RimCell, RimCoord};
+use crate::sim::world::sim_map_services::map_size_diamond;
 
 /// UpdateAdjacentBridges_High 576770 or, for the wooden family, 571050.
 pub(super) fn update(publication: &mut LivePublication<'_>, input: RimCoord, family: Family) {
@@ -15,7 +16,10 @@ pub(super) fn update(publication: &mut LivePublication<'_>, input: RimCoord, fam
     };
     let bounds = match family {
         Family::High => {
-            let Some((width, height)) = publication.sim.map_size_diamond() else {
+            let Some((width, height)) = map_size_diamond(
+                publication.sim.playfield_bounds(),
+                publication.sim.playfield_size_height(),
+            ) else {
                 return;
             };
             RimBounds::Diamond { width, height }

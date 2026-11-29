@@ -5,6 +5,7 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::movement::owns_foot_approach;
 use crate::sim::world::Simulation;
 
 fn flat_cell(rx: u16, ry: u16) -> crate::map::resolved_terrain::ResolvedTerrainCell {
@@ -88,14 +89,17 @@ fn walk_frame(sim: &mut Simulation, rules: &RuleSet) {
 }
 
 fn walk_command(sim: &mut Simulation, rules: &RuleSet, command: crate::sim::command::Command) {
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Local",
-        &command,
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Local",
+            &command,
+            rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
 }
 
 fn wait_for_walk_head(
@@ -138,18 +142,21 @@ fn walk_destination_search_observes_route_opened_before_process() {
     // The order reads the canonical grid, so publish the closed one for the
     // command and restore the open one for the object turn.
     *sim.path_grid = Some(std::sync::Arc::new(closed_grid));
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Local",
-        &crate::sim::command::Command::Move {
-            entity_id: actor,
-            target_rx: 14,
-            target_ry: 10,
-        },
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Local",
+            &crate::sim::command::Command::Move {
+                entity_id: actor,
+                target_rx: 14,
+                target_ry: 10,
+            },
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     *sim.path_grid = Some(open_grid.clone());
     let e = sim.substrate.entities.get(actor).unwrap();
     assert!(e.navigation.path_replay().remaining_directions().is_empty());
@@ -372,7 +379,15 @@ fn walk_attack_range_entry_finishes_paid_head_then_accepts_new_move() {
         e.position.set_exact_z_leptons_for_test(Some(0));
     }
     sim.add_entity_occupancy(victim);
-    assert!(sim.owns_foot_approach(actor, &rules));
+    assert!(owns_foot_approach(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        &sim.resolved_terrain,
+        actor,
+        &rules
+    ));
     walk_frame(&mut sim, &rules);
     let e = sim.substrate.entities.get(actor).unwrap();
     assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));

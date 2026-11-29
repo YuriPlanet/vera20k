@@ -10,7 +10,9 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::FacingClass;
+use crate::sim::movement::foot_approach::balloon_hover_approach;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::track_path::balloon_hover_keeps_nav_com;
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::SimFixed;
@@ -150,7 +152,17 @@ fn balloon_approach_arm_matches_the_original() {
             continue;
         }
         let (mut sim, rules) = world(input, 0);
-        let answer = sim.balloon_hover_approach(ACTOR, &rules);
+        let answer = balloon_hover_approach(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            ACTOR,
+            &rules,
+        );
         assert_eq!(answer.is_some(), row["path"] == "returned", "{input}");
         if let Some(destination) = answer {
             assert_eq!(destination, NavTargetRef::from(target(input)), "{input}");
@@ -205,11 +217,25 @@ fn balloon_null_destination_arm_matches_the_original() {
         // Cell's its centre.
         let actor = sim.substrate.entities.get(ACTOR).unwrap();
         assert_eq!(
-            super::turret::facing_toward_target(actor, &target(input), &sim),
+            super::turret::facing_toward_target(
+                actor,
+                &target(input),
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref()
+            ),
             Some(row["direction"].as_u64().unwrap() as u16),
             "{input}"
         );
-        let keeps = sim.balloon_hover_keeps_nav_com(ACTOR, &rules);
+        let keeps = balloon_hover_keeps_nav_com(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            ACTOR,
+            &rules,
+        );
         assert_eq!(keeps, row["path"] == "kept", "{input}");
         kept += usize::from(keeps);
         let actor = sim.substrate.entities.get(ACTOR).unwrap();
@@ -250,8 +276,14 @@ fn stop_clears_an_attacking_balloons_destination() {
         });
         let (mut sim, rules) = world(&input, 0);
         let actor = sim.substrate.entities.get(ACTOR).unwrap();
-        let direction =
-            super::turret::facing_toward_target(actor, &TargetKind::Entity(TARGET), &sim).unwrap();
+        let direction = super::turret::facing_toward_target(
+            actor,
+            &TargetKind::Entity(TARGET),
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+        )
+        .unwrap();
         sim.substrate.entities.get_mut(ACTOR).unwrap().body_facing = FacingClass::new(direction, 0);
 
         assert!(sim.apply_command(

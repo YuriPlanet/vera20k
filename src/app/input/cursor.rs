@@ -1994,7 +1994,9 @@ pub(crate) fn select_best_for_action(
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             let coords = crate::sim::movement::ground_pose::target_get_coords(
                 combat::TargetKind::Entity(id),
-                sim,
+                sim.entities(),
+                sim.voxel_anims(),
+                sim.terrain_objects(),
                 cells.as_ref(),
             )?;
             [coords.x, coords.y, coords.z]

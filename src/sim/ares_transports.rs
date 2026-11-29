@@ -20,6 +20,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// TechnoExt `PayloadCreated` (`+0x9E`, false from the constructor
@@ -96,7 +97,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .and_then(|entity| self.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&self.interner, entity, rules))
         else {
             return;
         };

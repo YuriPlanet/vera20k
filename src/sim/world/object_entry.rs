@@ -22,6 +22,11 @@ use crate::sim::{movement::locomotor::MovementLayer, occupancy::CellObjectMember
 
 #[path = "entry_facts.rs"]
 mod entry_facts;
+use crate::sim::movement::foot_allows_outside_playfield;
+use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::world_spawn::entity_object_type;
 pub(crate) use entry_facts::EntryFacts;
 use entry_facts::{Blocker, BlockerFacts, CellFacts, PlainCell};
 
@@ -181,7 +186,11 @@ impl EntryCell {
     fn overlay(&self, live: &EntryReadContext<'_>) -> crate::sim::overlay_grid::OverlayCell {
         match *self {
             Self::Kept(facts) => facts.overlay,
-            Self::Live(cell) => live.sim.cell_overlay(cell),
+            Self::Live(cell) => cell_overlay(
+                live.sim.resolved_terrain.as_ref(),
+                live.sim.overlay_grid.as_ref(),
+                cell,
+            ),
         }
     }
 
@@ -558,7 +567,13 @@ impl Simulation {
         // checks the candidate retained Cell with
         // MapClass::Is_Cell_In_Playfield_CellClass @ 0x00578540 (mode 1).
         // Only an outside cell returns before the owner checks.
-        if self.member_team_is_moving_outside_playfield(id) {
+        if member_team_is_moving_outside_playfield(
+            self.playfield_bounds(),
+            &self.session,
+            &self.team_script_vm,
+            self.resolved_terrain.as_ref(),
+            id,
+        ) {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             if !crate::sim::cell_rect::retained_cell_is_in_playfield(
                 cell,
@@ -1015,8 +1030,15 @@ fn full_foot_entry<'a>(
                 return Ok(7);
             }
         } else if c.land_type != required.as_index()
-            && !(matches!(live.sim.cell_overlay(cell).overlay_id, Some(237 | 238))
-                && args.height != i32::from(initial_level))
+            && !(matches!(
+                cell_overlay(
+                    live.sim.resolved_terrain.as_ref(),
+                    live.sim.overlay_grid.as_ref(),
+                    cell
+                )
+                .overlay_id,
+                Some(237 | 238)
+            ) && args.height != i32::from(initial_level))
         {
             return Ok(7);
         }
@@ -1103,7 +1125,15 @@ fn full_foot_entry<'a>(
     let boundary_refused = !live.sim.object_placement_scope_active()
         && (!infantry || e.in_playfield())
         && !target.in_playfield(live)
-        && !live.sim.foot_allows_outside_playfield(id, obj.is_train)?;
+        && !foot_allows_outside_playfield(
+            live.sim.playfield_bounds(),
+            &live.sim.substrate.entities,
+            &live.sim.session,
+            &live.sim.team_script_vm,
+            live.sim.resolved_terrain.as_ref(),
+            id,
+            obj.is_train,
+        )?;
     if boundary_refused && e.in_playfield() {
         return Ok(7);
     }
@@ -1123,7 +1153,7 @@ fn full_foot_entry<'a>(
         // Unit73F3EC..73F41D also gates crate avoidance at 0x0073F405.
         if flags.crate_type
             && (infantry || !live.sim.session.rule_policy().uses_match_crates())
-            && !live.sim.owner_is_human(e.owner())
+            && !owner_is_human(&live.sim.session, &live.sim.houses, e.owner())
         {
             return Ok(7);
         }
@@ -1264,9 +1294,7 @@ fn full_foot_entry<'a>(
             return Ok(0);
         }
         // Native blocker GetTechnoType: its concrete class's type.
-        let bt = live
-            .sim
-            .entity_object_type(blocker, live.rules)
+        let bt = entity_object_type(&live.sim.interner, blocker, live.rules)
             .ok_or("repair list missing blocker type")?;
         if infantry && e.seldom.slave.owner() == Some(blocker_id) {
             let query = crate::sim::slave_deposit::SlaveDepositQuery {
@@ -2009,7 +2037,15 @@ mod tests {
                 vec![id],
                 sim.session.binary_frame() as i32,
             );
-            assert!(sim.member_team_is_moving_outside_playfield(id));
+            assert!(
+                crate::sim::team_script_vm::member_team_is_moving_outside_playfield(
+                    sim.playfield_bounds(),
+                    &sim.session,
+                    &sim.team_script_vm,
+                    sim.resolved_terrain.as_ref(),
+                    id
+                )
+            );
             sim.substrate
                 .entities
                 .get_mut(id)

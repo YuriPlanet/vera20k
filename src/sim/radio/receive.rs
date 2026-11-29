@@ -32,10 +32,12 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
+use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The hull facing a Unit turns to on PREPARE_TO_DOCK (`0x007376E6`): east.
@@ -140,7 +142,7 @@ fn building_receive(
                     );
                 }
                 if let Some(entity) = sim.substrate.entities.get(building)
-                    && let Some(object) = sim.entity_object_type(entity, rules)
+                    && let Some(object) = entity_object_type(&sim.interner, entity, rules)
                     && object.construction_yard
                 {
                     let damaged = crate::sim::building_art::requested_damage_state(
@@ -164,7 +166,7 @@ fn building_receive(
                 .substrate
                 .entities
                 .get(building)
-                .and_then(|entity| sim.entity_object_type(entity, rules))
+                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
             else {
                 return RadioResponse::None;
             };
@@ -194,7 +196,7 @@ fn building_receive(
                 .substrate
                 .entities
                 .get(building)
-                .and_then(|entity| sim.entity_object_type(entity, rules))
+                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
                 .is_some_and(|object| object.weapons_factory || object.unit_repair || object.bunker)
             {
                 RadioResponse::Queued //43CE18 returns literal0x17.
@@ -209,7 +211,7 @@ fn building_receive(
                 .substrate
                 .entities
                 .get(building)
-                .and_then(|entity| sim.entity_object_type(entity, rules))
+                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
                 .is_some_and(|object| object.weapons_factory)
             {
                 RadioResponse::Roger
@@ -358,9 +360,7 @@ pub(crate) fn can_load(
     // building therefore takes only an admitted infantryman; a vehicle is
     // not a vat customer and must be refused (issue: tanks were recycled).
     if building_type.grinding
-        || (rules.ra2()
-            && building_type.cloning
-            && unit.category() == EntityCategory::Infantry)
+        || (rules.ra2() && building_type.cloning && unit.category() == EntityCategory::Infantry)
     {
         return CanLoad::Answer(RadioResponse::Roger);
     }
@@ -1035,7 +1035,16 @@ fn unit_want_ride(sim: &Simulation, unit: u64, rules: &RuleSet) -> RadioResponse
     }
     let in_tube = entity.low_bridge_tube_state.is_some();
     if let Some(terrain) = sim.resolved_terrain.as_ref()
-        && let Ok(coord) = sim.navigation_target_coordinate(NavTargetRef::object(unit), None, rules)
+        && let Ok(coord) = navigation_target_coordinate(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            NavTargetRef::object(unit),
+            None,
+            rules,
+        )
     {
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         let under_bridge = cells.flags(cells.lookup_world(coord.x, coord.y)) & 0x100 != 0
@@ -1523,7 +1532,7 @@ fn aircraft_receive(
         return RadioResponse::None;
     }
     let ammo = entity.ammo().map_or(-1, |ammo| ammo.current());
-    let object = sim.entity_object_type(entity, rules);
+    let object = entity_object_type(&sim.interner, entity, rules);
     let type_ammo = object.map_or(-1, |object| object.ammo);
     let transport = AircraftHold {
         carryall: object.is_some_and(|object| object.carryall),
@@ -1640,7 +1649,7 @@ fn aircraft_can_enter_radio(
     }) else {
         return RadioResponse::None;
     };
-    let Some(object) = sim.entity_object_type(transport, rules) else {
+    let Some(object) = entity_object_type(&sim.interner, transport, rules) else {
         return RadioResponse::None;
     };
     let ares = rules.ares_form();
@@ -1666,7 +1675,7 @@ fn aircraft_can_enter_radio(
         return RadioResponse::Negatory;
     }
     if ares
-        && let Some(from_type) = sim.entity_object_type(passenger, rules)
+        && let Some(from_type) = entity_object_type(&sim.interner, passenger, rules)
         && !object
             .techno_combat()
             .movement()
@@ -1688,7 +1697,7 @@ fn aircraft_dock_now(
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
     if let Some(entity) = sim.substrate.entities.get(aircraft)
-        && let Some(object) = sim.entity_object_type(entity, rules)
+        && let Some(object) = entity_object_type(&sim.interner, entity, rules)
         && entity
             .passenger_role()
             .cargo()
@@ -1745,8 +1754,7 @@ fn aircraft_docking(
     if crate::sim::movement::motion_query::is_moving(entity) == Some(true) {
         return RadioResponse::Roger;
     }
-    let ticks = sim
-        .entity_object_type(entity, rules)
+    let ticks = entity_object_type(&sim.interner, entity, rules)
         .map_or(0, |object| object.deploy_time_ticks);
     let now = sim.session.binary_frame();
     sim.substrate
@@ -3275,9 +3283,7 @@ mod tests {
             plane.seldom.radio_contacts.set_capacity(1);
             plane.health.set_for_test(health);
             plane.mission.set_current_for_test(
-                crate::sim::mission::MissionId::from_known(
-                    crate::sim::mission::MissionType::Enter,
-                ),
+                crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Enter),
                 0,
             );
         }

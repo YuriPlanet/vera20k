@@ -13,6 +13,7 @@ use crate::sim::conversion_health::ConversionHealth;
 use crate::sim::house_tracking::HouseTracking;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// Only the live type store can request a fresh projection for a registered actor.
@@ -32,7 +33,7 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return;
         };
-        let Some(source) = self.entity_object_type(actor, rules) else {
+        let Some(source) = entity_object_type(&self.interner, actor, rules) else {
             return;
         };
         if source.surface_conversion(true).is_none() && source.surface_conversion(false).is_none() {
@@ -120,7 +121,7 @@ impl Simulation {
             return false;
         };
         let old_type = actor.type_ref();
-        let Some(source) = self.entity_object_type(actor, rules) else {
+        let Some(source) = entity_object_type(&self.interner, actor, rules) else {
             return false;
         };
         let old_locomotor = source.locomotor;

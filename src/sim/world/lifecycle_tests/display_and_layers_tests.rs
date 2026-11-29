@@ -3,6 +3,7 @@
 //! cell tracking of missiles and barrel elevation at unlimbo.
 
 use super::*;
+use crate::sim::movement::foot_navigation_coordinate;
 
 #[test]
 fn production_air_wrapper_keeps_fly_exact_producer_and_reads_live_dummy() {
@@ -35,7 +36,12 @@ fn production_air_wrapper_keeps_fly_exact_producer_and_reads_live_dummy() {
     .unwrap();
     let e = sim.substrate.entities.get(1).unwrap();
     assert_eq!(e.position.exact_z_leptons(), Some(731));
-    assert_eq!(sim.foot_navigation_coordinate(1).unwrap().z, 731);
+    assert_eq!(
+        foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), 1)
+            .unwrap()
+            .z,
+        731
+    );
     let dummy = sim
         .resolved_terrain
         .as_ref()
@@ -106,7 +112,16 @@ fn production_air_wrapper_retains_native_jumpjet_result_below_the_ground() {
             .exact_z_leptons(),
         expected
     );
-    assert_eq!(wrapped.foot_navigation_coordinate(1).unwrap().z, -37);
+    assert_eq!(
+        foot_navigation_coordinate(
+            &wrapped.substrate.entities,
+            wrapped.resolved_terrain.as_ref(),
+            1
+        )
+        .unwrap()
+        .z,
+        -37
+    );
 }
 
 #[test]
@@ -225,7 +240,13 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
             if entity.locomotor.as_ref().unwrap().air_phase(height) == AirMovePhase::Landed {
                 assert_eq!(entity.position.exact_z_leptons(), Some(destination_ground));
                 assert_eq!(
-                    sim.foot_navigation_coordinate(1).unwrap().z,
+                    foot_navigation_coordinate(
+                        &sim.substrate.entities,
+                        sim.resolved_terrain.as_ref(),
+                        1
+                    )
+                    .unwrap()
+                    .z,
                     destination_ground
                 );
                 landed = true;

@@ -27,6 +27,7 @@ use crate::headless_scenario::HeadlessScenario;
 use crate::sim::combat::{
     EntityDamageEvent, KillCallback, KillSource, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind,
 };
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 /// The first delivered record's `other`.
@@ -513,8 +514,15 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
     sim.substrate.entities.get_mut(gi).expect("GI").cloak = Some(Box::new(cloak));
-    assert_eq!(act(sim, ATTACH_ANIM, anim, -1).1, vera20k_wasm_ext::Status::Ok);
-    assert_eq!(owned(sim), held - 1, "attaching to a cloaked object must not reveal it");
+    assert_eq!(
+        act(sim, ATTACH_ANIM, anim, -1).1,
+        vera20k_wasm_ext::Status::Ok
+    );
+    assert_eq!(
+        owned(sim),
+        held - 1,
+        "attaching to a cloaked object must not reveal it"
+    );
     sim.substrate.entities.get_mut(gi).expect("GI").cloak = None;
     sim.session.set_binary_frame_for_test(frame + 10_000);
     sim.maintain_ext_module_anims(rules);
@@ -591,7 +599,10 @@ fn image_override_takes_a_type_of_the_objects_category() {
     };
     let prop = property_id("ImageOverride").expect("a property");
     let kind = |name: &str| {
-        super::type_ref(NAME_TECHNO_TYPE, rules.type_handle(name).expect("retail type").0)
+        super::type_ref(
+            NAME_TECHNO_TYPE,
+            rules.type_handle(name).expect("retail type").0,
+        )
     };
     assert_eq!(host.set(gi as i64, prop, kind("E2")), Ok(Status::Ok));
     assert_eq!(host.get(gi as i64, prop), Ok((kind("E2"), Status::Ok)));
@@ -613,10 +624,14 @@ fn a_world_copy_keeps_the_variable_declarations() {
         visibility: Visibility::Public,
         default: 0,
     };
-    modules
+    modules.vars.declare(std::iter::once((
+        super::ModuleSource::Mod,
+        std::slice::from_ref(&decl),
+    )));
+    let var = modules
         .vars
-        .declare(std::iter::once((super::ModuleSource::Mod, std::slice::from_ref(&decl))));
-    let var = modules.vars.find(super::ModuleSource::Mod, "Level").expect("declared");
+        .find(super::ModuleSource::Mod, "Level")
+        .expect("declared");
     modules.vars.set(var, super::vars::Holder::Object(7), 3);
     let copy = modules.clone();
     assert_eq!(copy.vars.find(super::ModuleSource::Mod, "Level"), Some(var));
@@ -639,7 +654,7 @@ fn an_immunity_override_nullifies_a_radiation_hit() {
         let runtime = &mut scene.runtime;
         let rules = &runtime.resources.rules;
         let sim = &mut runtime.simulation;
-        let object = sim.entity_object_type(sim.entities().get(target)?, rules)?;
+        let object = entity_object_type(&sim.interner, sim.entities().get(target)?, rules)?;
         let armor = object.armor_id();
         let warhead = rules
             .warheads_iter()
@@ -1028,7 +1043,8 @@ fn cloaked_reads_the_cloak_state() {
         runtime
             .simulation
             .with_module_host(&runtime.resources.rules, super::ModuleSource::Map, |host| {
-                host.reader().read(unit as i64, super::tests::prop("Cloaked"))
+                host.reader()
+                    .read(unit as i64, super::tests::prop("Cloaked"))
             })
             .expect("a valid read")
     };

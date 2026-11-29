@@ -41,6 +41,7 @@ mod tests;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::vision;
+use crate::sim::world::map_size_diamond;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// What [`launch`] called, in the oracle's terms (observation only).
@@ -166,7 +167,7 @@ pub(super) fn ares_launch(
 
     // RevealHelper 100692D5..10069315 and 10069480: competitive LAN/WOL
     // modes leave three map-relative cells hidden; cooperative vt+4 is true.
-    let size = sim.map_size_diamond();
+    let size = map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height());
     let excluded = size
         .filter(|_| {
             sim.session.execution_topology().is_lockstep()

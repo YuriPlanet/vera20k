@@ -314,7 +314,9 @@ mod receiver {
                 }
                 let coord = ground_pose::target_get_coords(
                     crate::sim::combat::TargetKind::Entity(occupant),
-                    self,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
                     cells.as_ref(),
                 )?;
                 // `dist * 0.5 <= spread * 256` is `dist <= 2 * spread * 256`
@@ -808,7 +810,9 @@ mod receiver {
             } else {
                 let Some((rx, ry, _, _)) = crate::sim::combat::resolve_target_coords(
                     &crate::sim::combat::TargetKind::Entity(target),
-                    self,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
                 ) else {
                     return;
                 };
@@ -989,7 +993,11 @@ mod receiver {
                 } else {
                     (saved, 1)
                 }
-            } else if !self.owner_is_human(entity.owner()) {
+            } else if !crate::sim::world::owner_is_human(
+                &self.session,
+                &self.houses,
+                entity.owner(),
+            ) {
                 (MissionId::from_known(ai_mission), 0)
             } else {
                 return;

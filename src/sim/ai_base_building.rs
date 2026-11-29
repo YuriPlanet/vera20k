@@ -83,6 +83,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::cell_overlay;
 use crate::sim::world::{PlacementEvidence, Simulation};
 
 /// The computer's production state on its House.
@@ -687,7 +688,13 @@ fn scan_base_perimeter(sim: &mut Simulation, rules: &RuleSet, owner: InternedId)
                 (i32::from(cells.ground_fields(current).0 as i8) - center_level).abs() <= 2;
             let lands = [cells.land_type(current), cells.land_type(outer)];
             let land_clear = lands.into_iter().all(|land| !matches!(land, 2 | 3 | 8));
-            let overlay_clear = sim.cell_overlay(current).overlay_id.is_none();
+            let overlay_clear = cell_overlay(
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                current,
+            )
+            .overlay_id
+            .is_none();
             let building_clear = [current, outer].into_iter().all(|identity| {
                 if let NativeCellIdentity::Real(_) = identity {
                     let (x, y) = cells.coord(identity);
