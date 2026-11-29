@@ -520,6 +520,9 @@ pub(super) struct Census {
     /// Own actors reserved for recovery, rearming or specialist jobs. This
     /// is a projection of existing ownership, not another task controller.
     pub(super) unavailable: BTreeSet<u64>,
+    /// Actual specialist/recon/service ownership, as opposed to a
+    /// temporary tactical hold. Rebuilt by readiness, never an issuer.
+    pub(super) exclusive: BTreeSet<u64>,
     /// Borrowed joint-operation members remain in their squad but cannot be
     /// counted again in the main fist.
     pub(super) detached: BTreeSet<u64>,

@@ -969,8 +969,12 @@ impl Brain for AssistBrain {
         // Only the native fog's *currently visible* objects refresh memory.
         // `revealed` means explored once and leaks live enemy coordinates when
         // an object moves through a previously explored but shrouded cell.
+        // The observation and tactical memories share the same live feed.
+        // Durable strategic sightings are coordinate-only, never the
+        // short-lived tactical Perception list used as live attack data.
+        let sightings:Vec<_>=obs.visible_enemy_entities().collect();
         self.perception
-            .observe(obs.tick(), obs.visible_enemy_entities(), |cell| {
+            .observe(obs.tick(), sightings.iter().copied(), |cell| {
                 obs.is_cell_visible(cell.0, cell.1)
             });
         if self.honest {
@@ -1004,10 +1008,11 @@ impl Brain for AssistBrain {
             self.tracked.hold(actor,obs.tick().saturating_add(90));
         }
         orders::observe_campaign_repairs(self,rules,obs);
+        recon::Director::observe(self,rules,obs,&sightings);
         readiness::refresh(self, rules, obs);
         // What each unit is *for*, before anything decides what it does: the
         // membership is rebuilt on its own term, not every frame.
-        let opponents: BTreeSet<_> = obs.visible_enemy_entities()
+        let opponents: BTreeSet<_> = sightings.iter()
             .filter_map(|enemy| obs.visible_enemy_house(enemy.entity_id))
             .collect();
         self.squads.regroup_focused(obs.tick(), &self.census, opponents.len() > 1);
@@ -1016,7 +1021,6 @@ impl Brain for AssistBrain {
             // neither the director nor a scout may click an invisible object.
             self.asset_ops.observe(rules, obs, &self.census, &self.tracked);
             self.recon.prioritize_asset(self.asset_ops.recon_request(obs));
-            self.recon.observe(rules, obs, &self.census, &self.squads);
         }
         self.mobilization.observe(rules, obs, &self.census);
         let attack_members = readiness::attack_members(self);
@@ -1433,15 +1437,14 @@ impl Brain for AssistBrain {
             // read the same partition; the explicit joint reservation is
             // consulted by ordinary::observe.
             advance::ordinary::observe(self,rules,obs);
-            let legacy_advancing=advance::advance(self,rules,obs,out);
-            let ordinary_advancing=advance::ordinary::run(self,rules,obs,out);
-            let advancing=legacy_advancing || ordinary_advancing;
+            let _=advance::advance(self,rules,obs,out);
+            let _=advance::ordinary::run(self,rules,obs,out);
             advance::campaign_cleanup(self,rules,obs,out);
-            recon::Director::sweep_idle(self,rules,obs,out);
+            recon::Director::dispatch(self,rules,obs,out);
             micro::idle_miner_pressure(self,rules,obs,out);
-            if !advancing {
-                orders::forces(self, rules, obs, out);
-            }
+            // Fallback is actor-local: a different operation's activity
+            // cannot disable this unit's native idle posture.
+            orders::forces(self,rules,obs,out);
             orders::slave_miners(self, rules, obs, out);
             orders::harvesters(self, rules, obs, out);
         }

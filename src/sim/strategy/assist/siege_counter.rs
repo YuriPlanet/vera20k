@@ -150,7 +150,11 @@ fn viable(rules: &RuleSet, ty: &ObjectType, target: &ObjectType,
 /// No perception memory is used to look up invisible entity types or status.
 pub(super) fn focus(brain: &AssistBrain, rules: &RuleSet,
     obs: &Observation<'_>) -> Option<Battery> {
-    let front = brain.push_target.map(|(_, _, cell)| cell);
+    let mut fronts:Vec<_>=super::advance::ordinary::front_targets(brain,obs)
+        .into_iter().map(|(_,cell)|cell).collect();
+    if let Some((_,_,cell))=brain.push_target {fronts.push(cell);}
+    fronts.sort_unstable();
+    fronts.dedup();
     let squad = brain.squads.squad(Role::Attack);
     let front_units: Vec<_> = brain.census.units.iter().filter(|unit|
         squad.is_some_and(|s| s.members.contains(&unit.entity_id)))
@@ -164,7 +168,7 @@ pub(super) fn focus(brain: &AssistBrain, rules: &RuleSet,
             if reach < 7 && !brain.asset_ops.clearance_gun(enemy.entity_id)
                 && super::tactics::actor_control_reach(rules,obs,enemy.entity_id).is_none()
                 { return None; }
-            let near_front = front.is_some_and(|cell| cell_distance(cell, enemy.cell) <= 22);
+            let near_front = fronts.iter().any(|cell|cell_distance(*cell,enemy.cell)<=22);
             let near_army = front_units.iter().any(|cell|
                 cell_distance(*cell, enemy.cell) <= 30);
             let mining_incident=brain.mine_incidents.get(&enemy.entity_id)
@@ -177,7 +181,7 @@ pub(super) fn focus(brain: &AssistBrain, rules: &RuleSet,
     guns.sort_unstable_by_key(|(id,cell,reach)| (
         !brain.mine_incidents.get(id).is_some_and(|(_,end)|obs.tick()<*end),
         !brain.asset_ops.clearance_gun(*id),
-        front.map_or(0, |at| cell_distance(*cell, at)),
+        fronts.iter().map(|at|cell_distance(*cell,*at)).min().unwrap_or(0),
         std::cmp::Reverse(*reach), *id));
     let (id, cell, reach) = guns[0];
     let nearby_guns = guns.iter().filter(|(_, at, _)| cell_distance(*at, cell) <= 16).count();

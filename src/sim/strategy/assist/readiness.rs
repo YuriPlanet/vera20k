@@ -23,22 +23,25 @@ pub(super) fn refresh(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
     borrowed.extend(brain.outpost_guards.keys().copied());
     unavailable.extend(brain.tracked.tasks.entries().map(|(actor, _)| actor));
     unavailable.extend(brain.cover_detail.values().map(|(actor,_,_)|*actor));
-    unavailable.extend(brain.recon.sweep_actor());
     borrowed.extend(brain.mine_clearance.iter().filter(|(_,(_,end))|now<*end)
         .map(|(actor,_)|*actor));
     unavailable.extend(brain.repair_ifv_pending.iter().filter(|(_, until)| now < **until)
         .map(|(id, _)| *id));
+    let mut exclusive=unavailable.clone();
     let mut detached = BTreeSet::new();
     for unit in brain.census.combat_units().filter(|unit| unit.controllable()) {
         let id = unit.entity_id;
         if brain.joint_ops.reserves(id) { detached.insert(id); }
         if brain.asset_ops.has_muster(id) { borrowed.insert(id); }
-        if brain.safety.reserved(rules, obs, unit) || brain.tracked.held(now, id)
-            || brain.avoid_retreat_until.get(&id).is_some_and(|until| now < *until)
+        let service=brain.safety.reserved(rules,obs,unit)
             || (unit.slot == Slot::Aircraft && obs.out_of_ammo(id))
             || super::advanced::field_healer(rules,obs,id)
-            || (unit.slot == Slot::Vehicle && obs.own_repair_service(rules, id))
-        { unavailable.insert(id); }
+            || (unit.slot == Slot::Vehicle && obs.own_repair_service(rules,id));
+        if service {exclusive.insert(id);}
+        if service || brain.tracked.held(now,id)
+            || brain.avoid_retreat_until.get(&id).is_some_and(|until|now<*until) {
+            unavailable.insert(id);
+        }
     }
     // A dead, human-controlled or recovering guard must not keep an old
     // lease alive solely because the specialist table has not reconciled.
@@ -47,6 +50,13 @@ pub(super) fn refresh(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
             && !unavailable.contains(&u.entity_id) && borrowed.contains(&u.entity_id))
         .map(|u| u.entity_id).collect();
     unavailable.extend(borrowed.iter().copied());
+    // Reconcile other owners first. All surviving observation leases
+    // use the same availability projection as repairs, transports, etc.
+    exclusive.extend(borrowed.iter().copied());
+    brain.recon.reconcile_owners(now,&exclusive,&detached,&mut brain.tracked);
+    exclusive.extend(brain.recon.actors());
+    unavailable.extend(brain.recon.actors());
+    brain.census.exclusive=exclusive;
     brain.census.unavailable = unavailable;
     brain.census.detached = detached;
     brain.census.borrowed_defenders = borrowed_defenders;

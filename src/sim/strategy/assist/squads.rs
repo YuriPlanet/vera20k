@@ -397,9 +397,9 @@ impl Squads {
                 .max(DEFEND_MAX)
                 .min((available / 2).max(1))
                 .min(available)
-        } else {
+        } else if census.base_cell.is_some() {
             standing_garrison(available.saturating_sub(scout_want))
-        };
+        } else {0};
         let borrowed: BTreeSet<_> = old_defend.intersection(&census.borrowed_defenders)
             .copied().collect();
         if want > 0 || !borrowed.is_empty() {
@@ -410,6 +410,8 @@ impl Squads {
                     census.available(unit)
                         && !census.detached.contains(&unit.entity_id)
                         && !taken.contains(&unit.entity_id)
+                        && (raiders>0 || census.base_cell.is_some_and(|home|
+                            squared_distance(unit.cell,home)<=24*24))
                 })
                 .collect();
             // Infantry first, then distance, then id. Not by name: the ledger
@@ -679,6 +681,22 @@ mod tests {
         assert!(squads.squad(Role::Defend).unwrap().members.contains(&guard));
         assert!(!squads.squad(Role::Attack).unwrap().members.contains(&guard));
         assert_eq!(census.available_fighters(), 11);
+    }
+
+    #[test]
+    fn a_remote_expedition_does_not_fill_a_peacetime_home_quota() {
+        let mut census=Census::default();
+        census.base_cell=Some((20,20));
+        for id in 1..=12 {census.units.push(unit(id,(90,90)));}
+        census.units.push(unit(13,(21,21)));
+        census.fighters=13;
+        let mut squads=Squads::new();
+        squads.regroup(0,&census);
+        assert_eq!(squads.squad(Role::Defend).unwrap().members,BTreeSet::from([13]));
+        assert_eq!(squads.squad(Role::Attack).unwrap().members.iter()
+            .filter(|id|**id<=12).count()
+            + squads.squad(Role::Harass).map_or(0,|s|s.members.iter()
+                .filter(|id|**id<=12).count()),12);
     }
 
     #[test]

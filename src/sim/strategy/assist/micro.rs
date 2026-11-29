@@ -679,23 +679,9 @@ pub(super) fn run(
             // known hostile is only the fallback once there is nothing left to
             // find.
             Role::Scout => {
-                // The reconnaissance director owns this scout's *persistent*
-                // destination. It divides unrevealed ground among scouts and
-                // sends them to safe observation posts around stale strategic
-                // sightings. Do not fall back to chasing a hidden enemy id.
-                if brain.crate_claims.contains_key(&item.entity_id)
-                    || brain.crate_returns.contains_key(&item.entity_id) { continue; }
-                let Some(cell) = brain.recon.destination(item.entity_id) else {
-                    continue;
-                };
-                // The native nav target confirms the command is already on
-                // its way. A fresh assignment may replace an obsolete walk.
-                if obs.destination(item.entity_id) == Some(cell) { continue; }
-                if super::orders::issue_tracked(
-                    &mut brain.tracked, brain.trace, out, rules, obs,
-                    item.entity_id, TrackedKind::Move,
-                    None, Some(cell), Goal::Move { cell },
-                ) { issued += 1; }
+                // Observation objectives, whether dedicated or borrowed,
+                // have one movement owner. Emergency/local tactical
+                // execution above remains shared with every other role.
             }
         }
     }

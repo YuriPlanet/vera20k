@@ -2821,15 +2821,13 @@ pub(super) fn forces(
     out: &mut Outbox,
 ) {
     let tick = obs.tick();
+    if tick%15!=0 {return;}
     // Forget the units the house no longer has, so the memory stays bounded by
     // the army and a recycled id cannot inherit an old order.
-    let ids: BTreeSet<u64> = brain
-        .census
-        .units
-        .iter()
-        .map(|unit| unit.entity_id)
-        .collect();
-    brain.tracked.retain(&ids);
+    if tick%60==0 {
+        let ids:BTreeSet<_>=brain.census.units.iter().map(|u|u.entity_id).collect();
+        brain.tracked.retain(&ids);
+    }
     if !brain.census.units.iter().any(|unit| unit.traits.combat) {
         return;
     }
@@ -2856,6 +2854,14 @@ pub(super) fn forces(
         // A unit already given this frame's order — a step out of a shell — is
         // not told to guard where it was standing.
         if ordered_this_frame(out, unit.entity_id)
+            || !brain.census.available(unit)
+            || brain.census.detached.contains(&unit.entity_id)
+            || brain.tracked.tasks.get(unit.entity_id).is_some()
+            || brain.tracked.held(tick,unit.entity_id)
+            || brain.tracked.paused_override(unit.entity_id).is_some()
+            || super::advance::siege_member(brain,tick,unit.entity_id)
+            || (brain.blackout.is_some() && brain.squads.squad(super::squads::Role::Attack)
+                .is_some_and(|s|s.members.contains(&unit.entity_id)))
             || super::advance::ordinary::member(brain, unit.entity_id)
             || super::siege_counter::fixed_wing_actor(rules,obs,unit.entity_id)
             || unit.traits.suicide
@@ -2867,24 +2873,28 @@ pub(super) fn forces(
         {
             continue;
         }
-        if threatened.is_none() && !brain.director.under_attack_now()
-            && unit.traits.scout && brain.recon.destination(unit.entity_id)
-                .is_some_and(|at|obs.destination(unit.entity_id)==Some(at)
-                    && squared_distance(unit.cell,at)>2*2)
-        {continue;}
+        if brain.recon.sweeping(unit.entity_id) {continue;}
         // A unit that is already holding or fighting is doing exactly this, and
         // its mission owns it: a second Guard would cancel the fight.
-        if holds_or_fights(unit.mission) {
-            continue;
-        }
+        if holds_or_fights(unit.mission)
+            || obs.destination(unit.entity_id).is_some()
+            || obs.own_destination_object(unit.entity_id).is_some()
+            || obs.attack_target(unit.entity_id).is_some()
+            || matches!(unit.mission.known(),Some(MissionType::AttackMove|MissionType::Enter
+                |MissionType::Unload|MissionType::Capture|MissionType::Sleep|MissionType::Repair))
+        {continue;}
         // The advance step owns a unit it is pushing: a guard here would pull
         // it back out of the push.
         if brain.tracked.stands(tick, unit.entity_id, PUSHING) {
             continue;
         }
-        let goal = match threatened {
-            Some(cell) => Goal::GuardAt { cell },
-            None => Goal::Guard,
+        let local_threat=threatened.filter(|cell|
+            squared_distance(unit.cell,*cell)<=24*24);
+        if local_threat.is_none() && matches!(unit.mission.known(),
+            Some(MissionType::Guard|MissionType::AreaGuard)) {continue;}
+        let goal=match local_threat {
+            Some(cell)=>Goal::GuardAt{cell},
+            None=>Goal::Guard,
         };
         if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
             unit.entity_id,TrackedKind::Guard,None,None,goal) {
@@ -4790,11 +4800,12 @@ pub(super) fn specialist_transports(
         rules,obs,e,home,brain.census.refineries<2)),e.entity_id));
     sites.truncate(12);
     let mut objectives:Vec<_>=sites.into_iter().map(|e|(e,true)).collect();
-    if let Some((target,_,_))=brain.push_target {
-        if let Some(e)=visible.iter().find(|e|e.entity_id==target
-            && !reclamation_reserved(rules,obs,&brain.census,&brain.tracked,**e)) {
-            objectives.push((*e,false));
-        }
+    let mut combat_targets:BTreeSet<_>=super::advance::ordinary::front_targets(brain,obs)
+        .into_iter().map(|(id,_)|id).collect();
+    if let Some((target,_,_))=brain.push_target {combat_targets.insert(target);}
+    for e in visible.iter().filter(|e|combat_targets.contains(&e.entity_id)
+        && !reclamation_reserved(rules,obs,&brain.census,&brain.tracked,**e)) {
+        objectives.push((*e,false));
     }
     let carriers:Vec<_>=brain.census.units.iter().filter(|u|u.controllable()
         && !u.in_service() && u.health_permille>=700

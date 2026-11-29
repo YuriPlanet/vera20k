@@ -86,13 +86,54 @@ pub(in crate::sim::strategy::assist) fn search_ready(brain:&AssistBrain,actor:u6
         && !brain.ordinary.returning.contains_key(&actor)
 }
 
+const REOBSERVE_HOLD:u64=900;
+
+pub(in crate::sim::strategy::assist) fn observation_changed(brain:&mut AssistBrain) {
+    brain.ordinary.last_plan=None;
+}
+
+fn front_in_fog(brain:&AssistBrain,obs:&Observation<'_>,id:u64,front:&Front)->bool {
+    brain.recon.hidden_hostile_site(obs,id).is_some_and(|(cell,seen)|
+        cell==front.cell && obs.tick().saturating_sub(seen)<=REOBSERVE_HOLD)
+}
+
+pub(in crate::sim::strategy::assist) fn needs_observation(
+    brain:&AssistBrain,obs:&Observation<'_>,id:u64)->bool {
+    brain.ordinary.groups.get(&id).is_some_and(|f|front_in_fog(brain,obs,id,f))
+}
+
+pub(in crate::sim::strategy::assist) fn reobserve_target(
+    brain:&AssistBrain,obs:&Observation<'_>,actor:u64)->Option<u64> {
+    if brain.ordinary.returning.contains_key(&actor) {return None;}
+    brain.ordinary.fronts.get(&actor).copied()
+        .filter(|id|needs_observation(brain,obs,*id))
+}
+
+/// Live operation projection for specialist consumers. A hidden remembered
+/// id must not become an attack, transport or superweapon target.
+pub(in crate::sim::strategy::assist) fn front_targets(
+    brain:&AssistBrain,obs:&Observation<'_>)->Vec<(u64,(u16,u16))> {
+    brain.ordinary.groups.keys().filter_map(|&id|{
+        let cell=obs.observed_object_cell(id)?;
+        (obs.is_cell_visible(cell.0,cell.1) && obs.is_hostile(id)).then_some((id,cell))
+    }).collect()
+}
+
+pub(in crate::sim::strategy::assist) fn has_live_front(
+    brain:&AssistBrain,obs:&Observation<'_>)->bool {
+    brain.ordinary.groups.keys().any(|&id|obs.observed_object_cell(id)
+        .is_some_and(|cell|obs.is_cell_visible(cell.0,cell.1)&&obs.is_hostile(id)))
+}
+
 fn in_role(brain:&AssistBrain,role:squads::Role,actor:u64)->bool {
     brain.squads.squad(role).is_some_and(|s|s.members.contains(&actor))
 }
 
-fn eligible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit)->bool {
+fn owner_eligible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit)->bool {
     let id=u.entity_id;
-    obs.forces_enabled() && brain.census.main_available(u)
+    obs.forces_enabled() && u.traits.combat && u.controllable() && !u.in_service()
+        && u.points>0 && !u.traits.yard_maker && !u.traits.harvester && !u.traits.irreplaceable
+        && !brain.census.exclusive.contains(&id) && !brain.census.detached.contains(&id)
         && targets::ground_fighter(u,rules,obs)
         && !u.traits.suicide && !u.traits.scout && !u.traits.captures
         && !brain.joint_ops.reserves(id)
@@ -110,6 +151,10 @@ fn eligible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit)->boo
         && fire_support::support_reach(rules,obs,u)<7
 }
 
+fn eligible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit)->bool {
+    brain.census.main_available(u) && owner_eligible(brain,rules,obs,u)
+}
+
 fn release_primary(brain:&mut AssistBrain,actor:u64,target:u64) {
     if brain.tracked.primary_goal(actor)==Some(Goal::Attack{target}) {
         brain.tracked.forget_primary(actor);
@@ -125,7 +170,9 @@ pub(in crate::sim::strategy::assist) fn observe(
     brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
 ) {
     let roster:BTreeSet<_>=brain.census.units.iter()
-        .filter(|u|eligible(brain,rules,obs,u)).map(|u|u.entity_id).collect();
+        .filter(|u|eligible(brain,rules,obs,u)
+            || brain.ordinary.roster.contains(&u.entity_id) && owner_eligible(brain,rules,obs,u))
+        .map(|u|u.entity_id).collect();
     let departed:Vec<_>=brain.ordinary.jobs.keys().filter(|id|!roster.contains(id))
         .copied().collect();
     for id in departed {
@@ -299,6 +346,22 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let mut assignments=BTreeMap::new();
     let mut groups:BTreeMap<u64,Front>=BTreeMap::new();
     if pool.is_empty(){return (assignments,groups);}
+    let live:BTreeSet<_>=visible.iter().map(|e|e.entity_id).collect();
+    for (&id,f) in &brain.ordinary.groups {
+        if live.contains(&id) || !front_in_fog(brain,obs,id,f)
+            || visible.iter().any(|e|cell_distance(e.cell,f.cell)<=squads::PUSH_MEET_CELLS
+                && allowed(brain,rules,obs,*e) && ordinary_target(rules,obs,*e))
+        {continue;}
+        let mut retained=false;
+        for u in &pool {
+            if brain.ordinary.fronts.get(&u.entity_id)==Some(&id)
+                && !blocked(brain,now,u.entity_id,id) {
+                assignments.insert(u.entity_id,id);
+                retained=true;
+            }
+        }
+        if retained {groups.insert(id,*f);}
+    }
     let mut options:Vec<_>=visible.iter().copied().filter(|e|
         allowed(brain,rules,obs,*e) && ordinary_target(rules,obs,*e)).collect();
     options.sort_by_cached_key(|e|(
@@ -389,6 +452,7 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     // Include actually allocated reinforcements in readiness, without
     // moving an assembling operation's stable post.
     for (&id,front) in &mut groups {
+        if !live.contains(&id){continue;}
         let members:Vec<_>=units.iter().filter(|u|assignments.get(&u.entity_id)==Some(&id)).collect();
         let (local,count)=assembled(&members,front.rally);
         if local>front.best_assembled {
@@ -397,6 +461,16 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         }
         if sufficient(local,count,front.required,front.minimum) {
             front.advancing=true;
+        }
+    }
+    // Preserve suspended members of surviving fronts, but only after
+    // computing readiness from actors that can actually act this frame.
+    // A temporary hold is not extra usable firepower or a new specialist.
+    let ready_ids:BTreeSet<_>=units.iter().map(|u|u.entity_id).collect();
+    for (&id,&target) in &brain.ordinary.fronts {
+        if brain.ordinary.roster.contains(&id) && !ready_ids.contains(&id)
+            && groups.contains_key(&target) {
+            assignments.insert(id,target);
         }
     }
     (assignments,groups)
@@ -478,7 +552,10 @@ pub(in crate::sim::strategy::assist) fn run(
     if !offensive_allowed(brain) {
         // Preserve real operations through a brief strategic pause, but
         // release vanished objectives so scouts can borrow idle actors.
-        brain.ordinary.groups.retain(|id,_|by_id.contains_key(id));
+        let keep:BTreeSet<_>=brain.ordinary.groups.iter().filter(|(id,f)|
+            by_id.contains_key(*id)||front_in_fog(brain,obs,**id,f))
+            .map(|(&id,_)|id).collect();
+        brain.ordinary.groups.retain(|id,_|keep.contains(id));
         let groups=&brain.ordinary.groups;
         brain.ordinary.fronts.retain(|_,target|groups.contains_key(target));
         brain.ordinary.focus=old_focus.filter(|id|groups.contains_key(id));
@@ -486,10 +563,11 @@ pub(in crate::sim::strategy::assist) fn run(
     }
     if offensive_allowed(brain)
         && (brain.ordinary.last_plan.is_none_or(|at|now.saturating_sub(at)>=PLAN)
-            || brain.ordinary.groups.keys().any(|id|!by_id.contains_key(id)))
+            || brain.ordinary.groups.iter().any(|(&id,f)|
+                !by_id.contains_key(&id) && !front_in_fog(brain,obs,id,f)))
     {
-        let expired:Vec<_>=brain.ordinary.groups.iter().filter(|(_,f)|
-            !f.advancing && now.saturating_sub(f.progress)>=STALL)
+        let expired:Vec<_>=brain.ordinary.groups.iter().filter(|(id,f)|
+            by_id.contains_key(*id) && !f.advancing && now.saturating_sub(f.progress)>=STALL)
             .map(|(&id,_)|id).collect();
         for target in expired {
             let members:Vec<_>=brain.ordinary.fronts.iter().filter(|(_,t)|**t==target)
@@ -505,8 +583,8 @@ pub(in crate::sim::strategy::assist) fn run(
         let changed=fronts!=brain.ordinary.fronts || groups.keys().ne(brain.ordinary.groups.keys())
             || groups.iter().any(|(id,f)|brain.ordinary.groups.get(id)
                 .is_none_or(|old|old.advancing!=f.advancing));
-        brain.ordinary.focus=old_focus.filter(|id|groups.contains_key(id))
-            .or_else(||groups.keys().copied().min_by_key(|id|
+        brain.ordinary.focus=old_focus.filter(|id|groups.contains_key(id)&&by_id.contains_key(id))
+            .or_else(||groups.keys().copied().filter(|id|by_id.contains_key(id)).min_by_key(|id|
                 (!brain.asset_ops.clearance_gun(*id),*id)));
         brain.ordinary.fronts=fronts;
         brain.ordinary.groups=groups;
@@ -782,6 +860,13 @@ pub(in crate::sim::strategy::assist) fn run(
             // must not turn every active front into an all-map recall.
             if brain.ordinary.fronts.get(&id).is_some_and(|target|
                 by_id.contains_key(target) && !blocked(brain,now,id,*target)) {continue;}
+            if reobserve_target(brain,obs,id).is_some() {
+                // This regional objective is awaiting sight, not an empty
+                // front. Recon may borrow an observer from the cohort.
+                // Do not generate an unrelated Guard or all-map recall.
+                leave_job(brain,id);
+                continue;
+            }
             leave_job(brain,id);
             let recall=in_role(brain,squads::Role::Defend,id)
                 && brain.director.under_attack_now()
@@ -790,6 +875,14 @@ pub(in crate::sim::strategy::assist) fn run(
         }
     }
     if now%600==0 {
+        let live_fronts=front_targets(brain,obs);
+        let visible_uncovered=visible.iter().filter(|e|
+            !live_fronts.iter().any(|(_,cell)|cell_distance(*cell,e.cell)<=squads::PUSH_MEET_CELLS))
+            .count();
+        log::info!("auto play: stable_u5_front_coverage tick={now} visible={} uncovered={} live_fronts={} waiting_observation={} ready={} owned={}",
+            visible.len(),visible_uncovered,live_fronts.len(),
+            brain.ordinary.groups.keys().filter(|&&id|needs_observation(brain,obs,id)).count(),
+            units.len(),brain.ordinary.roster.len());
         log::info!("auto play: stable_m1_command tick={now} roster={} jobs={} focus={:?} retry={} returning={}",
             brain.ordinary.roster.len(),brain.ordinary.jobs.len(),brain.ordinary.focus,
             brain.ordinary.retry.len(),brain.ordinary.returning.len());
