@@ -530,9 +530,8 @@ pub struct AssistBrain {
     /// different answer every time the army moves, and an army that re-picks
     /// every frame walks between seven bases and takes none of them.
     pub(super) push_target: Option<(u64, u64, (u16, u16))>,
-    // Stable S1: a single ordinary assault; existing squads remain the roster owner.
-    pub(super) ordinary_assault: Option<advance::ordinary::Operation>,
-    pub(super) ordinary_retry_after: Option<(u64, u64)>,
+    // Stable M1: one owner for conventional ground orders and objectives.
+    pub(super) ordinary: advance::ordinary::Director,
     /// Orders issued so far, by kind: attack, attack-move, move, guard, other.
     /// A census that counts what the house has cannot answer "what is the army
     /// being told to do", and that is the question a stalled push asks.
@@ -755,8 +754,7 @@ impl AssistBrain {
             expansion_ore:BTreeMap::new(),
             expansion_bank:economy::InvestmentBank::default(),
             push_target: None,
-            ordinary_assault: None,
-            ordinary_retry_after: None,
+            ordinary: advance::ordinary::Director::default(),
             issued: [0; 5],
             last_tick: 0,
             unstuck: unstuck::Recovery::default(),
@@ -1089,8 +1087,8 @@ impl Brain for AssistBrain {
             self.blackout_withdraw_after.clear();
             self.assault_wait = None;
         }
-        advance::ordinary::observe(self, rules, obs);
         advance::prepare_siege_charge(self, rules, obs);
+        advance::ordinary::observe(self, rules, obs);
         // What the wallet can still spend, and what the house earns: the two
         // numbers every step below is gated on, so they are read once.
         let mut budget = plan::budget(rules, obs, &self.census, self.income.per_minute());
@@ -1437,7 +1435,9 @@ impl Brain for AssistBrain {
             // currently observed strategic prize. Ordinary advance excludes
             // its members until release, even when no new order is needed.
             joint_ops::Director::run(self, rules, obs, out);
-            let advancing=advance::advance(self,rules,obs,out);
+            let legacy_advancing=advance::advance(self,rules,obs,out);
+            let ordinary_advancing=advance::ordinary::run(self,rules,obs,out);
+            let advancing=legacy_advancing || ordinary_advancing;
             advance::campaign_cleanup(self,rules,obs,out);
             recon::Director::sweep_idle(self,rules,obs,out);
             micro::idle_miner_pressure(self,rules,obs,out);

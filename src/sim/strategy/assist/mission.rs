@@ -149,18 +149,10 @@ pub(super) fn resume(
             break;
         }
         let actor = unit.entity_id;
+        if super::advance::ordinary::member(brain,actor) {continue;}
         let Some((goal, paused)) = brain.tracked.pending_resume(now, actor) else {
             continue;
         };
-        // A temporary action may restore the operation's own Attack, never
-        // an unrelated pre-operation Guard or march.
-        if super::advance::ordinary::member(brain, actor)
-            && !matches!(goal, Goal::Attack { target }
-                if Some(target) == super::advance::ordinary::objective(brain))
-        {
-            brain.tracked.forget_primary(actor);
-            continue;
-        }
         // A player can change the fifth key between a primary command and
         // its tactical interruption. Never reassert control across that edge.
         if unit.hand || unit.traits.spawned || unit.traits.yard_maker {
@@ -189,18 +181,6 @@ pub(super) fn resume(
             continue;
         }
         if out.ordered_this_frame(actor) || obs.is_deployed(actor) {
-            continue;
-        }
-        if super::advance::ordinary::member(brain, actor)
-            && obs.attack_target(actor).is_some_and(|target|
-                Some(target) != super::advance::ordinary::objective(brain)
-                    && obs.observed_object_cell(target).is_some()
-                    && obs.is_hostile(target)
-                    && !obs.visible_enemy_invulnerable(target)
-                    && obs.engage(rules, actor, target)
-                        == crate::sim::control::observation::Engage::Ready
-                    && obs.can_hurt(rules, actor, target))
-        {
             continue;
         }
         // A newer tactical decision may still be executing in native after

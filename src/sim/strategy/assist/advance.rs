@@ -462,8 +462,7 @@ pub(super) fn prepare_siege_charge(
     // Stockpiling is advice, not a second, stricter assault forecast.
     // Genuine force recovery and immediate home danger still interrupt.
     let preparing=brain.campaign.preparation().is_some();
-    let permit = obs.forces_enabled() && brain.ordinary_assault.is_none()
-        && !brain.campaign.holding_fist()
+    let permit = obs.forces_enabled() && !brain.campaign.holding_fist()
         && !brain.campaign.economy_resting() && brain.blackout.is_none()
         && !brain.director.recovering_under_fire() && !brain.mobilization.active()
         && !brain.director.under_attack_now();
@@ -1911,7 +1910,7 @@ pub(super) fn campaign_cleanup(brain:&mut AssistBrain,rules:&RuleSet,
         brain.census.available(u) && !u.traits.irreplaceable && !u.traits.harvester
         && !u.traits.yard_maker && u.health_permille>=700
         && super::safety::ground_recovery_unit(rules,obs,u)
-        && !ordinary::member(brain, u.entity_id)
+        && !ordinary::member(brain,u.entity_id)
         && !brain.joint_ops.reserves(u.entity_id)
         && !brain.asset_guards.contains_key(&u.entity_id)
         && !brain.outpost_guards.contains_key(&u.entity_id)
@@ -2236,7 +2235,7 @@ pub(super) fn local_contacts(brain:&mut AssistBrain,rules:&RuleSet,
         && !brain.tracked.held(now,u.entity_id)
         && brain.tracked.tasks.get(u.entity_id).is_none()
         && !brain.joint_ops.reserves(u.entity_id)
-        && !ordinary::member(brain, u.entity_id)
+        && !ordinary::member(brain,u.entity_id)
         && !brain.specialist_shuttles.values().any(|p|p.passenger==u.entity_id)
         && !brain.crate_claims.contains_key(&u.entity_id)
         && !brain.crate_returns.contains_key(&u.entity_id)
@@ -2429,7 +2428,8 @@ pub(super) fn withdraw_for_recovery(
         let id = unit.entity_id;
         let offensive = [super::squads::Role::Attack, super::squads::Role::Harass].iter()
             .any(|&role| brain.squads.squad(role).is_some_and(|squad| squad.members.contains(&id)));
-        if !offensive || !unit.controllable() || unit.in_service() || unit.traits.yard_maker
+        if !offensive || ordinary::member(brain,id)
+            || !unit.controllable() || unit.in_service() || unit.traits.yard_maker
             || !matches!(unit.slot, super::census::Slot::Infantry | super::census::Slot::Vehicle)
             || brain.joint_ops.reserves(id) || super::orders::ordered_this_frame(out, id)
         {
@@ -2558,14 +2558,18 @@ pub(super) fn advance(
         // campaign march while the joint operation is active.
         && !brain.joint_ops.reserves(unit.entity_id));
     if fighters.is_empty() {
-        ordinary::end(brain, obs.tick(), "no-eligible-fighters", true);
         brain.push_gate = "no-eligible-fighters";
         return false;
     }
     if drive_blackout(brain, rules, obs, out, &fighters) { return true; }
     if execute_siege_charge(brain, rules, obs, out) { return true; }
-    let stable_target = ordinary::chosen(brain);
-    let mut committed = stable_target.is_some();
+    // Every remaining branch (staging, march, ordinary target, local guard)
+    // belongs only to the legacy specialist partition.
+    fighters.retain(|unit| !ordinary::member(brain,unit.entity_id));
+    if fighters.is_empty() {
+        brain.push_gate="m1-ordinary-owned";
+        return false;
+    }
     // The strategic campaign's stockpile is not a combat order. Defence,
     // harassing, scouting and the task ledger have already run this frame;
     // only the dedicated Attack fist is barred from piecemeal probing.
@@ -2592,14 +2596,12 @@ pub(super) fn advance(
         brain.ore_known.len(), fighters.len(), raided,
     );
     let small = fighters.len() < super::squads::ARMY_TO_ATTACK && !mop_up(&brain.census);
-    let local_opportunity = !committed && small && obs.visible_enemy_entities().any(|e|
+    let local_opportunity = small && obs.visible_enemy_entities().any(|e|
         super::convergence::mobile_threat(rules,obs,&e)
             && fighters.iter().any(|u| super::convergence::local_rank(&brain.census,u.cell,&e).is_some()
                 && obs.engage(rules,u.entity_id,e.entity_id)==crate::sim::control::observation::Engage::Ready
                 && obs.can_hurt(rules,u.entity_id,e.entity_id)));
-    let gate = if committed {
-        "push"
-    } else if scarce_opening && !local_opportunity {
+    let gate = if scarce_opening && !local_opportunity {
         "scarce-opening"
     } else if small && !local_opportunity {
         "too-small"
@@ -2634,9 +2636,7 @@ pub(super) fn advance(
     // line still reports the fresh answer.
     let tick = obs.tick();
     let resting = resting(brain, tick);
-    let gate = if committed {
-        "push"
-    } else if gate != "push" {
+    let gate = if gate != "push" {
         brain.push_rest = (tick, gate);
         gate
     } else if resting && !(local_opportunity && matches!(brain.push_rest.1,"too-small" | "scarce-opening")) {
@@ -2674,9 +2674,7 @@ pub(super) fn advance(
     // clean-up, reachability -- is one decision and lives in `targets`.
     // A remote home defender is not the assault's positional anchor.
     let anchor=main_fist_anchor(&fighters,army.anchor,rules,obs);
-    let (answer, progress) = if let Some(chosen) = stable_target {
-        (targets::Answer::Chosen(chosen), brain.push_progress)
-    } else { targets::choose_focused(
+    let (answer, progress) = targets::choose_focused(
         &brain.census,
         &brain.tracked,
         tick,
@@ -2688,7 +2686,7 @@ pub(super) fn advance(
         brain.campaign_house,
         brain.recon.enemy_search_site(obs, anchor),
         brain.front_review.deferred(tick),
-    ) };
+    );
     brain.push_progress = progress;
     // A target switch or a pause cannot manufacture progress. Only a live
     // chosen hostile may be sampled by the front-review ledger.
@@ -2711,8 +2709,7 @@ pub(super) fn advance(
         type_id:obs.object_cell_and_type(target.entity_id).map_or(
             crate::sim::intern::InternedId::from_index(0),|(_,ty)|ty)};
     let (mut fighters,detached):(Vec<_>,Vec<_>)=fighters.into_iter().partition(|u|
-        ordinary::member(brain, u.entity_id)
-            || targets::unit_target_reachable(&objective,u,rules,obs));
+        targets::unit_target_reachable(&objective,u,rules,obs));
     let detached_active=if !detached.is_empty() {
         let local_front=main_fist_anchor(&detached,anchor,rules,obs);
         limited_front_skirmish(&mut brain.tracked,brain.trace,&detached,rules,obs,out,local_front)
@@ -2725,7 +2722,7 @@ pub(super) fn advance(
         brain.front_review.pause();
         return detached_active;
     }
-    if !committed && (small || fighters.len()<super::squads::ARMY_TO_ATTACK && !target.mopping_up) && !target.local_contact {
+    if (small || fighters.len()<super::squads::ARMY_TO_ATTACK && !target.mopping_up) && !target.local_contact {
         brain.push_gate = "too-small-local";
         let local=limited_front_skirmish(&mut brain.tracked,brain.trace,&fighters,rules,obs,out,anchor);
         return local || detached_active;
@@ -2742,12 +2739,6 @@ pub(super) fn advance(
     let barrier = if target_id != 0 && !target.local_contact {
         super::tactics::siege_barrier(rules,obs,target_cell,&fighters)
     } else { None };
-    // Newly revealed heavy defenses transfer the ordinary action back to the
-    // existing siege planner before any ordinary actor can be ordered.
-    if committed && barrier.is_some() {
-        ordinary::end(brain, tick, "new-siege-barrier", true);
-        committed = false;
-    }
     let siege_reach = barrier.map(|(_,reach)| reach);
     brain.siege_reach = siege_reach;
     // Observe the actual blocking battery, not an economy building that the
@@ -2882,7 +2873,7 @@ pub(super) fn advance(
     let committed_points = fighters.iter().fold(0i32, |total, unit| {
         total.saturating_add(unit.points)
     });
-    if !committed && !mopping_up
+    if !mopping_up
         && !searching
         && !super::squads::outguns(&brain.census, rules, obs, target.cell, committed_points)
     {
@@ -2908,7 +2899,7 @@ pub(super) fn advance(
     // enemy and the others are twenty cells behind. Look at currently visible
     // contact strength, not the all-map force total. Wait one bounded wave;
     // if the rear cannot arrive, do not freeze this previously winning push.
-    if !committed && !mopping_up && !searching
+    if !mopping_up && !searching
         && super::tactics::waiting_for_support(rules,obs,target_cell,&fighters)
     {
         let start = match brain.assault_wait {
@@ -2925,23 +2916,6 @@ pub(super) fn advance(
         }
     } else {
         brain.assault_wait = None;
-    }
-
-    // Ordinary ground assault owns its long-lived objective and uses the
-    // native Attack approach. Unmigrated fighters still use the old executor
-    // below, aimed at the same strategic objective, never the migrated actors.
-    ordinary::begin(brain, rules, obs, &target, &fighters);
-    let ordinary_issued = ordinary::execute(brain, rules, obs, out, &fighters);
-    if brain.ordinary_assault.is_some() {
-        brain.push_gate = "stable-ordinary-assault";
-        if fighters.iter().all(|u| ordinary::member(brain, u.entity_id)) {
-            return true;
-        }
-    } else if committed {
-        // The operation was released after the legacy admission gates were
-        // skipped. Let the next frame run those gates rather than launching
-        // a new, unadmitted conventional attack here.
-        return ordinary_issued > 0 || detached_active;
     }
 
     // A tank built in a rich stalemate is not a tank committed to battle.
@@ -3096,10 +3070,9 @@ pub(super) fn advance(
                 target_cell,
             );
         }
-    let mut issued = ordinary_issued;
+    let mut issued = 0;
     let mut refused = 0;
     for unit in &fighters {
-        if ordinary::member(brain, unit.entity_id) { continue; }
         if issued >= ADVANCE_ORDERS_PER_FRAME {
             break;
         }

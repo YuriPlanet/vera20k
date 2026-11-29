@@ -92,6 +92,40 @@ const TYPE_SHARE_PERCENT: usize = 60;
 const TYPE_SHARE_MIN_POOL: usize = 5;
 
 /// Fill every idle production line with what the house needs next.
+/// The reserve is measured in real, living direct-fire armour, not in
+/// generic vehicle slots (miners and empty gunner chassis are not tanks).
+/// Derive a modest first screen from the economy it has to protect. No
+/// legal producer means no saving target, and last-miner/yard recovery
+/// remains ahead of this purchase.
+fn armour_target(miners:usize)->usize {miners.div_ceil(2).clamp(2,6)}
+#[cfg(test)]
+#[test]
+fn m1_armour_floor_tracks_mining_capacity_with_a_bound() {
+    assert_eq!(armour_target(1),2);
+    assert_eq!(armour_target(3),2);
+    assert_eq!(armour_target(9),5);
+    assert_eq!(armour_target(100),6);
+}
+
+
+pub(super) fn core_armour_floor(brain:&AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>)->Option<i32> {
+    if brain.census.yards==0 || brain.census.refineries==0
+        || brain.census.harvesters==0 || brain.director.field_operation()
+        || brain.director.recovering_income()
+    {return None;}
+    let healthy=brain.census.units.iter().filter(|u|!u.hand
+        && u.health_permille>=500
+        && obs.object_type(rules,u.type_id).is_some_and(|ty|
+            super::mobilization::line_quality(rules,ty)>0)).count();
+    if healthy>=armour_target(brain.census.harvesters) {return None;}
+    build::class_types(rules,obs,ObjectCategory::Vehicle)
+        .filter(|(ty,_)|super::mobilization::line_quality(rules,ty)>0
+            && obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty))
+        .map(|(ty,_)|obs.cost_of(rules,ty))
+        .filter(|price|*price>0).min()
+}
+
 pub(super) fn fill_lines(
     brain: &mut AssistBrain,
     rules: &RuleSet,
@@ -241,11 +275,40 @@ pub(super) fn fill_lines(
             }
         }
     }
+    // Core armour owns the next optional vehicle slot. A genuine local
+    // counter and the last miner/yard purchases above have first refusal.
+    // No additional miners while the economy already runs but its direct
+    // fire screen is missing. The existing shared Budget pays exactly once.
+    let core_floor=core_armour_floor(brain,rules,obs)
+        .filter(|floor|budget.without_reserve(obs.credits()).free>=*floor
+            || budget.income.is_none_or(|rate|rate>0));
+    if let Some(floor)=core_floor
+        && !vehicle_claimed && !brain.census.line(ProductionCategory::Vehicle).busy()
+    {
+        if brain.yard_reserve==0 && budget.free<floor {
+            budget.free=budget.free.max(budget.without_reserve(obs.credits()).free.min(floor));
+        }
+        let wanted=super::mobilization::vehicle(rules,obs,budget.free);
+        if queue_unit(rules,obs,&mut budget,out,wanted) {
+            vehicle_claimed=true;
+            log::info!("auto play: stable_m1_armour tick={} type={} floor={} remaining={}",
+                obs.tick(),wanted.map_or("?",|(ty,_)|ty.id.as_str()),floor,budget.free);
+        } else if !brain.director.under_attack_now() && !hard_emergency {
+            // Hold only a legal next tank's actual price. The ordinary
+            // purchase loop cannot turn this saved slot into a miner.
+            budget=budget.reserving(floor);
+            vehicle_claimed=true;
+            if obs.tick()%600==0 {
+                log::info!("auto play: stable_m1_armour_wait tick={} floor={} free={}",
+                    obs.tick(),floor,budget.free);
+            }
+        }
+    }
     // V58: when an additional miner is actually due and affordable, do
     // not let a cheap unit/specialist consume the vehicle line's purchase
     // opportunity first. The V57 income bank covers the unaffordable case
     // when measured income permits it. This is not a second reserve.
-    let miner_due = !hard_emergency && !vehicle_claimed
+    let miner_due = core_floor.is_none() && !hard_emergency && !vehicle_claimed
         && !brain.director.under_attack_now() && brain.census.refineries>0
         && !brain.census.line(ProductionCategory::Vehicle).busy()
         && !brain.census.harvesters_served()
@@ -1047,6 +1110,9 @@ fn asset_engineer_choice<'r>(
         && obs.inside_transport(u.entity_id).is_none()) {return None;}
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let now=obs.tick();
+    let spare_for_ordinary_assets=brain.census.available_fighters()>=4
+        && core_armour_floor(brain,rules,obs).is_none();
+    let next_vehicle_cost=super::economy::line_vehicle_floor(rules,obs).unwrap_or(900);
     let mut best=None;
     for (engineer,id) in build::all_class_types(rules,obs,ObjectCategory::Infantry)
         .filter(|(ty,_)|ty.engineer && obs.can_build(rules,ty,true)==CanBuild::Yes
@@ -1058,9 +1124,17 @@ fn asset_engineer_choice<'r>(
             obs.is_cell_visible(site.cell.0,site.cell.1)) {
             let Some(ty)=obs.object_type(rules,site.type_id) else {continue;};
             let target=site.entity_id;
+            let repairable=if rules.ares() {
+                ty.building_type_ext().engineer_repairable(ty.repairable)
+            }else{ty.repairable};
+            let ordinary_neutral=obs.visible_passive_structure(target)
+                && !obs.is_hostile(target) && repairable && !ty.can_be_occupied
+                && !ty.bridge_repair_hut && !ty.is_1x1_with_undeploy()
+                && spare_for_ordinary_assets
+                && free>=obs.cost_of(rules,engineer).saturating_add(next_vehicle_cost);
             if !ty.capturable || !(ty.build_const_eligible() || ty.factory_type().is_some()
                 || rules.build_tech_types.iter().any(|name|*name==ty.id)
-                || super::orders::strategic_public_asset(ty)
+                || super::orders::strategic_public_asset(ty) || ordinary_neutral
                 || (obs.is_hostile(target) && obs.easy_capture_candidate(rules,target)
                     && (obs.is_campaign() || obs.cost_of(rules,ty)>=obs.cost_of(rules,engineer))))
                 || !brain.tracked.capture_purchase_due(now,target)
@@ -1606,6 +1680,7 @@ fn product_for<'r>(
     // combat weights can ask for those at all. It is unchecked (§ the reader),
     // so the wallet is this caller's guard.
     if category == ProductionCategory::Vehicle && !brain.census.harvesters_served()
+        && (brain.census.harvesters==0 || core_armour_floor(brain,rules,obs).is_none())
         && let Some(found) = build::harvester(rules,obs).filter(|(ty,_)|
             obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty)) {
         // The ordinary reserve is already deducted from this wallet.

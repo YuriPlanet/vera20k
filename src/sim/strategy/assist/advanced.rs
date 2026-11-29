@@ -713,6 +713,7 @@ pub(super) fn station_home_reserve(
     for unit in &brain.census.units {
         if issued >= 4 { break; }
         if !defenders.contains(&unit.entity_id) || !brain.census.available(unit)
+            || super::advance::ordinary::member(brain,unit.entity_id)
             || brain.outpost_guards.contains_key(&unit.entity_id)
             || brain.asset_guards.contains_key(&unit.entity_id)
             || squared_distance(home, unit.cell) <= 12 * 12
@@ -781,6 +782,7 @@ pub(super) fn secure_outpost(
     let candidate = units.iter()
         .filter(|unit| eligible(unit.entity_id)
             && !brain.outpost_guards.contains_key(&unit.entity_id)
+            && obs.attack_target(unit.entity_id).is_none()
             && squared_distance(unit.cell, yard) > 10*10
             && !ordered_this_frame(out, unit.entity_id)
             && !brain.tracked.held(obs.tick(), unit.entity_id))

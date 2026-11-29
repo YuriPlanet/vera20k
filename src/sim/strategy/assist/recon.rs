@@ -244,12 +244,13 @@ impl Director {
                         &self.blocked,&BTreeSet::new(),now)
                 {continue;}
                 let unknown=!obs.is_cell_revealed(x,y);
-                let last=self.sector_seen.get(&cell).copied().unwrap_or(0);
-                let age=now.saturating_sub(last).min(12000) as i32;
-                // Old dark ground eventually outranks a nearby repeatedly
-                // inspected corner. Never use hidden enemy coordinates.
-                let score=(i32::from(unknown)*300 + age/12
-                    - cell_distance(unit.cell,cell)*4, std::cmp::Reverse(cell));
+                let last=self.sector_seen.get(&cell).copied();
+                // Map coverage outranks convenience. Never-surveyed ground
+                // and older visit buckets cannot lose to a nearby corner.
+                let score=(unknown,last.is_none(),
+                    std::cmp::Reverse(last.unwrap_or(0)/1800),
+                    std::cmp::Reverse(cell_distance(unit.cell,cell)),
+                    std::cmp::Reverse(cell));
                 if best.as_ref().is_some_and(|(old,_)|*old>=score){continue;}
                 if super::safety::safe_leg(&guns,unit.cell,cell,false) {
                     best=Some((score,cell));
@@ -272,7 +273,12 @@ impl Director {
         if now<4500 || brain.director.under_attack_now()
             || brain.campaign.economy_resting()
             || (visible.len()>8 && brain.push_gate!="no-reachable-target") {
-            brain.recon.sweep=None;
+            if let Some((id,mission))=brain.recon.sweep.take() {
+                if brain.tracked.primary_goal(id)==Some(Goal::Move{cell:mission.destination}) {
+                    brain.tracked.forget_primary(id);
+                    brain.tracked.void(id,TrackedKind::Move);
+                }
+            }
             return;
         }
         brain.recon.sample_sectors(obs);
@@ -292,25 +298,34 @@ impl Director {
                         || obs.can_hurt(rules,e.entity_id,id)))
                 && super::orders::reachable(rules,obs,id,mission.destination)
                 && super::safety::safe_attack_leg(rules,obs,&u,mission.destination,&visible));
-            let arrived=unit.is_some_and(|u|cell_distance(u.cell,mission.destination)<=2)
-                || obs.is_cell_visible(mission.destination.0,mission.destination.1);
+            let observed=obs.is_cell_visible(mission.destination.0,mission.destination.1);
+            let reached=unit.is_some_and(|u|cell_distance(u.cell,mission.destination)<=2);
             if let Some(u)=unit {
-                if mission.last_cell!=u.cell {
+                if cell_distance(u.cell,mission.destination)
+                    <cell_distance(mission.last_cell,mission.destination) {
                     mission.last_cell=u.cell;mission.last_progress=now;
                 }
             }
-            if !valid || arrived || now.saturating_sub(mission.last_progress)>=450
+            if !valid || observed || reached || now.saturating_sub(mission.last_progress)>=450
                 || now.saturating_sub(mission.began)>=1800 {
-                brain.recon.sector_retry.insert(mission.destination,now.saturating_add(900));
+                let destination=mission.destination;
+                brain.recon.sector_retry.insert(destination,now.saturating_add(if observed{900}else{1800}));
                 brain.recon.sweep=None;
-                if arrived {
-                    brain.recon.sector_seen.insert(mission.destination,now);
-                } else if unit.is_some_and(|u|u.controllable())
-                    && obs.destination(id)==Some(mission.destination)
-                    && !out.ordered_this_frame(id) {
-                    let _=out.want(id,1,Goal::Stop);
+                if observed {
+                    brain.recon.sector_seen.insert(destination,now);
                 }
-                brain.tracked.forget_primary(id);
+                // Only stop/forget the scout's own surviving Move. Do not
+                // overwrite new combat, service, or player instructions.
+                if brain.tracked.primary_goal(id)==Some(Goal::Move{cell:destination})
+                    && !out.ordered_this_frame(id) {
+                    if !observed && valid && obs.attack_target(id).is_none()
+                        && obs.destination(id)==Some(destination) {
+                        let _=out.want(id,1,Goal::Stop);
+                    }
+                    brain.tracked.forget_primary(id);
+                    brain.tracked.void(id,TrackedKind::Move);
+                }
+                log::info!("auto play: stable_m1_sweep_end tick={now} actor={id} cell={destination:?} observed={observed} reached={reached} valid={valid}");
             } else {
                 brain.recon.sweep=Some((id,mission));
                 if !out.ordered_this_frame(id) && obs.destination(id)!=Some(mission.destination) {
@@ -332,7 +347,8 @@ impl Director {
             && !brain.joint_ops.reserves(u.entity_id)
             && !brain.cover_detail.values().any(|(id,_,_)|*id==u.entity_id)
             && !super::advance::siege_member(brain,now,u.entity_id)
-            && !super::advance::ordinary::member(brain, u.entity_id)
+            && (!super::advance::ordinary::member(brain,u.entity_id)
+                || super::advance::ordinary::search_ready(brain,u.entity_id))
             && !obs.is_deployed(u.entity_id)
             && !out.ordered_this_frame(u.entity_id)
             && obs.attack_target(u.entity_id).is_none()

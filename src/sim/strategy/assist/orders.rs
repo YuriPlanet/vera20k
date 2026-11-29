@@ -2875,21 +2875,15 @@ pub(super) fn forces(
         if brain.tracked.stands(tick, unit.entity_id, PUSHING) {
             continue;
         }
-        if !brain
-            .tracked
-            .admits(tick, unit.entity_id, TrackedKind::Guard, None, None)
-        {
-            continue;
-        }
-        brain
-            .tracked
-            .record(tick, unit.entity_id, TrackedKind::Guard, None, None);
         let goal = match threatened {
             Some(cell) => Goal::GuardAt { cell },
             None => Goal::Guard,
         };
-        issue(brain, out, rules, obs, unit.entity_id, goal);
-        issued += 1;
+        if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+            unit.entity_id,TrackedKind::Guard,None,None,goal) {
+            brain.tracked.forget_primary(unit.entity_id);
+            issued += 1;
+        }
     }
 }
 
@@ -2974,6 +2968,11 @@ pub(super) fn deploy(brain: &mut AssistBrain, rules: &RuleSet,
         if issued >= DEPLOYS_PER_FRAME {
             break;
         }
+        // For the ordinary partition, a native toggle is a real second
+        // command, not metadata. Do not send it over this frame's Attack,
+        // escape or regroup request.
+        if super::advance::ordinary::member(brain,entity_id)
+            && out.ordered_this_frame(entity_id) {continue;}
         let deployed = obs.is_deployed(entity_id);
         let radiation = obs.entity_type(rules,entity_id)
             .is_some_and(|ty| super::doctrine::radiation_deploy_radius(rules,ty) > 0);

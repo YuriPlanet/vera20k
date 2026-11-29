@@ -244,6 +244,45 @@ pub(super) fn spend(
     // spending. Real power, income and production recovery still outrank it.
     brain.quality_reserve = super::composition::prior_quality_reserve(brain,rules,obs);
     if brain.quality_reserve == 0 { brain.quality_bank.interrupt(obs.tick()); }
+    // One serviced income chain must lead to a real vehicle factory,
+    // before optional income expansion can buy a second/third bay.
+    if brain.census.yards>0 && brain.census.refineries>0 && brain.census.harvesters>0
+        && count_in(obs,rules,&brain.census,&rules.build_weapons_types)==0
+        && !plan::power_short(rules,obs,&brain.census)
+        && let Some((ty,type_id))=first_buildable(rules,obs,&rules.build_weapons_types)
+            .filter(|(ty,_)|obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty))
+    {
+        brain.income_bank.interrupt(obs.tick());
+        brain.expansion_bank.interrupt(obs.tick());
+        brain.research_bank.interrupt(obs.tick());
+        brain.quality_bank.interrupt(obs.tick());
+        brain.quality_reserve=0;
+        build_next(brain,rules,obs,budget,out,Some(plan::Chosen {
+            step:None,item:Item::Weapons,ty,type_id}));
+        queue_defense_in_parallel(brain,rules,obs,budget,out);
+        return;
+    }
+    // Existing optional development/income banks yield to the ground
+    // screen. Core power/first infrastructure and genuine home defence
+    // still use their native build path. This is a phase in the existing
+    // allocator, not an extra independent budget.
+    if let Some(floor)=super::composition::core_armour_floor(brain,rules,obs)
+        .filter(|floor|budget.without_reserve(obs.credits()).free>=*floor
+            || budget.income.is_none_or(|rate|rate>0))
+        && !plan::power_short(rules,obs,&brain.census)
+        && count_in(obs,rules,&brain.census,&rules.build_barracks_types)>0
+    {
+        brain.income_bank.interrupt(obs.tick());
+        brain.expansion_bank.interrupt(obs.tick());
+        brain.research_bank.interrupt(obs.tick());
+        brain.quality_bank.interrupt(obs.tick());
+        brain.quality_reserve=0;
+        brain.plan_hold=None;
+        let defense_budget=if brain.director.under_attack_now() {*budget}
+            else {budget.reserving(floor)};
+        queue_defense_in_parallel(brain,rules,obs,&defense_budget,out);
+        return;
+    }
     if brain.research_bank.active(obs.tick()).is_some()
         && v89_development(brain,rules,obs,budget,out) {return;}
     if income_investment(brain,rules,obs,budget,out) {

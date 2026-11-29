@@ -1,377 +1,510 @@
-//! Stable S1: one persistent objective for a conventional ground assault.
+//! Stable M1: ordinary ground command, not another tactical bidder.
 //!
-//! The existing advance planner admits the attack once. While it is active,
-//! its ordinary members do not run the old per-frame march/guard planner.
-//! Native Attack owns the approach and weapon range. Local ready fire and
-//! actual emergency extraction remain in the existing tactical/safety passes.
-//! This is deliberately not a replacement for siege, capture or production.
+//! Own conventional mobile combatants from readiness, including defenders.
+//! An actor has one ordinary Attack objective at a time. Native combat owns
+//! the actual approach, fire, reload and turret. Specialists and finite
+//! emergency/retreat operations have explicit handoff; old ordinary advance,
+//! local-contact, idle pressure, guard and replay issuers do not own this set.
 
-use std::collections::BTreeSet;
-
+use std::collections::{BTreeMap, BTreeSet};
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::control::Goal;
-use crate::sim::control::brain::Outbox;
-use crate::sim::control::observation::{EnemyEntity, Engage, Observation};
-
-use super::super::{AssistBrain, census::Unit, doctrine, orders, squads, tactics};
+use crate::sim::control::{Goal, brain::Outbox, observation::{EnemyEntity, Engage, Observation}};
+use crate::sim::mission::MissionType;
+use super::super::{AssistBrain, census::Unit, doctrine, orders, squads, tactics, safety};
 use super::super::tracked::TrackedKind;
 use super::{cell_distance, fire_support, isolated_battery_approach, targets};
 
-const REVIEW_FRAMES: u64 = 15;
-const STALL_FRAMES: u64 = 900;
-const RETRY_FRAMES: u64 = 450;
+const REVIEW: u64 = 15;
+const PLAN: u64 = 60;
+const STALL: u64 = 900;
+const RETRY: u64 = 900;
+const CONTACT: i32 = 14;
+const HOME_CONTACT: i32 = 24;
 
-#[derive(Debug, Clone)]
-struct Progress {
+#[derive(Clone, Copy, Debug)]
+struct Job {
+    target: u64,
     best_hp: i32,
     best_distance: i32,
-    last_at: u64,
+    progress: u64,
 }
 
-impl Progress {
-    fn new(now: u64, hp: i32, distance: i32) -> Self {
-        Self { best_hp: hp, best_distance: distance, last_at: now }
+impl Job {
+    fn new(now:u64,target:u64,hp:i32,distance:i32)->Self {
+        Self {target,best_hp:hp,best_distance:distance,progress:now}
     }
 
-    fn sample(&mut self, now: u64, hp: i32, distance: i32) {
-        // A retarget, a fresh command, repairs and back-and-forth walking
-        // cannot manufacture progress. Only a new low-water mark can.
-        if hp < self.best_hp || distance < self.best_distance {
-            self.last_at = now;
-        }
-        self.best_hp = self.best_hp.min(hp);
-        self.best_distance = self.best_distance.min(distance);
+    fn sample(&mut self,now:u64,hp:i32,distance:i32) {
+        if hp<self.best_hp || distance<self.best_distance {self.progress=now;}
+        self.best_hp=self.best_hp.min(hp);
+        self.best_distance=self.best_distance.min(distance);
     }
 
-    fn stalled(&self, now: u64) -> bool {
-        now.saturating_sub(self.last_at) >= STALL_FRAMES
-    }
+    fn stalled(self,now:u64)->bool {now.saturating_sub(self.progress)>=STALL}
 }
 
-#[derive(Debug, Clone)]
-pub(in crate::sim::strategy::assist) struct Operation {
-    target: EnemyEntity,
-    members: BTreeSet<u64>,
-    progress: Progress,
-    mopping_up: bool,
+#[derive(Debug,Default)]
+pub(in crate::sim::strategy::assist) struct Director {
+    roster:BTreeSet<u64>,
+    jobs:BTreeMap<u64,Job>,
+    retry:BTreeMap<(u64,u64),u64>,
+    returning:BTreeMap<u64,((u16,u16),u64)>,
+    focus:Option<u64>,
+    last_plan:Option<u64>,
 }
 
-pub(in crate::sim::strategy::assist) fn member(brain: &AssistBrain, actor: u64) -> bool {
-    brain.ordinary_assault.as_ref().is_some_and(|op| op.members.contains(&actor))
+pub(in crate::sim::strategy::assist) fn member(brain:&AssistBrain,actor:u64)->bool {
+    brain.ordinary.roster.contains(&actor)
 }
 
-pub(in crate::sim::strategy::assist) fn objective(brain: &AssistBrain) -> Option<u64> {
-    brain.ordinary_assault.as_ref().map(|op| op.target.entity_id)
+/// A single bounded recon loan can take a truly idle line actor, but never
+/// one with a live strategic objective. Readiness removes that loan next tick.
+pub(in crate::sim::strategy::assist) fn search_ready(brain:&AssistBrain,actor:u64)->bool {
+    brain.ordinary.focus.is_none() && !brain.ordinary.jobs.contains_key(&actor)
+        && !brain.ordinary.returning.contains_key(&actor)
 }
 
-pub(super) fn chosen(brain: &AssistBrain) -> Option<targets::Chosen> {
-    let op = brain.ordinary_assault.as_ref()?;
-    Some(targets::Chosen {
-        entity_id: op.target.entity_id,
-        cell: op.target.cell,
-        nearest: (op.target.entity_id, op.target.cell),
-        mopping_up: op.mopping_up,
-        local_contact: false,
-    })
+fn in_role(brain:&AssistBrain,role:squads::Role,actor:u64)->bool {
+    brain.squads.squad(role).is_some_and(|s|s.members.contains(&actor))
 }
 
-fn owns_primary(goal: Option<Goal>, target: u64) -> bool {
-    goal == Some(Goal::Attack { target })
+fn eligible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit)->bool {
+    let id=u.entity_id;
+    obs.forces_enabled() && brain.census.main_available(u)
+        && targets::ground_fighter(u,rules,obs)
+        && !u.traits.suicide && !u.traits.scout && !u.traits.captures
+        && !brain.joint_ops.reserves(id)
+        && brain.tracked.tasks.get(id).is_none()
+        && !in_role(brain,squads::Role::Scout,id)
+        && !in_role(brain,squads::Role::Harass,id)
+        && !brain.census.factory_handoffs.contains_key(&id)
+        && !super::charge_member(brain,obs.tick(),id)
+        && !(brain.blackout.is_some() && in_role(brain,squads::Role::Attack,id))
+        && !brain.charge_released.contains_key(&id)
+        && matches!(doctrine::actor_duty(rules,obs,id),
+            Some(doctrine::Duty::Line|doctrine::Duty::TankHunter|doctrine::Duty::Marksman))
+        && obs.object_type(rules,u.type_id).is_some_and(|ty|
+            (!u.traits.carries || ty.gunner) && !ty.disguise_when_still)
+        && fire_support::support_reach(rules,obs,u)<7
 }
 
-fn release_primary(brain: &mut AssistBrain, actor: u64, target: u64) {
-    // Do not erase an engineer/service/retreat or player assignment that has
-    // legitimately taken over the actor. Only our own primary is ours to end.
-    if owns_primary(brain.tracked.primary_goal(actor), target) {
+fn release_primary(brain:&mut AssistBrain,actor:u64,target:u64) {
+    if brain.tracked.primary_goal(actor)==Some(Goal::Attack{target}) {
         brain.tracked.forget_primary(actor);
-        brain.tracked.void(actor, TrackedKind::Attack);
+        if brain.tracked.live_intent(brain.last_tick,actor)
+            .is_some_and(|(kind,id)|kind==TrackedKind::Attack && id==Some(target))
+        {brain.tracked.void(actor,TrackedKind::Attack);}
     }
 }
 
-pub(super) fn end(brain: &mut AssistBrain, now: u64, reason: &str, retry: bool) {
-    let Some(op) = brain.ordinary_assault.take() else { return; };
-    let target = op.target.entity_id;
-    if retry {
-        brain.ordinary_retry_after = Some((target, now.saturating_add(RETRY_FRAMES)));
-    }
-    for actor in op.members.iter().copied() {
-        release_primary(brain, actor, target);
-    }
-    log::info!("auto play: stable_s1_end tick={now} target={target} reason={reason} members={}",
-        op.members.len());
-}
-
-fn in_fist(brain: &AssistBrain, actor: u64) -> bool {
-    brain.squads.squad(squads::Role::Attack)
-        .is_none_or(|team| team.members.contains(&actor))
-}
-
-fn permitted(brain: &AssistBrain, obs: &Observation<'_>) -> bool {
-    obs.forces_enabled() && !brain.director.under_attack_now()
-        && !brain.director.recovering_under_fire()
-        && !brain.mobilization.active()
-        && !brain.campaign.economy_resting()
-        && !brain.campaign.holding_fist()
-        && brain.campaign.preparation().is_none()
-        && brain.siege_charge.is_none() && brain.blackout.is_none()
-}
-
-fn ordinary_unit(brain: &AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
-    unit: &Unit) -> bool {
-    let id = unit.entity_id;
-    brain.census.main_available(unit) && in_fist(brain, id)
-        && targets::ground_fighter(unit, rules, obs)
-        && !unit.traits.deployer && !unit.traits.carries && !unit.traits.suicide
-        && !unit.traits.scout && !unit.traits.captures
-        && !brain.census.mobile_aa.contains(&id)
-        && !obs.is_deployed(id)
-        && obs.own_factory_handoff(rules, id).is_none()
-        && doctrine::actor_duty(rules, obs, id) == Some(doctrine::Duty::Line)
-        && fire_support::support_reach(rules, obs, unit) < 7
-}
-
-/// Leave the original high-risk handlers in charge of exceptional routes.
-/// Do not remove the native legality gate or the final safety reviews.
-fn exceptional_route(brain: &AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
-    unit: &Unit, cell: (u16, u16)) -> bool {
-    let id = unit.entity_id;
-    (!tactics::psychic_immune(rules, obs, id)
-        && tactics::controller_covering_path(rules, obs, unit.cell, cell).is_some())
-        || isolated_battery_approach(rules, obs, id, unit.cell, cell).is_some()
-        || tactics::lethal_approach(rules, obs, id, unit.cell, cell).is_some()
-        || brain.census.enemies.iter().any(|enemy| {
-            obs.is_cell_visible(enemy.cell.0, enemy.cell.1)
-                && cell_distance(unit.cell, enemy.cell) <= 9
-                && tactics::unfavourable_vehicle_duel(rules, obs, id, enemy.entity_id)
-                && !tactics::armored_support(&brain.census, rules, obs, id,
-                    enemy.entity_id, unit.cell)
-        })
-}
-
-fn target_allowed(brain: &AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
-    enemy: EnemyEntity) -> bool {
-    obs.is_hostile(enemy.entity_id)
-        && obs.object_type(rules, enemy.type_id).is_some_and(|ty|
-            ty.category == ObjectCategory::Building
-                && !super::super::siege_counter::dangerous_battery(rules, ty))
-        && !obs.visible_enemy_invulnerable(enemy.entity_id)
-        && !orders::reclamation_reserved(rules, obs, &brain.census, &brain.tracked, enemy)
-}
-
-/// Reconcile the actual roster before the tactical passes can borrow actors.
-/// Later same-frame loans are checked again by execute(), after readiness.
+/// The roster is a partition, not a second strength ledger. Run before the
+/// old issuers, then again after the specialist loans/readiness update.
 pub(in crate::sim::strategy::assist) fn observe(
-    brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
+    brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
 ) {
-    let Some(op) = brain.ordinary_assault.as_ref() else { return; };
-    let now = obs.tick();
-    let id = op.target.entity_id;
-    if !permitted(brain, obs) {
-        end(brain, now, "strategic-or-domain-interrupt", false);
-        return;
+    let roster:BTreeSet<_>=brain.census.units.iter()
+        .filter(|u|eligible(brain,rules,obs,u)).map(|u|u.entity_id).collect();
+    let departed:Vec<_>=brain.ordinary.jobs.keys().filter(|id|!roster.contains(id))
+        .copied().collect();
+    for id in departed {
+        if let Some(job)=brain.ordinary.jobs.remove(&id) {
+            release_primary(brain,id,job.target);
+        }
     }
-    // Do not read health, type or ownership of a fogged remembered target.
-    let Some(enemy) = obs.visible_enemy_entities().find(|e| e.entity_id == id) else {
-        end(brain, now, "target-no-longer-observed-hostile", false);
-        return;
-    };
-    if !target_allowed(brain, rules, obs, enemy) {
-        end(brain, now, "target-protected-or-exceptional", true);
-        return;
+    // Old ordinary intentions do not inherit ownership at the partition
+    // boundary. Keep genuine temporary or specialist work intact.
+    let entered:Vec<_>=roster.difference(&brain.ordinary.roster).copied().collect();
+    for id in entered {
+        if brain.tracked.live_intent(obs.tick(),id).is_none_or(|(kind,_)|
+            matches!(kind,TrackedKind::Attack|TrackedKind::AttackMove|
+                TrackedKind::Move|TrackedKind::Guard))
+            && brain.tracked.pending_resume(obs.tick(),id).is_none()
+        {
+            brain.tracked.forget_primary(id);
+            for kind in [TrackedKind::Attack,TrackedKind::AttackMove,
+                TrackedKind::Move,TrackedKind::Guard] {brain.tracked.void(id,kind);}
+        }
     }
-    let members: BTreeSet<_> = brain.census.units.iter()
-        .filter(|u| op.members.contains(&u.entity_id)
-            && brain.census.main_available(u) && in_fist(brain, u.entity_id)
-            && !obs.is_deployed(u.entity_id))
-        .map(|u| u.entity_id).collect();
-    let removed: Vec<_> = op.members.difference(&members).copied().collect();
-    let nearest = brain.census.units.iter().filter(|u| members.contains(&u.entity_id))
-        .map(|u| cell_distance(u.cell, enemy.cell)).min();
-    if members.is_empty() {
-        end(brain, now, "no-available-members", true);
-        return;
+    brain.ordinary.returning.retain(|id,_|roster.contains(id));
+    brain.ordinary.roster=roster;
+    if obs.tick()%PLAN==0 {
+        let roster=&brain.ordinary.roster;
+        let now=obs.tick();
+        brain.ordinary.retry.retain(|(id,_),until|roster.contains(id) && now<*until);
     }
-    for actor in removed {
-        release_primary(brain, actor, id);
+    if brain.ordinary.roster.is_empty() {
+        brain.ordinary.focus=None;
+        brain.ordinary.last_plan=None;
     }
-    let op = brain.ordinary_assault.as_mut().expect("active ordinary assault");
-    op.target = enemy;
-    op.members = members;
-    if now % REVIEW_FRAMES == 0 {
-        if let (Some(hp), Some(distance)) = (obs.health(id), nearest) {
-            op.progress.sample(now, hp, distance);
-            if now % 300 == 0 {
-                log::info!("auto play: stable_s1_progress tick={now} target={id} members={} hp={hp} nearest={distance} last_progress={}",
-                    op.members.len(), op.progress.last_at);
+}
+
+fn allowed(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,e:EnemyEntity)->bool {
+    !obs.visible_enemy_invulnerable(e.entity_id)
+        && !orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,e)
+        && obs.visible_liberation_target(e.entity_id).is_none()
+}
+
+fn ready(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,e:EnemyEntity)->bool {
+    obs.engage(rules,u.entity_id,e.entity_id)==Engage::Ready
+        && obs.can_hurt(rules,u.entity_id,e.entity_id)
+}
+
+fn blocked(brain:&AssistBrain,now:u64,actor:u64,target:u64)->bool {
+    brain.ordinary.retry.get(&(actor,target)).is_some_and(|until|now<*until)
+}
+
+fn route_ok(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit,
+    e:EnemyEntity)->bool
+{
+    let id=u.entity_id;
+    if !targets::unit_target_reachable(&e,u,rules,obs) {return false;}
+    // Distinguish an existing in-range fight from a hypothetical future
+    // route to the center of a building. The final safety reviews are not
+    // relaxed. A real unsupported light-vehicle duel still belongs to safety.
+    if tactics::unfavourable_vehicle_duel(rules,obs,id,e.entity_id)
+        && !tactics::armored_support(&brain.census,rules,obs,id,e.entity_id,u.cell)
+    {return false;}
+    if ready(rules,obs,u,e) {return true;}
+    if obs.is_deployed(id) {return false;}
+    (tactics::psychic_immune(rules,obs,id)
+        || tactics::controller_covering_path(rules,obs,u.cell,e.cell).is_none())
+        && isolated_battery_approach(rules,obs,id,u.cell,e.cell).is_none()
+        && tactics::lethal_approach(rules,obs,id,u.cell,e.cell).is_none()
+}
+
+/// A threat to the actual economy/yard gets local defenders, not a remote
+/// all-map recall. Current sight only.
+fn home_threat(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,e:EnemyEntity)->bool {
+    super::super::convergence::mobile_threat(rules,obs,&e)
+        && (super::super::convergence::near_income(&brain.census,e.cell)
+            || brain.census.yard_cells.iter().any(|at|cell_distance(*at,e.cell)<=14))
+}
+
+fn offensive_allowed(brain:&AssistBrain)->bool {
+    !brain.director.under_attack_now() && !brain.director.recovering_under_fire()
+        && !brain.mobilization.active() && !brain.campaign.economy_resting()
+        && brain.blackout.is_none()
+}
+
+fn attacking(brain:&AssistBrain,id:u64)->bool {
+    in_role(brain,squads::Role::Attack,id)
+        || (brain.squads.squad(squads::Role::Attack).is_none()
+            && !in_role(brain,squads::Role::Defend,id))
+}
+
+/// One shared offensive target. Only actual reachable members count toward
+/// launch strength. No global minimum of ten actors, no wait on a second
+/// planner's preparation phase. Heavy batteries keep their old siege owner.
+fn select_focus(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    visible:&[EnemyEntity],units:&[Unit])->Option<u64>
+{
+    if !offensive_allowed(brain) {return None;}
+    let now=obs.tick();
+    let attackers:Vec<_>=units.iter().filter(|u|attacking(brain,u.entity_id)
+        && !obs.is_deployed(u.entity_id)
+        && !brain.ordinary.returning.contains_key(&u.entity_id)).collect();
+    if attackers.is_empty() {return None;}
+    let mut options:Vec<_>=visible.iter().copied().filter(|e|
+        allowed(brain,rules,obs,*e)
+            && obs.object_type(rules,e.type_id).is_some_and(|ty|
+                !super::super::siege_counter::dangerous_battery(rules,ty))).collect();
+    options.sort_by_key(|e|(
+        brain.ordinary.focus!=Some(e.entity_id),
+        attackers.iter().map(|u|cell_distance(u.cell,e.cell)).min().unwrap_or(i32::MAX),
+        e.entity_id));
+    // Bounded strategic search; near candidates first, keep the existing
+    // objective if its actual participating cohort can still reach it.
+    for e in options.into_iter().take(16) {
+        let lead=attackers.iter().filter(|u|!blocked(brain,now,u.entity_id,e.entity_id)
+            && targets::unit_target_reachable(&e,u,rules,obs))
+            .min_by_key(|u|(cell_distance(u.cell,e.cell),u.entity_id));
+        let Some(lead)=lead else{continue;};
+        let points=attackers.iter().filter(|u|cell_distance(u.cell,lead.cell)<=16
+            && !blocked(brain,now,u.entity_id,e.entity_id)
+            && route_ok(brain,rules,obs,u,e))
+            .fold(0i32,|sum,u|sum.saturating_add(u.points));
+        if points>0 && squads::outguns(&brain.census,rules,obs,e.cell,points) {
+            return Some(e.entity_id);
+        }
+    }
+    None
+}
+
+fn assign(brain:&mut AssistBrain,obs:&Observation<'_>,u:&Unit,e:EnemyEntity) {
+    let id=u.entity_id;
+    let Some(hp)=obs.health(e.entity_id) else{return;};
+    if brain.ordinary.jobs.get(&id).is_none_or(|job|job.target!=e.entity_id) {
+        brain.ordinary.jobs.insert(id,Job::new(obs.tick(),e.entity_id,hp,
+            cell_distance(u.cell,e.cell)));
+        log::debug!("auto play: stable_m1_assign tick={} actor={id} target={}",obs.tick(),e.entity_id);
+    }
+}
+
+fn leave_job(brain:&mut AssistBrain,id:u64) {
+    if let Some(job)=brain.ordinary.jobs.remove(&id) {release_primary(brain,id,job.target);}
+}
+
+fn settle_override(brain:&mut AssistBrain,obs:&Observation<'_>,id:u64)->bool {
+    if brain.tracked.live_intent(obs.tick(),id).is_some_and(|(kind,_)|
+        kind.temporary() || matches!(kind,TrackedKind::Capture|TrackedKind::Enter|TrackedKind::Deploy))
+    {return false;}
+    if let Some((_,paused))=brain.tracked.pending_resume(obs.tick(),id) {
+        if obs.destination(id).is_some() && obs.destination(id)==paused.cell
+            && obs.tick().saturating_sub(paused.at)<240 {return false;}
+        // This commander resumes its own Job, not a stale Guard/Move
+        // remembered by the old mission-resume pass.
+        brain.tracked.complete_resume(id);
+    }
+    true
+}
+
+fn return_or_hold(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    out:&mut Outbox,u:&Unit,visible:&[EnemyEntity],return_home:bool)->bool
+{
+    let id=u.entity_id;
+    if obs.is_deployed(id) {return false;}
+    let home=brain.census.rally.or(brain.census.base_cell);
+    if return_home && let Some(post)=home
+        && cell_distance(u.cell,post)>12
+        && obs.is_ground_walkable(post.0,post.1) && orders::reachable(rules,obs,id,post)
+        && safety::safe_leg(&safety::envelopes(rules,obs,id,visible,false),u.cell,post,true)
+    {
+        if obs.destination(id)==Some(post) {return false;}
+        return orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+            id,TrackedKind::Move,None,Some(post),Goal::Move{cell:post});
+    }
+    // Do not repeatedly reset a native idle posture or an in-flight tactical
+    // move. Stop is only for an abandoned target, not a universal safety veto.
+    if obs.attack_target(id).is_some() {
+        return orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+            id,TrackedKind::Move,None,None,Goal::Stop);
+    }
+    if obs.destination(id).is_some() || matches!(u.mission.known(),
+        Some(MissionType::Guard|MissionType::AreaGuard)) {return false;}
+    orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+        id,TrackedKind::Guard,None,None,Goal::Guard)
+}
+
+/// All normal combat requests for the partition end here. The decision rate
+/// is staggered per actor, and the native mission advances between reviews.
+/// Emergency and specialist orders already in this frame are never stolen.
+pub(in crate::sim::strategy::assist) fn run(
+    brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,out:&mut Outbox,
+)->bool {
+    observe(brain,rules,obs);
+    if brain.ordinary.roster.is_empty() {return false;}
+    let now=obs.tick();
+    let mut units:Vec<_>=brain.census.units.iter().copied()
+        .filter(|u|member(brain,u.entity_id)).collect();
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    let by_id:BTreeMap<_,_>=visible.iter().map(|e|(e.entity_id,*e)).collect();
+    let old_focus=brain.ordinary.focus;
+    if !offensive_allowed(brain) {brain.ordinary.focus=None;}
+    else if brain.ordinary.last_plan.is_none_or(|at|now.saturating_sub(at)>=PLAN)
+        || old_focus.is_some_and(|id|!by_id.contains_key(&id))
+    {
+        brain.ordinary.focus=select_focus(brain,rules,obs,&visible,&units);
+        brain.ordinary.last_plan=Some(now);
+    }
+    if old_focus!=brain.ordinary.focus {
+        log::info!("auto play: stable_m1_focus tick={now} old={old_focus:?} new={:?} roster={}",
+            brain.ordinary.focus,units.len());
+    }
+    let focus=brain.ordinary.focus.and_then(|id|by_id.get(&id).copied());
+    if let Some(e)=focus {
+        brain.push_target=Some((e.entity_id,now.saturating_add(PLAN),e.cell));
+        brain.push_gate="stable-m1-ordinary";
+    } else if offensive_allowed(brain) && brain.siege_charge.is_none() {
+        // An ordinary target is not a prerequisite for specialized siege.
+        // Advertise a real, currently visible barrier to the existing owner.
+        let barrier=visible.iter().filter(|e|allowed(brain,rules,obs,**e)
+            && obs.object_type(rules,e.type_id).is_some_and(|ty|
+                super::super::siege_counter::dangerous_battery(rules,ty)))
+            .filter_map(|e|{
+                let distance=units.iter().filter(|u|attacking(brain,u.entity_id)
+                    && obs.can_hurt(rules,u.entity_id,e.entity_id))
+                    .map(|u|cell_distance(u.cell,e.cell)).min()?;
+                let ty=obs.object_type(rules,e.type_id)?;
+                Some((distance,e.entity_id,e.cell,
+                    super::super::siege_counter::battery_reach(rules,ty)))
+            }).min();
+        if let Some((_,id,cell,reach))=barrier {
+            brain.push_target=Some((id,now.saturating_add(PLAN),cell));
+            brain.siege_reach=Some(reach);
+        }
+    }
+    let len=units.len();
+    units.rotate_left((now as usize)%len);
+    let mut issued=0usize;
+    for u in units.iter().filter(|u|now%REVIEW==u.entity_id%REVIEW) {
+        if issued>=super::ADVANCE_ORDERS_PER_FRAME {break;}
+        let id=u.entity_id;
+        if out.ordered_this_frame(id) || !settle_override(brain,obs,id) {continue;}
+        let native=obs.attack_target(id).and_then(|t|by_id.get(&t).copied())
+            .filter(|e|allowed(brain,rules,obs,*e));
+        let native_ready=native.is_some_and(|e|ready(rules,obs,u,e)
+            && !super::super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id));
+        // A stalled action returns to a real rear post. A queued Move
+        // is not arrival; preserve this phase until observed arrival or
+        // a finite deadline, while allowing genuine immediate defence.
+        if let Some((post,until))=brain.ordinary.returning.get(&id).copied() {
+            let arrived=cell_distance(u.cell,post)<=3;
+            let emergency=native_ready && native.is_some_and(|e|
+                home_threat(brain,rules,obs,e) || obs.attack_target(e.entity_id)==Some(id));
+            if arrived || now>=until || emergency {
+                brain.ordinary.returning.remove(&id);
+                log::info!("auto play: stable_m1_return_end tick={now} actor={id} arrived={arrived} emergency={emergency}");
+                brain.tracked.void(id,TrackedKind::Move);
+                if brain.tracked.primary_goal(id)==Some(Goal::Move{cell:post}) {
+                    brain.tracked.forget_primary(id);
+                }
+                if !arrived && !emergency && native_ready
+                    && native.is_some_and(|e|blocked(brain,now,id,e.entity_id)) {
+                    if orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+                        id,TrackedKind::Move,None,None,Goal::Stop) {issued+=1;}
+                    continue;
+                }
+            } else {
+                if !obs.is_deployed(id) && obs.destination(id)!=Some(post)
+                    && orders::reachable(rules,obs,id,post)
+                    && safety::safe_leg(&safety::envelopes(rules,obs,id,&visible,false),u.cell,post,true)
+                    && orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+                        id,TrackedKind::Move,None,Some(post),Goal::Move{cell:post})
+                {issued+=1;}
+                continue;
             }
         }
-    }
-    if op.progress.stalled(now) {
-        // Bounded hand-back to the original planner, not an invented success.
-        // Native safety and recovery still own any necessary physical retreat.
-        end(brain, now, "no-observed-progress", true);
-    }
-}
-
-/// Called only after the existing admission, support wait and battery gate.
-/// The actual participating cohort must also pass the existing strength test.
-pub(super) fn begin(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
-    target: &targets::Chosen, fighters: &[&Unit]) {
-    let now = obs.tick();
-    if brain.ordinary_assault.is_some() || !permitted(brain, obs)
-        || target.entity_id == 0 || target.local_contact || now % REVIEW_FRAMES != 0
-        || brain.ordinary_retry_after.is_some_and(|(id, until)|
-            id == target.entity_id && now < until)
-    { return; }
-    let Some(enemy) = obs.visible_enemy_entities().find(|e| e.entity_id == target.entity_id)
-        else { return; };
-    if !target_allowed(brain, rules, obs, enemy) { return; }
-    let Some(hp) = obs.health(enemy.entity_id) else { return; };
-    let mut members = BTreeSet::new();
-    let mut points = 0i32;
-    let mut nearest = i32::MAX;
-    for unit in fighters.iter().copied() {
-        let id = unit.entity_id;
-        if !ordinary_unit(brain, rules, obs, unit)
-            || brain.tracked.live_intent(now, id).is_some_and(|(kind, _)| kind.temporary())
-            || brain.tracked.pending_resume(now, id).is_some()
-            || !targets::unit_target_reachable(&enemy, unit, rules, obs)
-            || !orders::admits(rules, obs, id, &Goal::Attack { target: enemy.entity_id })
-            || exceptional_route(brain, rules, obs, unit, enemy.cell)
-        { continue; }
-        members.insert(id);
-        points = points.saturating_add(unit.points);
-        nearest = nearest.min(cell_distance(unit.cell, enemy.cell));
-    }
-    if members.is_empty() || !squads::outguns(&brain.census, rules, obs, enemy.cell, points) {
-        return;
-    }
-    for id in members.iter().copied() {
-        // A new operation supersedes the *old ordinary* primary, but not a
-        // live tactical override or reserved specialist (excluded above).
-        if !owns_primary(brain.tracked.primary_goal(id), enemy.entity_id) {
-            brain.tracked.forget_primary(id);
-            brain.tracked.void(id, TrackedKind::Move);
-            brain.tracked.void(id, TrackedKind::AttackMove);
-            brain.tracked.void(id, TrackedKind::Attack);
-            brain.tracked.void(id, TrackedKind::Guard);
+        let job=brain.ordinary.jobs.get(&id).copied();
+        if let Some(mut job)=job {
+            if let Some(e)=by_id.get(&job.target).copied()
+                .filter(|e|allowed(brain,rules,obs,*e)) {
+                if let Some(hp)=obs.health(e.entity_id) {
+                    job.sample(now,hp,cell_distance(u.cell,e.cell));
+                    brain.ordinary.jobs.insert(id,job);
+                }
+                if job.stalled(now) && (!native_ready
+                    || native.is_some_and(|v|v.entity_id==job.target
+                        && !home_threat(brain,rules,obs,v)
+                        && obs.attack_target(v.entity_id)!=Some(id))) {
+                    brain.ordinary.retry.insert((id,job.target),now.saturating_add(RETRY));
+                    leave_job(brain,id);
+                    log::info!("auto play: stable_m1_stall tick={now} actor={id} target={} distance={}",job.target,job.best_distance);
+                    let rear=brain.census.rally.or(brain.census.base_cell)
+                        .filter(|post|cell_distance(u.cell,*post)>3
+                            && obs.is_ground_walkable(post.0,post.1)
+                            && orders::reachable(rules,obs,id,*post)
+                            && safety::safe_leg(&safety::envelopes(rules,obs,id,&visible,false),
+                                u.cell,*post,true));
+                    if let Some(post)=rear {
+                        brain.ordinary.returning.insert(id,(post,now.saturating_add(RETRY)));
+                        if !obs.is_deployed(id)
+                            && orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+                                id,TrackedKind::Move,None,Some(post),Goal::Move{cell:post})
+                        {issued+=1;}
+                    } else if !native_ready && return_or_hold(brain,rules,obs,out,u,&visible,false) {
+                        issued+=1;
+                    }
+                    continue;
+                }
+            } else {leave_job(brain,id);}
         }
-    }
-    log::info!("auto play: stable_s1_begin tick={now} target={} cell={:?} members={} hp={hp}",
-        enemy.entity_id, enemy.cell, members.len());
-    brain.ordinary_assault = Some(Operation {
-        target: enemy, members, progress: Progress::new(now, hp, nearest),
-        mopping_up: target.mopping_up,
-    });
-}
-
-/// The only ordinary advance issuer for these members. Native Attack closes
-/// to its own legal range; never refresh a live attack or interrupt a real
-/// local shot merely to restore the strategic objective. The existing
-/// mission-resume pass may restore this same primary after a temporary move.
-pub(super) fn execute(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
-    out: &mut Outbox, fighters: &[&Unit]) -> usize {
-    let Some(op) = brain.ordinary_assault.as_ref() else { return 0; };
-    let enemy = op.target;
-    let now = obs.tick();
-    // A specialist may have reserved the target since the earlier observation.
-    if !target_allowed(brain, rules, obs, enemy) {
-        end(brain, now, "late-target-protection", true);
-        return 0;
-    }
-    let mut active: Vec<_> = fighters.iter().copied()
-        .filter(|u| op.members.contains(&u.entity_id)).collect();
-    let still: BTreeSet<_> = active.iter().filter(|u|
-        brain.census.main_available(u) && !obs.is_deployed(u.entity_id))
-        .map(|u| u.entity_id).collect();
-    let removed: Vec<_> = op.members.difference(&still).copied().collect();
-    for actor in removed {
-        release_primary(brain, actor, enemy.entity_id);
-    }
-    if let Some(op) = brain.ordinary_assault.as_mut() { op.members = still; }
-    active.retain(|u| member(brain, u.entity_id));
-    let len = active.len();
-    if len == 0 {
-        end(brain, now, "no-executable-members", true);
-        return 0;
-    }
-    active.rotate_left((now as usize) % len);
-    let mut issued = 0;
-    for unit in active {
-        let id = unit.entity_id;
-        // Review hard exceptional routes at a staggered cadence, and always
-        // before a fresh click. Release to the old specialist-aware path.
-        let native_target = obs.attack_target(id);
-        let standing = native_target == Some(enemy.entity_id);
-        let local_fire = native_target.is_some_and(|target|
-            obs.observed_object_cell(target).is_some() && obs.is_hostile(target)
-                && !obs.visible_enemy_invulnerable(target)
-                && obs.engage(rules, id, target) == Engage::Ready
-                && obs.can_hurt(rules, id, target));
-        let busy = out.ordered_this_frame(id)
-            || brain.tracked.pending_resume(now, id).is_some()
-            || brain.tracked.live_intent(now, id).is_some_and(|(kind, _)| kind.temporary());
-        if (now % REVIEW_FRAMES == id % REVIEW_FRAMES
-            || (!standing && !local_fire && !busy && issued < super::ADVANCE_ORDERS_PER_FRAME))
-            && exceptional_route(brain, rules, obs, unit, enemy.cell)
-        {
-            release_primary(brain, id, enemy.entity_id);
-            if let Some(op) = brain.ordinary_assault.as_mut() { op.members.remove(&id); }
+        if native_ready {
+            // An actual local shot owns its weapon cycle, even if the
+            // strategic target changed. Safety still sees the native goal.
+            if let Some(e)=native.filter(|v|!blocked(brain,now,id,v.entity_id)) {
+                assign(brain,obs,u,e);
+            }
             continue;
         }
-        if standing || local_fire || busy || issued >= super::ADVANCE_ORDERS_PER_FRAME {
-            continue;
+        let local=|e:EnemyEntity|cell_distance(u.cell,e.cell)<=CONTACT
+            || (cell_distance(u.cell,e.cell)<=HOME_CONTACT && home_threat(brain,rules,obs,e));
+        // A ready, legal local target beats an approach to remote scenery.
+        // Among local approaches keep the current Job first; do not chase
+        // enemies beyond the local boundary just because they once existed.
+        let mut options:Vec<_>=visible.iter().copied().filter(|e|local(*e)
+            && !blocked(brain,now,id,e.entity_id)
+            && allowed(brain,rules,obs,*e)
+            && (ready(rules,obs,u,*e)
+                || super::super::convergence::mobile_threat(rules,obs,e)))
+            .collect();
+        options.sort_by_key(|e|(
+            !ready(rules,obs,u,*e),
+            !home_threat(brain,rules,obs,*e),
+            brain.ordinary.jobs.get(&id).is_none_or(|j|j.target!=e.entity_id),
+            cell_distance(u.cell,e.cell),e.entity_id));
+        if let Some(e)=focus.filter(|e|attacking(brain,id)
+            && !blocked(brain,now,id,e.entity_id) && allowed(brain,rules,obs,*e)) {
+            if !options.iter().any(|v|v.entity_id==e.entity_id){options.push(e);}
         }
-        if !targets::unit_target_reachable(&enemy, unit, rules, obs) {
-            release_primary(brain, id, enemy.entity_id);
-            if let Some(op) = brain.ordinary_assault.as_mut() { op.members.remove(&id); }
-            continue;
+        let mut selected=None;
+        for e in options {
+            // Unarmed distant scenery is a group goal, never an excuse
+            // for one home defender to chase it. Dangerous batteries may
+            // be fired at from a real safe shot; their assault is separate.
+            if !ready(rules,obs,u,e) {
+                if obs.object_type(rules,e.type_id).is_some_and(|ty|
+                    super::super::siege_counter::dangerous_battery(rules,ty)) {continue;}
+                // A new non-defensive local chase still requires actual
+                // nearby support, rather than spending the entire force
+                // on individual uncoordinated probes.
+                if focus.map(|v|v.entity_id)!=Some(e.entity_id)
+                    && !home_threat(brain,rules,obs,e)
+                    && obs.attack_target(e.entity_id)!=Some(id)
+                {
+                    let nearby=units.iter().filter(|v|cell_distance(v.cell,u.cell)<=12)
+                        .fold(0i32,|sum,v|sum.saturating_add(v.points));
+                    if !squads::outguns(&brain.census,rules,obs,e.cell,nearby){continue;}
+                }
+            }
+            if route_ok(brain,rules,obs,u,e)
+                && orders::admits(rules,obs,id,&Goal::Attack{target:e.entity_id})
+                && !super::super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id)
+            {selected=Some(e);break;}
         }
-        if orders::issue_tracked(&mut brain.tracked, brain.trace, out, rules, obs,
-            id, TrackedKind::Attack, Some(enemy.entity_id), Some(enemy.cell),
-            Goal::Attack { target: enemy.entity_id })
-        {
-            issued += 1;
+        if let Some(e)=selected {
+            if obs.attack_target(id)==Some(e.entity_id) {
+                assign(brain,obs,u,e);
+                continue;
+            }
+            if orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
+                TrackedKind::Attack,Some(e.entity_id),Some(e.cell),Goal::Attack{target:e.entity_id})
+            {
+                assign(brain,obs,u,e);
+                issued+=1;
+            }
+        } else {
+            leave_job(brain,id);
+            let recall=!attacking(brain,id) || !offensive_allowed(brain);
+            if return_or_hold(brain,rules,obs,out,u,&visible,recall){issued+=1;}
         }
     }
-    if brain.ordinary_assault.as_ref().is_some_and(|op| op.members.is_empty()) {
-        end(brain, now, "exceptional-or-unreachable-members", true);
+    if now%600==0 {
+        log::info!("auto play: stable_m1_command tick={now} roster={} jobs={} focus={:?} retry={} returning={}",
+            brain.ordinary.roster.len(),brain.ordinary.jobs.len(),brain.ordinary.focus,
+            brain.ordinary.retry.len(),brain.ordinary.returning.len());
     }
-    issued
+    focus.is_some() || issued>0
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test,tests_sim_p_s))]
 mod tests {
     use super::*;
-
     #[test]
-    fn orders_and_oscillation_do_not_reset_progress() {
-        let mut p = Progress::new(100, 500, 20);
-        p.sample(200, 500, 21);
-        p.sample(300, 500, 20);
-        p.sample(400, 550, 20);
-        assert_eq!(p.last_at, 100);
-        assert!(!p.stalled(999));
-        assert!(p.stalled(1000));
+    fn command_churn_and_oscillation_are_not_progress() {
+        let mut job=Job::new(100,7,500,20);
+        job.sample(200,500,21);
+        job.sample(300,500,20);
+        job.sample(400,600,20);
+        assert_eq!(job.progress,100);
+        assert!(job.stalled(1000));
     }
-
     #[test]
-    fn actual_approach_or_new_damage_extends_the_action() {
-        let mut p = Progress::new(0, 500, 20);
-        p.sample(800, 500, 19);
-        assert!(!p.stalled(1000));
-        p.sample(1500, 490, 19);
-        assert!(!p.stalled(2000));
-        assert!(p.stalled(2400));
-    }
-
-    #[test]
-    fn release_is_scoped_to_the_actual_operation_primary() {
-        assert!(owns_primary(Some(Goal::Attack { target: 7 }), 7));
-        assert!(!owns_primary(Some(Goal::Attack { target: 8 }), 7));
-        assert!(!owns_primary(Some(Goal::Move { cell: (5, 6) }), 7));
-        assert!(!owns_primary(Some(Goal::Capture { target: 7 }), 7));
-        assert!(!owns_primary(None, 7));
+    fn actual_approach_or_damage_extends_job() {
+        let mut job=Job::new(100,7,500,20);
+        job.sample(800,500,19);
+        assert!(!job.stalled(1000));
+        job.sample(1500,490,19);
+        assert!(job.stalled(2400));
     }
 }
