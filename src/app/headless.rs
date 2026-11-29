@@ -41,6 +41,13 @@ impl App {
                 bail!("headless initialization stayed pending");
             }
         }
+        if let (Some(state), Some(session)) = (app.state.as_mut(), app.hidden_run.as_mut())
+            && let Err(error) = session.prepare_state(&mut *state)
+        {
+            session.fail(format!("{} could not start: {error:#}", session.name()));
+            let _ = session.take_outcome();
+            return Err(error);
+        }
         app.pump_hidden_picture()
     }
 

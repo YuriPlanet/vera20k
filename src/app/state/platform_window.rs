@@ -32,6 +32,7 @@ impl Clone for PlatformWindow {
 impl std::ops::Deref for PlatformWindow {
     type Target = Window;
 
+    #[track_caller]
     fn deref(&self) -> &Window {
         self.expect_winit()
     }
@@ -50,8 +51,18 @@ impl PlatformWindow {
     }
 
     /// The real winit window. Only a path that cannot run headless asks for it.
+    #[track_caller]
     pub(crate) fn expect_winit(&self) -> &Arc<Window> {
-        self.winit().expect("a headless run has no platform window")
+        match self.winit() {
+            Some(window) => window,
+            None => {
+                log::error!(
+                    "headless window dereferenced at {}",
+                    std::panic::Location::caller()
+                );
+                panic!("a headless run has no platform window")
+            }
+        }
     }
 
     pub(crate) fn as_winit(&self) -> Option<&Arc<Window>> {
@@ -119,6 +130,37 @@ impl PlatformWindow {
     pub(crate) fn set_fullscreen(&self, fullscreen: Option<Fullscreen>) {
         if let Some(window) = self.winit() {
             window.set_fullscreen(fullscreen);
+        }
+    }
+
+    pub(crate) fn set_cursor(&self, cursor: impl Into<winit::window::Cursor>) {
+        if let Some(window) = self.winit() {
+            window.set_cursor(cursor);
+        }
+    }
+
+    pub(crate) fn outer_size(&self) -> PhysicalSize<u32> {
+        match self {
+            Self::Winit(window) => window.outer_size(),
+            Self::Headless(size) => *size,
+        }
+    }
+
+    pub(crate) fn set_outer_position(&self, position: impl Into<Position>) {
+        if let Some(window) = self.winit() {
+            window.set_outer_position(position);
+        }
+    }
+
+    pub(crate) fn set_maximized(&self, maximized: bool) {
+        if let Some(window) = self.winit() {
+            window.set_maximized(maximized);
+        }
+    }
+
+    pub(crate) fn request_user_attention(&self, request: Option<winit::window::UserAttentionType>) {
+        if let Some(window) = self.winit() {
+            window.request_user_attention(request);
         }
     }
 

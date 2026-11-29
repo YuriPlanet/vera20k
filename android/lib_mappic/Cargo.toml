@@ -27,6 +27,7 @@ jni = "0.21"
 ndk-context = "0.1"
 anyhow = { workspace = true }
 log = { workspace = true }
+libc = "0.2"
 
 [lints]
 workspace = true
