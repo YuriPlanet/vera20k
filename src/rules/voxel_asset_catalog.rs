@@ -199,7 +199,16 @@ fn admit_declared_model(
     let (model, digest) = decoded
         .entry(decl.file.to_ascii_uppercase())
         .or_insert_with(|| {
-            let Some(bytes) = assets.get_ref(&decl.file) else {
+            // The browser build reads the model for its decode alone: a
+            // borrowed lookup would keep every model's bytes in wasm memory,
+            // which never shrinks, beside the decoded model.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let shared = assets.get_shared(&decl.file);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let found = shared.as_deref();
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            let found = assets.get_ref(&decl.file);
+            let Some(bytes) = found else {
                 log::warn!(
                     "[{section}] Model={} is not found; it draws nothing",
                     decl.file
@@ -306,6 +315,11 @@ fn no_spawn_alt_model(
         Some((stem, extension)) => format!("{stem}WO.{extension}"),
         None => format!("{}WO", decl.file),
     };
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let shared = assets.get_shared(&file)?;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let bytes = &*shared;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let bytes = assets.get_ref(&file)?;
     let model = match crate::assets::model_file::Model::from_glb(bytes) {
         Ok(model) if model.body_bounds().is_some() => model,
