@@ -2762,6 +2762,7 @@ impl ArtRegistry {
         asset_manager: &crate::assets::asset_manager::AssetManager,
         theater_name: &str,
     ) -> Option<PictureFacts> {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let Some((file, bytes)) = self.find_picture(section, decl, theater_name, |file| {
             asset_manager.get_ref(file)
         }) else {
@@ -2774,6 +2775,26 @@ impl ArtRegistry {
             );
             return None;
         };
+        // The browser build reads the file for its header alone: a borrowed
+        // lookup would have its archive keep every picture the binders ask
+        // about (each building's body for its rubble, every animation's) in
+        // wasm memory, which never shrinks, though the atlases read the
+        // pictures they draw again through shares of their own.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let Some((file, shared)) = self.find_picture(section, decl, theater_name, |file| {
+            asset_manager.get_shared(file)
+        }) else {
+            log::warn!("[{section}] {} is not found; it has no frames", decl.file);
+            crate::rules::art_problems::report(
+                section,
+                &format!("Picture={}", decl.file),
+                "the file is not found",
+                "it draws nothing",
+            );
+            return None;
+        };
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let bytes: &[u8] = &shared;
         let header = match crate::assets::picture_file::PictureHeader::read(bytes) {
             Ok(header) => header,
             Err(error) => {
@@ -3290,9 +3311,20 @@ impl ArtRegistry {
             // rectangle it draws on its canvas (`picture_file::drawn_size`).
             if let Some(decl) = self.get(&name).and_then(|entry| entry.picture.clone()) {
                 let facts = self.picture_header(&name, &decl, asset_manager, theater_name);
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 let size = facts.as_ref().and_then(|facts| {
                     crate::assets::picture_file::drawn_size(
                         asset_manager.get_ref(&facts.file)?,
+                        usize::try_from(facts.frames / 2).ok()?,
+                        facts.size,
+                    )
+                });
+                // The browser build's: the picture read for this frame alone,
+                // not kept by its archive (`picture_header`).
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let size = facts.as_ref().and_then(|facts| {
+                    crate::assets::picture_file::drawn_size(
+                        &asset_manager.get_shared(&facts.file)?,
                         usize::try_from(facts.frames / 2).ok()?,
                         facts.size,
                     )

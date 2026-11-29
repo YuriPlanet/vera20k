@@ -3235,8 +3235,20 @@ fn load_match_theater(
     if loaded.uses_bundled_ice() || !asset_manager.names_pinned() {
         return Ok(Some(loaded));
     }
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     if crate::map::resolved_terrain::map_tiles_exist(map, &loaded.lookup, |name| {
         asset_manager.get_ref(name).is_some()
+    }) {
+        log::info!("Network match terrain: the original game's files");
+        return Ok(Some(loaded));
+    }
+    // The browser build reads each tile for this yes or no alone: a borrowed
+    // lookup would have its archive keep every TMP the map names in wasm
+    // memory, which never shrinks, and the tile atlas reads them again
+    // through shares of its own.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    if crate::map::resolved_terrain::map_tiles_exist(map, &loaded.lookup, |name| {
+        asset_manager.get_shared(name).is_some()
     }) {
         log::info!("Network match terrain: the original game's files");
         return Ok(Some(loaded));

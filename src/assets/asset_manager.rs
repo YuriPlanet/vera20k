@@ -1243,6 +1243,24 @@ impl AssetManager {
         named.archive.get_shared_by_id(entry_id)
     }
 
+    /// The browser build's: the source [`Self::get_with_source_ref`] names
+    /// for `name`, the file read to tell that it reads (as there) but not
+    /// kept by its archive in wasm memory, which never shrinks, for a caller
+    /// that wants only the source.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn readable_source(&self, name: &str) -> Option<&str> {
+        if let Some(loose) = self.loose_asset(name)
+            && loose.bytes().is_some()
+        {
+            return Some(&loose.source_name);
+        }
+        let (named, entry_id) = self.lookup_asset_entry(name)?;
+        named
+            .archive
+            .get_shared_by_id(entry_id)
+            .map(|_| named.name.as_str())
+    }
+
     /// Registered archive fallback for mutable loose-file owners. These callers
     /// read current disk bytes themselves; cached startup loose snapshots must
     /// not resurrect a file they just deleted (e.g. Keyboard Reset All5FBA05).
