@@ -2040,6 +2040,28 @@ fn lightning_storm_default_cap_keeps_the_single_storm() {
     assert!(sim.lightning_storm.more_for_test().is_empty());
 }
 
+/// The AI arms read the native IsActive byte (`0x0053A100`), not
+/// `HasDeferment`: a storm that only counts down is not raging, so the arm
+/// still picks a target and ClickFire refuses the launch, as retail does.
+#[test]
+fn count_raging_ignores_a_counting_down_storm() {
+    let (rules, mut sim, ids) = concurrency_world(1);
+    sim.session.set_binary_frame_for_test(1000);
+    lightning_storm::start(&mut sim, &rules, 30, 10, (10, 10), Some(ids[0]));
+    assert_eq!(sim.lightning_storm.count_occupied(), 1);
+    assert_eq!(sim.lightning_storm.count_raging(), 0);
+    for _ in 0..10 {
+        let _ = lightning_storm::process(
+            &mut sim,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+    }
+    assert!(lightning_storm::raging(&sim), "the countdown started it");
+    assert_eq!(sim.lightning_storm.count_raging(), 1);
+}
+
 /// Two storms end on their own: each marks its own end once its duration has
 /// passed, each clears its own globals when its last cloud is gone, and the
 /// freed capacity accepts a new storm on the retail globals.

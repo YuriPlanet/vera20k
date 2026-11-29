@@ -251,7 +251,7 @@ pub(crate) fn try_fire(
         let cell = match arm {
             AiFireArm::MultiMissile => rally_target(sim, rules, owner, registry),
             AiFireArm::LightningStorm
-                if sim.lightning_storm.count_occupied()
+                if sim.lightning_storm.count_raging()
                     < rules.general.lightning_storm_max_concurrent =>
             {
                 rally_target(sim, rules, owner, registry)
@@ -302,9 +302,10 @@ fn extension_constraints(
     constraints.allows_automatic_fire(
         observations,
         crate::rules::superweapon_targeting::AutomaticConstraintObservations {
-            // Ares's `lightningstorm_inactive` warning means the storm is at
-            // its cap, as the retail one storm always is while it runs.
-            lightning_storm_active: sim.lightning_storm.count_occupied() >= lightning_capacity,
+            // Ares's `lightningstorm_inactive` warning reads the native storm
+            // byte (IsActive 0x0053A100): a countdown still admits the launch,
+            // which AbortFire then refuses.
+            lightning_storm_active: sim.lightning_storm.count_raging() >= lightning_capacity,
             dominator_active: super::psychic_dominator::active(sim),
             last_building_attack_frame: house.strategy_emergency().last_building_attack_frame(),
             frame: sim.session.binary_frame() as i32,

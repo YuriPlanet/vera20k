@@ -262,6 +262,16 @@ impl LightningStorm {
                 .unwrap_or(i32::MAX)
     }
 
+    /// How many instances rage, this one included: the native
+    /// `LightningStorm::IsActive @ 0x0053A100` over every instance. A
+    /// countdown does not count; the AI arms gate on that byte, and the launch
+    /// refusal (`0x0053A0E0`) stays in ClickFire.
+    pub(crate) fn count_raging(&self) -> i32 {
+        i32::from(self.active)
+            + i32::try_from(self.more.iter().filter(|storm| storm.active).count())
+                .unwrap_or(i32::MAX)
+    }
+
     /// `LightningStorm::IsActive @ 0x0053A100` over every instance.
     fn any_raging(&self) -> bool {
         self.active || self.more.iter().any(|storm| storm.active)
