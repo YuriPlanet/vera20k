@@ -287,7 +287,7 @@ pub(crate) fn attack_action(
     )
 }
 
-pub(super) fn attack_action_with(
+pub(in crate::app::input) fn attack_action_with(
     sim: &crate::sim::world::Simulation,
     control: &ControlProjection<'_>,
     rules: &crate::rules::ruleset::RuleSet,

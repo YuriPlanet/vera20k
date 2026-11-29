@@ -23,6 +23,7 @@ pub(crate) mod dispatch;
 pub(crate) mod entity_pick;
 pub(crate) mod auto_repair;
 pub(crate) mod ferry;
+pub(crate) mod guard_zone;
 pub(crate) mod primary_rotation;
 pub(crate) mod formation_line;
 pub(crate) mod formation_lock;

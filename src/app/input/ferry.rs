@@ -901,6 +901,7 @@ pub(crate) fn hotkey_pressed(match_state: &mut MatchState) {
     if match_state.input.ferry.disarm() {
         return;
     }
+    match_state.input.guard_zone.disarm();
     match_state.input.ferry.armed = !selected_transports(match_state).is_empty();
 }
 
@@ -1028,6 +1029,7 @@ pub(crate) fn drop_click(match_state: &mut MatchState) -> bool {
             .collect()
     };
     for route in routes {
+        match_state.input.guard_zone.end_for(&[route.transport]);
         match_state.input.ferry.add(route);
     }
     true

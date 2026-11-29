@@ -688,6 +688,12 @@ pub(super) fn finish_order(
                 accepted = sim.issue_local_commands(encoded);
             }
             if accepted {
+                // VERA guard zone: any manual context order (including SetRally
+                // on a guarded factory) replaces its automated guard assignment.
+                crate::app::input::guard_zone::cancel_for_commands(
+                    &mut match_state.input,
+                    &feedback,
+                );
                 if let Some(speaker_id) = speaker_id {
                     emit_resolved_order_voice(match_state, speaker_id, &feedback);
                 }
