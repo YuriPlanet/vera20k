@@ -868,7 +868,7 @@ pub struct Seldom {
     /// Techno's runtime accepted candidate/score pairs and fired history.
     /// The private owner writes them; normal native-like Load clears them.
     #[serde(default)]
-    distributed_fire: distributed_fire::DistributedFireState,
+    distributed_fire: Sparse<distributed_fire::DistributedFireState>,
 
     /// Foot+5DC, retained across mission changes and swizzled by native Load.
     #[serde(default)]
@@ -2639,7 +2639,7 @@ impl GameEntity {
                 on_carryall: Default::default(),
                 removal_facts: Default::default(),
                 kill_record: Default::default(),
-                distributed_fire: Default::default(),
+                distributed_fire: Sparse::default(),
                 patrol_post: Default::default(),
                 drop_credit: Default::default(),
                 setter_force_reassign: Default::default(),
