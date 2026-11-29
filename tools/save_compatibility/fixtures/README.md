@@ -37,7 +37,7 @@ and executes the saved command before it accepts the fixture.
 | `main-c3609b58a.sav` | `c3609b58a` (per-house driver policy, PR #4576) | `skirmish` |
 | `main-a17a144ca.sav` | `a17a144ca` (shared Chronosphere and Temporal warp-out flag) | `temporal` |
 | `npatch-1ec2905bba.sav` | `1ec2905bba` (NPatch launch setting and NPExt fixes) | `skirmish` |
-| `main-be7ec96b4.sav` | `be7ec96b4` (concurrent Lightning Storms) | `skirmish` |
+| `main-c2ab1b6f7.sav` | `c2ab1b6f7` (concurrent Lightning Storms) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm

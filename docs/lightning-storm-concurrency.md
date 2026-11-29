@@ -33,7 +33,7 @@ trigger storm still attaches to the current Ares storm rather than reserving a
 new instance; a per-type cap is not read. The extra instances are a new saved
 field, so this writer's layout (`0xECCECCCB`) differs from the previous
 writer's; the audited migration row (`sim::snapshot::migration`) and the frozen
-`main-be7ec96b4` fixture convert an older save with one storm, and its rules
+`main-c2ab1b6f7` fixture convert an older save with one storm, and its rules
 re-read the cap as before. See `docs/save-compatibility.md`.
 
 Code: `sim::superweapon::lightning_storm` (`LightningStorm::more`, `reserve_slot`,
