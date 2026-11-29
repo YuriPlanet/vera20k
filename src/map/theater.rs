@@ -1343,16 +1343,20 @@ fn resolve_contiguous_variant_chains(lookup: &mut TilesetLookup, asset_manager: 
             continue;
         };
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        *siblings = contiguous_variant_filenames(pristine, |candidate| {
-            asset_manager.get_ref(candidate).is_some()
-        });
+        {
+            *siblings = contiguous_variant_filenames(pristine, |candidate| {
+                asset_manager.get_ref(candidate).is_some()
+            });
+        }
         // The browser build reads the probe for this question alone: a
         // borrowed lookup would keep every variant TMP of the theater in wasm
         // memory, which never shrinks, for a yes or no.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        *siblings = contiguous_variant_filenames(pristine, |candidate| {
-            asset_manager.get_shared(candidate).is_some()
-        });
+        {
+            *siblings = contiguous_variant_filenames(pristine, |candidate| {
+                asset_manager.get_shared(candidate).is_some()
+            });
+        }
         if !siblings.is_empty() {
             groups += 1;
             sibling_files += siblings.len();
