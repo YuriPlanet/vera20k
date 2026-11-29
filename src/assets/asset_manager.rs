@@ -256,6 +256,21 @@ impl<'a> ResolvedAssetFile<'a> {
     }
 }
 
+/// The browser build's [`ResolvedAssetFile`] for a one-shot reader (a map
+/// read for its metadata): a MIX member read for this caller alone, so its
+/// archive does not keep it in wasm memory, which never shrinks
+/// ([`AssetManager::resolve_file_unkept_with_limit`]).
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) enum UnkeptAssetFile<'a> {
+    /// A loose winner, as borrowed: the manager's snapshot holds it anyway.
+    Loose(ResolvedAssetFile<'a>),
+    Mix {
+        bytes: SharedBytes,
+        source_archive: &'a str,
+        entry_id: i32,
+    },
+}
+
 /// Identity of the bytes actually consumed by one side of the audio pair.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AudioSourceIdentity {
@@ -1522,6 +1537,47 @@ impl AssetManager {
             source_archive: &named.name,
             entry_id,
         })))
+    }
+
+    /// The browser build's [`Self::resolve_file_with_limit`]: the same winner
+    /// and the same bytes, a MIX member's read as a share its archive does
+    /// not keep (an entry kept already is that share).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn resolve_file_unkept_with_limit(
+        &self,
+        name: &str,
+        maximum: Option<usize>,
+    ) -> Result<Option<UnkeptAssetFile<'_>>, AssetError> {
+        if let Some(loose) = self.loose_asset(name) {
+            let bytes = match maximum {
+                Some(maximum) => loose.bytes_bounded(maximum)?,
+                None => loose.bytes(),
+            };
+            if let Some(bytes) = bytes {
+                return Ok(Some(UnkeptAssetFile::Loose(ResolvedAssetFile::Loose {
+                    path: &loose.path,
+                    entry: AssetResolutionRef {
+                        bytes,
+                        source_archive: &loose.source_name,
+                        entry_id: mix_hash(name),
+                    },
+                })));
+            }
+        }
+        let Some((named, entry_id)) = self.lookup_asset_entry(name) else {
+            return Ok(None);
+        };
+        let Some(bytes) = named.archive.get_shared_by_id(entry_id) else {
+            return Ok(None);
+        };
+        if let Some(maximum) = maximum {
+            check_asset_read_limit(bytes.len() as u64, maximum)?;
+        }
+        Ok(Some(UnkeptAssetFile::Mix {
+            bytes,
+            source_archive: &named.name,
+            entry_id,
+        }))
     }
 
     /// Load through retail's `LoadFileFromMIX @ 0x005B40B0` boundary.
