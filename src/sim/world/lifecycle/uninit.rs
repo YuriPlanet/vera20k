@@ -31,13 +31,33 @@ impl Simulation {
             self.retire_non_entity_object(stable_id, context);
             return;
         }
-        let kind = match self.classify_object(stable_id) {
+        let Some(kind) = self.classify_uninit_kind(stable_id) else {
+            return;
+        };
+        if kind == ObjectKind::Entity {
+            self.run_entity_uninit_pre_hook(stable_id, &mut context);
+        }
+        // ObjectClass::UnInit's first statement (`0x005F65F3`) defuses a
+        // carried bomb silently: sold, crushed, erased.
+        Self::bomb_defuse(
+            &mut self.substrate,
+            &mut self.bombs,
+            &mut self.sound_events,
+            stable_id,
+        );
+        self.notify_pointer_expired(stable_id, context.reborrow());
+        self.finish_uninit_kind(stable_id, kind, context);
+        self.queue_uninit_delete(stable_id, kind);
+    }
+
+    fn classify_uninit_kind(&self, stable_id: u64) -> Option<ObjectKind> {
+        match self.classify_object(stable_id) {
             Some(
                 kind @ (ObjectKind::Entity
                 | ObjectKind::Spotlight
                 | ObjectKind::Smudge
                 | ObjectKind::VoxelAnim),
-            ) => kind,
+            ) => Some(kind),
             Some(ObjectKind::Particle)
                 if self
                     .substrate
@@ -45,7 +65,7 @@ impl Simulation {
                     .detached_particle(stable_id)
                     .is_some() =>
             {
-                ObjectKind::Particle
+                Some(ObjectKind::Particle)
             }
             // A particle still in its system retires with it; the other kinds
             // retire through their own owners, never this UnInit.
@@ -57,84 +77,74 @@ impl Simulation {
                 | ObjectKind::Projectile
                 | ObjectKind::Wave,
             )
-            | None => return,
-        };
-        // Ordinary Particle and Smudge instances have no Techno/Foot hooks
-        // or passengers. Every represented family joins the one base tail.
-        if let Some(entity) = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .filter(|_| kind == ObjectKind::Entity)
-        {
-            // `FootClass::UnInit @ 0x004DE5DD` frees a controller's captives
-            // first (a crushed or otherwise removed Yuri or Mastermind).
-            let foot = matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            );
-            if foot && entity.capture_manager.is_some() {
-                self.free_all_captures(
-                    stable_id,
-                    context.rules(),
-                    context.registry(),
-                    context.effects(),
-                );
-            }
-            // `0x004DE5F0`: a Magnetron lets go of what it holds.
-            if foot
-                && self
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .is_some_and(|entity| entity.lift.target().is_some())
-            {
-                self.release_locomotor(
-                    stable_id,
-                    true,
-                    context.rules(),
-                    context.registry(),
-                    context.effects(),
-                );
-            }
-            // `0x004DE604`: then the object leaves its team.
-            if foot {
-                self.leave_team(stable_id, false, context.rules(), context.effects());
-            }
-
-            self.run_represented_uninit_pre_hook(stable_id);
-            #[cfg(feature = "phobos")]
-            self.phobos_tracking_begin_uninit(stable_id);
-            // `ObjectClass::UnInit` kills a Techno's passengers with no attacker
-            // (`0x005F660D`).
-            self.kill_passengers(stable_id, None, context.reborrow());
-
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                let (object_alive, cell_marked) = self
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .map(|entity| (entity.lifecycle.object_alive, entity.lifecycle.cell_marked))
-                    .unwrap_or((false, false));
-                self.trace_lifecycle_for_test(LifecycleTestEvent::UninitRemovalNotifyBoundary {
-                    stable_id,
-                    object_alive,
-                    cell_marked,
-                    resolvable: self.substrate.entities.contains(stable_id),
-                });
-            }
+            | None => None,
         }
-        // ObjectClass::UnInit's first statement (`0x005F65F3`) defuses a
-        // carried bomb silently: sold, crushed, erased.
-        Self::bomb_defuse(
-            &mut self.substrate,
-            &mut self.bombs,
-            &mut self.sound_events,
-            stable_id,
-        );
-        self.notify_pointer_expired(stable_id, context.reborrow());
+    }
 
+    fn run_entity_uninit_pre_hook(&mut self, stable_id: u64, context: &mut UninitContext<'_>) {
+        let Some(entity) = self.substrate.entities.get(stable_id) else {
+            return;
+        };
+        // `FootClass::UnInit @ 0x004DE5DD` frees a controller's captives
+        // first (a crushed or otherwise removed Yuri or Mastermind).
+        let foot = matches!(
+            entity.category(),
+            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+        );
+        if foot && entity.capture_manager.is_some() {
+            self.free_all_captures(
+                stable_id,
+                context.rules(),
+                context.registry(),
+                context.effects(),
+            );
+        }
+        // `0x004DE5F0`: a Magnetron lets go of what it holds.
+        if foot
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| entity.lift.target().is_some())
+        {
+            self.release_locomotor(
+                stable_id,
+                true,
+                context.rules(),
+                context.registry(),
+                context.effects(),
+            );
+        }
+        // `0x004DE604`: then the object leaves its team.
+        if foot {
+            self.leave_team(stable_id, false, context.rules(), context.effects());
+        }
+
+        self.run_represented_uninit_pre_hook(stable_id);
+        #[cfg(feature = "phobos")]
+        self.phobos_tracking_begin_uninit(stable_id);
+        // `ObjectClass::UnInit` kills a Techno's passengers with no attacker
+        // (`0x005F660D`).
+        self.kill_passengers(stable_id, None, context.reborrow());
+
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let (object_alive, cell_marked) = self
+                .substrate
+                .entities
+                .get(stable_id)
+                .map(|entity| (entity.lifecycle.object_alive, entity.lifecycle.cell_marked))
+                .unwrap_or((false, false));
+            self.trace_lifecycle_for_test(LifecycleTestEvent::UninitRemovalNotifyBoundary {
+                stable_id,
+                object_alive,
+                cell_marked,
+                resolvable: self.substrate.entities.contains(stable_id),
+            });
+        }
+    }
+
+    fn finish_uninit_kind(&mut self, stable_id: u64, kind: ObjectKind, context: UninitContext<'_>) {
         match kind {
             ObjectKind::Spotlight => {
                 self.notify_pointer_expired(stable_id, context);
@@ -173,6 +183,9 @@ impl Simulation {
             | ObjectKind::Projectile
             | ObjectKind::Wave => unreachable!("{kind:?} {stable_id} never reaches UnInit"),
         }
+    }
+
+    fn queue_uninit_delete(&mut self, stable_id: u64, _kind: ObjectKind) {
         #[cfg(any(test, feature = "test-support"))]
         self.trace_lifecycle_for_test(LifecycleTestEvent::UninitAliveCleared { stable_id });
 
@@ -182,7 +195,7 @@ impl Simulation {
         #[cfg(any(test, feature = "test-support"))]
         self.trace_lifecycle_for_test(LifecycleTestEvent::PendingDeleteQueued { stable_id });
         #[cfg(feature = "phobos")]
-        if kind == ObjectKind::Entity {
+        if _kind == ObjectKind::Entity {
             self.phobos_tracking_end_uninit();
         }
     }
