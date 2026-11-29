@@ -140,7 +140,7 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 ## 地图编辑器
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   制作《尤里的复仇》地图，并在 VERA20K 中试玩。<br clear="all">
 </p>
