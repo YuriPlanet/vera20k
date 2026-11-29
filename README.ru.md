@@ -151,6 +151,12 @@ Phobos по-прежнему нужна версия игры, собранна�
   Создавайте карты для Yuri’s Revenge и тестируйте их в VERA20K.<br clear="all">
 </p>
 
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="Final Alert 2"></a>
+  <a href="https://play.thaira2.com/fa2/">Final Alert 2: Enhanced Edition</a> от THAI RA2 LOVERS<br>
+  Создавайте карты для Yuri’s Revenge в браузере с помощью своих файлов игры.<br clear="all">
+</p>
+
 ## Благодарности и правовая информация
 
 Спасибо OpenRA, XCC Mixer, вики ModEnc, Project Perfect Mod, EA за публикацию исходного кода

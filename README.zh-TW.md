@@ -145,6 +145,12 @@ VERA20K 預設使用《尤里的復仇》原版規則。你可以在 **Options**
   製作《尤里的復仇》地圖，並在 VERA20K 中試玩。<br clear="all">
 </p>
 
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="Final Alert 2"></a>
+  <a href="https://play.thaira2.com/fa2/">Final Alert 2: Enhanced Edition</a>（THAI RA2 LOVERS 製作）<br>
+  在瀏覽器中用你自己的遊戲檔案製作《尤里的復仇》地圖。<br clear="all">
+</p>
+
 ## 致謝與法律宣告
 
 感謝 OpenRA、XCC Mixer、ModEnc wiki、Project Perfect Mod、EA 以 GPL 許可證釋出的

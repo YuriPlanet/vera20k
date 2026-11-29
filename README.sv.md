@@ -151,6 +151,12 @@ Utbetalningar till medverkande:
   Skapa kartor för Yuri’s Revenge och provspela dem i VERA20K.<br clear="all">
 </p>
 
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="Final Alert 2"></a>
+  <a href="https://play.thaira2.com/fa2/">Final Alert 2: Enhanced Edition</a> av THAI RA2 LOVERS<br>
+  Skapa kartor för Yuri’s Revenge i webbläsaren med dina egna spelfiler.<br clear="all">
+</p>
+
 ## Tack och juridisk information
 
 Tack till OpenRA, XCC Mixer, ModEnc-wikin, Project Perfect Mod, EA:s GPL-utgåva av källkoden till

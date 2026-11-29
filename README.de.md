@@ -154,6 +154,12 @@ Auszahlungen an Mitwirkende:
   Erstelle Karten für Yuris Rache und teste sie in VERA20K.<br clear="all">
 </p>
 
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="Final Alert 2"></a>
+  <a href="https://play.thaira2.com/fa2/">Final Alert 2: Enhanced Edition</a> von THAI RA2 LOVERS<br>
+  Erstelle Karten für Yuris Rache im Browser mit deinen eigenen Spieldateien.<br clear="all">
+</p>
+
 ## Danksagung und Rechtliches
 
 Danke an OpenRA, XCC Mixer, das ModEnc-Wiki, Project Perfect Mod, EA für die Veröffentlichung
