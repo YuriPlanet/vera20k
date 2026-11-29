@@ -31,6 +31,7 @@ use crate::ui::shell::modal::ShellBox;
 use crate::util::time::Instant;
 
 use super::Phase;
+use super::notes::ReleaseNotes;
 
 /// The i18n key shown when the update server cannot be reached.
 const REASON_NETWORK: &str = "VERA:SwitchUpdateReasonNetwork";
@@ -103,13 +104,23 @@ const NRO_PATH: &str = "sdmc:/switch/vera20k/vera20k-client.nro";
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const USER_AGENT: &str = "VERA20K-Switch";
 
-/// One release named by GitHub's `releases/latest`.
+/// One release named by Gitee's release list.
 #[derive(Clone, Debug)]
 pub(crate) struct Release {
     pub version: String,
     pub url: String,
     pub sha256: String,
     pub size: u64,
+    /// The release page's change list, one change a row.
+    pub notes: Vec<String>,
+}
+
+/// The offer box's contents: the release to install and its change list,
+/// wrapped once for the box's list.
+#[derive(Debug)]
+pub(crate) struct Offer {
+    pub release: Release,
+    pub notes: ReleaseNotes,
 }
 
 /// A download's progress, shared with its worker.
@@ -187,14 +198,104 @@ fn get_text(agent: &ureq::Agent, url: &str) -> Result<String> {
     Ok(text)
 }
 
+/// The newest Gitee release that carries an `.nro`, from the release list.
+///
+/// `releases/latest` answers with a release the site has already published,
+/// and that pointer can still name the previous one after a release is
+/// created through the API, so the list is read first: its first entry is the
+/// newest release. `releases/latest` stays as the fallback.
+fn newest_release(agent: &ureq::Agent) -> Result<serde_json::Value> {
+    let list = format!("https://gitee.com/api/v5/repos/{REPO}/releases?per_page=5&direction=desc");
+    if let Ok(text) = get_text(agent, &list)
+        && let Ok(serde_json::Value::Array(entries)) =
+            serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(entry) = entries.into_iter().find(|entry| {
+            entry.get("prerelease").and_then(|flag| flag.as_bool()) != Some(true)
+                && entry
+                    .get("assets")
+                    .and_then(|assets| assets.as_array())
+                    .is_some_and(|assets| {
+                        assets.iter().any(|asset| {
+                            asset
+                                .get("name")
+                                .and_then(|name| name.as_str())
+                                .is_some_and(|name| name.to_ascii_lowercase().ends_with(".nro"))
+                        })
+                    })
+        })
+    {
+        return Ok(entry);
+    }
+    let api = format!("https://gitee.com/api/v5/repos/{REPO}/releases/latest");
+    let text = get_text(agent, &api)?;
+    serde_json::from_str(&text).map_err(|error| Reason::caused_by(REASON_RELEASE, error).into())
+}
+
+/// The release page's change list, ready for [`ReleaseNotes`]: one change a
+/// row, without the Markdown a release page is written in and GAME.FNT
+/// cannot draw. Headings, rules and images carry no change, so they are
+/// dropped; bullets, emphasis, code spans and links leave their text.
+fn release_notes(body: &str) -> Vec<String> {
+    /// Rows beyond this are not read: a release page has dozens, not
+    /// thousands, and the box shows eight at a time.
+    const MAX_NOTES: usize = 200;
+    let mut notes = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("---") || line.starts_with("![")
+        {
+            continue;
+        }
+        let mut text = strip_markdown(line);
+        for bullet in ["- ", "* ", "+ ", "\u{2022} "] {
+            if let Some(rest) = text.strip_prefix(bullet) {
+                text = rest.trim_start().to_owned();
+                break;
+            }
+        }
+        // "1. " and "1) " list items.
+        let digits = text.chars().take_while(char::is_ascii_digit).count();
+        if (1..=3).contains(&digits) {
+            let rest = &text[digits..];
+            if let Some(rest) = rest.strip_prefix('.').or_else(|| rest.strip_prefix(')'))
+                && let Some(rest) = rest.strip_prefix(' ')
+            {
+                text = rest.trim_start().to_owned();
+            }
+        }
+        if text.is_empty() {
+            continue;
+        }
+        notes.push(text);
+        if notes.len() == MAX_NOTES {
+            break;
+        }
+    }
+    notes
+}
+
+/// A release page's line without its Markdown: `**bold**`, `__bold__` and
+/// `code` keep their text, and `[label](url)` keeps its label.
+fn strip_markdown(line: &str) -> String {
+    let mut text = line.replace("**", "").replace("__", "").replace('`', "");
+    while let Some(start) = text.find('[') {
+        let Some(close) = text[start..].find("](").map(|at| start + at) else {
+            break;
+        };
+        let Some(end) = text[close..].find(')').map(|at| close + at) else {
+            break;
+        };
+        let label = text[start + 1..close].to_owned();
+        text = format!("{}{}{}", &text[..start], label, &text[end + 1..]);
+    }
+    text.trim().to_owned()
+}
+
 /// Read the newest Gitee release and, when it is newer than this build, the
 /// `.nro` to install and the SHA-256 that verifies it.
 fn check() -> Result<Option<Release>> {
     let agent = agent(Duration::from_secs(60));
-    let api = format!("https://gitee.com/api/v5/repos/{REPO}/releases/latest");
-    let text = get_text(&agent, &api)?;
-    let value: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| Reason::caused_by(REASON_RELEASE, error))?;
+    let value = newest_release(&agent)?;
     let tag = value
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -247,11 +348,19 @@ fn check() -> Result<Option<Release>> {
         .or_else(|| asset.get("size").and_then(|v| v.as_u64()))
         .unwrap_or(0);
 
+    let notes = release_notes(
+        value
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+    );
+
     Ok(Some(Release {
         version,
         url,
         sha256,
         size,
+        notes,
     }))
 }
 
@@ -473,6 +582,7 @@ fn open_offer(state: &mut AppState, release: &Release) {
     );
     let update = tr("VERA:Update");
     let later = tr("VERA:Later");
+    let notes = ReleaseNotes::new(&state.renderer.bit_font, &release.notes);
     App::open_shell_message_box(
         &state.platform.window,
         &state.renderer,
@@ -480,7 +590,10 @@ fn open_offer(state: &mut AppState, release: &Release) {
         &state.process_assets,
         &state.persistence.options_profile,
         ShellBox::message(body, update, later, String::new()),
-        ShellMessageBoxPurpose::SwitchUpdateOffer(release.clone()),
+        ShellMessageBoxPurpose::SwitchUpdateOffer(Box::new(Offer {
+            release: release.clone(),
+            notes,
+        })),
     );
 }
 
@@ -575,9 +688,9 @@ pub(super) fn advance_found(state: &mut AppState, release: Release) -> Option<In
 }
 
 /// The offer's answer: 0 Update downloads; anything else (Later/Esc) closes.
-pub(crate) fn answer_offer(state: &mut AppState, release: Release, answer: usize) {
+pub(crate) fn answer_offer(state: &mut AppState, offer: Offer, answer: usize) {
     if answer == 0 {
-        begin_download(state, release);
+        begin_download(state, offer.release);
     }
 }
 

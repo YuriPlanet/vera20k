@@ -1771,8 +1771,8 @@ impl App {
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateCheck => crate::app::updater::cancel_check(&mut state.frontend),
             #[cfg(target_os = "horizon")]
-            Purpose::SwitchUpdateOffer(release) => {
-                crate::app::updater::switch_channel::answer_offer(state, release, answer)
+            Purpose::SwitchUpdateOffer(offer) => {
+                crate::app::updater::switch_channel::answer_offer(state, *offer, answer)
             }
             Purpose::ModRestart(folder) => Self::answer_mod_restart(
                 &state.platform,

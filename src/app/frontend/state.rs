@@ -401,9 +401,10 @@ pub(crate) enum ShellMessageBoxPurpose {
     /// button stops waiting.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     UpdateCheck,
-    /// The Switch updater's offer of a newer release: Update or Later.
+    /// The Switch updater's offer of a newer release, its change list under
+    /// the question: Update or Later.
     #[cfg(target_os = "horizon")]
-    SwitchUpdateOffer(crate::app::updater::switch_channel::Release),
+    SwitchUpdateOffer(Box<crate::app::updater::switch_channel::Offer>),
     /// An OK notice (`0xCE`): the updater's failure or what its check found,
     /// or why a mod is not in use (`app::mods`).
     Notice,

@@ -137,6 +137,10 @@ fn open_list<'a>(
         ShellMessageBoxPurpose::UpdateOffer(notes) if !notes.rows.is_empty() => {
             Some((notes, layout, shell_box.dialog))
         }
+        #[cfg(target_os = "horizon")]
+        ShellMessageBoxPurpose::SwitchUpdateOffer(offer) if !offer.notes.rows.is_empty() => {
+            Some((&offer.notes, layout, shell_box.dialog))
+        }
         _ => None,
     }
 }
