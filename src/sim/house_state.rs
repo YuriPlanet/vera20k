@@ -2666,6 +2666,9 @@ impl HouseState {
     /// PC53/chop operation order is retained by the shared arithmetic owner;
     /// tools/spatial_oracle/house_difficulty executes these original stores.
     /// TeamTimer restarts at frame for TeamDelays[d]+175*HouseIndex, wrapping.
+    /// VERA `[General] AIMassTeamPhase=`: the phase reuses the eight retail
+    /// seat phases (`HouseIndex % 8`) so a hundred-house mass game does not
+    /// make the last seats wait `175 * index` frames for their first team.
     pub(crate) fn set_difficulty(
         &mut self,
         difficulty: HouseDifficulty,
@@ -2701,9 +2704,20 @@ impl HouseState {
             repair_delay: bits(row.repair_delay),
             build_delay: bits(row.build_delay),
         };
+        // `HouseClass::SetDifficulty`'s team phase: one extra 175-frame slot per
+        // house index, so a retail eight-seat game's computers do not all
+        // restart on one frame. VERA `AIMassTeamPhase=` wraps that phase over
+        // those same eight slots instead: a 120-slot map would otherwise make
+        // house 119 wait 175 * 119 frames (~23 minutes at 15 frames/second)
+        // before its first team check, which reads as "this team never attacks".
+        let phase = if general.ai_mass_team_phase {
+            array_index.rem_euclid(8)
+        } else {
+            array_index
+        };
         let team_delay = self
             .difficulty_value(&general.team_delays)
-            .wrapping_add(array_index.wrapping_mul(175));
+            .wrapping_add(phase.wrapping_mul(175));
         self.team_creation.restart(frame, team_delay);
     }
 
@@ -3756,6 +3770,40 @@ mod difficulty_tests {
             rof_for(campaign_policy.with_uses_country_difficulty_biases(true)),
             skirmish_rof
         );
+    }
+
+    /// VERA `[General] AIMassTeamPhase=` reuses the eight retail seat phases:
+    /// house 8 waits as long as house 0 instead of eight 175-frame slots more.
+    /// The default keeps the original's per-house stagger, so the
+    /// `house_difficulty` oracle above stays exactly as it is.
+    #[test]
+    fn ai_mass_team_phase_wraps_the_team_timer() {
+        use crate::rules::ruleset::{CountryDifficultyBiases, GeneralRules};
+        use crate::sim::scenario_session::ScenarioGameMode;
+
+        let mut house = HouseState::new(Default::default(), 0, None, false, 0, 10);
+        let country = CountryDifficultyBiases::default();
+        let policy = ScenarioGameMode::Skirmish.stock_rule_policy(None);
+        let mut delay = |general: &GeneralRules, index: i32| {
+            house.set_difficulty(HouseDifficulty::Normal, general, country, policy, index, 0);
+            house.team_creation().timer().duration()
+        };
+        let stock = GeneralRules::default();
+        let mut wrapped = GeneralRules::default();
+        wrapped.ai_mass_team_phase = true;
+        let base = delay(&stock, 0);
+        assert_eq!(delay(&stock, 1) - base, 175);
+        assert_eq!(delay(&stock, 7) - base, 1225);
+        assert_eq!(delay(&stock, 8) - base, 1400);
+        assert_eq!(delay(&wrapped, 0) - base, 0);
+        assert_eq!(delay(&wrapped, 7) - base, 1225);
+        for index in [8, 40, 80, 119] {
+            assert_eq!(
+                delay(&wrapped, index) - base,
+                (index % 8) * 175,
+                "house {index} reuses its retail seat phase"
+            );
+        }
     }
 
     #[test]
