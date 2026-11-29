@@ -393,7 +393,7 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilAssist(
     }
 }
 
-/// A heavy stylus press held still for two seconds.
+/// A heavy stylus press held still for the touch mapper's 400 ms long press.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilHold(
     _env: jni::JNIEnv,
