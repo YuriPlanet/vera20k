@@ -335,7 +335,24 @@ impl GameConfig {
 
     /// The config.toml this process reads, or where a new one belongs: for
     /// messages that tell the player which file to edit.
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    ///
+    /// Horizon std has no `current_exe`, and the client enters its data
+    /// directory before the game starts, so the working directory's file is
+    /// the one [`GameConfig::load`] reads first.
+    #[cfg(all(
+        target_os = "horizon",
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub fn path() -> Option<PathBuf> {
+        Some(std::env::current_dir().ok()?.join(CONFIG_FILE_NAME))
+    }
+
+    /// The config.toml this process reads, or where a new one belongs: for
+    /// messages that tell the player which file to edit.
+    #[cfg(all(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        not(target_os = "horizon")
+    ))]
     pub fn path() -> Option<PathBuf> {
         let working_dir = std::env::current_dir().ok()?;
         let executable = std::env::current_exe().ok()?;
