@@ -1706,7 +1706,7 @@ impl Simulation {
                     // interval. Once the exact owner pointer expires, retaining
                     // this Rust projection would serialize a link whose Wave
                     // owner is now null.
-                    self.remove_active_wave_link(expired_id, listener_id);
+                    self.clear_active_wave_link(listener_id);
                 }
             } else {
                 // The one roster kind with no callback: a smudge's

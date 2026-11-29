@@ -27,14 +27,14 @@ fn gsi_01_05_damage_rules() -> crate::rules::ruleset::RuleSet {
 }
 
 #[test]
-fn active_wave_link_removal_requires_exact_wave_identity() {
+fn active_wave_link_clear_uses_wave_identity() {
     let mut sim = Simulation::new();
     sim.link_active_wave_for_test(1, 2);
 
-    sim.remove_active_wave_link(1, 3);
+    sim.clear_active_wave_link(3);
     assert_eq!(sim.active_wave_links().collect::<Vec<_>>(), vec![(1, 2)]);
 
-    sim.remove_active_wave_link(1, 2);
+    sim.clear_active_wave_link(2);
     assert_eq!(sim.active_wave_links().count(), 0);
 }
 

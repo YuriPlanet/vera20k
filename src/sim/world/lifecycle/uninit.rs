@@ -944,10 +944,8 @@ impl Simulation {
             }
             Some(ObjectKind::Wave) => {
                 let wave = self.waves.remove(stable_id);
-                if let Some(wave) = wave.as_ref()
-                    && let Some(owner_id) = wave.owner_id()
-                {
-                    self.remove_active_wave_link(owner_id, stable_id);
+                if wave.as_ref().is_some_and(|wave| wave.owner_id().is_some()) {
+                    self.clear_active_wave_link(stable_id);
                 }
                 wave.is_some()
             }
