@@ -27,6 +27,8 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
 遇到問題？請看[幫助頁面](https://vera20k.org/zh/help)。
 
+想在 Nintendo Switch 上玩？可以試試 chumenzuoguai 製作的非官方[自製軟體移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)。
+
 ## 專案目標
 
 1. 保留原版《紅色警戒2：尤里的復仇》的玩法、畫面和氛圍。
