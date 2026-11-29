@@ -3,6 +3,9 @@
 //! debris joining the live order, the hash and the snapshot.
 
 use super::*;
+use crate::sim::native_identity::native_identity_cursor;
+use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 #[test]
 fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
@@ -770,7 +773,10 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         .expect("in domain");
     }
     assert!(deferred.is_empty());
-    assert_eq!(sim.native_identity_cursor(), Some(1003));
+    assert_eq!(
+        native_identity_cursor(sim.native_unique_ids.as_ref()),
+        Some(1003)
+    );
     assert_eq!(
         sim.voxel_anims()
             .iter()
@@ -825,12 +831,26 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         *restored.substrate.voxel_anims, expected_store,
         "every piece and its physics body survive the snapshot"
     );
-    restored.debug_assert_logic_membership_consistent();
-    assert_eq!(
-        restored.native_identity_cursor(),
-        sim.native_identity_cursor()
+    debug_assert_logic_membership_consistent(
+        &restored.substrate.logic,
+        &restored.substrate.entities,
+        &restored.substrate.anims,
+        &restored.substrate.voxel_anims,
+        &restored.substrate.spotlights,
+        &restored.substrate.particle_systems,
+        &restored.terrain_objects,
+        &restored.projectiles,
+        &restored.waves,
+        restored.smudge_grid.as_ref(),
     );
-    assert_eq!(restored.next_native_runtime_id(), 1004);
+    assert_eq!(
+        native_identity_cursor(restored.native_unique_ids.as_ref()),
+        native_identity_cursor(sim.native_unique_ids.as_ref())
+    );
+    assert_eq!(
+        next_native_runtime_id(&mut restored.native_unique_ids),
+        1004
+    );
 
     // The scheduler slot advances the physics body, and a piece leaves the live
     // order once its AI reaches Delete.
@@ -880,5 +900,16 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         None,
         "Delete leaves Display too"
     );
-    sim.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        sim.smudge_grid.as_ref(),
+    );
 }

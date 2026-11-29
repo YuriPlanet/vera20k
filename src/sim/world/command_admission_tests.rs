@@ -1,6 +1,14 @@
 use super::*;
 use crate::sim::house_state::HouseState;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::master_frame::pending_network_failure;
+use crate::sim::world::network_commands::network_timing_host_house;
+use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_quit_requested_for_test;
+use crate::sim::world::world_commands::can_issue_local_command;
+use crate::sim::world::world_commands::encode_megamission_record;
+use crate::sim::world::world_commands::encode_remove_player_record;
 
 fn native_dolist_world() -> Simulation {
     let mut sim = Simulation::new();
@@ -45,16 +53,18 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
         let commands: Vec<_> = actors
             .iter()
             .map(|&entity_id| {
-                let record = sim
-                    .encode_megamission_record(
-                        owner,
-                        &Command::Move {
-                            entity_id,
-                            target_rx: x,
-                            target_ry: y,
-                        },
-                    )
-                    .unwrap();
+                let record = encode_megamission_record(
+                    &sim.substrate.entities,
+                    &sim.session,
+                    &sim.houses,
+                    owner,
+                    &Command::Move {
+                        entity_id,
+                        target_rx: x,
+                        target_ry: y,
+                    },
+                )
+                .unwrap();
                 CommandEnvelope::synchronized(record, 0)
             })
             .collect();
@@ -63,7 +73,17 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
             .cloned()
             .map(QueuedCommand::from_envelope)
             .collect();
-        assert!(sim.issue_local_commands(commands));
+        assert!(issue_local_commands(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+            commands
+        ));
         let terrain = (*sim.resolved_terrain).clone();
         let path = (*sim.path_grid).clone();
         let saved = crate::util::save_codec::serialize(&sim).unwrap();
@@ -71,7 +91,7 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
         // Map-derived caches are rebuilt by the production save loader.
         *sim.resolved_terrain = terrain;
         *sim.path_grid = path;
-        sim.resolve_type_handles(&rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         // This test covers delivery, not the formation algorithm: ask its
         // production owner for the destinations the entire batch should get.
         sim.adjust_staged_megamission_destinations(&mut expected, &rules, None);
@@ -92,7 +112,14 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
                 ))
             })
             .collect();
-        sim.transfer_local_commands();
+        transfer_local_commands(
+            &sim.session,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+        );
         let (executed, _) = sim.apply_due_commands(&[], &rules, 0, &mut Default::default());
         assert_eq!(executed, actors.len());
         for (index, &actor) in actors.iter().enumerate() {
@@ -117,17 +144,76 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
 fn full_campaign_queue_rejects_a_batch_without_accepting_a_prefix() {
     let mut sim = native_dolist_world();
     sim.session.set_game_mode(ScenarioGameMode::Campaign);
-    let capacity = sim.available_local_command_slots();
+    let capacity = available_local_command_slots(
+        &sim.session,
+        &sim.houses,
+        &sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+    );
     assert!(capacity >= 30_000, "a 30,000-unit click fits");
     let record = crate::sim::command::CommandRecord::encode(0xff, 0, 0, &[]).unwrap();
     let event = CommandEnvelope::synchronized(record, 0);
-    assert!(sim.issue_local_commands(std::iter::repeat_n(event.clone(), capacity - 1)));
-    assert!(!sim.issue_local_commands([event.clone(), event.clone()]));
+    assert!(issue_local_commands(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        std::iter::repeat_n(event.clone(), capacity - 1)
+    ));
+    assert!(!issue_local_commands(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        [event.clone(), event.clone()]
+    ));
     assert_eq!(sim.pending_local_command_count(), capacity - 1);
-    sim.transfer_local_commands();
-    assert_eq!(sim.available_local_command_slots(), 1);
-    assert!(sim.issue_local_command(event));
-    sim.transfer_local_commands();
+    transfer_local_commands(
+        &sim.session,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    );
+    assert_eq!(
+        available_local_command_slots(
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots
+        ),
+        1
+    );
+    assert!(issue_local_command(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        event
+    ));
+    transfer_local_commands(
+        &sim.session,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    );
     assert_eq!(sim.pending_commands.native_len(), capacity);
 }
 
@@ -147,7 +233,12 @@ fn borrowed_execution_observer_reports_actual_timing_acceptance() {
     sim.network_command_queues()
         .install_timing(1, NonZeroU8::new(5).unwrap(), [0, 1]);
     for house in [0, 1] {
-        sim.admit_native_command_record(
+        admit_native_command_record(
+            &sim.session,
+            &mut sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
             TimingRecord {
                 house_id: house,
                 frame: 0,
@@ -160,7 +251,12 @@ fn borrowed_execution_observer_reports_actual_timing_acceptance() {
         );
     }
     for house in [0, 2] {
-        sim.admit_native_command_record(
+        admit_native_command_record(
+            &sim.session,
+            &mut sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
             ProcessTimeRecord {
                 house_id: house,
                 frame: 0,
@@ -176,7 +272,7 @@ fn borrowed_execution_observer_reports_actual_timing_acceptance() {
             record.opcode(),
             record.house_id(),
             applied,
-            sim.network_timing_host_house(),
+            network_timing_host_house(&sim.session, &sim.houses),
             sim.session
                 .network_command_timing()
                 .unwrap()
@@ -240,7 +336,12 @@ fn admitted_host_timing_retimes_future_events_and_resets_for_new_match() {
         .install_network_command_timing(1, NonZeroU8::new(5).unwrap(), [0, 1]);
     sim.session.game_options_mut_for_test().fog_of_war = true;
     for (house_id, max_ahead) in [(0, 200), (1, 30)] {
-        sim.admit_native_command_record(
+        admit_native_command_record(
+            &sim.session,
+            &mut sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
             TimingRecord {
                 house_id,
                 frame: 0,
@@ -251,7 +352,12 @@ fn admitted_host_timing_retimes_future_events_and_resets_for_new_match() {
             .encode()
             .unwrap(),
         );
-        sim.admit_native_command_record(
+        admit_native_command_record(
+            &sim.session,
+            &mut sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
             ProcessTimeRecord {
                 house_id,
                 frame: 0,
@@ -263,7 +369,14 @@ fn admitted_host_timing_retimes_future_events_and_resets_for_new_match() {
     }
     // A malformed zero-rate record cannot cause a divide-by-zero or clear the
     // valid host's window. The source0 TIMING above is likewise not authoritative.
-    sim.admit_native_command_record(CommandRecord::encode(0x20, 1, 0, &[0; 5]).unwrap());
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        CommandRecord::encode(0x20, 1, 0, &[0; 5]).unwrap(),
+    );
     sim.admit_native_command_record(
         crate::sim::command::GameSpeedRecord {
             house_id: 0,
@@ -330,7 +443,12 @@ fn lan_timing_uses_live_house_order_instead_of_the_setup_host() {
     sim.session
         .install_network_command_timing(1, NonZeroU8::new(5).unwrap(), [0, 1]);
     assert_eq!(sim.network_command_queues().timing_host_house(), Some(0));
-    sim.admit_native_command_record(
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
         TimingRecord {
             house_id: 0,
             frame: 0,
@@ -377,7 +495,12 @@ fn wol_defeat_keeps_the_publisher_until_shared_exit_or_removal() {
         .unwrap()
         .set_is_defeated_for_test(true);
     assert_eq!(sim.network_command_queues().timing_host_house(), Some(1));
-    sim.admit_native_command_record(
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
         TimingRecord {
             house_id: 1,
             frame: 0,
@@ -396,7 +519,12 @@ fn wol_defeat_keeps_the_publisher_until_shared_exit_or_removal() {
             .frames_per_second(),
         45
     );
-    sim.admit_native_command_record(
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
         ExitRecord {
             house_id: 1,
             frame: 1,
@@ -408,10 +536,22 @@ fn wol_defeat_keeps_the_publisher_until_shared_exit_or_removal() {
     assert!(sim.houses[&publisher].left_game());
     assert_eq!(sim.network_command_queues().timing_host_house(), Some(0));
 
-    let removed = sim.encode_remove_player_record(survivor, 0).unwrap();
-    sim.admit_native_command_record(removed);
+    let removed = encode_remove_player_record(&sim.session, &sim.houses, survivor, 0).unwrap();
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        removed,
+    );
     for (house_id, frames_per_second) in [(1, 60), (2, 25)] {
-        sim.admit_native_command_record(
+        admit_native_command_record(
+            &sim.session,
+            &mut sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
             TimingRecord {
                 house_id,
                 frame: 2,
@@ -448,7 +588,15 @@ fn native_frame_and_house_override_carrier_metadata() {
     .unwrap();
     let mut carrier = CommandEnvelope::synchronized(record, u64::MAX);
     carrier.owner = InternedId::from_index(u32::MAX);
-    sim.queue_command(carrier);
+    queue_command(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        carrier,
+    );
     for _ in 0..2 {
         sim.advance_tick(&[], None, None, None, 33);
         assert_eq!(sim.session.game_options().game_speed, 3);
@@ -491,16 +639,18 @@ fn group_move_spreads_only_units_that_can_receive_the_order() {
             .unwrap()
         });
         for entity_id in units {
-            let record = sim
-                .encode_megamission_record(
-                    owner,
-                    &Command::Move {
-                        entity_id,
-                        target_rx: 19,
-                        target_ry: 17,
-                    },
-                )
-                .unwrap();
+            let record = encode_megamission_record(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                owner,
+                &Command::Move {
+                    entity_id,
+                    target_rx: 19,
+                    target_ry: 17,
+                },
+            )
+            .unwrap();
             assert!(sim.network_command_queues().admit_received(record));
         }
         if transfer_second {
@@ -567,14 +717,43 @@ fn native_speed_projection_uses_the_record_frame_instead_of_diagnostic_tick() {
         }
         .encode()
         .unwrap();
-        sim.queue_command(CommandEnvelope::synchronized(
-            record.clone(),
-            diagnostic_tick,
-        ));
-        let diagnostic = sim.pending_command_snapshot();
+        queue_command(
+            &sim.session,
+            &mut sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+            CommandEnvelope::synchronized(record.clone(), diagnostic_tick),
+        );
+        let diagnostic = pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands,
+        );
         assert_eq!(diagnostic[0].execute_tick, diagnostic_tick);
-        assert_eq!(sim.projected_in_game_options_speed(), Some(expected));
-        assert_eq!(sim.pending_command_snapshot(), diagnostic);
+        assert_eq!(
+            projected_in_game_options_speed(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                &sim.pending_commands,
+                &sim.local_commands
+            ),
+            Some(expected)
+        );
+        assert_eq!(
+            pending_command_snapshot(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                &sim.pending_commands,
+                &sim.local_commands
+            ),
+            diagnostic
+        );
         let replay = sim
             .pending_commands
             .iter()
@@ -598,13 +777,29 @@ fn processed_native_records_do_not_reapply_to_input_projections() {
     }
     .encode()
     .unwrap();
-    sim.admit_native_command_record(record);
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        record,
+    );
     sim.pending_commands
         .iter_mut()
         .next()
         .unwrap()
         .mark_processed();
-    assert_eq!(sim.projected_in_game_options_speed(), Some(3));
+    assert_eq!(
+        projected_in_game_options_speed(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        ),
+        Some(3)
+    );
 }
 
 #[test]
@@ -694,7 +889,12 @@ fn processed_native_tail_survives_snapshot_without_executing_twice() {
 fn future_native_admission_is_recorded_once_and_replays_at_its_raw_frame() {
     let mut live = native_dolist_world();
     let initial = serde_json::to_vec(&live).unwrap();
-    live.admit_native_command_record(
+    admit_native_command_record(
+        &live.session,
+        &mut live.pending_commands,
+        &live.local_commands,
+        &live.dispatch_reserved_slots,
+        &mut live.frame_command_admissions,
         crate::sim::command::GameSpeedRecord {
             house_id: 0,
             frame: 2,
@@ -741,9 +941,23 @@ fn production_dolist_preserves_unknown_records_and_enforces_its_capacity() {
     let record = crate::sim::command::CommandRecord::encode(0xff, -1, 10, &[0xaa]).unwrap();
     let capacity = crate::sim::command_queue::SINGLE_PLAYER_DOLIST_CAPACITY;
     for _ in 0..capacity {
-        assert!(sim.admit_native_command_record(record.clone()));
+        assert!(admit_native_command_record(
+            &sim.session,
+            &mut sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            record.clone()
+        ));
     }
-    assert!(!sim.admit_native_command_record(record));
+    assert!(!admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        record
+    ));
     assert_eq!(sim.pending_commands.native_len(), capacity);
     sim.advance_tick(&[], None, None, None, 33);
     assert_eq!(sim.pending_commands.native_len(), capacity);
@@ -780,7 +994,7 @@ fn frame_info_failure_resumes_only_the_remaining_tail_after_acknowledgement() {
     }
     for terminal in [false, true] {
         let mut sim = native_dolist_world();
-        sim.set_quit_requested_for_test(terminal);
+        set_quit_requested_for_test(&mut sim.quit_requested, terminal);
         // Ordinary work before the failing event stands. The staged copy is
         // marked but never executed; failure/later entries remain unmarked.
         sim.admit_native_command_record(
@@ -849,7 +1063,7 @@ fn frame_info_failure_resumes_only_the_remaining_tail_after_acknowledgement() {
             serde_json::from_slice::<Simulation>(&saved).unwrap()
         };
         // The pending native call frame survives a snapshot and blocks Logic.
-        assert!(restored.pending_network_failure().is_some());
+        assert!(pending_network_failure(restored.frame_continuation.as_ref()).is_some());
         assert!(
             restored
                 .advance_app_frame(
@@ -946,14 +1160,17 @@ fn synchronized_tail_admits_human_or_player_controlled_houses_only() {
 
         // The direct EventClass payload owner is independent of the queue
         // admission gate; do not hide that policy inside individual actions.
-        assert!((sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Computer",
-            &Command::LiveGameSpeed { speed: 5 },
-            RuleSet::empty_for_test(),
-            None,
-            &mut FrameEffects::default()
-        )).is_ok());
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Computer",
+                &Command::LiveGameSpeed { speed: 5 },
+                RuleSet::empty_for_test(),
+                None,
+                &mut FrameEffects::default()
+            ))
+            .is_ok()
+        );
         assert_eq!(sim.session.game_options().game_speed, 5);
     }
 }
@@ -969,13 +1186,30 @@ fn speed_projection_matches_ingress_then_eligible_event_tails() {
         .register(HouseState::new(ai, 1, None, false, 0, 10));
     // Local Options does not use the EventClass gate. All such ingress runs
     // before the tail, even when a later House supplied the local setting.
-    sim.queue_commands([
-        CommandEnvelope::new(human, 1, Command::LiveGameSpeed { speed: 4 }),
-        CommandEnvelope::new(ai, 1, Command::SetGameSpeed { speed: 2 }),
-        CommandEnvelope::new(ai, 1, Command::LiveGameSpeed { speed: 6 }),
-    ]);
-    assert_eq!(sim.projected_in_game_options_speed(), Some(4));
-    let due = sim.take_due_commands();
+    queue_commands(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        [
+            CommandEnvelope::new(human, 1, Command::LiveGameSpeed { speed: 4 }),
+            CommandEnvelope::new(ai, 1, Command::SetGameSpeed { speed: 2 }),
+            CommandEnvelope::new(ai, 1, Command::LiveGameSpeed { speed: 6 }),
+        ],
+    );
+    assert_eq!(
+        projected_in_game_options_speed(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        ),
+        Some(4)
+    );
+    let due = take_due_commands(&sim.session, &mut sim.pending_commands);
     let result = sim.advance_tick(&due, Some(RuleSet::empty_for_test()), None, None, 67);
     assert_eq!(result.executed_commands, 2);
     assert_eq!(sim.session.game_options().game_speed, 4);
@@ -995,10 +1229,35 @@ fn options_opens_only_after_accepted_local_dispatch_and_never_during_replay() {
         (sim, local, peer)
     };
     let (mut sim, local, peer) = make();
-    let capacity = sim.available_local_command_slots();
+    let capacity = available_local_command_slots(
+        &sim.session,
+        &sim.houses,
+        &sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+    );
     let stop = CommandEnvelope::new(local, 0, Command::Stop { entity_id: 999 });
-    assert!(sim.issue_local_commands(std::iter::repeat_n(stop, capacity)));
-    assert!(!sim.queue_options_request());
+    assert!(issue_local_commands(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        std::iter::repeat_n(stop, capacity)
+    ));
+    assert!(!queue_options_request(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands
+    ));
     let mut full = sim
         .advance_app_frame(
             &[],
@@ -1015,7 +1274,16 @@ fn options_opens_only_after_accepted_local_dispatch_and_never_during_replay() {
     );
     assert_eq!(full.take_admitted_commands().len(), capacity);
 
-    assert!(sim.queue_options_request());
+    assert!(queue_options_request(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands
+    ));
     assert!(
         !sim.lifecycle_outputs
             .take()
@@ -1065,19 +1333,47 @@ fn latency_event_occupies_a_slot_and_publishes_its_unclamped_session_write() {
     let local = sim.interner.intern("Local");
     sim.houses
         .register(HouseState::new(local, 0, None, true, 0, 10));
-    let free = sim.available_local_command_slots() - 1;
+    let free = available_local_command_slots(
+        &sim.session,
+        &sim.houses,
+        &sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+    ) - 1;
     let stop = CommandEnvelope::new(local, 0, Command::Stop { entity_id: 999 });
-    assert!(sim.issue_local_commands(std::iter::repeat_n(stop, free)));
-    assert!(sim.issue_local_command(CommandEnvelope::new(
-        local,
-        0,
-        Command::SetLatencyFudge { value: -17 }
-    )));
-    assert!(!sim.issue_local_command(CommandEnvelope::new(
-        local,
-        0,
-        Command::LiveGameSpeed { speed: 6 }
-    )));
+    assert!(issue_local_commands(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        std::iter::repeat_n(stop, free)
+    ));
+    assert!(issue_local_command(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        CommandEnvelope::new(local, 0, Command::SetLatencyFudge { value: -17 })
+    ));
+    assert!(!issue_local_command(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        CommandEnvelope::new(local, 0, Command::LiveGameSpeed { speed: 6 })
+    ));
     let output = sim
         .advance_app_frame(
             &[],
@@ -1107,9 +1403,25 @@ fn local_extensions_keep_paid_selection_order_without_using_event_slots() {
         destination: sim.interner.intern("Destination"),
         sequence: 1,
     };
-    let free = sim.available_local_command_slots() - 1;
+    let free = available_local_command_slots(
+        &sim.session,
+        &sim.houses,
+        &sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+    ) - 1;
     let stop = CommandEnvelope::new(owner, 0, Command::Stop { entity_id: 999 });
-    assert!(sim.issue_local_commands(std::iter::repeat_n(stop, free)));
+    assert!(issue_local_commands(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        std::iter::repeat_n(stop, free)
+    ));
     let begin = CommandEnvelope::new(
         owner,
         0,
@@ -1120,29 +1432,117 @@ fn local_extensions_keep_paid_selection_order_without_using_event_slots() {
         },
     );
     let cancel = CommandEnvelope::new(owner, 0, Command::CancelPaidSuperWeapon { selection });
-    assert!(sim.issue_local_command(begin.clone()));
+    assert!(issue_local_command(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        begin.clone()
+    ));
     assert_eq!(
-        sim.projected_paid_super_weapon_selection(owner, RuleSet::empty_for_test()),
+        projected_paid_super_weapon_selection(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            &sim.pending_commands,
+            &sim.local_commands,
+            owner,
+            RuleSet::empty_for_test()
+        ),
         Some((selection, true))
     );
     assert!(
-        sim.issue_local_command(cancel.clone()),
+        issue_local_command(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+            cancel.clone()
+        ),
         "local cancellation is not a native event"
     );
     assert_eq!(
-        sim.projected_paid_super_weapon_selection(owner, RuleSet::empty_for_test()),
+        projected_paid_super_weapon_selection(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            &sim.pending_commands,
+            &sim.local_commands,
+            owner,
+            RuleSet::empty_for_test()
+        ),
         None
     );
     assert!(
-        !sim.issue_local_command(begin.clone()),
+        !issue_local_command(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+            begin.clone()
+        ),
         "all native slots are occupied"
     );
-    let transferred = sim.take_frame_commands_for_test();
+    let transferred = take_frame_commands_for_test(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    );
     assert_eq!(&transferred[free..], &[begin.clone(), cancel.clone()]);
 
-    sim.issue_local_commands([cancel, begin]);
+    issue_local_commands(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        [cancel, begin],
+    );
     assert_eq!(
-        sim.projected_paid_super_weapon_selection(owner, RuleSet::empty_for_test()),
+        projected_paid_super_weapon_selection(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            &sim.pending_commands,
+            &sim.local_commands,
+            owner,
+            RuleSet::empty_for_test()
+        ),
         Some((selection, true)),
         "the inverse order selects the source"
     );
@@ -1156,7 +1556,17 @@ fn replay_keeps_future_local_work_on_the_admitted_scheduler() {
         sim.houses
             .register(HouseState::new(owner, 0, None, true, 0, 10));
         let future = CommandEnvelope::new(owner, 2, Command::LiveGameSpeed { speed: 4 });
-        assert!(sim.issue_local_command(future.clone()));
+        assert!(issue_local_command(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+            future.clone()
+        ));
         (sim, future)
     };
     let (mut live, future) = make();
@@ -1170,7 +1580,16 @@ fn replay_keeps_future_local_work_on_the_admitted_scheduler() {
         )
         .unwrap();
     assert_eq!(first.admitted_commands, [future.clone()]);
-    assert_eq!(live.pending_command_snapshot(), [future.clone()]);
+    assert_eq!(
+        pending_command_snapshot(
+            &live.substrate.entities,
+            &live.session,
+            &live.houses,
+            &live.pending_commands,
+            &live.local_commands
+        ),
+        [future.clone()]
+    );
     let (mut replay, _) = make();
     let due = replay.take_due_replay_commands([]);
     replay
@@ -1182,7 +1601,16 @@ fn replay_keeps_future_local_work_on_the_admitted_scheduler() {
             &mut FrameEffects::default(),
         )
         .unwrap();
-    assert_eq!(replay.pending_command_snapshot(), [future.clone()]);
+    assert_eq!(
+        pending_command_snapshot(
+            &replay.substrate.entities,
+            &replay.session,
+            &replay.houses,
+            &replay.pending_commands,
+            &replay.local_commands
+        ),
+        [future.clone()]
+    );
     let due = replay.take_due_replay_commands([future.clone()]);
     assert_eq!(due, [future]);
     replay
@@ -1195,7 +1623,16 @@ fn replay_keeps_future_local_work_on_the_admitted_scheduler() {
         )
         .unwrap();
     assert_eq!(replay.session.game_options().game_speed, 4);
-    assert!(replay.pending_command_snapshot().is_empty());
+    assert!(
+        pending_command_snapshot(
+            &replay.substrate.entities,
+            &replay.session,
+            &replay.houses,
+            &replay.pending_commands,
+            &replay.local_commands
+        )
+        .is_empty()
+    );
 }
 
 /// VERA shared control: senders 0 and 1 share House 0. A teammate's EXIT
@@ -1217,16 +1654,30 @@ fn a_shared_house_leaves_only_with_its_last_sender() {
         .install_timing(0, NonZeroU8::new(5).unwrap(), [0, 1, 2]);
 
     let exit = |house_id, frame| ExitRecord { house_id, frame }.encode().unwrap();
-    sim.admit_native_command_record(exit(1, 0));
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        exit(1, 0),
+    );
     sim.advance_tick(&[], None, None, None, 33);
     assert!(!sim.houses[&shared].left_game() && !sim.houses[&shared].is_to_die());
     assert!(!sim.houses[&rival].left_game());
     assert!(!sim.quit_requested());
-    assert_eq!(sim.take_departed_senders(), [1]);
+    assert_eq!(take_departed_senders(&mut sim.departed_senders), [1]);
     let timing = sim.session.network_command_timing().unwrap();
     assert!(timing.admits_source(0) && !timing.admits_source(1));
 
-    sim.admit_native_command_record(exit(0, 1));
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        exit(0, 1),
+    );
     sim.advance_tick(&[], None, None, None, 33);
     assert!(sim.houses[&shared].left_game());
     assert!(sim.quit_requested());
@@ -1252,15 +1703,36 @@ fn a_shared_house_survives_one_players_surrender() {
     let exit = |house_id, frame| ExitRecord { house_id, frame }.encode().unwrap();
 
     // Surrender's OK and B6's Leave beside Observe queue DESTRUCT, then EXIT.
-    sim.admit_native_command_record(destruct(1, 0));
-    sim.admit_native_command_record(exit(1, 0));
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        destruct(1, 0),
+    );
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        exit(1, 0),
+    );
     sim.advance_tick(&[], None, None, None, 33);
     let house = &sim.houses[&shared];
     assert!(!house.is_to_die() && !house.is_defeated() && !house.has_lost());
     assert!(!house.left_game());
 
     // The last player's DESTRUCT ends the House, as in gamemd.
-    sim.admit_native_command_record(destruct(0, 1));
+    admit_native_command_record(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        destruct(0, 1),
+    );
     sim.advance_tick(&[], None, None, None, 33);
     let house = &sim.houses[&shared];
     assert!(house.is_to_die() || house.has_lost());
@@ -1369,7 +1841,19 @@ fn an_enslaved_unit_refuses_its_own_orders_and_bunker_ejection() {
     };
     assert!(sim.apply_command("Americans", &move_order(free), Some(&rules)));
     assert!(!sim.apply_command("Americans", &move_order(enslaved), Some(&rules)));
-    assert!(!sim.can_issue_local_command(&move_order(enslaved), &rules));
+    assert!(!can_issue_local_command(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &move_order(enslaved),
+        &rules
+    ));
     assert!(!sim.apply_command(
         "Americans",
         &Command::EjectBunker { bunker_id: 3 },

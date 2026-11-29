@@ -5,6 +5,8 @@ use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 
 fn infantry() -> GameEntity {
     let mut e = GameEntity::test_default(1, "E1", "Allies", 5, 5);
@@ -91,7 +93,7 @@ fn player_scatter_event_gates_and_rng_prefix_match_native_gi() {
             );
             man.locomotor = Some(loco);
             let mut sim = sim_with(man);
-            sim.intern_rule_type_ids(&retail.rules);
+            intern_rule_type_ids(&mut sim.interner, &retail.rules);
             sim.resolve_type_handles(&retail.rules);
             let owner = sim.interner.intern("Allies");
             sim.houses
@@ -190,7 +192,7 @@ fn armed_teleport_destination_requires_the_current_cell_inputs() {
     )));
     assert_eq!(super::super::motion_query::is_moving(actor), Some(true));
     let before = serde_json::to_value(&*actor).unwrap();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(sim.resolved_terrain.is_none());
     assert!(
         !infantry_destination_inputs_available(
@@ -213,7 +215,10 @@ fn armed_teleport_destination_requires_the_current_cell_inputs() {
         serde_json::to_value(sim.substrate.entities.get(id).unwrap()).unwrap(),
         before
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 /// The hut caller's `Scatter(NULL, 1, 1)` rows (tools/spatial_oracle/hut_scatter)

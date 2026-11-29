@@ -16,8 +16,28 @@
 use super::display_layers::DisplayLayer;
 use super::{Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::{RuleSet, SpotlightRules};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::object_has_trigger_tag;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::LogicVector;
+use crate::sim::world::gap_generator::building_operational_state;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::conceal_spotlight_logic;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::lifecycle::register_spotlight_logic;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::world_spawn::entity_object_type;
 use crate::util::native_x87::{
     MaskedX87Chop53 as M, MaskedX87Ordering, MaskedX87Value, NativeF32Bits, NativeF64Bits,
@@ -261,7 +281,14 @@ impl Simulation {
             || !parent.lifecycle.object_alive()
             || (parent.category() != EntityCategory::Structure && !rules.ares())
             || (parent.category() == EntityCategory::Structure
-                && self.building_operational_state(parent.stable_id(), rules) != Some(true))
+                && building_operational_state(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.power_states,
+                    self.session.binary_frame(),
+                    parent.stable_id(),
+                    rules,
+                ) != Some(true))
             || viewer.is_some_and(|viewer| self.fog.is_object_fogged(viewer, parent.stable_id()))
         {
             return None;
@@ -351,111 +378,189 @@ impl Simulation {
     /// Every stored spotlight's id, ascending: what
     /// [`Self::building_spotlight`] answers.
     pub fn spotlight_ids(&self) -> impl Iterator<Item = u64> + '_ {
-        self.substrate.spotlights.iter().map(|(&id, _)| id)
+        spotlight_ids(&self.substrate.spotlights)
     }
+}
 
-    pub(super) fn spotlight_alive(&self, id: u64) -> Option<bool> {
-        self.substrate.spotlights.get(id).map(|l| l.alive)
-    }
-    pub(super) fn finish_spotlight_retirement(&mut self, id: u64) {
-        self.conceal_spotlight_logic(id);
-        if let Some(light) = self.substrate.spotlights.get_mut(id) {
-            light.alive = false;
-        }
-    }
-    pub(crate) fn validate_restored_spotlights(&self) -> Result<(), (u64, &'static str)> {
-        let mut order = std::collections::BTreeSet::new();
-        for &id in &self.substrate.spotlights.order {
-            if !order.insert(id) || !self.substrate.spotlights.contains_key(id) {
-                return Err((id, "invalid construction vector"));
-            }
-        }
-        for (&id, l) in self.substrate.spotlights.iter() {
-            if !order.contains(&id) {
-                return Err((id, "missing construction vector member"));
-            }
-            if l.parent
-                .is_some_and(|p| !self.substrate.entities.contains(p))
-                || l.target
-                    .is_some_and(|p| !self.substrate.entities.contains(p))
-            {
-                return Err((id, "unmatched parent or target pointer"));
-            }
-            if !l.alive && self.substrate.logic.as_slice().contains(&id) {
-                return Err((id, "retired spotlight remains in Logic"));
-            }
-        }
-        for entity in self.substrate.entities.values() {
-            if entity
-                .building
-                .building_light
-                .light()
-                .is_some_and(|id| !self.substrate.spotlights.contains_key(id))
-            {
-                return Err((entity.stable_id(), "unmatched owned spotlight pointer"));
-            }
-        }
-        Ok(())
-    }
+/// Every stored spotlight's id, ascending: what
+/// [`Self::building_spotlight`] answers.
+pub fn spotlight_ids(
+    spotlights: &crate::sim::world::spotlight::SpotlightStore,
+) -> impl Iterator<Item = u64> + '_ {
+    spotlights.iter().map(|(&id, _)| id)
+}
 
+pub(super) fn spotlight_alive(
+    spotlights: &crate::sim::world::spotlight::SpotlightStore,
+    id: u64,
+) -> Option<bool> {
+    spotlights.get(id).map(|l| l.alive)
+}
+
+pub(super) fn finish_spotlight_retirement(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    id: u64,
+) {
+    conceal_spotlight_logic(
+        substrate,
+        terrain_objects,
+        projectiles,
+        waves,
+        smudge_grid,
+        id,
+    );
+    if let Some(light) = substrate.spotlights.get_mut(id) {
+        light.alive = false;
+    }
+}
+
+pub(crate) fn validate_restored_spotlights(
+    logic: &LogicVector,
+    entities: &EntityStore,
+    spotlights: &crate::sim::world::spotlight::SpotlightStore,
+) -> Result<(), (u64, &'static str)> {
+    let mut order = std::collections::BTreeSet::new();
+    for &id in &spotlights.order {
+        if !order.insert(id) || !spotlights.contains_key(id) {
+            return Err((id, "invalid construction vector"));
+        }
+    }
+    for (&id, l) in spotlights.iter() {
+        if !order.contains(&id) {
+            return Err((id, "missing construction vector member"));
+        }
+        if l.parent.is_some_and(|p| !entities.contains(p))
+            || l.target.is_some_and(|p| !entities.contains(p))
+        {
+            return Err((id, "unmatched parent or target pointer"));
+        }
+        if !l.alive && logic.as_slice().contains(&id) {
+            return Err((id, "retired spotlight remains in Logic"));
+        }
+    }
+    for entity in entities.values() {
+        if entity
+            .building
+            .building_light
+            .light()
+            .is_some_and(|id| !spotlights.contains_key(id))
+        {
+            return Err((entity.stable_id(), "unmatched owned spotlight pointer"));
+        }
+    }
+    Ok(())
+}
+
+impl Simulation {
     /// BuildingClass::Unlimbo @ 0x00441163..0x00441190 constructs one for a
     /// HasSpotlight type (BuildingLightClass::Constructor @ 0x00435820).
     pub(crate) fn construct_spotlight(&mut self, parent_id: u64, rules: &RuleSet) {
-        let Some(parent) = self.substrate.entities.get(parent_id).filter(|e| {
-            (e.category() == EntityCategory::Structure || (rules.ares() && e.category().is_foot()))
-                && entity_object_type(&self.interner, e, rules)
-                    .map_or(e.building.building_light.spotlight_capable(), |o| {
-                        o.has_spotlight
-                    })
-                && e.building.building_light.light().is_none()
-        }) else {
-            return;
-        };
-        let p = raw(parent);
-        let facing = parent.body_facing_current(self.session.binary_frame());
-        let params = rules.general.spotlight;
-        let coord = initial_endpoint(p, facing, params.location_radius);
-        // ObjectUnlimbo5F4F34 queries the coordinate before entry1AC. This
-        // class inherits4264C0 (always0) and GetType @ 0x004369E0 (null), so it
-        // has no terrain placement rejection/height rewrite or cell footprint.
-        if !self.object_placement_scope_active() {
-            if let Some(terrain) = self.resolved_terrain.as_ref() {
-                crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
-                    .lookup_world(coord[0], coord[1]);
-            } else {
-                self.effective_shared_cell_dummy()
-                    .stamp_coord(coord[0] / 256, coord[1] / 256);
-            }
-        }
-        let pivot = initial_endpoint(p, facing, params.movement_radius.wrapping_neg());
-        let id = self.substrate.allocate_stable_id();
-        let native_id = self.next_native_runtime_id();
-        let light = Spotlight {
-            stable_id: id,
-            native_id,
-            coord,
-            pivot,
-            endpoint: coord,
-            angle: NativeF64Bits::from_bits(0),
-            rate: NativeF64Bits::from_bits(0),
-            increasing: self.substrate.spotlights.order.len() % 2 != 0,
-            mode: 1,
-            target: None,
-            parent: Some(parent_id),
-            alive: true,
-            in_logic_vector: false,
-        };
-        self.substrate.spotlights.objects.insert(id, light);
-        self.substrate.spotlights.order.push(id);
-        let parent = self.substrate.entities.get_mut(parent_id).unwrap();
-        let note = parent.note_names();
-        parent.building.building_light.attach(id, note);
-        // BuildingLightClass::GetLayer @ 0x004369F0 returns Air (3).
-        Self::submit_object_display(&mut self.substrate, id, DisplayLayer::AIR);
-        // BuildingLightClass::Unlimbo @ 0x00437050 registers it with Logic;
-        // Limbo @ 0x00437030 is `conceal_spotlight_logic`.
-        self.register_spotlight_logic(id);
+        construct_spotlight(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            *self.object_placement_scope_depth,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            self.smudge_grid.as_ref(),
+            self.session.binary_frame(),
+            parent_id,
+            rules,
+        )
     }
+}
+
+/// BuildingClass::Unlimbo @ 0x00441163..0x00441190 constructs one for a
+/// HasSpotlight type (BuildingLightClass::Constructor @ 0x00435820).
+pub(crate) fn construct_spotlight(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    object_placement_scope_depth: u32,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    smudge_grid: Option<&SmudgeGrid>,
+    binary_frame: u32,
+    parent_id: u64,
+    rules: &RuleSet,
+) {
+    let Some(parent) = substrate.entities.get(parent_id).filter(|e| {
+        (e.category() == EntityCategory::Structure || (rules.ares() && e.category().is_foot()))
+            && entity_object_type(interner, e, rules)
+                .map_or(e.building.building_light.spotlight_capable(), |o| {
+                    o.has_spotlight
+                })
+            && e.building.building_light.light().is_none()
+    }) else {
+        return;
+    };
+    let p = raw(parent);
+    let facing = parent.body_facing_current(binary_frame);
+    let params = rules.general.spotlight;
+    let coord = initial_endpoint(p, facing, params.location_radius);
+    // ObjectUnlimbo5F4F34 queries the coordinate before entry1AC. This
+    // class inherits4264C0 (always0) and GetType @ 0x004369E0 (null), so it
+    // has no terrain placement rejection/height rewrite or cell footprint.
+    if !object_placement_scope_active(object_placement_scope_depth) {
+        if let Some(terrain) = resolved_terrain {
+            crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
+                .lookup_world(coord[0], coord[1]);
+        } else {
+            effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy)
+                .stamp_coord(coord[0] / 256, coord[1] / 256);
+        }
+    }
+    let pivot = initial_endpoint(p, facing, params.movement_radius.wrapping_neg());
+    let id = substrate.allocate_stable_id();
+    let native_id = next_native_runtime_id(native_unique_ids_slot);
+    let light = Spotlight {
+        stable_id: id,
+        native_id,
+        coord,
+        pivot,
+        endpoint: coord,
+        angle: NativeF64Bits::from_bits(0),
+        rate: NativeF64Bits::from_bits(0),
+        increasing: substrate.spotlights.order.len() % 2 != 0,
+        mode: 1,
+        target: None,
+        parent: Some(parent_id),
+        alive: true,
+        in_logic_vector: false,
+    };
+    substrate.spotlights.objects.insert(id, light);
+    substrate.spotlights.order.push(id);
+    let parent = substrate.entities.get_mut(parent_id).unwrap();
+    let note = parent.note_names();
+    parent.building.building_light.attach(id, note);
+    // BuildingLightClass::GetLayer @ 0x004369F0 returns Air (3).
+    crate::sim::world::Simulation::submit_object_display(&mut *substrate, id, DisplayLayer::AIR);
+    // BuildingLightClass::Unlimbo @ 0x00437050 registers it with Logic;
+    // Limbo @ 0x00437030 is `conceal_spotlight_logic`.
+    register_spotlight_logic(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        id,
+    );
+}
+
+impl Simulation {
     /// BuildingClass::Limbo @ 0x00445D75..0x00445D81, in its not-yet-in-Limbo
     /// block (0x004458C6): the light's vt+0xF8, ObjectClass::UnInit @
     /// 0x005F65F0. The expiry broadcast clears Building+0x600
@@ -508,7 +613,14 @@ impl Simulation {
             return;
         };
         self.notify_pointer_expired(id, context);
-        self.conceal_spotlight_logic(id);
+        conceal_spotlight_logic(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            id,
+        );
         self.substrate.spotlights.objects.remove(&id);
         self.substrate.spotlights.order.retain(|&p| p != id);
         self.substrate
@@ -523,66 +635,74 @@ impl Simulation {
             }
         }
     }
-    fn spotlight_candidates(
-        &self,
-        coord: [i32; 3],
-        owner: crate::sim::intern::InternedId,
-    ) -> Vec<u64> {
-        let cell = [
-            crate::util::lepton::lepton_to_cell_packed(coord[0]),
-            crate::util::lepton::lepton_to_cell_packed(coord[1]),
-        ];
-        let mut result = Vec::new();
-        for dx in -1_i16..=1 {
-            for dy in -1_i16..=1 {
-                let requested = (cell[0].wrapping_add(dx), cell[1].wrapping_add(dy));
-                let actual = if let Some(terrain) = self.resolved_terrain.as_ref() {
-                    let query = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                    let identity = query.lookup(requested);
-                    if identity == crate::map::cell_index::NativeCellIdentity::Dummy {
-                        continue;
-                    }
-                    query.coord(identity)
-                } else {
-                    self.effective_shared_cell_dummy()
-                        .stamp_coord(i32::from(requested.0), i32::from(requested.1));
-                    requested
-                };
-                let xy = (actual.0 as u16, actual.1 as u16);
-                let mut current = self
-                    .substrate
-                    .occupancy
-                    .get(xy.0, xy.1)
-                    .and_then(|l| l.first_on_layer(MovementLayer::Ground));
-                while let Some(id) = current {
-                    if let Some(e) = self.substrate.entities.get(id)
-                        && matches!(
-                            e.category(),
-                            EntityCategory::Unit | EntityCategory::Infantry
-                        )
-                        && !crate::sim::combat::combat_weapon::is_ally_by_object(
-                            Some(&self.house_alliances),
-                            &self.interner,
-                            owner,
-                            e.owner(),
-                        )
-                    {
-                        result.push(id);
-                    }
-                    current = self
-                        .substrate
-                        .occupancy
-                        .get(xy.0, xy.1)
-                        .and_then(|l| l.next_on_layer(MovementLayer::Ground, id));
+}
+
+fn spotlight_candidates(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    coord: [i32; 3],
+    owner: crate::sim::intern::InternedId,
+) -> Vec<u64> {
+    let cell = [
+        crate::util::lepton::lepton_to_cell_packed(coord[0]),
+        crate::util::lepton::lepton_to_cell_packed(coord[1]),
+    ];
+    let mut result = Vec::new();
+    for dx in -1_i16..=1 {
+        for dy in -1_i16..=1 {
+            let requested = (cell[0].wrapping_add(dx), cell[1].wrapping_add(dy));
+            let actual = if let Some(terrain) = resolved_terrain {
+                let query = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+                let identity = query.lookup(requested);
+                if identity == crate::map::cell_index::NativeCellIdentity::Dummy {
+                    continue;
                 }
+                query.coord(identity)
+            } else {
+                effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy)
+                    .stamp_coord(i32::from(requested.0), i32::from(requested.1));
+                requested
+            };
+            let xy = (actual.0 as u16, actual.1 as u16);
+            let mut current = occupancy
+                .get(xy.0, xy.1)
+                .and_then(|l| l.first_on_layer(MovementLayer::Ground));
+            while let Some(id) = current {
+                if let Some(e) = entities.get(id)
+                    && matches!(
+                        e.category(),
+                        EntityCategory::Unit | EntityCategory::Infantry
+                    )
+                    && !crate::sim::combat::combat_weapon::is_ally_by_object(
+                        Some(alliances),
+                        interner,
+                        owner,
+                        e.owner(),
+                    )
+                {
+                    result.push(id);
+                }
+                current = occupancy
+                    .get(xy.0, xy.1)
+                    .and_then(|l| l.next_on_layer(MovementLayer::Ground, id));
             }
         }
-        result
     }
-    pub(crate) fn spotlight_object_coord(&self, id: u64) -> Option<[i32; 3]> {
-        self.substrate.spotlights.get(id).map(|l| l.coord)
-    }
+    result
+}
 
+pub(crate) fn spotlight_object_coord(
+    spotlights: &crate::sim::world::spotlight::SpotlightStore,
+    id: u64,
+) -> Option<[i32; 3]> {
+    spotlights.get(id).map(|l| l.coord)
+}
+
+impl Simulation {
     /// BuildingLightClass::SetBehaviour @ 0x00436BE0.
     pub(crate) fn set_spotlight_behavior(&mut self, id: u64, mode: i32) {
         let Some(light) = self.substrate.spotlights.get_mut(id) else {
@@ -603,7 +723,16 @@ impl Simulation {
         };
         let mut best = 9_999_999;
         let mut target = None;
-        for id in self.spotlight_candidates(coord, owner) {
+        for id in spotlight_candidates(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            coord,
+            owner,
+        ) {
             let dist = crate::util::native_x87::distance_3d_leptons(
                 coord,
                 coords(self.substrate.entities.get(id).unwrap(), self),
@@ -726,8 +855,15 @@ impl Simulation {
             _ => {}
         }
         let scan = (light.mode == 1 || lost_target)
-            && self.object_has_trigger_tag(parent_id)
-            && (self.building_operational_state(parent_id, rules) == Some(true)
+            && object_has_trigger_tag(&self.trigger_runtime, parent_id)
+            && (building_operational_state(
+                &self.substrate.entities,
+                &self.interner,
+                &self.power_states,
+                self.session.binary_frame(),
+                parent_id,
+                rules,
+            ) == Some(true)
                 || (rules.ares() && parent.category().is_foot()));
         let coord = light.coord;
         self.substrate.spotlights.objects.insert(id, light);
@@ -741,15 +877,23 @@ impl Simulation {
                 X::load_i32(b),
                 d(NativeF64Bits::from_bits(0x4017e4b17e4b17e4)),
             )));
-            let seen = self
-                .spotlight_candidates(coord, owner)
-                .into_iter()
-                .any(|candidate| {
-                    crate::util::native_x87::distance_3d_leptons(
-                        coord,
-                        coords(self.substrate.entities.get(candidate).unwrap(), self),
-                    ) < threshold
-                });
+            let seen = spotlight_candidates(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                coord,
+                owner,
+            )
+            .into_iter()
+            .any(|candidate| {
+                crate::util::native_x87::distance_3d_leptons(
+                    coord,
+                    coords(self.substrate.entities.get(candidate).unwrap(), self),
+                ) < threshold
+            });
             if seen {
                 self.dispatch_object_tag_event(
                     parent_id,

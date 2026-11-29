@@ -20,7 +20,9 @@ use crate::sim::production::{
     build_options_for_owner, placement_preview_for_owner_with_overlays, power_balance_for_owner,
     queue_view_for_owner, ready_building_entity_for_owner,
 };
+use crate::sim::superweapon::chronosphere::super_placement_anims;
 use crate::sim::world::cell_objects;
+use crate::sim::world::cost_of;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
@@ -211,7 +213,9 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
     let owner = sim.interner.get(OWNER).unwrap();
     let type_id = sim.interner.get(name).unwrap();
     let paid_before = sim.houses[&owner].economy().spent_credits();
-    let price = sim.cost_of(
+    let price = cost_of(
+        &sim.interner,
+        &sim.houses,
         owner,
         scene.runtime.resources.rules.object(name).unwrap(),
         &scene.runtime.resources.rules,
@@ -544,7 +548,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         }),
     );
     let sim = scene.sim();
-    assert!(sim.super_placement_anims().is_empty());
+    assert!(super_placement_anims(&sim.substrate.anims, &sim.super_weapons).is_empty());
     assert!(!sim.super_weapons[&owner][&sphere].is_ready);
     assert_eq!(sim.super_weapons[&owner][&sphere].charge_duration, 6300);
     let entity = sim.entities().get(mover).unwrap();

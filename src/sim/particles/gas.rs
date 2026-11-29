@@ -20,6 +20,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::world::cell_objects;
+use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, adjust_for_z_standard};
 use glam::IVec3;
@@ -171,8 +172,12 @@ pub(super) fn tick_particle(
     if sim.session.binary_frame() & 1 == 0 {
         // 0x0062BD93..0x0062BE05: each draw takes its absolute value before
         // the bit test or the IDIV, so a raw i32::MIN gives a delta of -3.
-        let mut draw =
-            |divisor| crate::sim::rng::abs_before_modulo(sim.particle_rng().next_u32(), divisor);
+        let mut draw = |divisor| {
+            crate::sim::rng::abs_before_modulo(
+                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng).next_u32(),
+                divisor,
+            )
+        };
         if draw(8) == 0 {
             let x_axis = draw(2) == 0;
             let delta = draw(3) - 1;

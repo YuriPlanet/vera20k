@@ -13,7 +13,13 @@
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_targeting::HouseMask;
 use crate::sim::components::DriveCoord;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::targeting::ares_house_relation;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 pub(super) fn on_launch(
@@ -30,12 +36,19 @@ pub(super) fn on_launch(
     // The fired type's handler answers the Flags; the PostClick switch
     // (10032F2B) hands the rest the source Super's type.
     let flags = fired.kind.ares_flags();
-    let data = super::ares_launch_data_type(sim, rules, owner, typ);
+    let data = super::ares_launch_data_type(
+        &sim.interner,
+        &sim.houses,
+        &sim.super_weapons,
+        rules,
+        owner,
+        typ,
+    );
     let Some(sw) = rules.super_weapon(sim.interner.resolve(data)) else {
         return;
     };
     let presentation = &sw.presentation;
-    let mut coord = super::deck_coords(sim, cell);
+    let mut coord = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
     // Launch10033068..100330F9: GetAnim (base Nullable fallback nullptr;
     // SW_Protect::GetAnim10074A90 falls back to IronCurtainInvokeAnim), add
     // the signed height, construct regardless of visibility, then write
@@ -57,7 +70,15 @@ pub(super) fn on_launch(
     if let Some(name) = &animation {
         coord[2] = coord[2].wrapping_add(presentation.height);
         if let Some(anim) = super::spawn_super_anim(sim, rules, name, coord) {
-            hide_from_unaffected_viewers(sim, anim, owner, presentation.visibility);
+            hide_from_unaffected_viewers(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &mut sim.houses,
+                anim,
+                owner,
+                presentation.visibility,
+            );
         }
     }
     // Launch10033106..1003314E, GetSound1006D1C0: play only the resolved
@@ -127,13 +148,19 @@ pub(super) fn on_launch(
 /// ally sees; otherwise the owner's relation to the player (10021440: the
 /// owner, an ally, else an enemy, also when there is no player) picks the
 /// type's `SW.TimerVisibility` bit. A hidden Super takes no line (`0x6D4A71`).
-pub fn ares_timer_visible(sim: &Simulation, rules: &RuleSet, view: super::SuperTimerView) -> bool {
-    let Some(sw) = rules.super_weapon(sim.interner.resolve(view.sw_type())) else {
+pub fn ares_timer_visible(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    rules: &RuleSet,
+    view: super::SuperTimerView,
+) -> bool {
+    let Some(sw) = rules.super_weapon(interner.resolve(view.sw_type())) else {
         return true;
     };
-    let relation = match sim.session.current_house() {
-        Some(player) if sim.session.is_observer_house(player) => HouseMask::ALLIES,
-        Some(player) => sim.ares_house_relation(view.owner(), player),
+    let relation = match session.current_house() {
+        Some(player) if session.is_observer_house(player) => HouseMask::ALLIES,
+        Some(player) => ares_house_relation(interner, alliances, view.owner(), player),
         None => HouseMask::ENEMIES,
     };
     sw.presentation.timer_visibility.intersects(relation)
@@ -143,27 +170,28 @@ pub fn ares_timer_visible(sim: &Simulation, rules: &RuleSet, view: super::SuperT
 /// type's `SW.AnimationVisibility` excludes (IsAnimVisible, inlined in
 /// CreateChronoAnim 10032470 and Launch 10033060), from the owner's view.
 pub(super) fn hide_from_unaffected_viewers(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
     anim: crate::sim::anim_class::AnimId,
     owner: InternedId,
     mask: HouseMask,
 ) {
     if mask == HouseMask::ALL || mask == HouseMask::NONE {
-        sim.substrate.set_anim_hidden(anim, mask == HouseMask::NONE);
+        substrate.set_anim_hidden(anim, mask == HouseMask::NONE);
         return;
     }
-    let viewers = sim
-        .houses
+    let viewers = houses
         .order()
         .iter()
         .copied()
         .map(|viewer| {
             (
                 viewer,
-                !mask.intersects(sim.ares_house_relation(owner, viewer)),
+                !mask.intersects(ares_house_relation(interner, alliances, owner, viewer)),
             )
         })
         .collect();
-    sim.substrate
-        .set_anim_viewer_hidden(anim, viewers, !mask.intersects(HouseMask::ENEMIES));
+    substrate.set_anim_viewer_hidden(anim, viewers, !mask.intersects(HouseMask::ENEMIES));
 }

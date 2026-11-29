@@ -4,6 +4,17 @@
 
 use super::*;
 use crate::sim::movement::foot_navigation_coordinate;
+use crate::sim::world::display_registry::entity_display_layer;
+use crate::sim::world::display_registry::ground_draw_order;
+use crate::sim::world::lifecycle::register_projectile;
+use crate::sim::world::lifecycle::register_terrain_object;
+use crate::sim::world::lifecycle::register_wave;
+use crate::sim::world::lifecycle::reveal_particle_system;
+use crate::sim::world::lifecycle::reveal_voxel_anim;
+use crate::sim::world::lifecycle::unregister_non_entity_object;
+use crate::sim::world::sim_object_admission::admit_projectile;
+use crate::sim::world::sim_object_admission::admit_wave;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 
 #[test]
 fn production_air_wrapper_keeps_fly_exact_producer_and_reads_live_dummy() {
@@ -213,7 +224,15 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "Fly terrain landing", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         *restored.resolved_terrain = Some(map_terrain);
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), sim.state_hash());
@@ -350,7 +369,18 @@ fn display_lifecycle_is_independent_of_logic_and_survives_production_save() {
         sim.substrate.display.members(DisplayLayer::GROUND),
         [1, 2, 3, 4]
     );
-    assert_eq!(sim.ground_draw_order(None), [4, 3, 2, 1]);
+    assert_eq!(
+        ground_draw_order(
+            &sim.substrate.display,
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.substrate.particle_systems,
+            &sim.interner,
+            &sim.terrain_objects,
+            None
+        ),
+        [4, 3, 2, 1]
+    );
     let bytes = GameSnapshot::save(&sim, 0, 0, "display-order", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
@@ -460,10 +490,29 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                     let mut shot = gsi_05_02_projectile(0, None);
                     shot.flat = actor["flat"].as_bool().unwrap();
                     shot.origin = ProjectileCoord::new(xyz[0], xyz[1], xyz[2]);
-                    sim.admit_projectile(id, shot);
+                    admit_projectile(
+                        &mut sim.substrate,
+                        &mut sim.terrain_objects,
+                        &mut sim.lifecycle_outputs,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        sim.resolved_terrain.as_ref(),
+                        &sim.shared_cell_dummy,
+                        sim.smudge_grid.as_ref(),
+                        sim.session.binary_frame(),
+                        id,
+                        shot,
+                    );
                 }
                 "wave" => {
-                    sim.admit_wave(
+                    admit_wave(
+                        &mut sim.substrate,
+                        &mut sim.terrain_objects,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        sim.smudge_grid.as_ref(),
                         id,
                         Wave::new(
                             3,
@@ -506,22 +555,65 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                         None,
                     ),
                     "particle" => {
-                        sim.reveal_particle_system(id);
+                        reveal_particle_system(
+                            &mut sim.substrate,
+                            &mut sim.terrain_objects,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            sim.smudge_grid.as_ref(),
+                            id,
+                        );
                     }
                     "terrain" => {
-                        sim.register_terrain_object(id, &rules);
+                        register_terrain_object(
+                            &mut sim.substrate,
+                            &sim.interner,
+                            &mut sim.terrain_objects,
+                            &sim.session,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            sim.resolved_terrain.as_ref(),
+                            sim.smudge_grid.as_ref(),
+                            &mut sim.alpha_shapes,
+                            id,
+                            &rules,
+                        );
                     }
                     "bullet" => {
-                        sim.register_projectile(
+                        register_projectile(
+                            &mut sim.substrate,
+                            &mut sim.terrain_objects,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            sim.smudge_grid.as_ref(),
                             id,
                             actors[id as usize - 1]["flat"].as_bool().unwrap(),
                         );
                     }
                     "wave" => {
-                        sim.register_wave(id);
+                        register_wave(
+                            &mut sim.substrate,
+                            &mut sim.terrain_objects,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            sim.smudge_grid.as_ref(),
+                            id,
+                        );
                     }
                     "voxel" => {
-                        sim.reveal_voxel_anim(id);
+                        reveal_voxel_anim(
+                            &mut sim.substrate,
+                            &mut sim.terrain_objects,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            sim.smudge_grid.as_ref(),
+                            id,
+                        );
                     }
                     _ => unreachable!(),
                 },
@@ -579,7 +671,14 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                 // Reveal/Logic; their production Conceal is tested separately.
                 restored.substrate.display.remove(id);
             } else {
-                restored.unregister_non_entity_object(id);
+                unregister_non_entity_object(
+                    &mut restored.substrate,
+                    &mut restored.terrain_objects,
+                    &mut restored.projectiles,
+                    &mut restored.waves,
+                    restored.smudge_grid.as_ref(),
+                    id,
+                );
             }
             assert_eq!(restored.substrate.display.layer_of(id), None);
         }
@@ -609,9 +708,14 @@ fn jumpjet_process_compares_live_layer_queries_not_cached_registration() {
 
     // A real changed query re-submits even if cached membership is absent.
     sim.substrate.display.remove(id);
-    let before = sim
-        .entity_display_layer(id, crate::rules::ruleset::RuleSet::empty_for_test())
-        .unwrap();
+    let before = entity_display_layer(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        id,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    )
+    .unwrap();
     // GetHeight reads the coordinate Z Jumpjet flight writes.
     sim.substrate
         .entities
@@ -629,9 +733,14 @@ fn jumpjet_process_compares_live_layer_queries_not_cached_registration() {
     );
     assert_eq!(sim.substrate.display.layer_of(id), Some(DisplayLayer::TOP));
     // The native tail's alive gate prevents another submission after death.
-    let before = sim
-        .entity_display_layer(id, crate::rules::ruleset::RuleSet::empty_for_test())
-        .unwrap();
+    let before = entity_display_layer(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        id,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    )
+    .unwrap();
     let entity = sim.substrate.entities.get_mut(id).unwrap();
     entity.lifecycle.set_object_alive_for_test(false);
     entity.position.set_exact_z_leptons_for_test(Some(0));
@@ -674,7 +783,18 @@ fn display_registration_expires_with_a_resubmitted_uninit_owner() {
     sim.process_pending_delete();
     assert!(!sim.substrate.entities.contains(id));
     assert_eq!(sim.substrate.display.layer_of(id), None);
-    assert_eq!(sim.ground_draw_order(None), Vec::<u64>::new());
+    assert_eq!(
+        ground_draw_order(
+            &sim.substrate.display,
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.substrate.particle_systems,
+            &sim.interner,
+            &sim.terrain_objects,
+            None
+        ),
+        Vec::<u64>::new()
+    );
 }
 
 /// `TechnoClass::Unlimbo` snaps the barrel elevation level (`0x006F6DC3`) and

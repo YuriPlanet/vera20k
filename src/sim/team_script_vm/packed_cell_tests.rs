@@ -7,8 +7,19 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::team_script_vm::actions::canonical_team_cell;
+use crate::sim::team_script_vm::team_ai::team_target_coord;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::install_fresh_process_main;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::publish_scenario_started;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::trigger_waypoint_location;
 use crate::sim::world::{FrameEffects, Simulation, SnapshotProcessState, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
@@ -125,11 +136,31 @@ pub(super) fn reload(scene: &mut HeadlessScenario) {
         GameSnapshot::load_validated(&bytes, map_hash, rules_hash, sim.session.map_name())
             .unwrap()
             .sim;
-    loaded.retain_process_state_for_load(SnapshotProcessState::Live(sim));
+    retain_process_state_for_load(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.session,
+        &mut loaded.main_rng,
+        &mut loaded.mapgen_rng,
+        &mut loaded.resolved_terrain,
+        &mut loaded.shared_cell_dummy,
+        SnapshotProcessState::Live(sim),
+    );
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    loaded.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.substrate.base_reservations,
+        loaded.resolved_terrain.as_ref(),
+        &loaded.shared_cell_dummy,
+        &mut loaded.trigger_runtime,
+    );
     loaded.restore_after_snapshot_load().unwrap();
-    crate::sim::production::validate_restored_factory_state(&loaded, rules).unwrap();
+    crate::sim::production::validate_restored_factory_state(
+        &loaded.substrate.entities,
+        &loaded.interner,
+        &loaded.production,
+        rules,
+    )
+    .unwrap();
     loaded.rebuild_caches_after_load(
         sim.resolved_terrain().unwrap().clone(),
         sim.terrain_speed_config().clone(),
@@ -142,15 +173,24 @@ pub(super) fn reload(scene: &mut HeadlessScenario) {
             None,
         )
         .unwrap();
-    loaded.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut loaded.interner, rules);
     loaded.resolve_type_handles(rules);
-    loaded.rebuild_lighting_sources_after_load(rules);
-    let dummy = sim.effective_shared_cell_dummy();
-    dummy.adopt_prepared_load_state(&loaded.effective_shared_cell_dummy());
+    rebuild_lighting_sources_after_load(
+        &loaded.substrate.entities,
+        &loaded.interner,
+        &loaded.session,
+        &mut loaded.lighting_sources,
+        rules,
+    );
+    let dummy = effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
+    dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
+        loaded.resolved_terrain.as_ref(),
+        &loaded.shared_cell_dummy,
+    ));
     loaded.bind_shared_cell_dummy(dummy);
     // No app process cell here: the install writes a stand-in nothing reads.
-    loaded.install_fresh_process_main(&crate::sim::rng::MainRng::new(0));
-    loaded.publish_scenario_started();
+    install_fresh_process_main(&loaded.main_rng, &crate::sim::rng::MainRng::new(0));
+    publish_scenario_started(&mut loaded.session);
     runtime.replace_simulation(loaded);
 }
 
@@ -251,15 +291,23 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
     reload(&mut scene);
     let sim = &mut scene.runtime.simulation;
     let rules = &scene.runtime.resources.rules;
-    let expected = sim.trigger_waypoint_location(701).unwrap();
-    let current = sim.team_target_coord(target).unwrap();
+    let expected =
+        trigger_waypoint_location(&sim.session, sim.resolved_terrain.as_ref(), 701).unwrap();
+    let current = team_target_coord(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        target,
+    )
+    .unwrap();
     assert_eq!([current.x, current.y], [expected[0], expected[1]]);
     assert_eq!(
         sim.team_script_vm.team(team).unwrap().mission_target,
         Some(target)
     );
     sim.team_member_assign_target(member, target, rules, &mut FrameEffects::default());
-    let changed_token = sim.canonical_team_cell((-2, 0));
+    let changed_token = canonical_team_cell(sim.resolved_terrain.as_ref(), (-2, 0));
     sim.team_assign_mission_target(
         team,
         Some(changed_token),
@@ -289,13 +337,19 @@ fn a_team_only_dummy_target_makes_its_live_coordinate_part_of_the_hash() {
     );
     let registry =
         TeamAiIniRegistry::from_sources(&IniFile::empty(), &map, RulePolicy::stock_campaign());
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let team_type = sim.interner.get("TEAM").unwrap();
     let team = sim.create_team(team_type, Some(owner), &rules).unwrap();
-    let target = sim.canonical_team_cell((-1, 0));
+    let target = canonical_team_cell(sim.resolved_terrain.as_ref(), (-1, 0));
     sim.team_assign_mission_target(team, Some(target), &rules, &mut FrameEffects::default());
     let before = sim.state_hash();
-    let _ = sim.canonical_team_cell((-2, 0));
+    let _ = canonical_team_cell(sim.resolved_terrain.as_ref(), (-2, 0));
     assert_ne!(
         sim.state_hash(),
         before,

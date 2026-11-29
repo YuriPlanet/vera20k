@@ -7,6 +7,10 @@ use super::*;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::command_schedule::take_due_commands;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_map_services::set_input_delay_ticks;
 
 /// Retail rules on the flat arena, with a human Americans House.
 fn retail_arena() -> Option<(Simulation, RuleSet, PathGrid)> {
@@ -39,7 +43,7 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
         ..crate::sim::arena_fixture::OPEN_PLAYFIELD
     }));
     sim.set_playfield_size_height_for_test(Some(64));
-    sim.set_input_delay_ticks(0);
+    set_input_delay_ticks(&mut sim.input_delay_ticks, 0);
     for (kind, house, cell) in [
         ("GAPOWR", "Americans", (40, 48)),
         ("NAPOWR", "Russians", (90, 80)),
@@ -84,7 +88,7 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
         let ((), trace) = trace_reveal_calls(|| {
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
         });
-        commands = sim.take_due_commands();
+        commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         if sim
             .entities()
             .get(plane)
@@ -445,7 +449,12 @@ fn source_release_retains_its_cached_geometry_until_teardown() {
         cache.cells.is_empty(),
         "inactive cache retains no active footprint index"
     );
-    let config = sim.sight_reveal_config(&rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
     sim.refresh_sight_sources(&config, &rules);
     assert_eq!(sim.fog.sight_admissions_for_test()[&(id, owner)], cache);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "inactive-sight-cache", 0);
@@ -543,7 +552,12 @@ fn exact_zero_sight_gate_differs_from_empty_walk_and_override() {
     );
     assert!(sim.fog.is_cell_revealed(owner, 16, 16));
     let held = sim.fog.sight_admissions_for_test()[&(zero, owner)].clone();
-    let config = sim.sight_reveal_config(&rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
     sim.refresh_sight_sources(&config, &rules);
     assert_eq!(
         sim.fog.sight_admissions_for_test()[&(zero, owner)],
@@ -607,7 +621,12 @@ fn a_nested_source_release_is_not_resurrected_by_outer_walk_or_next_frame() {
     );
     let cache = sim.fog.sight_admissions_for_test()[&(id, owner)].clone();
     let before = sim.fog.by_owner()[&owner].shroud_knowledge_raw().to_vec();
-    let config = sim.sight_reveal_config(&rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
     sim.refresh_sight_sources(&config, &rules);
     assert_eq!(sim.fog.sight_admissions_for_test()[&(id, owner)], cache);
     assert!(!sim.fog.sight_is_latched(id, owner));
@@ -1756,8 +1775,18 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
             (actual_xyz.1 / 256) as u16,
             actual_xyz.2 as i32,
         );
-        let config = sim.sight_reveal_config(rules);
-        let heights = sim.sight_height_grid(&config);
+        let config = sight_reveal_config(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.houses,
+            rules,
+        );
+        let heights = sight_height_grid(
+            &sim.fog,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &config,
+        );
         let mut context = UninitContext::new(rules);
         let rng = (
             sim.scenario_rng.native_state_hex(),
@@ -2012,7 +2041,7 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
     let early = sim.fog.sight_admission(id, owner).unwrap().cells.clone();
     assert_ne!(early, flat, "the cliff hides cells before publication");
     let grid = PathGrid::from_resolved_terrain(sim.resolved_terrain.as_ref().unwrap());
-    sim.install_fixture_path_grid(Some(&grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
     sim.refresh_object_sight(
         id,
         &rules,
@@ -2025,7 +2054,12 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
         "the same cells after publication"
     );
     sim.techno_limbo_with_rules(id, &rules);
-    let config = sim.sight_reveal_config(&rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
     sim.refresh_sight_sources(&config, &rules);
     for y in 0..32 {
         for x in 0..32 {
@@ -2134,7 +2168,12 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
     // The re-admission gives a computer House's non-Building only its gap
     // callback (`0x004ADE2D..0x004ADEBF`).
     assert!(!sim.fog.sight_is_latched(tank, americans));
-    let config = sim.sight_reveal_config(&rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
     sim.refresh_sight_sources(&config, &rules);
     assert!(
         !sim.fog.sight_is_latched(tank, americans),
@@ -2285,7 +2324,12 @@ fn an_ex_ally_keeps_a_mobile_footprint_after_its_next_cell_arrival() {
         sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1),
         "native ReReveal's rejected former-ally area walk leaves old sight counted"
     );
-    let config = sim.sight_reveal_config(&rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
     sim.refresh_sight_sources(&config, &rules);
     assert!(sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1));
     assert_eq!(

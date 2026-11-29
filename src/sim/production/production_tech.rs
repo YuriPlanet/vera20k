@@ -12,6 +12,7 @@ use super::can_build::{
     CanBuild, FactoryRoster, can_build, check_build_limit, find_factory, find_factory_among,
 };
 use super::production_types::*;
+use crate::sim::world::cost_of;
 use crate::sim::world::entity_object_type;
 
 #[cfg(all(test, tests_sim_production))]
@@ -127,7 +128,7 @@ fn build_option_among(
     };
     let type_interned = sim.interner.get(type_id).unwrap_or_default();
     let cost = match owner {
-        Some(owner_id) => sim.cost_of(owner_id, obj, rules),
+        Some(owner_id) => cost_of(&sim.interner, &sim.houses, owner_id, obj, rules),
         None => rules.cost_of(obj, None),
     };
     Some(BuildOption {

@@ -26,8 +26,15 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::recover_ares_emp_foot_mission;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::power_system::PowerStates;
+use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::world::building_operational_state;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -227,7 +234,16 @@ impl Simulation {
             )
         };
         let busy = busy(entity.mission.current().known()) || busy(entity.mission.queued().known());
-        let has_power = busy || self.powered_by_source_online(id, rules);
+        let has_power = busy
+            || powered_by_source_online(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                &self.power_states,
+                self.session.binary_frame(),
+                id,
+                rules,
+            );
         let entity = self.substrate.entities.get_mut(id).expect("same object");
         entity
             .seldom
@@ -241,7 +257,10 @@ impl Simulation {
         if has_power {
             // PowerUp: restore an offline object that EMP and its operator
             // do not hold down.
-            if offline && entity.emp_remaining() <= 0 && self.ares_is_operated(id, rules) {
+            if offline
+                && entity.emp_remaining() <= 0
+                && ares_is_operated(&self.substrate.entities, &self.interner, id, rules)
+            {
                 self.ares_disable_emp_effect2(id, rules, effects);
             }
             return true;
@@ -285,77 +304,97 @@ impl Simulation {
                 Some((rules, &self.interner)),
             ))
     }
+}
 
-    /// PoweredUnitClass::IsPoweredBy, inlined in Update1006A6F0: the owner's
-    /// building vector (House+6C order) holds a listed type that is not
-    /// warping out (+270), not under EMP, operated and online (vt+0x350, the
-    /// shared4555D0 adapter). A listed but unusable building only ends that
-    /// building's list search.
-    fn powered_by_source_online(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let Some(object) = entity_object_type(&self.interner, entity, rules) else {
-            return false;
-        };
-        let powered_by = object.cloak_power().powered_by();
-        let Some(house) = self.houses.get(&entity.owner()) else {
-            return false;
-        };
-        house.base_projection().buildings().iter().any(|&building| {
-            self.substrate.entities.get(building).is_some_and(|source| {
-                let name = self.interner.resolve(source.type_ref());
-                powered_by
-                    .iter()
-                    .any(|listed| listed.eq_ignore_ascii_case(name))
-                    && !source.is_warped_out()
-                    && source.emp_remaining() <= 0
-                    && self.ares_is_operated(building, rules)
-                    && self.building_operational_state(building, rules) == Some(true)
+/// PoweredUnitClass::IsPoweredBy, inlined in Update1006A6F0: the owner's
+/// building vector (House+6C order) holds a listed type that is not
+/// warping out (+270), not under EMP, operated and online (vt+0x350, the
+/// shared4555D0 adapter). A listed but unusable building only ends that
+/// building's list search.
+fn powered_by_source_online(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let Some(object) = entity_object_type(interner, entity, rules) else {
+        return false;
+    };
+    let powered_by = object.cloak_power().powered_by();
+    let Some(house) = houses.get(&entity.owner()) else {
+        return false;
+    };
+    house.base_projection().buildings().iter().any(|&building| {
+        entities.get(building).is_some_and(|source| {
+            let name = interner.resolve(source.type_ref());
+            powered_by
+                .iter()
+                .any(|listed| listed.eq_ignore_ascii_case(name))
+                && !source.is_warped_out()
+                && source.emp_remaining() <= 0
+                && ares_is_operated(entities, interner, building, rules)
+                && building_operational_state(
+                    entities,
+                    interner,
+                    power_states,
+                    binary_frame,
+                    building,
+                    rules,
+                ) == Some(true)
+        })
+    })
+}
+
+/// Installed TechnoExt::IsPowered100454F0: a `PoweredUnit=` type needs a
+/// counted (+662) `PowersUnit=` center of its house without EMP, in the
+/// House+6C building order; otherwise a PoweredBy object answers its
+/// last scan, and everything else is powered.
+pub(crate) fn ares_is_powered(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return true;
+    };
+    if !interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.powered_unit)
+    {
+        return entity
+            .seldom
+            .ares
+            .powered_by
+            .is_none_or(PoweredBySource::powered);
+    }
+    // No second building registry: the existing House+6C order.
+    houses.get(&entity.owner()).is_some_and(|house| {
+        house.base_projection().buildings().iter().any(|building| {
+            entities.get(*building).is_some_and(|center| {
+                center.building.building_powered_center.is_counted()
+                    && center.emp_remaining() <= 0
+                    && interner
+                        .object_type(center.type_ref(), rules)
+                        .and_then(|object| object.powers_unit.as_deref())
+                        .is_some_and(|name| {
+                            interner
+                                .resolve(entity.type_ref())
+                                .eq_ignore_ascii_case(name)
+                        })
             })
         })
-    }
+    })
+}
 
-    /// Installed TechnoExt::IsPowered100454F0: a `PoweredUnit=` type needs a
-    /// counted (+662) `PowersUnit=` center of its house without EMP, in the
-    /// House+6C building order; otherwise a PoweredBy object answers its
-    /// last scan, and everything else is powered.
-    pub(crate) fn ares_is_powered(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return true;
-        };
-        if !self
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.powered_unit)
-        {
-            return entity
-                .seldom
-                .ares
-                .powered_by
-                .is_none_or(PoweredBySource::powered);
-        }
-        // No second building registry: the existing House+6C order.
-        self.houses.get(&entity.owner()).is_some_and(|house| {
-            house.base_projection().buildings().iter().any(|building| {
-                self.substrate
-                    .entities
-                    .get(*building)
-                    .is_some_and(|center| {
-                        center.building.building_powered_center.is_counted()
-                            && center.emp_remaining() <= 0
-                            && self
-                                .object_type(center.type_ref(), rules)
-                                .and_then(|object| object.powers_unit.as_deref())
-                                .is_some_and(|name| {
-                                    self.interner
-                                        .resolve(entity.type_ref())
-                                        .eq_ignore_ascii_case(name)
-                                })
-                    })
-            })
-        })
-    }
-
+impl Simulation {
     /// Installed EMPulse::EnableEMPEffect2 10062980 for a lost power source.
     /// Returns true when a flying Aircraft must be destroyed instead.
     fn ares_enable_emp_effect2(
@@ -472,9 +511,24 @@ impl Simulation {
         let radar_provider = self
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.radar || object.spy_sat);
-        let mut has_power = self.ares_is_powered(id, rules) && self.ares_is_operated(id, rules);
+        let mut has_power =
+            ares_is_powered(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                rules,
+            ) && ares_is_operated(&self.substrate.entities, &self.interner, id, rules);
         if category == EntityCategory::Structure {
-            has_power = has_power && self.building_operational_state(id, rules) == Some(true);
+            has_power = has_power
+                && building_operational_state(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.power_states,
+                    self.session.binary_frame(),
+                    id,
+                    rules,
+                ) == Some(true);
             if let Some(house) = self.houses.get_mut(&owner) {
                 house.request_tech_recheck();
             }
@@ -520,7 +574,17 @@ impl Simulation {
         }
         // Driverless units go Harmless; harvesters resume their saved
         // mission (Enter for Guard); AI units Hunt.
-        self.recover_ares_emp_foot_mission(id, MissionType::Hunt, rules);
+        recover_ares_emp_foot_mission(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            id,
+            MissionType::Hunt,
+            rules,
+        );
     }
 }
 

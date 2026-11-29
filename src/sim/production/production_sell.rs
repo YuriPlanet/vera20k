@@ -62,12 +62,26 @@
 //!   receiver building-only.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tiberium_storage::ares_sale_storage_payout;
+use crate::sim::combat::gattling::gattling_stop_sale_loop;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::BuildingDown;
+use crate::sim::crew_survival::building_survivor_count;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::construction_yard_redeploy_core_gate;
+use crate::sim::world::deploy_voice_request;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
@@ -150,16 +164,23 @@ pub(crate) fn type_refund(
 /// `TechnoClass::GetRefund @ 0x0070ADA0` (vt+0x2BC) for object `id`: its
 /// type's [`type_refund`] to its owner (`+0x21C`), `full` clear. None when
 /// the object, its type or its house is gone.
-pub fn techno_refund(sim: &Simulation, rules: &RuleSet, id: u64) -> Option<i32> {
-    let entity = sim.substrate.entities.get(id)?;
-    let object = sim.object_type(entity.type_ref(), rules)?;
+pub fn techno_refund(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    id: u64,
+) -> Option<i32> {
+    let entity = entities.get(id)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
     let owner = entity.owner();
     Some(type_refund(
         rules,
         object,
-        sim.houses.get(&owner)?,
-        &Simulation::house_cost_factors(&sim.houses, owner)?,
-        sim.session.rule_policy(),
+        houses.get(&owner)?,
+        &Simulation::house_cost_factors(houses, owner)?,
+        session.rule_policy(),
         false,
     ))
 }
@@ -224,7 +245,7 @@ pub(crate) fn foot_on_sold(
     let Some(owner) = sim.substrate.entities.get(id).map(|entity| entity.owner()) else {
         return false;
     };
-    if sim.house_is_human_player(owner) {
+    if house_is_human_player(&sim.session, &sim.houses, owner) {
         sim.sound_events.emit(SimSoundEvent::HouseEva {
             owner,
             event: "EVA_UnitSold",
@@ -236,7 +257,14 @@ pub(crate) fn foot_on_sold(
                 .emit(SimSoundEvent::WallSold { receiver: owner });
         }
     }
-    let Some(refund) = techno_refund(sim, rules, id) else {
+    let Some(refund) = techno_refund(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        rules,
+        id,
+    ) else {
         return false;
     };
     crate::sim::credit_income::add_credits(&mut sim.houses, owner, refund);
@@ -258,8 +286,14 @@ pub(crate) fn foot_on_sold(
 /// (FootClass_CanBeSold_Dock 1005CA30, hook 0x4D9EE1). Only Ares asks it:
 /// stock DetermineAction answers NoSell for every Foot (`0x00692AFE`), so
 /// its callers ask it only while Ares plays.
-pub fn foot_can_be_sold(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+pub fn foot_can_be_sold(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
         return false;
     };
     if !matches!(
@@ -271,17 +305,15 @@ pub fn foot_can_be_sold(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     let Some(depot_id) = entity.seldom.radio_contacts.slot(0) else {
         return false;
     };
-    let Some(depot) = sim
-        .substrate
-        .entities
+    let Some(depot) = entities
         .get(depot_id)
         .filter(|depot| depot.category() == EntityCategory::Structure)
     else {
         return false;
     };
     let (Some(object), Some(depot_type)) = (
-        sim.object_type(entity.type_ref(), rules),
-        sim.object_type(depot.type_ref(), rules),
+        interner.object_type(entity.type_ref(), rules),
+        interner.object_type(depot.type_ref(), rules),
     ) else {
         return false;
     };
@@ -294,14 +326,14 @@ pub fn foot_can_be_sold(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     {
         return false;
     }
-    let terrain = sim.resolved_terrain.as_ref();
+    let terrain = resolved_terrain;
     let Some(dock) = crate::sim::movement::building_dock_coordinate(
-        &sim.substrate.entities,
+        entities,
         depot_id,
         Some(id),
         terrain,
         rules,
-        &sim.interner,
+        interner,
     ) else {
         return false;
     };
@@ -490,7 +522,17 @@ pub(crate) fn sell_back(
         if matches!(order, SellOrder::DelegatedRedeploy { .. }) {
             route = route.with_delegated_owner(owner);
         }
-        begin_selling(sim, rules, id, route);
+        begin_selling(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            id,
+            route,
+        );
     }
     sim.sound_events.emit(SimSoundEvent::SellClick { owner });
     true
@@ -504,28 +546,48 @@ pub(crate) fn sell_back(
 /// while Selling). A repair runs on until the first visit stops it
 /// (`ToggleRepair(0)`, `0x00449C41`): the computer's order at `0x0045080D`
 /// falls through to that frame's repair step (`0x00450813`).
-pub(crate) fn begin_selling(sim: &mut Simulation, rules: &RuleSet, id: u64, route: BuildingDown) {
-    let now = sim.session.binary_frame();
+pub(crate) fn begin_selling(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    id: u64,
+    route: BuildingDown,
+) {
+    let now = binary_frame;
     let selling = MissionId::from_known(MissionType::Selling);
     let readiness = crate::sim::mission::authority::LiveReadyInputProvider { rules };
-    if sim
-        .mission_queue_exact(id, selling, 0, now, &readiness)
-        .is_err()
-        || sim.substrate.mission_commence_exact(id, now).is_err()
+    if mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        selling,
+        0,
+        now,
+        &readiness,
+    )
+    .is_err()
+        || substrate.mission_commence_exact(id, now).is_err()
     {
         return;
     }
-    let Some(type_id) = sim
-        .substrate
+    let Some(type_id) = substrate
         .entities
         .get(id)
-        .map(|entity| sim.interner.resolve(entity.type_ref()))
+        .map(|entity| interner.resolve(entity.type_ref()))
     else {
         return;
     };
     let control = rules.buildup_control(type_id);
     let sell_rate = rules.ares_form().then(|| rules.buildup_sell_rate(type_id));
-    let Some(entity) = sim.substrate.entities.get_mut(id) else {
+    let Some(entity) = substrate.entities.get_mut(id) else {
         return;
     };
     if entity.mission.current() != selling {
@@ -540,7 +602,7 @@ pub(crate) fn begin_selling(sim: &mut Simulation, rules: &RuleSet, id: u64, rout
         // NPatch (NPExt item 73, #2970): the sale takes the Selling mission
         // now, but the gattling report loop would otherwise survive until
         // stage 2's limbo.
-        sim.gattling_stop_sale_loop(id);
+        gattling_stop_sale_loop(&mut substrate.entities, sounds, id);
     }
 }
 
@@ -620,11 +682,18 @@ fn sale_archive(entity: &crate::sim::game_entity::GameEntity) -> bool {
 /// (`0x00A8B238`) with an ArchiveTarget, a human owner
 /// (`HouseClass::IsControlledByHuman @ 0x0050B730`), `MCVRedeploy`
 /// (`0x00A8B320`) and no mind controller (`+0x2C0`).
-fn qualifying_undeploy(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+fn qualifying_undeploy(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
         return false;
     };
-    let Some(object) = sim.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
     if !undeploys(rules, object) {
@@ -633,13 +702,12 @@ fn qualifying_undeploy(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     if !object.construction_yard {
         return true;
     }
-    sim.session
-        .rule_policy()
-        .allows_construction_yard_redeploy()
+    session.rule_policy().allows_construction_yard_redeploy()
         && sale_archive(entity)
-        && sim.construction_yard_redeploy_core_gate(
+        && construction_yard_redeploy_core_gate(
+            session,
             entity,
-            owner_is_human(&sim.session, &sim.houses, entity.owner())
+            owner_is_human(session, houses, entity.owner())
                 || entity.sale_admitted_delegated_redeploy(),
         )
 }
@@ -657,11 +725,28 @@ pub fn sell_stage_zero(
     id: u64,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    if qualifying_undeploy(sim, rules, id) {
+    if qualifying_undeploy(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        rules,
+        id,
+    ) {
         // MissionSelling44A9DF: QueueVoice only latches. Techno6F9EBB was
         // already reached in this visit, so playback waits for its next head.
         // Select before native44AA3D HandleReturnedSlaves.
-        if let Some(sound_id) = sim.deploy_voice_request(rules, id, true) {
+        if let Some(sound_id) = deploy_voice_request(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            rules,
+            id,
+            true,
+        ) {
             let sound_id = rules.sound_name(sound_id);
             sim.sound_events.emit(SimSoundEvent::UnitVoiceRequested {
                 owner: id,
@@ -753,7 +838,14 @@ pub fn sell_stage_zero(
         ) else {
             return;
         };
-        let refund = techno_refund(sim, rules, temporary);
+        let refund = techno_refund(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            rules,
+            temporary,
+        );
         if let Some(refund) = refund {
             crate::sim::credit_income::add_credits(&mut sim.houses, owner, refund);
         }
@@ -816,7 +908,15 @@ pub(crate) fn sell_stage_one(
     }
     let spawned = {
         let spawned = sale_survivors(sim, rules, registry, id, frame_effects);
-        sale_sounds(sim, rules, id);
+        sale_sounds(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.sound_events,
+            &sim.houses,
+            rules,
+            id,
+        );
         spawned
     };
     let now = sim.session.binary_frame() as i32;
@@ -869,7 +969,14 @@ fn sale_survivors(
     }
     // Both read NoSurvivor (`0x0044A4CA`, How_Many_Survivors), clear on a
     // building alive to sell.
-    let count = sim.building_survivor_count(rules, id);
+    let count = building_survivor_count(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        rules,
+        id,
+    );
     // Ares 3.0 100173E0 (hook 0x44A37F), before the absorbed passengers: a
     // sold last tunnel entrance puts its owner's network out
     // (`sim::ares_tunnel`).
@@ -896,35 +1003,41 @@ fn sale_survivors(
 /// `PackupSound=`, both at its Location (`VocClass::PlayAt @ 0x007509E0`). An
 /// `UndeploysInto=` type on a 1x1 foundation plays neither (`vt+0x80`,
 /// `0x00465D40`).
-fn sale_sounds(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    let Some((owner, position, one_cell_undeploy, packup)) =
-        sim.substrate.entities.get(id).and_then(|entity| {
-            let object = sim.object_type(entity.type_ref(), rules)?;
-            Some((
-                entity.owner(),
-                entity.position,
-                undeploys(rules, object) && object.foundation.dimensions() == (1, 1),
-                object.packup_sound.as_deref(),
-            ))
-        })
-    else {
+fn sale_sounds(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    rules: &RuleSet,
+    id: u64,
+) {
+    let Some((owner, position, one_cell_undeploy, packup)) = entities.get(id).and_then(|entity| {
+        let object = interner.object_type(entity.type_ref(), rules)?;
+        Some((
+            entity.owner(),
+            entity.position,
+            undeploys(rules, object) && object.foundation.dimensions() == (1, 1),
+            object.packup_sound.as_deref(),
+        ))
+    }) else {
         return;
     };
     if one_cell_undeploy {
         return;
     }
     let audible_to = Some([owner, owner]);
-    if !qualifying_undeploy(sim, rules, id)
+    if !qualifying_undeploy(entities, interner, session, houses, rules, id)
         && let Some(sound) = rules.general.sell_sound.as_deref()
     {
-        sim.sound_events.emit(SimSoundEvent::voc_at_for(
+        sounds.emit(SimSoundEvent::voc_at_for(
             rules.sound_name(sound),
             audible_to,
             &position,
         ));
     }
     if let Some(sound) = packup {
-        sim.sound_events.emit(SimSoundEvent::voc_at_for(
+        sounds.emit(SimSoundEvent::voc_at_for(
             rules.sound_name(sound),
             audible_to,
             &position,
@@ -961,7 +1074,14 @@ pub(crate) fn sell_complete(
         sim.sound_events
             .emit(SimSoundEvent::StructureSold { owner, type_id });
     }
-    if qualifying_undeploy(sim, rules, id) {
+    if qualifying_undeploy(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        rules,
+        id,
+    ) {
         sim.finish_undeploy(id, rules, registry, frame_effects);
         return true;
     }
@@ -991,8 +1111,14 @@ pub(crate) fn sell_complete(
     //44A215 queries the live receiver's refund;44A21B re-reads its owner.
     // Pending removal is not an Alive/health gate: the retained receiver's
     // current payload remains readable until its store removal commits.
-    if let Some(refund) = techno_refund(sim, rules, id)
-        && let Some(owner) = sim.substrate.entities.get(id).map(|entity| entity.owner())
+    if let Some(refund) = techno_refund(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        rules,
+        id,
+    ) && let Some(owner) = sim.substrate.entities.get(id).map(|entity| entity.owner())
     {
         // Add_Credits (`0x0044A222`).
         crate::sim::credit_income::add_credits(&mut sim.houses, owner, refund);
@@ -1005,7 +1131,14 @@ pub(crate) fn sell_complete(
     // payout `0x0044A232..0x0044A285` through Ares' GiveTiberium
     // (`10024290`, `sim::ares_tiberium_storage`).
     if rules.ares_form() {
-        sim.ares_sale_storage_payout(id, rules);
+        ares_sale_storage_payout(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            id,
+            rules,
+        );
     }
     sim.uninit_with_context(id, context);
     false

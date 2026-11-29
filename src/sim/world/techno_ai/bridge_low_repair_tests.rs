@@ -8,6 +8,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::bridge_test_evidence::{load_shrapnel as loaded_shrapnel, save_scene};
 use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::sim_state_access::rng_state;
 use serde_json::{Value, json};
 
 fn export_scene(scene: &HeadlessScenario, phase: &str) {
@@ -44,7 +45,7 @@ fn export_scene(scene: &HeadlessScenario, phase: &str) {
         "native_size":[scene.map.header.width,scene.map.header.height],
         "local_size":[scene.map.header.local_left,scene.map.header.local_top,scene.map.header.local_width,scene.map.header.local_height],
         "navigation":super::bridge_test_evidence::navigation_snapshot(
-            sim, phase, (51..=67).flat_map(|y| (111..=120).map(move |x| (x,y))),
+            sim.zone_grid.as_ref(), sim.resolved_terrain.as_ref(), sim.bridge_state.as_ref(), sim.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (51..=67).flat_map(|y| (111..=120).map(move |x| (x,y))),
         ),
         "cells":cells,"entities":entities,
         "rng":{"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng},
@@ -728,7 +729,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         );
         assert_eq!(
             scene.sim().rng_state(),
-            second.rng_state(),
+            rng_state(&second.scenario_rng, &second.main_rng, &second.mapgen_rng),
             "restored frame{frame}"
         );
         assert_eq!(

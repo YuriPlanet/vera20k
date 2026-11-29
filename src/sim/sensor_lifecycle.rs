@@ -11,9 +11,12 @@ use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::Simulation;
+use crate::sim::world::building_operational_state;
 use crate::sim::world::entity_object_type;
 
 /// Ares BuildingExt+4C SensorArrayActiveCounter: Activate (10016D60) counts
@@ -85,21 +88,22 @@ fn unit_sensor_radius(entity_category: EntityCategory, object: &ObjectType) -> O
     Some(u16::from(object.sensors_sight))
 }
 
-impl Simulation {
-    fn unit_sensor_parameters(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-    ) -> Option<(InternedId, (u16, u16), u16)> {
-        let entity = self.substrate.entities.get(id)?;
-        let object = entity_object_type(&self.interner, entity, rules)?;
-        Some((
-            entity.owner(),
-            (entity.position.rx(), entity.position.ry()),
-            unit_sensor_radius(entity.category(), object)?,
-        ))
-    }
+fn unit_sensor_parameters(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(InternedId, (u16, u16), u16)> {
+    let entity = entities.get(id)?;
+    let object = entity_object_type(interner, entity, rules)?;
+    Some((
+        entity.owner(),
+        (entity.position.rx(), entity.position.ry()),
+        unit_sensor_radius(entity.category(), object)?,
+    ))
+}
 
+impl Simulation {
     /// FootClass::RemoveSensorsAt @ 0x004DE940 reads the live type and
     /// owner. NullCell resolves current GetCoords; PerCell supplies +55C.
     /// No deposit-presence check may suppress the native counter operation.
@@ -110,7 +114,9 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
-        let Some((owner, current, radius)) = self.unit_sensor_parameters(id, rules) else {
+        let Some((owner, current, radius)) =
+            unit_sensor_parameters(&self.substrate.entities, &self.interner, id, rules)
+        else {
             return;
         };
         let center = cell.map_or(current, |(x, y)| (x as u16, y as u16));
@@ -128,7 +134,9 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
-        let Some((owner, center, radius)) = self.unit_sensor_parameters(id, rules) else {
+        let Some((owner, center, radius)) =
+            unit_sensor_parameters(&self.substrate.entities, &self.interner, id, rules)
+        else {
             return;
         };
         self.apply_sensor_add(owner, center, radius, rules, registry);
@@ -301,7 +309,14 @@ impl Simulation {
             sight
         };
         if (sight.is_none() && detect_radius.is_none())
-            || self.building_operational_state(stable_id, rules) != Some(true)
+            || building_operational_state(
+                &self.substrate.entities,
+                &self.interner,
+                &self.power_states,
+                self.session.binary_frame(),
+                stable_id,
+                rules,
+            ) != Some(true)
         {
             return;
         }
@@ -388,7 +403,15 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
-        if self.building_operational_state(stable_id, rules) != Some(true) {
+        if building_operational_state(
+            &self.substrate.entities,
+            &self.interner,
+            &self.power_states,
+            self.session.binary_frame(),
+            stable_id,
+            rules,
+        ) != Some(true)
+        {
             return;
         }
         let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
@@ -471,7 +494,14 @@ impl Simulation {
         }
         let was_active = entity.seldom.ares.sensor_array_counter.is_active();
         let active = !entity.deactivated.is_offline()
-            && self.building_operational_state(stable_id, rules) == Some(true);
+            && building_operational_state(
+                &self.substrate.entities,
+                &self.interner,
+                &self.power_states,
+                self.session.binary_frame(),
+                stable_id,
+                rules,
+            ) == Some(true);
         if active == was_active {
             return;
         }
@@ -675,7 +705,13 @@ mod tests {
         }
         sim.spawn_object_at_height("NAPOWR", "Soviet", 30, 40, 0, 0, rules)
             .unwrap();
-        sim.assess_power_for_test(rules);
+        crate::sim::world::assess_power_for_test(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &mut sim.power_states,
+            sim.session.binary_frame(),
+            rules,
+        );
         let napsis = MapEntity {
             owner: "Soviet".into(),
             type_id: "NAPSIS".into(),

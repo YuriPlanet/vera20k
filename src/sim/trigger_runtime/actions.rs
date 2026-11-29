@@ -12,6 +12,16 @@ use super::{
 };
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ini_value::crt_atoi;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
+use crate::sim::world::emit_trigger_sound;
+use crate::sim::world::home_camera_coordinate;
+use crate::sim::world::house_by_trigger_selector;
+use crate::sim::world::trigger_waypoint_coord;
+use crate::sim::world::trigger_waypoint_location;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use std::collections::BTreeSet;
 
@@ -47,26 +57,29 @@ impl Simulation {
     }
 }
 
-impl Simulation {
-    /// Shared country selection in6E0AA0/6E0B60/6E3120/6E3180..6E32A0.
-    ///0x2325 (8997) invokes original726910's retained live+2C getter, not Spring's
-    ///incoming authored House. The special/Country lookup has one world owner.
-    /// Executed controls: trigger_all_change_house.json (Steam gamemd).
-    pub(super) fn live_action_house(
-        &self,
-        live: usize,
-        value: i32,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<crate::sim::intern::InternedId> {
-        if value == 0x2325 {
-            self.trigger_runtime.trigger(live)?.retained_house
-        } else if value == -1 {
-            None
-        } else {
-            self.house_by_trigger_selector(value, rules)
-        }
+/// Shared country selection in6E0AA0/6E0B60/6E3120/6E3180..6E32A0.
+///0x2325 (8997) invokes original726910's retained live+2C getter, not Spring's
+///incoming authored House. The special/Country lookup has one world owner.
+/// Executed controls: trigger_all_change_house.json (Steam gamemd).
+pub(super) fn live_action_house(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    live: usize,
+    value: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<crate::sim::intern::InternedId> {
+    if value == 0x2325 {
+        triggers.trigger(live)?.retained_house
+    } else if value == -1 {
+        None
+    } else {
+        house_by_trigger_selector(interner, session, houses, value, rules)
     }
+}
 
+impl Simulation {
     /// Action36/6E0B60..6E0C91, Steam gamemd. Two forward mutable
     /// Techno-array passes put Powered/PoweredSpecial Buildings last, then
     /// run their original4549B0 dispatcher even for a same-owner callback.
@@ -105,16 +118,22 @@ impl Simulation {
         }
         found
     }
+}
 
-    ///Tag6E5380: identity membership of a live Trigger in the Tag's chain.
-    pub(super) fn tag_contains_live_trigger(&self, attachment: TagAttachment, live: usize) -> bool {
-        self.trigger_runtime
-            .attachments
-            .get(&attachment)
-            .and_then(|&tag| self.trigger_runtime.tag(tag))
-            .is_some_and(|tag| tag.triggers.contains(&live))
-    }
+///Tag6E5380: identity membership of a live Trigger in the Tag's chain.
+pub(super) fn tag_contains_live_trigger(
+    triggers: &TriggerRuntime,
+    attachment: TagAttachment,
+    live: usize,
+) -> bool {
+    triggers
+        .attachments
+        .get(&attachment)
+        .and_then(|&tag| triggers.tag(tag))
+        .is_some_and(|tag| tag.triggers.contains(&live))
+}
 
+impl Simulation {
     ///TActionCreateBuilding6E4200. Cell486840 runs BEFORE Type+8C45E880;
     ///130's corresponding lookup is after construction. Both callers use
     ///the unique458A80 foundation-clearing placement and ordinary lifecycle.
@@ -290,7 +309,15 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(owner) = self.live_action_house(live, value, rules) else {
+                let Some(owner) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 crate::sim::house_strategy::all_to_hunt(
@@ -309,10 +336,16 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(house) = self
-                    .live_action_house(live, value, rules)
-                    .and_then(|owner| self.houses.get_mut(&owner))
-                else {
+                let Some(house) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                )
+                .and_then(|owner| self.houses.get_mut(&owner)) else {
                     return false;
                 };
                 house.set_ai_triggers_active(action.kind == 74);
@@ -326,10 +359,16 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(house) = self
-                    .live_action_house(live, value, rules)
-                    .and_then(|owner| self.houses.get_mut(&owner))
-                else {
+                let Some(house) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                )
+                .and_then(|owner| self.houses.get_mut(&owner)) else {
                     return false;
                 };
                 house.strategy_emergency_mut().set_state_four();
@@ -386,7 +425,15 @@ impl Simulation {
                 else {
                     return false;
                 };
-                let Some(target) = self.live_action_house(live, value, rules) else {
+                let Some(target) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 self.make_enemy(source, target, rules, frame_effects, false);
@@ -432,7 +479,15 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(owner) = self.live_action_house(live, value, rules) else {
+                let Some(owner) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 if let Some(house) = self.houses.get_mut(&owner) {
@@ -468,7 +523,15 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(owner) = self.live_action_house(live, value, rules) else {
+                let Some(owner) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 self.house_cheer(owner, rules, frame_effects);
@@ -497,7 +560,11 @@ impl Simulation {
                         })
                         .and_then(|e| e.building.building_light.light());
                     if let Some(light) = light
-                        && self.tag_contains_live_trigger(TagAttachment::Object(id), live)
+                        && tag_contains_live_trigger(
+                            &self.trigger_runtime,
+                            TagAttachment::Object(id),
+                            live,
+                        )
                     {
                         self.set_spotlight_behavior(light, value.unwrap_or(0));
                         matched = true;
@@ -522,7 +589,13 @@ impl Simulation {
                             && entity.lifecycle.cell_marked()
                             && !entity.lifecycle.in_limbo()
                     });
-                    if eligible && self.tag_contains_live_trigger(TagAttachment::Object(id), live) {
+                    if eligible
+                        && tag_contains_live_trigger(
+                            &self.trigger_runtime,
+                            TagAttachment::Object(id),
+                            live,
+                        )
+                    {
                         crate::sim::production::sell_back(
                             self,
                             rules,
@@ -554,7 +627,13 @@ impl Simulation {
                             && !entity.lifecycle.in_limbo()
                             && entity.building_online() != online
                     });
-                    if eligible && self.tag_contains_live_trigger(TagAttachment::Object(id), live) {
+                    if eligible
+                        && tag_contains_live_trigger(
+                            &self.trigger_runtime,
+                            TagAttachment::Object(id),
+                            live,
+                        )
+                    {
                         if online {
                             self.go_building_online(id, rules, frame_effects);
                         } else {
@@ -581,7 +660,11 @@ impl Simulation {
                         entity.lifecycle.object_alive()
                             && entity.lifecycle.cell_marked()
                             && !entity.lifecycle.in_limbo()
-                            && self.tag_contains_live_trigger(TagAttachment::Object(id), live)
+                            && tag_contains_live_trigger(
+                                &self.trigger_runtime,
+                                TagAttachment::Object(id),
+                                live,
+                            )
                     });
                     if eligible {
                         self.substrate
@@ -629,7 +712,8 @@ impl Simulation {
                                         Some(MissionType::Sleep | MissionType::Harmless)
                                     )
                                     && context.live_index.is_some_and(|live| {
-                                        self.tag_contains_live_trigger(
+                                        tag_contains_live_trigger(
+                                            &self.trigger_runtime,
                                             TagAttachment::Object(id),
                                             live,
                                         )
@@ -703,7 +787,11 @@ impl Simulation {
                             .then_some(entity.health.current())
                         });
                         let Some(health) = health.filter(|_| {
-                            self.tag_contains_live_trigger(TagAttachment::Object(id), live)
+                            tag_contains_live_trigger(
+                                &self.trigger_runtime,
+                                TagAttachment::Object(id),
+                                live,
+                            )
                         }) else {
                             ordinal += 1;
                             continue;
@@ -822,7 +910,13 @@ impl Simulation {
                             && e.lifecycle.cell_marked()
                             && !e.lifecycle.in_limbo()
                     });
-                    if eligible && self.tag_contains_live_trigger(TagAttachment::Object(id), live) {
+                    if eligible
+                        && tag_contains_live_trigger(
+                            &self.trigger_runtime,
+                            TagAttachment::Object(id),
+                            live,
+                        )
+                    {
                         crate::sim::passenger::garrison_eject::sell_building_occupants(
                             self,
                             rules,
@@ -844,7 +938,15 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let owner = self.live_action_house(live, value, rules);
+                let owner = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                );
                 let Some(owner) = owner else {
                     return false;
                 };
@@ -863,7 +965,15 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let owner = self.live_action_house(live, value, rules);
+                let owner = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                );
                 let Some(owner) = owner else {
                     return false;
                 };
@@ -887,7 +997,15 @@ impl Simulation {
                 else {
                     return false;
                 };
-                let Some(selected) = self.live_action_house(live, value, rules) else {
+                let Some(selected) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 // 0x006DE168/0x006DE171 push EBP, null here: no announcement.
@@ -917,7 +1035,15 @@ impl Simulation {
                 else {
                     return false;
                 };
-                let Some(selected) = self.live_action_house(live, value, rules) else {
+                let Some(selected) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 self.control_house_buildings(
@@ -935,7 +1061,15 @@ impl Simulation {
                 else {
                     return false;
                 };
-                let Some(target) = self.live_action_house(live, value, rules) else {
+                let Some(target) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 return self.trigger_change_all_house_objects(
@@ -952,7 +1086,15 @@ impl Simulation {
                 let (Some(live_index), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let target = self.live_action_house(live_index, value, rules);
+                let target = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live_index,
+                    value,
+                    rules,
+                );
                 let Some(target) = target else {
                     return false;
                 };
@@ -964,8 +1106,11 @@ impl Simulation {
                             && entity.lifecycle.cell_marked()
                             && !entity.lifecycle.in_limbo()
                     });
-                    let attached =
-                        self.tag_contains_live_trigger(TagAttachment::Object(id), live_index);
+                    let attached = tag_contains_live_trigger(
+                        &self.trigger_runtime,
+                        TagAttachment::Object(id),
+                        live_index,
+                    );
                     if eligible && attached {
                         //Native announce=false; same-owner early return still
                         //counts as a matched candidate. Shared owner updates
@@ -1135,7 +1280,8 @@ impl Simulation {
                 // of +90, centre pan2000, volume1.0, no handle. -1 returns at
                 //75093B.
                 if let Some(sound_id) = sound {
-                    self.emit_trigger_sound(
+                    emit_trigger_sound(
+                        &mut self.sound_events,
                         sound_id,
                         super::super::world::TriggerSoundTarget::Centered,
                     );
@@ -1499,7 +1645,7 @@ impl Simulation {
             }
             ACTION_ENABLE_TRIGGER | ACTION_DISABLE_TRIGGER => {
                 if let Some(DefinitionReference::Trigger(target)) = reference {
-                    let difficulty = self.trigger_difficulty();
+                    let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
                     let mut ordinal = 0;
                     while ordinal < self.trigger_runtime.trigger_order.len() {
                         let live = self.trigger_runtime.trigger_order[ordinal];
@@ -1570,7 +1716,7 @@ impl Simulation {
                 let Some(value) = value else {
                     return false;
                 };
-                let storm = crate::sim::superweapon::lightning_storm::raging(self);
+                let storm = crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm);
                 self.session.lighting_mut().set_ambient_light(value, storm);
             }
             64..=66 => {
@@ -1583,7 +1729,11 @@ impl Simulation {
                 // impacts; stock C4=Super is not Bright, so materializes no
                 // light. Do not force a screen/nuke flash from the action name.
                 // Native: trigger_map_lighting.json flash_controls (+meta).
-                let Some([x, y, z]) = self.trigger_waypoint_location(waypoint) else {
+                let Some([x, y, z]) = trigger_waypoint_location(
+                    &self.session,
+                    self.resolved_terrain.as_ref(),
+                    waypoint,
+                ) else {
                     return false;
                 };
                 let warhead_ref = self.interner.intern(&rules.bridge_warheads.c4_name);
@@ -1649,7 +1799,16 @@ impl Simulation {
                             terrain, network,
                         )
                     });
-                    self.home_camera_coordinate(rules, cells.as_ref())
+                    home_camera_coordinate(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.production,
+                        &self.session,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        rules,
+                        cells.as_ref(),
+                    )
                 };
                 effects.push(TriggerEffect::HomeCamera { coord });
             }
@@ -1658,10 +1817,13 @@ impl Simulation {
                 // ground/bridge state before FocusOn/CenterMap. Presentation
                 // receives the immutable coordinate; the shared simulation
                 // query also retains any process CellClass Dummy writes.
-                let Some(coord) = action
-                    .waypoint_index
-                    .and_then(|index| self.trigger_waypoint_coord(index as i32))
-                else {
+                let Some(coord) = action.waypoint_index.and_then(|index| {
+                    trigger_waypoint_coord(
+                        &self.session,
+                        self.resolved_terrain.as_ref(),
+                        index as i32,
+                    )
+                }) else {
                     return false;
                 };
                 let velocity = if action.kind == ACTION_CENTER_CAMERA {
@@ -1835,7 +1997,7 @@ impl Simulation {
                 // only the active byte; a countdown still admits this call.
                 // Start539EB0 gets +90 duration, Rules+1794 deferment, the
                 // zero EmptyCell (initializer6DCF10), and NULL House.
-                if crate::sim::superweapon::lightning_storm::raging(self) {
+                if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
                     return false;
                 }
                 let Some(duration) = value else {
@@ -1854,7 +2016,7 @@ impl Simulation {
                 // Execute6DED61..6DED7C refuses an inactive/counting-down
                 // storm; Stop53A090 merely requests its eventual end. No
                 // immediate cloud deletion, timer write, RNG draw or detach.
-                if !crate::sim::superweapon::lightning_storm::raging(self) {
+                if !crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
                     return false;
                 }
                 crate::sim::superweapon::lightning_storm::request_end(&mut self.lightning_storm);
@@ -1869,10 +2031,14 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                if crate::sim::superweapon::lightning_storm::raging(self) {
+                if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
                     return false;
                 }
-                let Some([x, y, _]) = self.trigger_waypoint_coord(waypoint as i32) else {
+                let Some([x, y, _]) = trigger_waypoint_coord(
+                    &self.session,
+                    self.resolved_terrain.as_ref(),
+                    waypoint as i32,
+                ) else {
                     return false;
                 };
                 crate::sim::superweapon::lightning_storm::start(

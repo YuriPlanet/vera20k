@@ -17,8 +17,14 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::voxel_slope::slope_matrix;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback_leptons};
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::entity_store::EntityStore;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::{corrected_deck_z, z_at_height};
 use crate::sim::movement::locomotor::MovementLayer;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::Simulation;
 use crate::util::lepton::{UnsupportedGroundSlope, ground_height_leptons};
 use crate::util::native_x87::NativeF32Bits;
@@ -493,9 +499,15 @@ pub(super) mod tests {
         RuleSet::from_ini(&IniFile::from_str("")).unwrap()
     }
 
-    fn add_building(sim: &mut Simulation, id: u64, type_name: &str) {
-        let owner = sim.interner.intern("Neutral");
-        let type_ref = sim.interner.intern(type_name);
+    fn add_building(
+        occupancy: &mut OccupancyGrid,
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
+        id: u64,
+        type_name: &str,
+    ) {
+        let owner = interner.intern("Neutral");
+        let type_ref = interner.intern(type_name);
         let entity = GameEntity::new_at_frame_zero_for_test(
             id,
             0,
@@ -510,8 +522,8 @@ pub(super) mod tests {
             0,
             false,
         );
-        sim.substrate.entities.insert(entity);
-        sim.occupancy_mut().add(
+        entities.insert(entity);
+        occupancy.add(
             0,
             0,
             id,
@@ -726,7 +738,13 @@ pub(super) mod tests {
         ))
         .unwrap();
         let mut sim = one_cell_sim(terrain_cell(0, 0));
-        add_building(&mut sim, 1, "Solid");
+        add_building(
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Solid",
+        );
         sim.overlay_grid
             .as_mut()
             .unwrap()
@@ -861,7 +879,13 @@ pub(super) mod tests {
         );
 
         let mut accepted = one_cell_sim(terrain_cell(0, 0));
-        add_building(&mut accepted, 1, "Solid");
+        add_building(
+            &mut accepted.substrate.occupancy,
+            &mut accepted.substrate.entities,
+            &mut accepted.interner,
+            1,
+            "Solid",
+        );
         *accepted.overlay_grid = None;
         let facts = SparkCollisionWorld::new(&accepted, &rules)
             .unwrap()
@@ -961,7 +985,13 @@ pub(super) mod tests {
         ))
         .unwrap();
         let mut sim = one_cell_sim(terrain_cell(0, 0));
-        add_building(&mut sim, 1, "Deployable");
+        add_building(
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Deployable",
+        );
         // Original62C88A branches on a null Building, not on its later virtual80
         // answer. A nonnull excluded Building must suppress even a wall read.
         *sim.overlay_grid = None;
@@ -987,18 +1017,42 @@ pub(super) mod tests {
         .unwrap();
 
         let mut ordered = one_cell_sim(terrain_cell(0, 0));
-        add_building(&mut ordered, 1, "Deployable");
-        add_building(&mut ordered, 2, "Solid");
+        add_building(
+            &mut ordered.substrate.occupancy,
+            &mut ordered.substrate.entities,
+            &mut ordered.interner,
+            1,
+            "Deployable",
+        );
+        add_building(
+            &mut ordered.substrate.occupancy,
+            &mut ordered.substrate.entities,
+            &mut ordered.interner,
+            2,
+            "Solid",
+        );
         let world = SparkCollisionWorld::new(&ordered, &rules).unwrap();
         assert_eq!(world.building_collision(0, 0), Ok(Some(false)));
 
         let mut solid = one_cell_sim(terrain_cell(0, 0));
-        add_building(&mut solid, 2, "Solid");
+        add_building(
+            &mut solid.substrate.occupancy,
+            &mut solid.substrate.entities,
+            &mut solid.interner,
+            2,
+            "Solid",
+        );
         let world = SparkCollisionWorld::new(&solid, &rules).unwrap();
         assert_eq!(world.building_collision(0, 0), Ok(Some(true)));
 
         let mut fence = one_cell_sim(terrain_cell(0, 0));
-        add_building(&mut fence, 3, "Fence");
+        add_building(
+            &mut fence.substrate.occupancy,
+            &mut fence.substrate.entities,
+            &mut fence.interner,
+            3,
+            "Fence",
+        );
         let world = SparkCollisionWorld::new(&fence, &rules).unwrap();
         assert_eq!(
             world.building_collision(0, 0),

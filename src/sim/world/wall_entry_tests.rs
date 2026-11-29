@@ -11,9 +11,15 @@ mod replacement_retail_tests;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::movement::path_batch::batch_path_searches;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::overlay_grid::damage_wall_overlay_with_terrain;
 use crate::sim::rng::SimRng;
 use crate::sim::world::entry_test_fixture;
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::overlay_cell_mut_for_test;
+use crate::sim::world::techno_ai::batch_target_scans;
 
 /// Wall overlays `O2` (stone, `DamageLevels=3`) and `O3` (wooden), the wall
 /// BuildingType `WALLB`, and movers armed with a `Wall=` or a `Wood=` warhead.
@@ -98,7 +104,8 @@ fn map_wall(sim: &mut Simulation, overlay: u8, data: u8) {
         .as_mut()
         .unwrap()
         .place_overlay(16, 15, overlay, data);
-    sim.overlay_cell_mut_for_test(16, 15).overlay_id = Some(overlay);
+    overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 16, 15)
+        .overlay_id = Some(overlay);
 }
 
 /// The class `Can_Enter_Cell` code of mover `id` for the wall cell (16, 15).
@@ -301,15 +308,15 @@ fn assert_retail_wall_fire_profile(
     .unwrap();
     // App apply_map_load_result installs these execution modes before the
     // first Logic turn. Headless load deliberately defaults to serial mode.
-    scene.runtime.simulation.batch_path_searches();
-    scene.runtime.simulation.batch_target_scans();
+    batch_path_searches(&mut scene.runtime.simulation.path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
-    scene
-        .runtime
-        .simulation
-        .hash_state_every(std::num::NonZeroU64::MAX);
+    hash_state_every(
+        &mut scene.runtime.simulation.state_hash_interval,
+        std::num::NonZeroU64::MAX,
+    );
     let initial_hash = scene.sim().state_hash();
     let owner = scene.sim().session.current_house().unwrap();
     let orders: Vec<_> = profile["commands"]
@@ -1039,7 +1046,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             json!(sim.dirty_cells.radar()),
             case["initial"]["radar"]["cells"]
         );
-        let cursor = sim.native_identity_cursor();
+        let cursor = native_identity_cursor(sim.native_unique_ids.as_ref());
         let mut expected_patch = case["initial_patch"]
             .as_array()
             .unwrap()
@@ -1100,7 +1107,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             );
             assert_eq!(rng(sim), step["before_drain"]["rng"]);
             assert_eq!(
-                sim.native_identity_cursor(),
+                native_identity_cursor(sim.native_unique_ids.as_ref()),
                 cursor,
                 "wall Cell removal does not construct an object"
             );
@@ -1262,15 +1269,15 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         launch,
     )
     .unwrap();
-    scene.runtime.simulation.batch_path_searches();
-    scene.runtime.simulation.batch_target_scans();
+    batch_path_searches(&mut scene.runtime.simulation.path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
-    scene
-        .runtime
-        .simulation
-        .hash_state_every(std::num::NonZeroU64::MAX);
+    hash_state_every(
+        &mut scene.runtime.simulation.state_hash_interval,
+        std::num::NonZeroU64::MAX,
+    );
     let owner = scene.sim().session.current_house().unwrap();
     let command: Command =
         serde_json::from_value(profile["commands"][0]["payload"].clone()).unwrap();

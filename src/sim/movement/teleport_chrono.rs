@@ -91,6 +91,7 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::powered_unit::has_powered_center;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::cell_objects;
 use crate::sim::world::next_cell_object;
@@ -613,7 +614,8 @@ impl Simulation {
         let target = (coord.x / 256, coord.y / 256);
         let mut blocked = false;
         if let Some((cell, layer)) = crate::sim::superweapon::cell_grid::selected_cell_list(
-            self,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
             target.0 as i16,
             target.1 as i16,
         ) {
@@ -1010,7 +1012,8 @@ impl Simulation {
                                 | MovementZone::WaterBeach
                         )
                         || object.speed_type == SpeedType::Hover
-                            && !(object.powered_unit && !self.has_powered_center(entity.owner())),
+                            && !(object.powered_unit
+                                && !has_powered_center(&self.houses, entity.owner())),
                 )
             })
         }) else {

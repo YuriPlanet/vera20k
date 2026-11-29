@@ -275,32 +275,31 @@ impl Position {
     }
 }
 
-impl Simulation {
-    /// Object+1C4, Object5F6A10: query virtual+4C with a null requester,
-    /// truncate its XY to signed cell words, then perform one Map5657A0
-    /// lookup. A Foot therefore uses its tube exit or paid head through
-    /// Foot4DBDF0; this is distinct from physical Object+1BC below.
-    /// Executed G730D60 callers: tools/input_oracle/area_guard.json.
-    pub(crate) fn object_navigation_cell(
-        &self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Result<(i16, i16), String> {
-        let cell = object_navigation_cell_identity(
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            id,
-            rules,
-        )?;
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Object navigation-cell query requires the native map")?;
-        Ok(terrain.native_cell_coord(cell))
-    }
+/// Object+1C4, Object5F6A10: query virtual+4C with a null requester,
+/// truncate its XY to signed cell words, then perform one Map5657A0
+/// lookup. A Foot therefore uses its tube exit or paid head through
+/// Foot4DBDF0; this is distinct from physical Object+1BC below.
+/// Executed G730D60 callers: tools/input_oracle/area_guard.json.
+pub(crate) fn object_navigation_cell(
+    entities: &crate::sim::entity_store::EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<(i16, i16), String> {
+    let cell = object_navigation_cell_identity(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        resolved_terrain,
+        id,
+        rules,
+    )?;
+    let terrain = resolved_terrain.ok_or("Object navigation-cell query requires the native map")?;
+    Ok(terrain.native_cell_coord(cell))
 }
 
 /// The same Object+1C4 lookup when the caller retains its Cell pointer.
@@ -454,11 +453,12 @@ pub(crate) fn terrain_projection_differs(cells: &NativeCellQuery<'_>, [x, y]: [i
 /// is 0) and [`terrain_projection_differs`] (vt+0x2B0) finds its screen
 /// projection in another cell: the event then ends at `0x004C8109` with no
 /// effect.
-pub(crate) fn event_hidden_flat_cell(sim: &Simulation, id: u64) -> bool {
-    let (Some(terrain), Some(actor)) = (
-        sim.resolved_terrain.as_ref(),
-        sim.substrate.entities.get(id),
-    ) else {
+pub(crate) fn event_hidden_flat_cell(
+    entities: &crate::sim::entity_store::EntityStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> bool {
+    let (Some(terrain), Some(actor)) = (resolved_terrain, entities.get(id)) else {
         return false;
     };
     if actor.on_bridge() {
@@ -876,7 +876,9 @@ pub(crate) fn target_get_target_coords(
 /// target the raw Object+9C Location is returned, not its foundation center.
 pub(crate) fn current_destination_coords(
     entity: &crate::sim::game_entity::GameEntity,
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<DriveCoord> {
     use crate::sim::{combat::TargetKind, mission::MissionType};
@@ -894,15 +896,7 @@ pub(crate) fn current_destination_coords(
     };
     target.map_or_else(
         || Some(position_world_coord(&entity.position)),
-        |target| {
-            target_get_target_coords(
-                target,
-                &world.substrate.entities,
-                &world.substrate.voxel_anims,
-                &world.terrain_objects,
-                terrain,
-            )
-        },
+        |target| target_get_target_coords(target, entities, voxel_anims, terrain_objects, terrain),
     )
 }
 

@@ -22,9 +22,12 @@
 use crate::rules::particle_system_type::ParticleSystemTypeId;
 use crate::rules::particle_type::{ParticleBehavesLike, ParticleType, ParticleTypeId};
 use crate::sim::intern::InternedId;
+use crate::sim::particles::spawn::next_particle_identity;
+use crate::sim::particles::spawn::presentation_order_of;
 use crate::sim::rng::SimRng;
 use crate::sim::touch_log::{TouchLogs, Touched};
 use crate::sim::world::Simulation;
+use crate::sim::world::particle_rng;
 use crate::util::forked::Forked;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 use glam::IVec3;
@@ -441,7 +444,8 @@ impl Particle {
     where
         F: FnMut(&Simulation, i32, i32) -> Result<Option<i32>, E>,
     {
-        let (native_unique_id, stable_id) = sim.next_particle_identity();
+        let (native_unique_id, stable_id) =
+            next_particle_identity(&mut sim.substrate, &mut sim.native_unique_ids);
         let divisor = if pt.behaves_like == ParticleBehavesLike::Railgun {
             10
         } else {
@@ -450,7 +454,8 @@ impl Particle {
         // Particle62B7DE..62B811: Smoke alone takes this signed-remainder
         // raw draw before the shared lifetime draw (issue1413).
         let velocity = if pt.behaves_like == ParticleBehavesLike::Smoke {
-            let delta = sim.particle_rng().next_raw_modulo_signed(2);
+            let delta = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+                .next_raw_modulo_signed(2);
             crate::util::native_x87::MaskedX87Chop53::store_f32_masked_chop(
                 crate::util::native_x87::MaskedX87Chop53::add(
                     crate::util::native_x87::MaskedX87Chop53::load_f32(pt.velocity),
@@ -469,14 +474,19 @@ impl Particle {
             log::warn!("particle type {type_id:?} has MaxEC=0: no lifetime draw");
             0
         } else {
-            sim.particle_rng().next_raw_abs_modulo(divisor) as i16
+            particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+                .next_raw_abs_modulo(divisor) as i16
         };
         let lifetime_remaining = (pt.max_ec as i16).wrapping_add(lifetime_extra);
         let location = floor_constructor_coords_with(coords, |x, y| ground(sim, x, y))?;
         let direction = spawn::native_velocity(coords, target);
         let advance = spawn::spawn_state_ai_advance(pt, coords, target, direction, velocity);
-        let start_rgb = spark_spawn::constructor_start_color(sim, pt)
-            .expect("a ranged draw scales to a finite colour fraction");
+        let start_rgb = spark_spawn::constructor_start_color(
+            &mut sim.substrate.particle_systems,
+            &mut sim.scenario_rng,
+            pt,
+        )
+        .expect("a ranged draw scales to a finite colour fraction");
         let particle = Particle {
             stable_id,
             native_unique_id,
@@ -508,7 +518,7 @@ impl Particle {
             drift_y: 0,
             drift_z: 0,
             prev_delta: [0; 3],
-            presentation_order: sim.presentation_order_of(stable_id),
+            presentation_order: presentation_order_of(&sim.substrate.display, stable_id),
         };
         Ok(particle)
     }
@@ -1203,7 +1213,7 @@ impl ParticleSystemStore {
     }
 
     /// The presentation particles' stream ([`Simulation::particle_stream`]).
-    pub(crate) fn presented_rng(&mut self) -> &mut Forked<SimRng> {
+    pub(crate) fn presented_rng(&mut self) -> &mut SimRng {
         &mut self.presented.rng
     }
 
@@ -1222,8 +1232,8 @@ impl ParticleSystemStore {
     pub(crate) fn system_and_rng_mut<'a>(
         &'a mut self,
         id: u64,
-        scenario: &'a mut Forked<SimRng>,
-    ) -> Option<(&'a mut ParticleSystem, &'a mut Forked<SimRng>)> {
+        scenario: &'a mut SimRng,
+    ) -> Option<(&'a mut ParticleSystem, &'a mut SimRng)> {
         let Self {
             systems,
             touched,
@@ -1611,7 +1621,7 @@ mod tests {
             .expect("particle rules");
         let mut sim = Simulation::with_seed(7);
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        sim.present_effect_anims();
+        crate::sim::anim_class::present_effect_anims(&mut sim.effect_anims);
         for name in ["PuffSys", "PuffSparks"] {
             sim.spawn_effect_particle_system(
                 rules.ps_type_id_by_name(name).unwrap(),

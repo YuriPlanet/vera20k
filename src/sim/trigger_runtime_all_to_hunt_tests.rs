@@ -5,6 +5,8 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{combat::Health, game_entity::GameEntity, house_state::HouseState};
 use serde_json::Value;
 
@@ -38,7 +40,7 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
     for control in controls {
         let input = &control["input"];
         let mut sim = Simulation::with_seed(31);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let houses: Vec<_> = native["country_priors"]
             .as_array()
@@ -320,14 +322,19 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
         &rules,
         Some(&map.ini),
     );
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let owner = sim.interner.get("YuriCountry").unwrap();
     assert_eq!(
-        sim.house_by_country_index(crate::rules::ruleset::CountryIdx(9), &rules),
+        house_by_country_index(
+            &sim.interner,
+            &sim.houses,
+            crate::rules::ruleset::CountryIdx(9),
+            &rules
+        ),
         Some(owner)
     );
     assert!(
@@ -340,10 +347,37 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
                 ))
     );
     let cropped = super::tests::trigger_fixture_map(&body);
-    sim.initialize_trigger_definitions(&cropped, &teams, None, None, None);
-    sim.install_team_ai_registry(&teams, &rules);
-    sim.install_authored_cell_trigger_tags(&cropped);
-    sim.classify_map_triggers(&rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &cropped,
+        &teams,
+        None,
+        None,
+        None,
+    );
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.resolved_terrain,
+        &mut sim.trigger_runtime,
+        &cropped,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     // Explicit prerequisite: Wave4 has already arrived. ALL06 starts with no
     // Yuri Foot; its whole reinforcement sequence and physical terrain are
     // outside this cropped integration. Use its real Team/TF/Script and the

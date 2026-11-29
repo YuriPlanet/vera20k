@@ -269,13 +269,17 @@ mod tests {
             ScenarioGameMode::Wol,
             ScenarioGameMode::Campaign,
         ] {
-            sim.install_session_mode(mode);
+            crate::sim::world::install_session_mode(&mut sim.session, &mut sim.mapgen_rng, mode);
             assert_eq!(
                 sim.apply_skirmish_cheat(&SkirmishCheat::Money(10000), rules),
                 Err("VERA:CheatUnavailable")
             );
         }
-        sim.install_session_mode(ScenarioGameMode::Skirmish);
+        crate::sim::world::install_session_mode(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            ScenarioGameMode::Skirmish,
+        );
         assert_eq!(
             sim.apply_skirmish_cheat(&SkirmishCheat::Money(i32::MAX), rules),
             Err("VERA:CheatFunds")

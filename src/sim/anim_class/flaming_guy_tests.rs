@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::anim_class::{AnimClassSpawnDescriptor, AnimObject};
 use crate::sim::rng::SimRng;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -226,7 +227,14 @@ fn physical_flaming_guy_methods_and_full_ai_histories_match_original() {
                     (v[0].as_i64().unwrap() as i16, v[1].as_i64().unwrap() as i16)
                 });
                 assert_eq!(
-                    sim.flaming_guy_can_enter(sim.anim(id).unwrap().world_coord, target, None),
+                    flaming_guy_can_enter(
+                        &sim.substrate.raw_cell_occupation,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        sim.anim(id).unwrap().world_coord,
+                        target,
+                        None
+                    ),
                     row["output"].as_bool().unwrap(),
                     "{name}"
                 );
@@ -234,9 +242,16 @@ fn physical_flaming_guy_methods_and_full_ai_histories_match_original() {
             "next" => {
                 counts[1] += 1;
                 let coord = sim.anim(id).unwrap().world_coord;
-                let next = sim
-                    .flaming_guy_next_coord(coord, None)
-                    .unwrap_or(AnimWorldCoord { x: 0, y: 0, z: 0 });
+                let next = flaming_guy_next_coord(
+                    sim.playfield_bounds(),
+                    &sim.substrate.raw_cell_occupation,
+                    &mut sim.scenario_rng,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    coord,
+                    None,
+                )
+                .unwrap_or(AnimWorldCoord { x: 0, y: 0, z: 0 });
                 assert_eq!(json!([next.x, next.y, next.z]), row["output"], "{name}");
             }
             "ai" => {
@@ -337,7 +352,14 @@ fn admission_reads_wall_flag_and_raw_plane_without_reserving_a_cell() {
         .place_overlay(33, 32, wall, 0);
     let coord = sim.anim(id).unwrap().world_coord;
     let raw = (*sim.substrate.raw_cell_occupation).clone();
-    assert!(!sim.flaming_guy_can_enter(coord, (33, 32), Some(&overlays)));
+    assert!(!flaming_guy_can_enter(
+        &sim.substrate.raw_cell_occupation,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        coord,
+        (33, 32),
+        Some(&overlays)
+    ));
     assert_eq!(*sim.substrate.raw_cell_occupation, raw);
     // The bridge branch precedes the wall/ground branch and uses alternate
     // occupation; a ground wall must not deny an otherwise clear high deck.
@@ -352,9 +374,23 @@ fn admission_reads_wall_flag_and_raw_plane_without_reserving_a_cell() {
         z: BRIDGE_DECK_HEIGHT_LEPTONS,
         ..coord
     };
-    assert!(sim.flaming_guy_can_enter(high, (33, 32), Some(&overlays)));
+    assert!(flaming_guy_can_enter(
+        &sim.substrate.raw_cell_occupation,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        high,
+        (33, 32),
+        Some(&overlays)
+    ));
     sim.substrate.raw_cell_occupation.mark_deck(33, 32, 0x20);
-    assert!(!sim.flaming_guy_can_enter(high, (33, 32), Some(&overlays)));
+    assert!(!flaming_guy_can_enter(
+        &sim.substrate.raw_cell_occupation,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        high,
+        (33, 32),
+        Some(&overlays)
+    ));
 }
 
 fn anim_hash(anim: &AnimObject) -> u64 {
@@ -477,7 +513,7 @@ fn stock_oil_derrick_death_weapon_produces_a_running_flameguy_in_master_frames()
         .unwrap()
         .set_player_control_for_test(true);
     *sim.fog = crate::sim::vision::FogState::new(64, 64);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.resolve_rule_animation_lists(&rules);
     let planter = sim

@@ -4,7 +4,12 @@ use super::tests::{event_ingress_fixture, install_event_ingress_map};
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::trigger_runtime::dispatch::global_variables;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::dispatch::tag_dispatch_trace_for_test;
 use crate::sim::world::UninitContext;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::rng_state;
 use serde_json::Value;
 
 #[test]
@@ -49,20 +54,29 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
     let mut loaded = GameSnapshot::load(&saved).unwrap().sim;
     let mut expected = loaded.trigger_runtime.clone();
     assert!(expected.cell_tags.remove(&dummy).is_some());
-    let rng = loaded.rng_state();
+    let rng = rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng);
     let pending = save_codec::serialize(&loaded.substrate.pending_delete).unwrap();
 
     // MouseLoad5BE150 -> Resize565C10 -> CellCtor47BC18 clears Dummy+3C
     // directly; TagLoad6E5730 retains refs and live Trigger state.
     loaded.bind_shared_cell_dummy(SharedCellDummy::fresh());
-    loaded.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.substrate.base_reservations,
+        loaded.resolved_terrain.as_ref(),
+        &loaded.shared_cell_dummy,
+        &mut loaded.trigger_runtime,
+    );
     assert!(!loaded.trigger_runtime.cell_tags.contains_key(&dummy));
     assert_eq!(
         save_codec::serialize(&loaded.trigger_runtime).unwrap(),
         save_codec::serialize(&expected).unwrap(),
         "real attachments, Tag refs, definitions, timers and registry state survive",
     );
-    assert_eq!(loaded.rng_state(), rng);
+    assert_eq!(
+        rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng),
+        rng
+    );
     assert_eq!(
         save_codec::serialize(&loaded.substrate.pending_delete).unwrap(),
         pending
@@ -83,10 +97,10 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
     loaded.session.set_binary_frame_for_test(15);
     loaded.dispatch_foot_cell_tag_events(actor, UninitContext::new(&rules));
     assert!(
-        loaded.global_variables()[8],
+        global_variables(&loaded.trigger_runtime)[8],
         "the real Cell still dispatches after load"
     );
-    assert!(!loaded.global_variables()[7]);
+    assert!(!global_variables(&loaded.trigger_runtime)[7]);
 }
 
 fn corpus() -> &'static Value {
@@ -205,7 +219,7 @@ fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
         sim.dispatch_airborne_cell_tag_event(id, UninitContext::new(&rules));
         let raised = row["raised"].as_bool().unwrap();
         assert_eq!(
-            !sim.tag_dispatch_trace_for_test().is_empty(),
+            !tag_dispatch_trace_for_test(&sim.trigger_runtime).is_empty(),
             raised,
             "{}",
             input["name"]
@@ -217,7 +231,7 @@ fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
             input["name"]
         );
         assert!(
-            sim.tag_dispatch_trace_for_test()
+            tag_dispatch_trace_for_test(&sim.trigger_runtime)
                 .iter()
                 .all(|(_, kind)| *kind == 59)
         );
@@ -272,7 +286,7 @@ fn ground_foot_and_buildings_do_not_enter_the_periodic_flight_path() {
         );
         sim.session.set_binary_frame_for_test(16);
         sim.dispatch_airborne_cell_tag_event(id, UninitContext::new(&rules));
-        assert!(sim.tag_dispatch_trace_for_test().is_empty());
-        assert!(!sim.global_variables()[7]);
+        assert!(tag_dispatch_trace_for_test(&sim.trigger_runtime).is_empty());
+        assert!(!global_variables(&sim.trigger_runtime)[7]);
     }
 }

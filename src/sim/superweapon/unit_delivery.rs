@@ -18,7 +18,10 @@ use crate::sim::components::DriveCoord;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::powered_by::ares_is_powered;
+use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::world::Simulation;
+use crate::sim::world::house_kind;
 use crate::sim::world::{FrameEffects, SimSoundEvent};
 use std::hash::{Hash, Hasher};
 
@@ -125,7 +128,9 @@ fn delivery_owner(
         DeliveryOwner::Neutral => HouseSelector::Neutral,
         DeliveryOwner::Special => HouseSelector::Special,
     };
-    sim.house_kind(
+    house_kind(
+        &sim.interner,
+        &sim.houses,
         selector,
         None,
         sim.houses.contains_key(&invoker).then_some(invoker),
@@ -145,7 +150,8 @@ pub(crate) fn admits(
     sw: &SuperWeaponType,
     cell: (u16, u16),
 ) -> bool {
-    on_map(sim, cell) && configured(sim, rules, owner, sw)
+    on_map(sim.playfield_bounds(), sim.resolved_terrain.as_ref(), cell)
+        && configured(sim, rules, owner, sw)
 }
 
 /// Target-independent preflight is also shared with the AI before search/RNG.
@@ -402,8 +408,12 @@ fn place(
     // the DirType (GetCellIndex & 7) << 5: the index (Y << 9) + X keeps X's
     // low three bits (Cell+0x24). A refused Put UnInits the payload.
     let placed = cell.is_some_and(|cell| {
-        let [x, y, z] = super::deck_coords(sim, cell);
-        let on_bridge = super::cell_grid::cell_has_bridge_flag(sim, cell.0 as i16, cell.1 as i16);
+        let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
+        let on_bridge = super::cell_grid::cell_has_bridge_flag(
+            sim.resolved_terrain.as_ref(),
+            cell.0 as i16,
+            cell.1 as i16,
+        );
         let facing = ((cell.0 & 7) << 5) as u8;
         sim.reveal_delivered_object_at_coord(
             id,
@@ -454,7 +464,14 @@ fn place(
     // 10075A60's tail: a payload that is not powered (TechnoExt IsPowered
     // 100454F0) or needs an absent operator (IsOperated 10045440) is
     // Deactivated, and a building's house rechecks its tech tree.
-    if !sim.ares_is_powered(id, rules) || !sim.ares_is_operated(id, rules) {
+    if !ares_is_powered(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        id,
+        rules,
+    ) || !ares_is_operated(&sim.substrate.entities, &sim.interner, id, rules)
+    {
         sim.techno_deactivate(id, rules, effects);
         if building {
             sim.houses.request_house_tech_tree_recheck(request.owner);

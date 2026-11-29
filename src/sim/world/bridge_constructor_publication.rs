@@ -12,8 +12,11 @@ use crate::map::overlay_mark::{
     OverlayMarkRequest, mark_overlay,
 };
 use crate::rules::locomotor_type::SpeedType;
+use crate::sim::overlay_mark_host::tint_overlay_cell_anim;
 use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::load_object_lifecycle::LoadOverlayHandle;
+use crate::sim::world::sim_map_services::map_cell_in_bounds;
 
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_constructor_publication_tests.rs"]
@@ -149,7 +152,11 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
     }
 
     fn in_bounds(&mut self, coord: (i16, i16)) -> Result<bool, String> {
-        Ok(self.publication.sim.map_cell_in_bounds(coord))
+        Ok(map_cell_in_bounds(
+            self.publication.sim.playfield_bounds(),
+            self.publication.sim.playfield_size_height(),
+            coord,
+        ))
     }
 
     fn slope(&self, cell: Cell) -> u8 {
@@ -210,7 +217,7 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
     }
 
     fn scenario_init(&self) -> bool {
-        self.publication.sim.object_placement_scope_active()
+        object_placement_scope_active(*self.publication.sim.object_placement_scope_depth)
     }
 
     fn next_scenario_raw(&mut self) -> u32 {
@@ -219,7 +226,10 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
 
     fn passable(&mut self, cell: Cell, speed: SpeedType, ignore: bool) -> Result<bool, String> {
         Ok(crate::sim::overlay_mark_host::mark_cell_passable(
-            self.publication.sim,
+            &self.publication.sim.substrate.raw_cell_occupation,
+            self.publication.sim.zone_grid.as_ref(),
+            self.publication.sim.resolved_terrain.as_ref(),
+            self.publication.sim.overlay_grid.as_ref(),
             cell,
             speed,
             ignore,
@@ -277,9 +287,13 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
         anim: Self::CellAnim,
         tiberium: crate::rules::tiberium_type::TiberiumTypeId,
     ) {
-        self.publication
-            .sim
-            .tint_overlay_cell_anim(self.publication.rules, anim, tiberium);
+        tint_overlay_cell_anim(
+            &mut self.publication.sim.substrate.anims,
+            &mut self.publication.sim.lighting_sources,
+            self.publication.rules,
+            anim,
+            tiberium,
+        );
     }
 
     fn recalc(&mut self, cell: Cell) -> Result<(), String> {

@@ -7,6 +7,7 @@
 //! Reuse the combat receiver, animation and light owners; Ares-specific
 //! warhead extensions (EMP, attached effects, etc.) are not introduced here.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
@@ -20,7 +21,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 mod tests;
 
 pub(super) fn can_launch(
-    sim: &Simulation,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     sw: &SuperWeaponType,
     (x, y): (u16, u16),
@@ -32,10 +33,7 @@ pub(super) fn can_launch(
             .and_then(|settings| settings.warhead.as_deref())
             .and_then(|id| rules.warhead(id))
             .is_some()
-        && sim
-            .resolved_terrain
-            .as_ref()
-            .is_some_and(|terrain| terrain.cell(x, y).is_some())
+        && resolved_terrain.is_some_and(|terrain| terrain.cell(x, y).is_some())
 }
 
 pub(super) fn launch(
@@ -47,7 +45,7 @@ pub(super) fn launch(
     overlays: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !can_launch(sim, rules, sw, cell) {
+    if !can_launch(sim.resolved_terrain.as_ref(), rules, sw, cell) {
         return false;
     }
     // ClickFire validates these before consuming readiness.
@@ -71,7 +69,7 @@ pub(super) fn launch(
         })
         .map(|(id, _)| id)
         .unwrap_or(RAD_NO_ATTACKER);
-    let [x, y, z] = super::deck_coords(sim, cell);
+    let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
     let impact = ProjectileCoord::new(x, y, z);
     let warhead_ref = sim.interner.intern(&warhead.id);
     let receipt = world_receiver::apply_area_damage(

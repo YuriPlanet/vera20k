@@ -10,6 +10,7 @@ use crate::rules::particle_system_type::ParticleSystemTypeId;
 use crate::rules::particle_type::ParticleTypeId;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
@@ -255,7 +256,7 @@ fn original_spark_birth_and_first_live_visit_preserve_ids_rng_and_particle_state
         restored.restore_after_snapshot_load().unwrap();
         assert_state(&restored, id, &case["first_logic_visit"]["state"]);
         assert_eq!(
-            restored.next_native_runtime_id(),
+            next_native_runtime_id(&mut restored.native_unique_ids),
             cursor.wrapping_add(1) as i32
         );
     }

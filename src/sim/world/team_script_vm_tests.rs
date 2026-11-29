@@ -8,6 +8,15 @@ use crate::sim::team_script_vm::{TeamAiInstallDiagnostic, TeamScriptDefinition};
 use crate::util::native_x87::NativeF64Bits;
 
 use super::{FrameStep, Simulation};
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::master_frame::take_frame_step_trace;
+use crate::sim::world::planning::reset_planning_after_player_load;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 
 fn zero_ai_trigger_comparison() -> String {
     "00".repeat(32)
@@ -37,9 +46,15 @@ fn recruiting_team_fixture() -> (Simulation, RuleSet, u64, [u64; 2]) {
     );
     let mut sim = Simulation::with_seed(0xA11CE);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let owner = sim.interner.intern("Computer");
     sim.houses
         .register(HouseState::new(owner, 0, None, false, 0, 10));
@@ -76,7 +91,7 @@ fn a_computer_team_recruits_forms_and_succeeds_in_the_master_frame() {
         FrameStep::LightningStorm,
         FrameStep::LogicVector,
     ];
-    let trace = sim.take_frame_step_trace();
+    let trace = take_frame_step_trace(&mut sim.frame_step_trace);
     let visited: Vec<_> = trace
         .into_iter()
         .filter(|step| order.contains(step))
@@ -118,7 +133,7 @@ fn a_computer_team_recruits_forms_and_succeeds_in_the_master_frame() {
 fn a_recruiting_team_survives_save_load() {
     let (mut original, rules, team_id, _) = recruiting_team_fixture();
     // The loaded copy hashes every frame; the control compares each one.
-    original.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut original.state_hash_interval, std::num::NonZeroU64::MIN);
     original.advance_tick(&[], Some(&rules), None, None, 67);
     assert_eq!(
         original
@@ -142,7 +157,7 @@ fn a_recruiting_team_survives_save_load() {
     // Retail load reinitializes Scenario RNG and discards active planning
     // (ClearScene6370B0 / TechnoLoad70BF79); align the control before comparing.
     *original.scenario_rng = crate::sim::rng::SimRng::new(0);
-    original.reset_planning_after_player_load();
+    reset_planning_after_player_load(&mut original.planning);
     assert_eq!(original.state_hash(), restored.state_hash());
 
     for _ in 0..40 {
@@ -231,9 +246,18 @@ fn production_install_resolves_both_ai_team_buffers_in_fixed_and_map_passes() {
     let registry =
         TeamAiIniRegistry::from_sources(&fixed, &scenario, RulePolicy::stock_multiplayer());
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    assert!(sim.install_team_ai_registry(&registry, &rules).is_empty());
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    assert!(
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules
+        )
+        .is_empty()
+    );
 
     let triggers: Vec<_> = sim.team_script_vm.ai_triggers_in_order().collect();
     assert_eq!(triggers.len(), 2);
@@ -332,8 +356,8 @@ fn team_lookup_ordinary_ai_recruits_and_moves_first_name() {
             )
             .unwrap();
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let roster =
             crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
         crate::sim::scenario_bootstrap::initialize_map_roster_houses(
@@ -343,8 +367,22 @@ fn team_lookup_ordinary_ai_recruits_and_moves_first_name() {
             Some(&map.ini),
         );
         sim.session.install_waypoints(&map.waypoints);
-        sim.initialize_trigger_definitions(&map, &registry, None, None, None);
-        sim.install_team_ai_registry(&registry, &rules);
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &registry,
+            None,
+            None,
+            None,
+        );
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         assert_eq!(sim.spawn_from_map(&map.entities, Some(&rules)), 5);
         let owner = sim.interner.get("Computer").unwrap();
         let script = sim.interner.get("LOOKUP_MOVE").unwrap();
@@ -367,7 +405,7 @@ fn team_lookup_ordinary_ai_recruits_and_moves_first_name() {
         let limit = sim.houses[&owner].team_creation().timer().duration() + 600;
         let (mut sent_from, mut moved) = (None, false);
         for _ in 0..limit {
-            let grid = sim.path_grid_snapshot();
+            let grid = path_grid_snapshot(&sim.path_grid);
             sim.advance_tick(
                 &[],
                 Some(&rules),
@@ -446,9 +484,15 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
     assert!(fixed_registry.fixed_source_is_complete());
 
     let mut fixed_sim = Simulation::new();
-    fixed_sim.intern_rule_type_ids(&rules);
-    fixed_sim.resolve_type_handles(&rules);
-    let fixed_diagnostics = fixed_sim.install_team_ai_registry(&fixed_registry, &rules);
+    intern_rule_type_ids(&mut fixed_sim.interner, &rules);
+    resolve_type_handles(&mut fixed_sim.interner, &mut fixed_sim.rule_handles, &rules);
+    let fixed_diagnostics = install_team_ai_registry(
+        &mut fixed_sim.interner,
+        &mut fixed_sim.team_script_vm,
+        &mut fixed_sim.trigger_runtime,
+        &fixed_registry,
+        &rules,
+    );
 
     assert_eq!(
         fixed_diagnostics,
@@ -486,9 +530,19 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
     assert!(scenario_registry.fixed_source_is_complete());
 
     let mut scenario_sim = Simulation::new();
-    scenario_sim.intern_rule_type_ids(&rules);
-    scenario_sim.resolve_type_handles(&rules);
-    let scenario_diagnostics = scenario_sim.install_team_ai_registry(&scenario_registry, &rules);
+    intern_rule_type_ids(&mut scenario_sim.interner, &rules);
+    resolve_type_handles(
+        &mut scenario_sim.interner,
+        &mut scenario_sim.rule_handles,
+        &rules,
+    );
+    let scenario_diagnostics = install_team_ai_registry(
+        &mut scenario_sim.interner,
+        &mut scenario_sim.team_script_vm,
+        &mut scenario_sim.trigger_runtime,
+        &scenario_registry,
+        &rules,
+    );
 
     assert_eq!(
         scenario_diagnostics,
@@ -521,10 +575,16 @@ fn fixed_trigger_naming_an_absent_team_type_installs_without_a_team() {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
 
-    let diagnostics = sim.install_team_ai_registry(&registry, &rules);
+    let diagnostics = install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
 
     assert_eq!(
         diagnostics,
@@ -561,10 +621,16 @@ fn production_install_diagnoses_fixed_resolution_loss_under_same_identity_map_ov
         TeamAiIniRegistry::from_sources(&fixed, &scenario, RulePolicy::stock_multiplayer());
     assert!(registry.fixed_source_is_complete());
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
 
-    let diagnostics = sim.install_team_ai_registry(&registry, &rules);
+    let diagnostics = install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
 
     assert_eq!(
         diagnostics,
@@ -615,9 +681,15 @@ fn team_fixture(
     );
     let mut sim = Simulation::with_seed(0xA77AC);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let owner = sim.interner.intern("Computer");
     let enemy = sim.interner.intern("Human");
     let mut computer = HouseState::new(owner, 0, None, false, 0, 10);

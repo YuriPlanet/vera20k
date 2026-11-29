@@ -14,6 +14,16 @@ use crate::sim::movement::PerCellReason;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::classify_map_triggers;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::clear_tag_dispatch_trace_for_test;
+use crate::sim::trigger_runtime::global_variables;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::tag_dispatch_trace_for_test;
+use crate::sim::world::intern_rule_type_ids;
 
 fn fixture() -> (Simulation, RuleSet) {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
@@ -468,7 +478,7 @@ fn sov03_authored_trigger80_teams_walk_and_recycle_all_four_civilian_types() {
         .unwrap();
         let mut sim = Simulation::with_seed(60);
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let house = sim.interner.intern("Civie3");
         let country = sim.interner.intern("Civie3Country");
@@ -485,7 +495,13 @@ fn sov03_authored_trigger80_teams_walk_and_recycle_all_four_civilian_types() {
             "retail Neutral country is passive"
         );
         sim.houses.register(neutral_state);
-        sim.install_team_ai_registry(&teams, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &teams,
+            &rules,
+        );
         sim.session.install_waypoints(&cropped.waypoints);
         spawn(&mut sim, &rules, "YAGRND", "Civie3", CROP_X + 8, CROP_Y + 2);
         let cropped_origin = cropped.waypoints[&26];
@@ -501,8 +517,23 @@ fn sov03_authored_trigger80_teams_walk_and_recycle_all_four_civilian_types() {
             u16::try_from(source_x).unwrap(),
             u16::try_from(source_y).unwrap(),
         );
-        sim.initialize_trigger_definitions(&cropped, &teams, None, None, None);
-        sim.classify_map_triggers(&rules);
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &cropped,
+            &teams,
+            None,
+            None,
+            None,
+        );
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
         let frame = |sim: &mut Simulation| {
             sim.advance_app_frame(
                 &[],
@@ -750,7 +781,7 @@ fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw()
                     if grinder { 75 } else { 0 }
                 );
                 assert_eq!(
-                    sim.global_variables()[8],
+                    global_variables(&sim.trigger_runtime)[8],
                     grinder,
                     "victim Tag48 follows refund and precedes EnterGrinderSound"
                 );
@@ -803,11 +834,38 @@ fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw()
         &map.ini,
         RulePolicy::stock_campaign(),
     );
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
-    sim.classify_map_triggers(&rules);
-    sim.attach_object_trigger_tag(grinder, Some("OWNER_TAG"));
-    sim.attach_object_trigger_tag(civ, Some("DONE_TAG"));
-    sim.clear_tag_dispatch_trace_for_test();
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        grinder,
+        Some("OWNER_TAG"),
+    );
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        civ,
+        Some("DONE_TAG"),
+    );
+    clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
     sim.sound_events.clear_for_test();
     *sim.main_rng = crate::sim::rng::SimRng::new(60);
     let mut expected = crate::sim::rng::SimRng::new(60);
@@ -836,8 +894,7 @@ fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw()
         "building Tag1 changes ownership before refund"
     );
     assert_eq!(sim.houses[&owner].economy().credits(), 75);
-    let dispatches: Vec<_> = sim
-        .tag_dispatch_trace_for_test()
+    let dispatches: Vec<_> = tag_dispatch_trace_for_test(&sim.trigger_runtime)
         .iter()
         .copied()
         .filter(|(_, kind)| [1, 48].contains(kind))
@@ -871,7 +928,7 @@ fn a_retail_grinder_answers_roger_without_offering_transport_entry() {
     };
     let rules = &retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 60);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let grinder = sim
         .spawn_object("YAGRND", "Americans", 20, 10, 0, rules)
@@ -887,7 +944,16 @@ fn a_retail_grinder_answers_roger_without_offering_transport_entry() {
         .unwrap();
     for carried in [gi, tank] {
         assert_eq!(
-            crate::sim::radio::receive::can_load_query(&sim, grinder, carried, rules),
+            crate::sim::radio::receive::can_load_query(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.ares_tunnels,
+                grinder,
+                carried,
+                rules
+            ),
             crate::sim::radio::RadioResponse::Roger
         );
     }
@@ -915,20 +981,42 @@ fn ra2_cloning_vat_accepts_foot_via_can_load() {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 60);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    let vat = sim.spawn_object("VAT", "Americans", 20, 10, 0, &rules).unwrap();
-    let gi = sim.spawn_object("E1", "Americans", 12, 10, 0, &rules).unwrap();
+    let vat = sim
+        .spawn_object("VAT", "Americans", 20, 10, 0, &rules)
+        .unwrap();
+    let gi = sim
+        .spawn_object("E1", "Americans", 12, 10, 0, &rules)
+        .unwrap();
 
     rules.set_ra2_for_test(true);
     assert_eq!(
-        crate::sim::radio::receive::can_load_query(&sim, vat, gi, &rules),
+        crate::sim::radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            vat,
+            gi,
+            &rules
+        ),
         crate::sim::radio::RadioResponse::Roger,
         "RA2 Cloning vat accepts a foot"
     );
     rules.set_ra2_for_test(false);
     assert_ne!(
-        crate::sim::radio::receive::can_load_query(&sim, vat, gi, &rules),
+        crate::sim::radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            vat,
+            gi,
+            &rules
+        ),
         crate::sim::radio::RadioResponse::Roger,
         "YR Cloning vat does not accept a foot"
     );
@@ -952,40 +1040,91 @@ fn ra2_cloning_vat_refuses_a_vehicle_while_a_grinder_eats_it() {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 60);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    let vat = sim.spawn_object("VAT", "Americans", 20, 10, 0, &rules).unwrap();
+    let vat = sim
+        .spawn_object("VAT", "Americans", 20, 10, 0, &rules)
+        .unwrap();
     let grinder = sim
         .spawn_object("GRINDER", "Americans", 20, 14, 0, &rules)
         .unwrap();
-    let gi = sim.spawn_object("E1", "Americans", 12, 10, 0, &rules).unwrap();
-    let tank = sim.spawn_object("TANK", "Americans", 12, 14, 0, &rules).unwrap();
+    let gi = sim
+        .spawn_object("E1", "Americans", 12, 10, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("TANK", "Americans", 12, 14, 0, &rules)
+        .unwrap();
 
     rules.set_ra2_for_test(true);
     assert_eq!(
-        crate::sim::radio::receive::can_load_query(&sim, vat, gi, &rules),
+        crate::sim::radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            vat,
+            gi,
+            &rules
+        ),
         crate::sim::radio::RadioResponse::Roger,
         "RA2 Cloning vat still refunds an infantry foot"
     );
     assert_ne!(
-        crate::sim::radio::receive::can_load_query(&sim, vat, tank, &rules),
+        crate::sim::radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            vat,
+            tank,
+            &rules
+        ),
         crate::sim::radio::RadioResponse::Roger,
         "RA2 Cloning vat must not recycle a tank"
     );
     assert_eq!(
-        crate::sim::radio::receive::can_load_query(&sim, grinder, tank, &rules),
+        crate::sim::radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            grinder,
+            tank,
+            &rules
+        ),
         crate::sim::radio::RadioResponse::Roger,
         "a Grinding building still eats a tank under RA2 Mode"
     );
 
     rules.set_ra2_for_test(false);
     assert_ne!(
-        crate::sim::radio::receive::can_load_query(&sim, vat, tank, &rules),
+        crate::sim::radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            vat,
+            tank,
+            &rules
+        ),
         crate::sim::radio::RadioResponse::Roger,
         "YR Cloning vat is clone-only and never recycles a tank"
     );
     assert_eq!(
-        crate::sim::radio::receive::can_load_query(&sim, grinder, tank, &rules),
+        crate::sim::radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            grinder,
+            tank,
+            &rules
+        ),
         crate::sim::radio::RadioResponse::Roger,
         "YR Grinding building keeps eating tanks"
     );

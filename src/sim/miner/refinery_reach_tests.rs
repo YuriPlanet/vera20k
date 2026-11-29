@@ -8,6 +8,7 @@ use super::{CargoBale, MinerState, ResourceType};
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::tiberium::test_support::{overlay_registry_with_land, place_tiberium_on_map};
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A War Miner standing in an ore field, a refinery at NW (22, 10) and a
@@ -277,8 +278,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
             .mission_assign_exact(miner, MissionId::from_known(MissionType::Harvest), 100);
     arm_full_ore_return(&mut sim, miner, &rules);
     assert!(sim.rebuild_dynamic_navigation(&rules));
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .expect("navigation grid");
 

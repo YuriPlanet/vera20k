@@ -5,6 +5,8 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::factory_owners::grant_factory_plans;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 use std::collections::BTreeMap;
@@ -97,8 +99,10 @@ mod tests {
         let upgrade_type = sim.interner.intern("UPGRADE");
         let owner = sim.interner.intern("OWNER");
         let other = sim.interner.intern("OTHER");
-        let host_id = sim.substrate_mut_for_test().allocate_stable_id();
-        let upgrade_id = sim.substrate_mut_for_test().allocate_stable_id();
+        let host_id =
+            crate::sim::world::substrate_mut_for_test(&mut sim.substrate).allocate_stable_id();
+        let upgrade_id =
+            crate::sim::world::substrate_mut_for_test(&mut sim.substrate).allocate_stable_id();
         let mut host = GameEntity::test_default_of_category(
             host_id,
             host,
@@ -176,7 +180,14 @@ mod tests {
             let object = rules.object("UPGRADE").unwrap();
             let owner = sim.substrate.entities.get(upgrade).unwrap().owner();
             assert_eq!(
-                sim.can_install_building_upgrade(host, object, owner, &rules),
+                can_install_building_upgrade(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    host,
+                    object,
+                    owner,
+                    &rules
+                ),
                 row["admitted"] == true,
                 "{}",
                 row["name"]
@@ -433,83 +444,86 @@ impl BuildingUpgrades {
     }
 }
 
+/// Phobos BuildingTypeExt::GetUpgradesAmount (Ext/BuildingType/Body.cpp):
+/// read the owning House's Building array and the host's installed types,
+/// without counting the temporary/producing upgrade object. A non-upgrade
+/// returns None so the caller can use the normal presence counters.
+#[cfg(feature = "phobos")]
+pub(crate) fn count_owned_building_upgrades(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    owner: InternedId,
+    upgrade: &ObjectType,
+    rules: &RuleSet,
+) -> Option<i32> {
+    let host = rules.object_in_category(
+        crate::rules::object_type::ObjectCategory::Building,
+        upgrade.building_upgrade().host()?,
+    )?;
+    let host_id = interner.get(&host.id)?;
+    let upgrade_id = interner.get(&upgrade.id)?;
+    Some(houses.get(&owner).map_or(0, |house| {
+        house
+            .base_projection()
+            .buildings()
+            .iter()
+            .filter_map(|id| entities.get(*id))
+            .filter(|building| {
+                building.type_ref() == host_id && building.building_upgrades().count() != 0
+            })
+            .map(|building| {
+                building
+                    .building_upgrades()
+                    .types()
+                    .iter()
+                    .filter(|id| **id == Some(upgrade_id))
+                    .count() as i32
+            })
+            .fold(0i32, i32::wrapping_add)
+    }))
+}
+
+/// Original Building452670; Unlimbo4408DF repeats this same predicate.
+/// One owner serves placement UI, flush, site search and installation.
+pub(crate) fn can_install_building_upgrade(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    host_id: u64,
+    upgrade: &ObjectType,
+    owner: InternedId,
+    rules: &RuleSet,
+) -> bool {
+    let Some(host) = entities.get(host_id) else {
+        return false;
+    };
+    if host.category() != EntityCategory::Structure || host.owner() != owner {
+        return false;
+    }
+    let Some(host_type) = interner.object_type(host.type_ref(), rules) else {
+        return false;
+    };
+    if !upgrade
+        .building_upgrade()
+        .host()
+        .is_some_and(|name| name.eq_ignore_ascii_case(&host_type.id))
+    {
+        return false;
+    }
+    let count = host.building_upgrades().count();
+    // Native can overrun its three-pointer array for malformed capacities.
+    // This common path declines such live counts instead of corrupting state.
+    if !(0..3).contains(&count) {
+        return false;
+    }
+    match upgrade.building_upgrade().level() {
+        -1 => i32::from(count) < host_type.building_upgrade().slots() || count == 0,
+        1..=3 => count == 0,
+        _ => false,
+    }
+}
+
 impl Simulation {
-    /// Phobos BuildingTypeExt::GetUpgradesAmount (Ext/BuildingType/Body.cpp):
-    /// read the owning House's Building array and the host's installed types,
-    /// without counting the temporary/producing upgrade object. A non-upgrade
-    /// returns None so the caller can use the normal presence counters.
-    #[cfg(feature = "phobos")]
-    pub(crate) fn count_owned_building_upgrades(
-        &self,
-        owner: InternedId,
-        upgrade: &ObjectType,
-        rules: &RuleSet,
-    ) -> Option<i32> {
-        let host = rules.object_in_category(
-            crate::rules::object_type::ObjectCategory::Building,
-            upgrade.building_upgrade().host()?,
-        )?;
-        let host_id = self.interner.get(&host.id)?;
-        let upgrade_id = self.interner.get(&upgrade.id)?;
-        Some(self.houses.get(&owner).map_or(0, |house| {
-            house
-                .base_projection()
-                .buildings()
-                .iter()
-                .filter_map(|id| self.substrate.entities.get(*id))
-                .filter(|building| {
-                    building.type_ref() == host_id && building.building_upgrades().count() != 0
-                })
-                .map(|building| {
-                    building
-                        .building_upgrades()
-                        .types()
-                        .iter()
-                        .filter(|id| **id == Some(upgrade_id))
-                        .count() as i32
-                })
-                .fold(0i32, i32::wrapping_add)
-        }))
-    }
-
-    /// Original Building452670; Unlimbo4408DF repeats this same predicate.
-    /// One owner serves placement UI, flush, site search and installation.
-    pub(crate) fn can_install_building_upgrade(
-        &self,
-        host_id: u64,
-        upgrade: &ObjectType,
-        owner: InternedId,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(host) = self.substrate.entities.get(host_id) else {
-            return false;
-        };
-        if host.category() != EntityCategory::Structure || host.owner() != owner {
-            return false;
-        }
-        let Some(host_type) = self.object_type(host.type_ref(), rules) else {
-            return false;
-        };
-        if !upgrade
-            .building_upgrade()
-            .host()
-            .is_some_and(|name| name.eq_ignore_ascii_case(&host_type.id))
-        {
-            return false;
-        }
-        let count = host.building_upgrades().count();
-        // Native can overrun its three-pointer array for malformed capacities.
-        // This common path declines such live counts instead of corrupting state.
-        if !(0..3).contains(&count) {
-            return false;
-        }
-        match upgrade.building_upgrade().level() {
-            -1 => i32::from(count) < host_type.building_upgrade().slots() || count == 0,
-            1..=3 => count == 0,
-            _ => false,
-        }
-    }
-
     /// Original4408DF..440A26: consume a freshly constructed upgrade Building
     /// and retain its type on the host. The caller owns candidate-world lookup.
     pub(crate) fn try_install_building_upgrade(
@@ -532,7 +546,14 @@ impl Simulation {
         let Some(upgrade) = self.object_type(type_id, rules) else {
             return false;
         };
-        if !self.can_install_building_upgrade(host_id, upgrade, owner, rules) {
+        if !can_install_building_upgrade(
+            &self.substrate.entities,
+            &self.interner,
+            host_id,
+            upgrade,
+            owner,
+            rules,
+        ) {
             return false;
         }
         let level = upgrade.building_upgrade().level();
@@ -561,7 +582,13 @@ impl Simulation {
                 host_id,
                 upgrade.produce_cash_delay,
             );
-            self.grant_factory_plans(temporary_id, rules);
+            grant_factory_plans(
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.houses,
+                temporary_id,
+                rules,
+            );
         }
         crate::sim::superweapon::grant_provided_supers(self, rules, owner);
         self.houses.request_house_tech_tree_recheck(owner);

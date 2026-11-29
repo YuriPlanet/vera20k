@@ -11,6 +11,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::production::{self, CanBuild, ProductionCategory};
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::world::TickLane;
+use crate::sim::world::intern_rule_type_ids;
 
 fn production_stage<'a>(history: &'a Value, name: &str) -> &'a Value {
     history["stages"]
@@ -204,7 +205,7 @@ fn retail_production_world(history: &Value) -> Option<(SimRuntime, InternedId)> 
     );
 
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let geometry = &input["geometry"];
     let width = u16::try_from(number(&geometry["map_size"][0])).unwrap();
@@ -356,7 +357,12 @@ fn retail_all05_type_tech_level_recheck_cancels_paid_harrier_and_unlocks_black_e
     while runtime.simulation.session.binary_frame() < paid_frame {
         let session = &mut *runtime.simulation.session;
         session.set_binary_frame_for_test(session.binary_frame() + 1);
-        production::step_factories(&mut runtime.simulation);
+        production::step_factories(
+            &mut runtime.simulation.production,
+            &runtime.simulation.session,
+            &runtime.simulation.debug_tools,
+            &mut runtime.simulation.houses,
+        );
     }
     assert_production_state(
         &runtime.simulation,
@@ -467,6 +473,11 @@ fn retail_all05_type_tech_level_recheck_cancels_paid_harrier_and_unlocks_black_e
         "command tail destroys the paid held Aircraft"
     );
     assert!(!runtime.simulation.logic_order().contains(&held));
-    production::validate_restored_factory_state(&runtime.simulation, &runtime.resources.rules)
-        .unwrap();
+    production::validate_restored_factory_state(
+        &runtime.simulation.substrate.entities,
+        &runtime.simulation.interner,
+        &runtime.simulation.production,
+        &runtime.resources.rules,
+    )
+    .unwrap();
 }

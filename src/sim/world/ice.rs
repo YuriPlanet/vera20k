@@ -11,19 +11,33 @@
 
 use super::{FrameEffects, SimSoundEvent, Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::DynamicTerrainCells;
 use crate::map::resolved_terrain::IceTiles;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::bridge_state::BridgeRuntimeState;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::cell_content::cell_has_bridge_head;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::sim_map_services::map_size_diamond;
+use crate::sim::world::sim_navigation_rebuild::publish_recalculated_cells;
 
 /// A cracked cell waiting to freeze over: an entry of Firestorm 2.0
 /// MapClass+0x14C, appended by Crack_Ice (0x52073d..0x52079a).
@@ -158,177 +172,216 @@ impl IceRun {
     }
 }
 
-impl Simulation {
-    /// The solidify list joins the world hash only while it holds a crack,
-    /// so a game without ice hashes as before.
-    pub(super) fn hash_ice_cracks(&self, hasher: &mut impl std::hash::Hasher) {
-        use std::hash::Hash;
-        if !self.ice_cracks.is_empty() {
-            b"ice-cracks-v1".hash(hasher);
-            self.ice_cracks.hash(hasher);
-        }
+/// The solidify list joins the world hash only while it holds a crack,
+/// so a game without ice hashes as before.
+pub(super) fn hash_ice_cracks(
+    ice_cracks: &Vec<crate::sim::world::ice::CrackedIce>,
+    hasher: &mut impl std::hash::Hasher,
+) {
+    use std::hash::Hash;
+    if !ice_cracks.is_empty() {
+        b"ice-cracks-v1".hash(hasher);
+        ice_cracks.hash(hasher);
     }
+}
 
-    fn ice_tiles(&self) -> Option<IceTiles> {
-        self.resolved_terrain.as_ref()?.ice_tiles()
+fn ice_tiles(terrain: Option<&ResolvedTerrainGrid>) -> Option<IceTiles> {
+    terrain?.ice_tiles()
+}
+
+/// Cell+0x28 through the Map lookup.
+fn ice_tile(resolved_terrain: Option<&ResolvedTerrainGrid>, coord: (i16, i16)) -> i32 {
+    resolved_terrain.map_or(IceTiles::DUMMY_TILE, |terrain| terrain.ice_tile_at(coord))
+}
+
+/// RandomIceSet 0x4f89b0: one Scenario `Random_Pick(0, 2)` for an ice
+/// family's first tile.
+fn random_ice_set(rng: &mut SimRng, tiles: IceTiles) -> i32 {
+    tiles.ice[rng.next_range_u32_inclusive(0, 2) as usize]
+}
+
+/// A tile write alone, as the shore arm, Grow and Solidify make it.
+fn write_ice_tile(
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    run: &mut IceRun,
+    coord: (i16, i16),
+    tile: i32,
+) {
+    if let Some(cell) = resolved_terrain
+        .as_mut()
+        .and_then(|terrain| terrain.set_ice_tile(coord, tile, false))
+    {
+        IceRun::note(&mut run.changed, cell);
     }
+}
 
-    /// Cell+0x28 through the Map lookup.
-    fn ice_tile(&self, coord: (i16, i16)) -> i32 {
-        self.resolved_terrain
-            .as_ref()
-            .map_or(IceTiles::DUMMY_TILE, |terrain| terrain.ice_tile_at(coord))
+/// Recalc_Attributes 0x4531b0 on the cell at `coord`.
+fn recalc_ice_at(
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    run: &mut IceRun,
+    coord: (i16, i16),
+) {
+    if let Some(cell) = resolved_terrain
+        .as_mut()
+        .and_then(|terrain| terrain.recalc_ice_cell(coord))
+    {
+        IceRun::note(&mut run.recalced, cell);
     }
+}
 
-    /// RandomIceSet 0x4f89b0: one Scenario `Random_Pick(0, 2)` for an ice
-    /// family's first tile.
-    fn random_ice_set(&mut self, tiles: IceTiles) -> i32 {
-        tiles.ice[self.scenario_rng.next_range_u32_inclusive(0, 2) as usize]
+/// Tile, sub-tile 0 and Recalc_Attributes, as Smooth, Edge, Crack and
+/// Break stamp a cell.
+fn stamp_ice(
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    run: &mut IceRun,
+    coord: (i16, i16),
+    tile: i32,
+) {
+    if let Some(cell) = resolved_terrain
+        .as_mut()
+        .and_then(|terrain| terrain.set_ice_tile(coord, tile, true))
+    {
+        IceRun::note(&mut run.changed, cell);
+        recalc_ice_at(resolved_terrain, run, coord);
     }
+}
 
-    /// A tile write alone, as the shore arm, Grow and Solidify make it.
-    fn write_ice_tile(&mut self, run: &mut IceRun, coord: (i16, i16), tile: i32) {
-        if let Some(cell) = self
-            .resolved_terrain
-            .as_mut()
-            .and_then(|terrain| terrain.set_ice_tile(coord, tile, false))
-        {
-            IceRun::note(&mut run.changed, cell);
-        }
+/// Smooth_Ice 0x51ef90 (its include-cracked argument is zero at every
+/// caller): solid or smoothed ice takes the piece for its open sides
+/// (north 1, east 2, south 4, west 8), base + 1 + mask, or a plain base
+/// with none open, from a random family unless it already has it.
+fn smooth_ice(
+    rng: &mut SimRng,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    run: &mut IceRun,
+    coord: (i16, i16),
+) {
+    let tiles = run.tiles;
+    let tile = ice_tile(resolved_terrain.as_ref(), coord);
+    if !tiles.smooth_eligible(tile) {
+        return;
     }
-
-    /// Recalc_Attributes 0x4531b0 on the cell at `coord`.
-    fn recalc_ice_at(&mut self, run: &mut IceRun, coord: (i16, i16)) {
-        if let Some(cell) = self
-            .resolved_terrain
-            .as_mut()
-            .and_then(|terrain| terrain.recalc_ice_cell(coord))
-        {
-            IceRun::note(&mut run.recalced, cell);
-        }
+    let mask = [((0, -1), 1), ((1, 0), 2), ((0, 1), 4), ((-1, 0), 8)]
+        .into_iter()
+        .filter(|&(step, _)| {
+            tiles.smooth_open(ice_tile(resolved_terrain.as_ref(), offset(coord, step)))
+        })
+        .fold(0, |mask, (_, bit)| mask | bit);
+    if tiles.smooth_settled(tile, mask) {
+        return;
     }
+    let draw = random_ice_set(rng, tiles);
+    stamp_ice(
+        resolved_terrain,
+        run,
+        coord,
+        draw + mask + i32::from(mask != 0),
+    );
+    run.touch(coord);
+}
 
-    /// Tile, sub-tile 0 and Recalc_Attributes, as Smooth, Edge, Crack and
-    /// Break stamp a cell.
-    fn stamp_ice(&mut self, run: &mut IceRun, coord: (i16, i16), tile: i32) {
-        if let Some(cell) = self
-            .resolved_terrain
-            .as_mut()
-            .and_then(|terrain| terrain.set_ice_tile(coord, tile, true))
-        {
-            IceRun::note(&mut run.changed, cell);
-            self.recalc_ice_at(run, coord);
-        }
+/// Edge_Ice 0x51fb30: water or an edge piece takes the piece table
+/// 0x6d3c04 gives for its solid neighbours. Open water (-1) is
+/// restamped from a random family even when it already is; another
+/// piece keeps an Ice1 or Ice2 tile that has it (not Ice3) and otherwise
+/// smooths the four sides after the stamp.
+fn edge_ice(
+    rng: &mut SimRng,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    run: &mut IceRun,
+    coord: (i16, i16),
+) {
+    let tiles = run.tiles;
+    let tile = ice_tile(resolved_terrain.as_ref(), coord);
+    if !tiles.edge_eligible(tile) {
+        return;
     }
-
-    /// Smooth_Ice 0x51ef90 (its include-cracked argument is zero at every
-    /// caller): solid or smoothed ice takes the piece for its open sides
-    /// (north 1, east 2, south 4, west 8), base + 1 + mask, or a plain base
-    /// with none open, from a random family unless it already has it.
-    fn smooth_ice(&mut self, run: &mut IceRun, coord: (i16, i16)) {
-        let tiles = run.tiles;
-        let tile = self.ice_tile(coord);
-        if !tiles.smooth_eligible(tile) {
-            return;
-        }
-        let mask = [((0, -1), 1), ((1, 0), 2), ((0, 1), 4), ((-1, 0), 8)]
-            .into_iter()
-            .filter(|&(step, _)| tiles.smooth_open(self.ice_tile(offset(coord, step))))
-            .fold(0, |mask, (_, bit)| mask | bit);
-        if tiles.smooth_settled(tile, mask) {
-            return;
-        }
-        let draw = self.random_ice_set(tiles);
-        self.stamp_ice(run, coord, draw + mask + i32::from(mask != 0));
+    let mask = EDGE_NEIGHBOURS
+        .into_iter()
+        .filter(|&(step, _)| {
+            tiles.edge_solid(ice_tile(resolved_terrain.as_ref(), offset(coord, step)))
+        })
+        .fold(0, |mask, (_, bit)| mask | bit);
+    let piece = match EDGE_PIECE[mask] {
+        -2 => 15,
+        piece => i32::from(piece),
+    };
+    if piece < 0 {
+        let draw = random_ice_set(rng, tiles);
+        stamp_ice(resolved_terrain, run, coord, draw + 0x3f);
         run.touch(coord);
+        return;
     }
+    let [ice1, ice2, _] = tiles.ice;
+    if tile == ice1 + 0x10 + piece || tile == ice2 + 0x10 + piece {
+        return;
+    }
+    let draw = random_ice_set(rng, tiles);
+    stamp_ice(resolved_terrain, run, coord, draw + 0x10 + piece);
+    run.touch(coord);
+    for side in sides(coord) {
+        smooth_ice(rng, resolved_terrain, run, side);
+    }
+}
 
-    /// Edge_Ice 0x51fb30: water or an edge piece takes the piece table
-    /// 0x6d3c04 gives for its solid neighbours. Open water (-1) is
-    /// restamped from a random family even when it already is; another
-    /// piece keeps an Ice1 or Ice2 tile that has it (not Ice3) and otherwise
-    /// smooths the four sides after the stamp.
-    fn edge_ice(&mut self, run: &mut IceRun, coord: (i16, i16)) {
-        let tiles = run.tiles;
-        let tile = self.ice_tile(coord);
-        if !tiles.edge_eligible(tile) {
-            return;
-        }
-        let mask = EDGE_NEIGHBOURS
-            .into_iter()
-            .filter(|&(step, _)| tiles.edge_solid(self.ice_tile(offset(coord, step))))
-            .fold(0, |mask, (_, bit)| mask | bit);
-        let piece = match EDGE_PIECE[mask] {
-            -2 => 15,
-            piece => i32::from(piece),
-        };
-        if piece < 0 {
-            let draw = self.random_ice_set(tiles);
-            self.stamp_ice(run, coord, draw + 0x3f);
-            run.touch(coord);
-            return;
-        }
-        let [ice1, ice2, _] = tiles.ice;
-        if tile == ice1 + 0x10 + piece || tile == ice2 + 0x10 + piece {
-            return;
-        }
-        let draw = self.random_ice_set(tiles);
-        self.stamp_ice(run, coord, draw + 0x10 + piece);
-        run.touch(coord);
+/// Update_Ice 0x51eb40 (its RMG argument is zero at every caller, so
+/// the arm at 0x51f520 never runs): solid ice beside shore becomes
+/// Ice1's first edge piece (tile alone); the four sides are smoothed
+/// after the cell itself unless it is solid ice; then the cell is
+/// smoothed or edged and its eight neighbours edged.
+fn update_ice(
+    rng: &mut SimRng,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    run: &mut IceRun,
+    coord: (i16, i16),
+) {
+    let tiles = run.tiles;
+    let mut tile = ice_tile(resolved_terrain.as_ref(), coord);
+    run.touch(coord);
+    if tiles.is_base(tile)
+        && [0, 2, 4, 6].into_iter().any(|dir| {
+            tiles.is_shore(ice_tile(
+                resolved_terrain.as_ref(),
+                offset(coord, ADJACENT[dir]),
+            ))
+        })
+    {
+        tile = tiles.ice[0] + 0x11;
+        write_ice_tile(resolved_terrain, run, coord, tile);
+    }
+    let base = tiles.is_base(tile);
+    if base {
         for side in sides(coord) {
-            self.smooth_ice(run, side);
+            smooth_ice(rng, resolved_terrain, run, side);
         }
     }
-
-    /// Update_Ice 0x51eb40 (its RMG argument is zero at every caller, so
-    /// the arm at 0x51f520 never runs): solid ice beside shore becomes
-    /// Ice1's first edge piece (tile alone); the four sides are smoothed
-    /// after the cell itself unless it is solid ice; then the cell is
-    /// smoothed or edged and its eight neighbours edged.
-    fn update_ice(&mut self, run: &mut IceRun, coord: (i16, i16)) {
-        let tiles = run.tiles;
-        let mut tile = self.ice_tile(coord);
-        run.touch(coord);
-        if tiles.is_base(tile)
-            && [0, 2, 4, 6]
-                .into_iter()
-                .any(|dir| tiles.is_shore(self.ice_tile(offset(coord, ADJACENT[dir]))))
-        {
-            tile = tiles.ice[0] + 0x11;
-            self.write_ice_tile(run, coord, tile);
-        }
-        let base = tiles.is_base(tile);
-        if base {
-            for side in sides(coord) {
-                self.smooth_ice(run, side);
-            }
-        }
-        if tiles.is_smoothed_family(tile) {
-            self.smooth_ice(run, coord);
-        } else if tiles.is_edge_piece(tile) {
-            self.edge_ice(run, coord);
-        }
-        if !base {
-            for side in sides(coord) {
-                self.smooth_ice(run, side);
-            }
-        }
-        for step in ADJACENT {
-            self.edge_ice(run, offset(coord, step));
+    if tiles.is_smoothed_family(tile) {
+        smooth_ice(rng, resolved_terrain, run, coord);
+    } else if tiles.is_edge_piece(tile) {
+        edge_ice(rng, resolved_terrain, run, coord);
+    }
+    if !base {
+        for side in sides(coord) {
+            smooth_ice(rng, resolved_terrain, run, side);
         }
     }
-
-    /// Recalc_Ice 0x52c580: Recalc_Attributes on each dirty cell, newest
-    /// first, then the zone rebuild (0x514a70) and its per-cell pass
-    /// (0x52bdb0), which publication runs as one navigation rebuild.
-    fn recalc_ice(&mut self, run: &mut IceRun) {
-        let dirty = std::mem::take(&mut run.dirty);
-        for &coord in dirty.iter().rev() {
-            self.recalc_ice_at(run, coord);
-        }
-        run.zones = true;
+    for step in ADJACENT {
+        edge_ice(rng, resolved_terrain, run, offset(coord, step));
     }
+}
 
+/// Recalc_Ice 0x52c580: Recalc_Attributes on each dirty cell, newest
+/// first, then the zone rebuild (0x514a70) and its per-cell pass
+/// (0x52bdb0), which publication runs as one navigation rebuild.
+fn recalc_ice(resolved_terrain: &mut Option<ResolvedTerrainGrid>, run: &mut IceRun) {
+    let dirty = std::mem::take(&mut run.dirty);
+    for &coord in dirty.iter().rev() {
+        recalc_ice_at(resolved_terrain, run, coord);
+    }
+    run.zones = true;
+}
+
+impl Simulation {
     /// Crack_Ice 0x520670: cracked ice breaks (Break_Ice); ice up to the
     /// last smoothed piece cracks to a random family's 0x10, waits
     /// `IceSolidifyFrameTime=` frames in the solidify list and plays one of
@@ -353,17 +406,22 @@ impl Simulation {
         }
         let tiles = run.tiles;
         let coord = (cell.0 as i16, cell.1 as i16);
-        let tile = self.ice_tile(coord);
+        let tile = ice_tile(self.resolved_terrain.as_ref(), coord);
         if tiles.is_cracked(tile) {
             return self.break_ice(run, rules, effects, cell, breaker);
         }
         if !tiles.is_crackable(tile) {
             return false;
         }
-        let draw = self.random_ice_set(tiles);
-        self.stamp_ice(run, coord, draw + 0x10);
-        self.update_ice(run, coord);
-        self.recalc_ice_at(run, coord);
+        let draw = random_ice_set(&mut self.scenario_rng, tiles);
+        stamp_ice(&mut self.resolved_terrain, run, coord, draw + 0x10);
+        update_ice(
+            &mut self.scenario_rng,
+            &mut self.resolved_terrain,
+            run,
+            coord,
+        );
+        recalc_ice_at(&mut self.resolved_terrain, run, coord);
         let frame = (self.session.binary_frame() as i32)
             .wrapping_add(rules.general.ice.solidify_frame_time);
         self.ice_cracks.push(CrackedIce { cell: coord, frame });
@@ -414,17 +472,22 @@ impl Simulation {
                 (0..2i16).map(move |j| offset(origin, (i.wrapping_mul(dx), j.wrapping_mul(dy))))
             })
             .collect();
-        if !footprint
-            .iter()
-            .all(|&coord| run.tiles.breakable(self.ice_tile(coord)))
-        {
+        if !footprint.iter().all(|&coord| {
+            run.tiles
+                .breakable(ice_tile(self.resolved_terrain.as_ref(), coord))
+        }) {
             return false;
         }
         for &coord in &footprint {
-            let draw = self.random_ice_set(run.tiles);
-            self.stamp_ice(run, coord, draw + 0x12);
-            self.update_ice(run, coord);
-            self.recalc_ice_at(run, coord);
+            let draw = random_ice_set(&mut self.scenario_rng, run.tiles);
+            stamp_ice(&mut self.resolved_terrain, run, coord, draw + 0x12);
+            update_ice(
+                &mut self.scenario_rng,
+                &mut self.resolved_terrain,
+                run,
+                coord,
+            );
+            recalc_ice_at(&mut self.resolved_terrain, run, coord);
         }
         for &coord in &footprint {
             self.sink_ice_occupants(rules, effects, coord);
@@ -530,116 +593,193 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// Grow_Ice 0x520d20, with `IceGrowthEnabled=`: walking the map with
-    /// its cell iterator (0x51e120), flag each cell its map lets grow ice
-    /// (Cell+0x91, the IsoMapPack5 byte) that holds Ice1 or Ice2 past solid
-    /// ice and not cracked; then, in the same order, freeze each flagged
-    /// cell whose tile is still past Ice1's cracked tile but at most Ice2's
-    /// first, or past Ice2's cracked tile, to Ice1's solid tile (tile alone)
-    /// and update it. Returns whether any cell froze.
-    fn grow_ice(&mut self, run: &mut IceRun) -> bool {
-        if !self.session.ice_growth_enabled() {
-            return false;
-        }
-        let tiles = run.tiles;
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return false;
-        };
-        let flag = |cell: &crate::map::resolved_terrain::ResolvedTerrainCell| {
-            (cell.legacy_ice_byte != 0 && tiles.grow_candidate(cell.final_tile_index))
-                .then_some((cell.rx as i16, cell.ry as i16))
-        };
-        let flagged: Vec<(i16, i16)> =
-            match map_size_diamond(self.playfield_bounds(), self.playfield_size_height()) {
-                Some((width, _)) => terrain
-                    .native_cell_iterator(width)
-                    .filter_map(flag)
-                    .collect(),
-                // Rectangular test grids have no Map Size; walk them row by row.
-                None => terrain.iter().filter_map(flag).collect(),
-            };
-        let mut changed = false;
-        for coord in flagged {
-            if tiles.grow_refreezes(self.ice_tile(coord)) {
-                self.write_ice_tile(run, coord, tiles.ice[0]);
-                self.update_ice(run, coord);
-                changed = true;
-            }
-        }
-        changed
+/// Grow_Ice 0x520d20, with `IceGrowthEnabled=`: walking the map with
+/// its cell iterator (0x51e120), flag each cell its map lets grow ice
+/// (Cell+0x91, the IsoMapPack5 byte) that holds Ice1 or Ice2 past solid
+/// ice and not cracked; then, in the same order, freeze each flagged
+/// cell whose tile is still past Ice1's cracked tile but at most Ice2's
+/// first, or past Ice2's cracked tile, to Ice1's solid tile (tile alone)
+/// and update it. Returns whether any cell froze.
+fn grow_ice(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    run: &mut IceRun,
+) -> bool {
+    if !session.ice_growth_enabled() {
+        return false;
     }
+    let tiles = run.tiles;
+    let Some(terrain) = resolved_terrain.as_ref() else {
+        return false;
+    };
+    let flag = |cell: &crate::map::resolved_terrain::ResolvedTerrainCell| {
+        (cell.legacy_ice_byte != 0 && tiles.grow_candidate(cell.final_tile_index))
+            .then_some((cell.rx as i16, cell.ry as i16))
+    };
+    let flagged: Vec<(i16, i16)> = match map_size_diamond(playfield_bounds, playfield_size_height) {
+        Some((width, _)) => terrain
+            .native_cell_iterator(width)
+            .filter_map(flag)
+            .collect(),
+        // Rectangular test grids have no Map Size; walk them row by row.
+        None => terrain.iter().filter_map(flag).collect(),
+    };
+    let mut changed = false;
+    for coord in flagged {
+        if tiles.grow_refreezes(ice_tile(resolved_terrain.as_ref(), coord)) {
+            write_ice_tile(resolved_terrain, run, coord, tiles.ice[0]);
+            update_ice(rng, resolved_terrain, run, coord);
+            changed = true;
+        }
+    }
+    changed
+}
 
-    /// Firestorm 2.0 LogicClass::AI 0x506eb7..0x506f6b, before the tiberium
-    /// updates: with `IceGrowthRate=` neither zero nor NaN, each time the
-    /// Scenario ice timer runs out it restarts at `ftol(rate * 900.0)`
-    /// frames, the dirty list clears and Grow runs, then Recalc_Ice when
-    /// anything froze.
-    pub(crate) fn tick_ice_growth(
-        &mut self,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
+/// Firestorm 2.0 LogicClass::AI 0x506eb7..0x506f6b, before the tiberium
+/// updates: with `IceGrowthRate=` neither zero nor NaN, each time the
+/// Scenario ice timer runs out it restarts at `ftol(rate * 900.0)`
+/// frames, the dirty list clears and Grow runs, then Recalc_Ice when
+/// anything froze.
+pub(crate) fn tick_ice_growth(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    ice_zones_stale: &mut bool,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut std::collections::BTreeSet<(u16, u16)>,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    dynamic_terrain_cells: &mut DynamicTerrainCells,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    dirty_cells: &mut DirtyCells,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let Some(tiles) = ice_tiles(resolved_terrain.as_ref()) else {
+        return;
+    };
+    let rate = rules.general.ice.growth_rate;
+    if rate == 0.0
+        || rate.is_nan()
+        || !session.poll_ice_growth(crate::rules::ruleset::native_minutes_to_frames(rate))
+    {
+        return;
+    }
+    let mut run = IceRun::new(tiles);
+    if grow_ice(
+        playfield_bounds,
+        playfield_size_height,
+        &*session,
+        rng,
+        resolved_terrain,
+        &mut run,
     ) {
-        let Some(tiles) = self.ice_tiles() else {
-            return;
-        };
-        let rate = rules.general.ice.growth_rate;
-        if rate == 0.0
-            || rate.is_nan()
-            || !self
-                .session
-                .poll_ice_growth(crate::rules::ruleset::native_minutes_to_frames(rate))
-        {
-            return;
-        }
-        let mut run = IceRun::new(tiles);
-        if self.grow_ice(&mut run) {
-            self.recalc_ice(&mut run);
-        }
-        self.publish_ice_run(run, rules, registry);
+        recalc_ice(resolved_terrain, &mut run);
     }
+    publish_ice_run(
+        playfield_bounds,
+        entities,
+        interner,
+        ice_zones_stale,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        dynamic_terrain_cells,
+        bridge_state,
+        overlay_grid,
+        dirty_cells,
+        run,
+        rules,
+        registry,
+    );
+}
 
-    /// Solidify_Ice 0x520eb0, called by LogicClass::AI 0x506f84 after the
-    /// tiberium updates, with `IceGrowthEnabled=`: newest first, each crack
-    /// whose frame has passed and whose cell still holds offsets 1..=0x10
-    /// of a family freezes to a random family's solid tile, as does each
-    /// cracked side (north, east, south, west, a draw each, tiles alone);
-    /// then the cell is updated and recalculated and each side updated, and
-    /// the entry leaves the list. Any other entry stays, so a crack that
-    /// broke stays listed for good (RESIDUAL in docs/ts-ice.md).
-    pub(crate) fn solidify_ice(&mut self, rules: &RuleSet, registry: Option<&OverlayTypeRegistry>) {
-        let Some(tiles) = self.ice_tiles() else {
-            return;
-        };
-        if self.ice_cracks.is_empty() || !self.session.ice_growth_enabled() {
-            return;
-        }
-        let now = self.session.binary_frame() as i32;
-        let mut run = IceRun::new(tiles);
-        for index in (0..self.ice_cracks.len()).rev() {
-            let CrackedIce { cell: coord, frame } = self.ice_cracks[index];
-            if frame >= now || !tiles.solidifies(self.ice_tile(coord)) {
-                continue;
-            }
-            let draw = self.random_ice_set(tiles);
-            self.write_ice_tile(&mut run, coord, draw);
-            let compass = [0, 2, 4, 6].map(|dir| offset(coord, ADJACENT[dir]));
-            for side in compass {
-                if tiles.is_cracked(self.ice_tile(side)) {
-                    let draw = self.random_ice_set(tiles);
-                    self.write_ice_tile(&mut run, side, draw);
-                }
-            }
-            self.update_ice(&mut run, coord);
-            self.recalc_ice_at(&mut run, coord);
-            for side in compass {
-                self.update_ice(&mut run, side);
-            }
-            self.ice_cracks.remove(index);
-        }
-        self.publish_ice_run(run, rules, registry);
+/// Solidify_Ice 0x520eb0, called by LogicClass::AI 0x506f84 after the
+/// tiberium updates, with `IceGrowthEnabled=`: newest first, each crack
+/// whose frame has passed and whose cell still holds offsets 1..=0x10
+/// of a family freezes to a random family's solid tile, as does each
+/// cracked side (north, east, south, west, a draw each, tiles alone);
+/// then the cell is updated and recalculated and each side updated, and
+/// the entry leaves the list. Any other entry stays, so a crack that
+/// broke stays listed for good (RESIDUAL in docs/ts-ice.md).
+pub(crate) fn solidify_ice(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    ice_zones_stale: &mut bool,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut std::collections::BTreeSet<(u16, u16)>,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    dynamic_terrain_cells: &mut DynamicTerrainCells,
+    ice_cracks: &mut Vec<crate::sim::world::ice::CrackedIce>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    dirty_cells: &mut DirtyCells,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let Some(tiles) = ice_tiles(resolved_terrain.as_ref()) else {
+        return;
+    };
+    if ice_cracks.is_empty() || !session.ice_growth_enabled() {
+        return;
     }
+    let now = session.binary_frame() as i32;
+    let mut run = IceRun::new(tiles);
+    for index in (0..ice_cracks.len()).rev() {
+        let CrackedIce { cell: coord, frame } = ice_cracks[index];
+        if frame >= now || !tiles.solidifies(ice_tile(resolved_terrain.as_ref(), coord)) {
+            continue;
+        }
+        let draw = random_ice_set(rng, tiles);
+        write_ice_tile(resolved_terrain, &mut run, coord, draw);
+        let compass = [0, 2, 4, 6].map(|dir| offset(coord, ADJACENT[dir]));
+        for side in compass {
+            if tiles.is_cracked(ice_tile(resolved_terrain.as_ref(), side)) {
+                let draw = random_ice_set(rng, tiles);
+                write_ice_tile(resolved_terrain, &mut run, side, draw);
+            }
+        }
+        update_ice(rng, resolved_terrain, &mut run, coord);
+        recalc_ice_at(resolved_terrain, &mut run, coord);
+        for side in compass {
+            update_ice(rng, resolved_terrain, &mut run, side);
+        }
+        ice_cracks.remove(index);
+    }
+    publish_ice_run(
+        playfield_bounds,
+        entities,
+        interner,
+        ice_zones_stale,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        dynamic_terrain_cells,
+        bridge_state,
+        overlay_grid,
+        dirty_cells,
+        run,
+        rules,
+        registry,
+    );
+}
 
+impl Simulation {
     /// Firestorm 2.0 UnitClass::Per_Cell_Process 0x651890..0x651975, on
     /// arrival after the mission promotion: the dirty list clears; a unit
     /// whose `Weight=` reaches `IceBreakingWeight=` breaks the ice at its
@@ -661,7 +801,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(tiles) = self.ice_tiles() else {
+        let Some(tiles) = ice_tiles(self.resolved_terrain.as_ref()) else {
             return;
         };
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -674,7 +814,10 @@ impl Simulation {
             return;
         };
         let cell = (entity.position.rx(), entity.position.ry());
-        if !tiles.is_smoothed_family(self.ice_tile((cell.0 as i16, cell.1 as i16))) {
+        if !tiles.is_smoothed_family(ice_tile(
+            self.resolved_terrain.as_ref(),
+            (cell.0 as i16, cell.1 as i16),
+        )) {
             return;
         }
         let ice = &rules.general.ice;
@@ -688,9 +831,25 @@ impl Simulation {
         };
         if broke {
             self.begin_ice_sinking(id, UninitContext::new(rules).with_effects(effects));
-            self.recalc_ice(&mut run);
+            recalc_ice(&mut self.resolved_terrain, &mut run);
         }
-        self.publish_ice_run(run, rules, registry);
+        publish_ice_run(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.ice_zones_stale,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.dynamic_terrain_cells,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.dirty_cells,
+            run,
+            rules,
+            registry,
+        );
     }
 
     /// Firestorm 2.0 Explosion_Damage 0x4601b4..0x46024f, after the
@@ -707,7 +866,7 @@ impl Simulation {
         impact: ProjectileCoord,
         cell: (u16, u16),
     ) {
-        let Some(tiles) = self.ice_tiles() else {
+        let Some(tiles) = ice_tiles(self.resolved_terrain.as_ref()) else {
             return;
         };
         if !warhead.wall && !warhead.fire {
@@ -715,7 +874,7 @@ impl Simulation {
         }
         // RESIDUAL: Firestorm tests its cell flag 0x1000 (0x4601d7); the
         // bridge head flag stands in for it.
-        if self.cell_has_bridge_head(cell) {
+        if cell_has_bridge_head(self.resolved_terrain.as_ref(), cell) {
             let ground = self.resolved_terrain.as_ref().and_then(|terrain| {
                 let cell = terrain.cell(cell.0, cell.1)?;
                 crate::util::lepton::ground_height_leptons(
@@ -734,51 +893,88 @@ impl Simulation {
         }
         let mut run = IceRun::new(tiles);
         if self.crack_ice(&mut run, rules, effects, cell, None) {
-            self.recalc_ice(&mut run);
+            recalc_ice(&mut self.resolved_terrain, &mut run);
         }
-        self.publish_ice_run(run, rules, registry);
-    }
-
-    /// Publish one run: the overlay land each Recalc reset, the path view
-    /// of each recalculated cell (gamemd's pathfinder reads cells live),
-    /// the radar and tactical redraw of each changed tile, and each changed
-    /// or recalculated cell for the save. Ice tiles keep their cell's
-    /// level, so lighting stays.
-    ///
-    /// Sim-scale deviation: Recalc_Ice rebuilds the zones (0x514a70) at
-    /// once, each time ice breaks; here the frame tail rebuilds them once
-    /// (`finalize_frame_overlays_and_navigation`), so a frame with many
-    /// breaks pays one rebuild. Until then the path view already holds the
-    /// new land; only zone connectivity lags, within the frame.
-    fn publish_ice_run(
-        &mut self,
-        run: IceRun,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        if run.changed.is_empty() && run.recalced.is_empty() {
-            return;
-        }
-        if let (Some(grid), Some(terrain), Some(registry)) = (
-            self.overlay_grid.as_mut(),
-            self.resolved_terrain.as_mut(),
+        publish_ice_run(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.ice_zones_stale,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.dynamic_terrain_cells,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.dirty_cells,
+            run,
+            rules,
             registry,
-        ) {
-            for &(x, y) in &run.recalced {
-                crate::sim::overlay_grid::recalc_overlay_passability(grid, terrain, registry, x, y);
-            }
+        );
+    }
+}
+
+/// Publish one run: the overlay land each Recalc reset, the path view
+/// of each recalculated cell (gamemd's pathfinder reads cells live),
+/// the radar and tactical redraw of each changed tile, and each changed
+/// or recalculated cell for the save. Ice tiles keep their cell's
+/// level, so lighting stays.
+///
+/// Sim-scale deviation: Recalc_Ice rebuilds the zones (0x514a70) at
+/// once, each time ice breaks; here the frame tail rebuilds them once
+/// (`finalize_frame_overlays_and_navigation`), so a frame with many
+/// breaks pays one rebuild. Until then the path view already holds the
+/// new land; only zone connectivity lags, within the frame.
+fn publish_ice_run(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    ice_zones_stale: &mut bool,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut std::collections::BTreeSet<(u16, u16)>,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    dynamic_terrain_cells: &mut DynamicTerrainCells,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    dirty_cells: &mut DirtyCells,
+    run: IceRun,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if run.changed.is_empty() && run.recalced.is_empty() {
+        return;
+    }
+    if let (Some(grid), Some(terrain), Some(registry)) =
+        (overlay_grid.as_mut(), resolved_terrain.as_mut(), registry)
+    {
+        for &(x, y) in &run.recalced {
+            crate::sim::overlay_grid::recalc_overlay_passability(grid, terrain, registry, x, y);
         }
-        self.publish_recalculated_cells(rules, &run.recalced);
-        *self.ice_zones_stale |= run.zones;
-        for &cell in &run.changed {
-            self.dirty_cells.mark_radar([cell]);
-            self.dirty_cells.mark_tactical_once(cell);
-        }
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
-            for &(x, y) in run.changed.iter().chain(&run.recalced) {
-                if let Some(cell) = terrain.cell(x, y) {
-                    self.dynamic_terrain_cells.record(cell);
-                }
+    }
+    publish_recalculated_cells(
+        playfield_bounds,
+        entities,
+        interner,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain.as_ref(),
+        bridge_state,
+        overlay_grid.as_ref(),
+        rules,
+        &run.recalced,
+    );
+    *ice_zones_stale |= run.zones;
+    for &cell in &run.changed {
+        dirty_cells.mark_radar([cell]);
+        dirty_cells.mark_tactical_once(cell);
+    }
+    if let Some(terrain) = resolved_terrain.as_ref() {
+        for &(x, y) in run.changed.iter().chain(&run.recalced) {
+            if let Some(cell) = terrain.cell(x, y) {
+                dynamic_terrain_cells.record(cell);
             }
         }
     }

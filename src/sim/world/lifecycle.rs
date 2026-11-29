@@ -30,6 +30,42 @@ use super::{
     FrameAdvanceError, SimSoundEvent, display_layers, techno_ai_cloak, techno_unlimbo_idle_mode,
 };
 use super::{FrameEffects, Simulation};
+pub(crate) use discovery::install_watcher;
+#[cfg(test)]
+pub(crate) use discovery::observe;
+pub(crate) use discovery::shared_owned_by_current_house;
+pub(crate) use discovery::techno_discovered_by_viewer;
+pub(crate) use discovery::update_techno_discovery_from_shroud;
+pub(crate) use logic_objects::classify_object;
+pub(crate) use logic_objects::conceal_anim;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::conceal_particle_system;
+pub(in crate::sim::world) use logic_objects::conceal_spotlight_logic;
+#[cfg(debug_assertions)]
+pub(in crate::sim::world) use logic_objects::logic_membership_flag;
+#[cfg(debug_assertions)]
+pub(in crate::sim::world) use logic_objects::object_store_holds;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::register_live_object;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::register_open_topped_passenger;
+pub(crate) use logic_objects::register_projectile;
+pub(in crate::sim::world) use logic_objects::register_spotlight_logic;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::register_terrain_object;
+pub(crate) use logic_objects::register_wave;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::reveal_particle_system;
+pub(crate) use logic_objects::reveal_voxel_anim;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use logic_objects::unregister_live_object;
+pub(crate) use logic_objects::unregister_non_entity_object;
+pub(crate) use placement::base_reservation_house_index;
+pub(crate) use pointer_expiry::lose_projectile_targets;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use reveal::clear_lifecycle_test_events_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use reveal::trace_lifecycle_for_test;
 
 mod detach;
 mod discovery;
@@ -556,9 +592,15 @@ impl Simulation {
     }
 
     pub(crate) fn object_placement_scope_active(&self) -> bool {
-        *self.object_placement_scope_depth != 0
+        object_placement_scope_active(*self.object_placement_scope_depth)
     }
+}
 
+pub(crate) fn object_placement_scope_active(object_placement_scope_depth: u32) -> bool {
+    object_placement_scope_depth != 0
+}
+
+impl Simulation {
     /// Crate validation4A18F0 saves A8E7AC, clears it at4A190B, and
     /// restores it on both success4A1A7D and refusal4A1A8E. Its callbacks
     /// therefore use ordinary admission even inside an initial-object scope.

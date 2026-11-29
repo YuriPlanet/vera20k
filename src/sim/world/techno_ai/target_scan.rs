@@ -23,17 +23,27 @@
 use super::ObjectAiCtx;
 use super::scan_batch::ScanCall;
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::fire_error_world::FireSubject;
 use crate::sim::combat::{ScanMission, TargetKind, combat_weapon};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::mission::timer::MissionTimer;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::planning::PlanningState;
+use crate::sim::world::planning::planning_has_remaining_nodes;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::world_spawn::entity_object_type;
 
@@ -466,14 +476,27 @@ pub(super) fn passive_acquire_gate(
     {
         return true;
     }
-    if !can_acquire_target(sim, id, rules) {
+    if !can_acquire_target(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        id,
+        rules,
+    ) {
         return false;
     }
     let Some(obj) = sim.interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
     if mission == MissionType::Move
-        && let Some(passes) = parked_on_move(sim, entity, obj, is_foot)
+        && let Some(passes) = parked_on_move(
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            entity,
+            obj,
+            is_foot,
+        )
     {
         return passes;
     }
@@ -488,7 +511,19 @@ pub(super) fn passive_acquire_gate(
     let area_fire = fire_subject(sim, rules, id, target, slot)
         .and_then(|subject| subject.weapon_at(slot).map(|weapon| weapon.area_fire))
         .unwrap_or(false);
-    !(area_fire && select_weapon(sim, rules, id, target) == slot)
+    !(area_fire
+        && select_weapon(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            id,
+            target,
+        ) == slot)
 }
 
 /// The gate's Move arms (`0x00709301..0x007093D3`), for an object whose
@@ -505,7 +540,8 @@ pub(super) fn passive_acquire_gate(
 /// `None` to go on.
 ///
 fn parked_on_move(
-    sim: &Simulation,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    planning: &PlanningState,
     entity: &crate::sim::game_entity::GameEntity,
     obj: &crate::rules::object_type::ObjectType,
     is_foot: bool,
@@ -514,7 +550,7 @@ fn parked_on_move(
     // physical Map queries. Comparing an already-retained NavCom pointer must
     // not itself look up/stamp Dummy again.
     let on_own_cell = || {
-        let Some(terrain) = sim.resolved_terrain.as_ref() else {
+        let Some(terrain) = resolved_terrain else {
             // Bare fixtures without a map retain their coordinate projection.
             return entity.navigation.nav_com()
                 == Some(crate::sim::components::NavTargetRef::cell(
@@ -540,14 +576,14 @@ fn parked_on_move(
         if !is_foot {
             return Some(false);
         }
-        if on_own_cell() && !sim.planning_has_remaining_nodes(entity.stable_id()) {
+        if on_own_cell() && !planning_has_remaining_nodes(planning, entity.stable_id()) {
             return Some(true);
         }
     }
     (entity.category() == EntityCategory::Unit
         && obj.is_simple_deployer
         && on_own_cell()
-        && !sim.planning_has_remaining_nodes(entity.stable_id()))
+        && !planning_has_remaining_nodes(planning, entity.stable_id()))
     .then_some(true)
 }
 
@@ -563,8 +599,15 @@ fn parked_on_move(
 /// - it is not armed (vt+0x2AC).
 ///
 /// Every term is a pure predicate, so their order is not observable.
-pub(super) fn can_acquire_target(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+pub(super) fn can_acquire_target(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
         return false;
     };
     if entity.temporal.is_warping_someone() {
@@ -577,7 +620,7 @@ pub(super) fn can_acquire_target(sim: &Simulation, id: u64, rules: &RuleSet) -> 
     if entity.seldom.slave.owner().is_some() {
         return false;
     }
-    let Some(obj) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
     if !obj.can_passive_acquire {
@@ -589,16 +632,16 @@ pub(super) fn can_acquire_target(sim: &Simulation, id: u64, rules: &RuleSet) -> 
     {
         return false;
     }
-    if sim.capture_manager_is_full(entity.stable_id(), rules) {
+    if capture_manager_is_full(entities, interner, entity.stable_id(), rules) {
         return false;
     }
     if entity.category() == EntityCategory::Infantry
         && obj.engineer
-        && owner_is_human(&sim.session, &sim.houses, entity.owner())
+        && owner_is_human(session, houses, entity.owner())
     {
         return false;
     }
-    combat_weapon::is_armed(entity, obj, &sim.substrate.entities, rules, &sim.interner)
+    combat_weapon::is_armed(entity, obj, entities, rules, interner)
 }
 
 fn fire_subject<'a>(
@@ -624,42 +667,39 @@ fn fire_subject<'a>(
 /// GetWeapon (vt+0x3F8)'s WeaponType at `index`; an occupied building's is
 /// its firing occupant's for every index (`0x004526F0`).
 pub(crate) fn weapon_at_index<'r>(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &'r RuleSet,
     id: u64,
     index: i32,
 ) -> Option<&'r WeaponType> {
     // The record `FireSubject::weapon_at` reads, taken here so the weapon
     // keeps the rules' lifetime rather than the subject's.
-    let firer = sim.substrate.entities.get(id)?;
-    let obj = sim.interner.object_type(firer.type_ref(), rules)?;
-    combat_weapon::get_weapon(
-        firer,
-        obj,
-        index,
-        &sim.substrate.entities,
-        rules,
-        &sim.interner,
-    )
+    let firer = entities.get(id)?;
+    let obj = interner.object_type(firer.type_ref(), rules)?;
+    combat_weapon::get_weapon(firer, obj, index, entities, rules, interner)
 }
 
 /// SelectWeapon (vt+0x2E4) for `target`.
 pub(super) fn select_weapon(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     id: u64,
     target: Option<TargetKind>,
 ) -> i32 {
-    let Some(firer) = sim.substrate.entities.get(id) else {
+    let Some(firer) = entities.get(id) else {
         return 0;
     };
-    let Some(obj) = sim.interner.object_type(firer.type_ref(), rules) else {
+    let Some(obj) = interner.object_type(firer.type_ref(), rules) else {
         return 0;
     };
-    let cells = sim
-        .resolved_terrain
-        .as_ref()
-        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
     //7098D2/709971 dispatch the shared SelectWeapon ladder on an arbitrary
     //target Object. Terrain facts belong to that owner, not a second AI adapter.
     combat_weapon::select_weapon_index_against_in_query(
@@ -668,13 +708,13 @@ pub(super) fn select_weapon(
         obj,
         &combat_weapon::attacker_facts(firer, obj),
         target.as_ref(),
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
-        &sim.interner,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
         cells.as_ref(),
-        Some(&sim.house_alliances),
+        Some(alliances),
     )
     .unwrap_or(0)
 }
@@ -723,7 +763,18 @@ impl Simulation {
         target: TargetKind,
         check_range: bool,
     ) -> FireError {
-        let weapon = select_weapon(self, rules, id, Some(target));
+        let weapon = select_weapon(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            rules,
+            id,
+            Some(target),
+        );
         fire_error_at(self, rules, id, Some(target), weapon, check_range)
     }
 
@@ -740,7 +791,18 @@ impl Simulation {
         target: u64,
     ) -> (FireError, bool, bool) {
         let kind = TargetKind::Entity(target);
-        let weapon = select_weapon(self, rules, id, Some(kind));
+        let weapon = select_weapon(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            rules,
+            id,
+            Some(kind),
+        );
         let error = fire_error_at(self, rules, id, Some(kind), weapon, false);
         let armor = self
             .substrate
@@ -749,8 +811,9 @@ impl Simulation {
             .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
             .map(|object| object.armor_id());
         let no_damage = armor.is_some_and(|armor| {
-            let warhead = weapon_at_index(self, rules, id, weapon)
-                .and_then(|weapon| rules.weapon_warhead(weapon));
+            let warhead =
+                weapon_at_index(&self.substrate.entities, &self.interner, rules, id, weapon)
+                    .and_then(|weapon| rules.weapon_warhead(weapon));
             combat_weapon::verses_is_zero(warhead, armor)
         });
         (error, no_damage, can_fire_at(self, rules, id, kind, weapon))
@@ -766,7 +829,18 @@ impl Simulation {
         id: u64,
         target: TargetKind,
     ) -> (bool, bool) {
-        let weapon = select_weapon(self, rules, id, Some(target));
+        let weapon = select_weapon(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            rules,
+            id,
+            Some(target),
+        );
         (
             can_fire_at(self, rules, id, target, weapon),
             fire_error_at(self, rules, id, Some(target), weapon, true) == FireError::Ok,
@@ -840,7 +914,18 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
     }
 
     fn select_weapon(&mut self, target: Option<TargetKind>) -> i32 {
-        select_weapon(self.sim, self.rules, self.id, target)
+        select_weapon(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.house_alliances,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            self.sim.session.binary_frame(),
+            self.rules,
+            self.id,
+            target,
+        )
     }
 
     fn fire_error(&mut self, target: Option<TargetKind>, weapon: i32) -> FireError {
@@ -907,7 +992,13 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
     }
 
     fn weapon(&mut self, index: i32) -> Option<&'r WeaponType> {
-        weapon_at_index(self.sim, self.rules, self.id, index)
+        weapon_at_index(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            self.rules,
+            self.id,
+            index,
+        )
     }
 
     fn inaccurate(&self, weapon: &'r WeaponType) -> bool {
@@ -926,7 +1017,16 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
         let TargetKind::Entity(target_id) = target else {
             return 0;
         };
-        crate::sim::combat::estimated_damage_on(self.sim, self.rules, self.id, target_id, weapon)
+        crate::sim::combat::estimated_damage_on(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.session,
+            &self.sim.houses,
+            self.rules,
+            self.id,
+            target_id,
+            weapon,
+        )
     }
 
     fn debit(&mut self, target: TargetKind, amount: i32) {
@@ -974,21 +1074,20 @@ impl Simulation {
         };
         Self::commit_threat_scan(&mut self.scenario_rng, &mut self.substrate, id, result)
     }
+}
 
-    /// The coordinate a direct Greatest_Threat call ([`direct_greatest_threat`])
-    /// scans around: a copy of the object's Location (`Object+0x9C..0xA4`),
-    /// not its virtual GetCoords.
-    pub(super) fn direct_scan_coord(
-        &self,
-        entity: &crate::sim::game_entity::GameEntity,
-    ) -> [i32; 3] {
-        let coord = crate::sim::movement::ground_pose::object_location(
-            entity,
-            self.resolved_terrain.as_ref(),
-        );
-        [coord.x, coord.y, coord.z]
-    }
+/// The coordinate a direct Greatest_Threat call ([`direct_greatest_threat`])
+/// scans around: a copy of the object's Location (`Object+0x9C..0xA4`),
+/// not its virtual GetCoords.
+pub(super) fn direct_scan_coord(
+    terrain: Option<&ResolvedTerrainGrid>,
+    entity: &crate::sim::game_entity::GameEntity,
+) -> [i32; 3] {
+    let coord = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    [coord.x, coord.y, coord.z]
+}
 
+impl Simulation {
     /// `id`'s Greatest_Threat
     /// ([`crate::sim::combat::combat_targeting::greatest_threat_for_entity`])
     /// against the world as it stands.
@@ -1072,7 +1171,10 @@ pub(crate) fn direct_greatest_threat(
     // These callers explicitly copy Object+9C..A4, not virtual GetCoords.
     // Preserve the shared direct-call owner for all of them. Original Steam
     // gamemd:6ED132,6ECDEF,6F0222 and414B3D.
-    let coord = sim.direct_scan_coord(sim.substrate.entities.get(scanner)?);
+    let coord = direct_scan_coord(
+        sim.resolved_terrain.as_ref(),
+        sim.substrate.entities.get(scanner)?,
+    );
     sim.batched_greatest_threat(
         ScanCall::Direct,
         rules,
@@ -1161,7 +1263,18 @@ mod tests {
                 firer: actor,
                 obj: rules.object("E1").unwrap(),
                 target: Some(TargetKind::Entity(victim)),
-                weapon_index: select_weapon(&sim, rules, scanner, Some(TargetKind::Entity(victim))),
+                weapon_index: select_weapon(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.house_alliances,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    sim.session.binary_frame(),
+                    rules,
+                    scanner,
+                    Some(TargetKind::Entity(victim)),
+                ),
             };
             assert_eq!(
                 subject.in_range(),
@@ -1664,20 +1777,27 @@ mod tests {
                 });
             sim.substrate.entities.insert(entity);
             for index in 0..input["token"].as_i64().unwrap_or(0).max(0) {
-                let record = sim
-                    .encode_planning_order_record(
-                        owner,
-                        &crate::sim::command::Command::Move {
-                            entity_id: 1,
-                            target_rx: 12 + index as u16,
-                            target_ry: 10,
-                        },
-                        None,
-                    )
-                    .unwrap();
-                let envelope = sim
-                    .decode_native_command_record(&record, sim.session.tick())
-                    .unwrap();
+                let record = crate::sim::world::planning::encode_planning_order_record(
+                    &sim.substrate.entities,
+                    &sim.session,
+                    &sim.houses,
+                    owner,
+                    &crate::sim::command::Command::Move {
+                        entity_id: 1,
+                        target_rx: 12 + index as u16,
+                        target_ry: 10,
+                    },
+                    None,
+                )
+                .unwrap();
+                let envelope = crate::sim::world::world_commands::decode_native_command_record(
+                    &sim.substrate.entities,
+                    &sim.session,
+                    &sim.houses,
+                    &record,
+                    sim.session.tick(),
+                )
+                .unwrap();
                 assert!(sim.apply_command("Americans", &envelope.payload, Some(&rules)));
             }
             let mission = match input["mission"].as_str().unwrap_or("move") {

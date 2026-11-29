@@ -20,6 +20,10 @@ use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::order_actor_admits;
+use crate::sim::world::order_object_token_admits;
+use crate::sim::world::path_grid_snapshot;
 
 const OWNER: &str = "Americans";
 
@@ -74,7 +78,7 @@ fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
             .register(HouseState::new(id, side, None, true, 0, 10));
     }
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     (sim, grid)
 }
@@ -122,8 +126,12 @@ fn spawn_and_board(sim: &mut Simulation, rules: &RuleSet, passenger_type: &str) 
         sim.object_type(entity(sim, passenger).type_ref(), rules)
             .is_some()
     );
-    assert!(sim.order_actor_admits(passenger));
-    assert!(sim.order_object_token_admits(ifv));
+    assert!(order_actor_admits(&sim.substrate.entities, passenger));
+    assert!(order_object_token_admits(
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        ifv
+    ));
     assert!(sim.apply_command(
         OWNER,
         &Command::clicked_mission(
@@ -139,7 +147,7 @@ fn spawn_and_board(sim: &mut Simulation, rules: &RuleSet, passenger_type: &str) 
         Some(ifv)
     );
     // Walk to the occupied transport cell through the production entry path.
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..240 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 33);
         if entity(sim, passenger)
@@ -183,7 +191,8 @@ fn unload_at_clear_exit(sim: &mut Simulation, rules: &RuleSet, ifv: u64, passeng
                 // FootClass::RemoveFirstPassenger 4DE710 resets the gunner before
                 // UnitClass::Mission_Unload attempts the passenger's Unlimbo.
                 assert_selection(sim, ifv, (0, 0));
-                let position = exit_cell_position(sim, departing, exit.0, exit.1, 0);
+                let position =
+                    exit_cell_position(&sim.substrate.entities, departing, exit.0, exit.1, 0);
                 reveal_unloaded_passenger(
                     sim,
                     rules,
@@ -639,7 +648,7 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
             DepartureRoute::Vehicle,
             |sim, departing, _| {
                 assert_eq!(departing, ifv);
-                let position = exit_cell_position(sim, departing, 16, 20, 0);
+                let position = exit_cell_position(&sim.substrate.entities, departing, 16, 20, 0);
                 reveal_unloaded_passenger(
                     sim,
                     rules,
@@ -676,7 +685,7 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
         ),
         Some(rules)
     ));
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..240 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if entity(&sim, engineer)
@@ -1157,7 +1166,7 @@ fn retail_an_amphibious_transport_comes_ashore_for_its_passenger() {
         32,
         (0..32).flat_map(|y| (19..32).map(move |x| (x, y))),
     );
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     let boat = sim.spawn_object("LCRF", OWNER, 23, 16, 64, rules).unwrap();
     let gi = sim.spawn_object("E1", OWNER, 15, 16, 64, rules).unwrap();
     assert!(sim.apply_command(
@@ -1464,7 +1473,7 @@ fn retail_a_vehicle_gives_up_on_a_transport_at_sea_that_comes_for_it() {
         32,
         (0..32).flat_map(|y| (19..32).map(move |x| (x, y))),
     );
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     let boat = sim.spawn_object("SAPC", OWNER, 23, 16, 64, rules).unwrap();
     let tank = sim.spawn_object("HTNK", OWNER, 15, 16, 64, rules).unwrap();
     assert!(sim.apply_command(

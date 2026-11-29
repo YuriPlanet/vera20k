@@ -9,6 +9,7 @@ use crate::sim::mission::MissionType;
 use crate::sim::projectile::ProjectileTarget;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "\
 [SuperWeaponTypes]
@@ -82,7 +83,7 @@ fn rules(extra: &str) -> RuleSet {
 
 fn scene(rules: &RuleSet) -> (Simulation, InternedId) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 17);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern("Russians");
     for name in ["Pulse", "Volley"] {
@@ -119,7 +120,8 @@ fn launch(sim: &mut Simulation, rules: &RuleSet, sw: &str, cell: (u16, u16)) -> 
         rules,
         None,
         &mut FrameEffects::default(),
-    )).is_ok()
+    ))
+    .is_ok()
 }
 
 fn mission(sim: &Simulation, id: u64) -> Option<MissionType> {
@@ -385,10 +387,18 @@ fn assert_self_guard_protects(building: &str, upgrade: Option<&str>) {
     let art = IniFile::from_str("[GUARD]\nFoundation=1x1\n[TOWER]\nFoundation=1x1\n");
     let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
-    super::construct_house_supers(&mut sim, &rules, owner, false);
+    super::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        owner,
+        false,
+    );
     let sw = sim.interner.intern("GuardSpecial");
     let host = sim
         .spawn_object_at_height(building, "Americans", 12, 15, 0, 0, &rules)

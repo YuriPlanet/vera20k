@@ -13,7 +13,12 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_threat::refresh_spatial_threat;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::infantry_entry::{InfantryEntryArgs, InfantryEntryClass};
+use crate::sim::temporal::occupant_port_coord;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealRequest, Simulation, UninitContext,
 };
@@ -255,9 +260,8 @@ fn place_garrison_passenger_at_cell(
 /// SellBuilding4580A9 and KillOccupants4585E8 re-read each live vector
 /// slot after earlier callbacks. The enclosing callback retains the building;
 /// native out-of-count stale reads are outside represented safe references.
-fn live_occupant_at(sim: &Simulation, building_id: u64, index: usize) -> Option<u64> {
-    sim.substrate
-        .entities
+fn live_occupant_at(entities: &EntityStore, building_id: u64, index: usize) -> Option<u64> {
+    entities
         .get(building_id)?
         .passenger_role()
         .occupants()
@@ -329,7 +333,7 @@ fn eject_garrison_passengers_at_edges(
     // its live cell callbacks; no-exit removal above does not enter it.
     sim.with_object_placement_scope(|sim| {
         for index in (0..initial_count).rev() {
-            let Some(pax_id) = live_occupant_at(sim, building_id, index) else {
+            let Some(pax_id) = live_occupant_at(&sim.substrate.entities, building_id, index) else {
                 continue;
             };
             if place_garrison_passenger_at_cell(
@@ -399,14 +403,26 @@ pub(crate) fn kill_building_occupants(
     occupants.reset_fire_index();
     let initial_count = occupants.ids().len();
     for index in (0..initial_count).rev() {
-        let Some(id) = live_occupant_at(sim, building_id, index) else {
+        let Some(id) = live_occupant_at(&sim.substrate.entities, building_id, index) else {
             continue;
         };
         if let Some(assaulter) = assaulter {
-            let anim = crate::sim::world::weapon_at_index(sim, context.rules(), assaulter, 0)
-                .and_then(|weapon| weapon.assault_anim.clone());
+            let anim = crate::sim::world::weapon_at_index(
+                &sim.substrate.entities,
+                &sim.interner,
+                context.rules(),
+                assaulter,
+                0,
+            )
+            .and_then(|weapon| weapon.assault_anim.clone());
             if let Some(anim) = anim
-                && let Some(coord) = sim.occupant_port_coord(building_id, index, context.rules())
+                && let Some(coord) = occupant_port_coord(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    building_id,
+                    index,
+                    context.rules(),
+                )
             {
                 sim.spawn_once_anim(
                     &anim,
@@ -467,7 +483,16 @@ pub(crate) fn kill_building_occupants(
             context.effects(),
         );
     }
-    sim.refresh_spatial_threat(building_id, context.rules(), context.terrain());
+    refresh_spatial_threat(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        building_id,
+        context.rules(),
+        context.terrain(),
+    );
 }
 
 /// The one SellBuilding457DE0 owner: sale (0,1), red-health/Unload/Action111
@@ -530,7 +555,16 @@ pub(crate) fn sell_building_occupants(
     }
 
     //SellBuilding4581D6 refreshes after its complete occupant ejection.
-    sim.refresh_spatial_threat(building_id, rules, None);
+    refresh_spatial_threat(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        building_id,
+        rules,
+        None,
+    );
 
     ejected
 }
@@ -601,7 +635,11 @@ pub(crate) mod tests {
 
     /// An unrevealed 2x2 building at (10, 10): the GetCoords SellBuilding
     /// scatters its occupants from.
-    fn insert_garrison_building(sim: &mut Simulation, building_id: u64) {
+    fn insert_garrison_building(
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
+        building_id: u64,
+    ) {
         let mut building = GameEntity::test_default_of_category(
             building_id,
             "CAGAS01",
@@ -614,12 +652,13 @@ pub(crate) mod tests {
             .seldom
             .type_facts
             .set_foundation_for_test("2x2".to_string().into());
-        building.set_type_ref_for_test(sim.interner.intern("CAGAS01"));
-        sim.substrate.entities.insert(building);
+        building.set_type_ref_for_test(interner.intern("CAGAS01"));
+        entities.insert(building);
     }
 
     fn insert_hidden_passenger_with_subcell(
-        sim: &mut Simulation,
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
         stable_id: u64,
         transport_id: u64,
         owner: &str,
@@ -634,12 +673,12 @@ pub(crate) mod tests {
             EntityCategory::Infantry,
         );
         pax.set_sub_cell(sub_cell);
-        pax.set_owner_for_test(sim.interner.intern(owner));
-        pax.set_type_ref_for_test(sim.interner.intern("E1"));
+        pax.set_owner_for_test(interner.intern(owner));
+        pax.set_type_ref_for_test(interner.intern("E1"));
         pax.passenger_role_mut_for_test()
             .set_inside_transport(transport_id, false);
-        sim.substrate.entities.insert(pax);
-        if let Some(building) = sim.substrate.entities.get_mut(transport_id)
+        entities.insert(pax);
+        if let Some(building) = entities.get_mut(transport_id)
             && !building
                 .passenger_role()
                 .occupants()
@@ -655,12 +694,20 @@ pub(crate) mod tests {
     }
 
     fn insert_hidden_passenger(
-        sim: &mut Simulation,
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
         stable_id: u64,
         transport_id: u64,
         owner: &str,
     ) -> u64 {
-        insert_hidden_passenger_with_subcell(sim, stable_id, transport_id, owner, Some(2))
+        insert_hidden_passenger_with_subcell(
+            entities,
+            interner,
+            stable_id,
+            transport_id,
+            owner,
+            Some(2),
+        )
     }
 
     fn insert_live_blocker(sim: &mut Simulation, rules: &RuleSet, rx: u16, ry: u16) {
@@ -673,9 +720,8 @@ pub(crate) mod tests {
             .expect("map infantry spawns");
     }
 
-    fn give_walk_locomotor(sim: &mut Simulation, stable_id: u64) {
-        sim.substrate
-            .entities
+    fn give_walk_locomotor(entities: &mut EntityStore, stable_id: u64) {
+        entities
             .get_mut(stable_id)
             .expect("test entity should exist")
             .locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
@@ -755,7 +801,13 @@ pub(crate) mod tests {
         }
         sim.add_entity_occupancy(building_id);
 
-        insert_hidden_passenger(sim, passenger_id, building_id, "Americans");
+        insert_hidden_passenger(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            passenger_id,
+            building_id,
+            "Americans",
+        );
     }
 
     #[test]
@@ -828,10 +880,10 @@ pub(crate) mod tests {
             pax.lifecycle.set_in_limbo_for_test(false);
             pax.lifecycle.set_cell_marked_for_test(true);
             sim.substrate.entities.insert(pax);
-            give_walk_locomotor(&mut sim, id);
+            give_walk_locomotor(&mut sim.substrate.entities, id);
         }
         let building_id = 9;
-        insert_garrison_building(&mut sim, building_id);
+        insert_garrison_building(&mut sim.substrate.entities, &mut sim.interner, building_id);
         let before = &row["rng_full_before"];
         *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(before["scenario"].as_str().unwrap());
@@ -952,7 +1004,13 @@ pub(crate) mod tests {
             let other = sim.interner.intern("Neutral");
             sim.houses
                 .register(HouseState::new(other, 1, None, false, 0, 10));
-            insert_hidden_passenger(&mut sim, 22, 20, "Neutral");
+            insert_hidden_passenger(
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                22,
+                20,
+                "Neutral",
+            );
             {
                 let cargo = sim
                     .substrate
@@ -966,7 +1024,7 @@ pub(crate) mod tests {
                 cargo.set_fire_index_for_test(4);
             }
             for id in [21, 22] {
-                give_walk_locomotor(&mut sim, id);
+                give_walk_locomotor(&mut sim.substrate.entities, id);
                 let pax = sim.substrate.entities.get_mut(id).unwrap();
                 pax.attack_target.set_for_test(Some(TargetKind::Entity(20)));
                 pax.navigation
@@ -1117,7 +1175,13 @@ pub(crate) mod tests {
         let rules = garrison_edge_rules();
         let mut sim = garrison_map(&rules);
         insert_captured_player_owned_garrison(&mut sim, &rules, 20, 21);
-        insert_hidden_passenger(&mut sim, 22, 20, "Neutral");
+        insert_hidden_passenger(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            22,
+            20,
+            "Neutral",
+        );
         sim.substrate
             .entities
             .get_mut(20)
@@ -1171,7 +1235,13 @@ pub(crate) mod tests {
     fn garrison_exit_probe_uses_first_occupant_only() {
         let rules = garrison_edge_rules();
         let mut sim = garrison_map(&rules);
-        insert_hidden_passenger(&mut sim, 12, 10, "Neutral");
+        insert_hidden_passenger(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            12,
+            10,
+            "Neutral",
+        );
 
         assert_eq!(
             choose_garrison_exit_cell(&sim, &rules, 10, 10, 2, 2, 11),
@@ -1179,7 +1249,13 @@ pub(crate) mod tests {
             "slot 0 drives the scan; a later valid passenger must not be probed"
         );
 
-        insert_hidden_passenger(&mut sim, 11, 10, "Neutral");
+        insert_hidden_passenger(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            11,
+            10,
+            "Neutral",
+        );
         assert_eq!(
             choose_garrison_exit_cell(&sim, &rules, 10, 10, 2, 2, 11),
             Some((12, 12))
@@ -1190,7 +1266,13 @@ pub(crate) mod tests {
     fn garrison_exit_probe_uses_infantry_subcell_entry_predicate() {
         let rules = garrison_edge_rules();
         let mut sim = garrison_map(&rules);
-        insert_hidden_passenger(&mut sim, 11, 10, "Neutral");
+        insert_hidden_passenger(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            11,
+            10,
+            "Neutral",
+        );
         insert_map_infantry(&mut sim, &rules, 12, 12);
 
         assert_eq!(
@@ -1214,17 +1296,35 @@ pub(crate) mod tests {
         let rules = garrison_edge_rules();
         let mut sim = garrison_map(&rules);
         let building_id = 10;
-        insert_garrison_building(&mut sim, building_id);
+        insert_garrison_building(&mut sim.substrate.entities, &mut sim.interner, building_id);
         assert!(matches!(
             sim.reveal_entity_with_rules(building_id, &rules),
             RevealOutcome::Revealed { .. }
         ));
-        let pax1 =
-            insert_hidden_passenger_with_subcell(&mut sim, 11, building_id, "Neutral", Some(4));
-        let pax2 =
-            insert_hidden_passenger_with_subcell(&mut sim, 12, building_id, "Neutral", Some(3));
-        let pax3 =
-            insert_hidden_passenger_with_subcell(&mut sim, 13, building_id, "Neutral", Some(2));
+        let pax1 = insert_hidden_passenger_with_subcell(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            11,
+            building_id,
+            "Neutral",
+            Some(4),
+        );
+        let pax2 = insert_hidden_passenger_with_subcell(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            12,
+            building_id,
+            "Neutral",
+            Some(3),
+        );
+        let pax3 = insert_hidden_passenger_with_subcell(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            13,
+            building_id,
+            "Neutral",
+            Some(2),
+        );
         let rng_before = sim.scenario_rng.state();
 
         assert_eq!(
@@ -1301,7 +1401,7 @@ pub(crate) mod tests {
         let rules = garrison_edge_rules();
         let mut sim = garrison_map(&rules);
         let building_id = 10;
-        insert_garrison_building(&mut sim, building_id);
+        insert_garrison_building(&mut sim.substrate.entities, &mut sim.interner, building_id);
         assert!(matches!(
             sim.reveal_entity_with_rules(building_id, &rules),
             RevealOutcome::Revealed { .. }
@@ -1310,7 +1410,8 @@ pub(crate) mod tests {
             .zip([4, 3, 2])
             .map(|(id, sub)| {
                 insert_hidden_passenger_with_subcell(
-                    &mut sim,
+                    &mut sim.substrate.entities,
+                    &mut sim.interner,
                     id,
                     building_id,
                     "Neutral",
@@ -1566,14 +1667,20 @@ pub(crate) mod tests {
         let rules = garrison_edge_rules();
         let mut sim = garrison_map(&rules);
         let building_id = 50;
-        insert_garrison_building(&mut sim, building_id);
+        insert_garrison_building(&mut sim.substrate.entities, &mut sim.interner, building_id);
         // The fatal prelude ejects from a building still on the map.
         assert!(matches!(
             sim.reveal_entity_with_rules(building_id, &rules),
             RevealOutcome::Revealed { .. }
         ));
-        let passenger_id = insert_hidden_passenger(&mut sim, 51, building_id, "Neutral");
-        give_walk_locomotor(&mut sim, passenger_id);
+        let passenger_id = insert_hidden_passenger(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            51,
+            building_id,
+            "Neutral",
+        );
+        give_walk_locomotor(&mut sim.substrate.entities, passenger_id);
         let mut expected_rng = sim.scenario_rng.clone();
         let _ = expected_rng.next_range_u32_inclusive(0, 4);
 
@@ -1612,12 +1719,18 @@ pub(crate) mod tests {
         let rules = garrison_edge_rules();
         let mut sim = garrison_map(&rules);
         let building_id = 40;
-        insert_garrison_building(&mut sim, building_id);
+        insert_garrison_building(&mut sim.substrate.entities, &mut sim.interner, building_id);
         assert!(matches!(
             sim.reveal_entity_with_rules(building_id, &rules),
             RevealOutcome::Revealed { .. }
         ));
-        let passenger_id = insert_hidden_passenger(&mut sim, 41, building_id, "Neutral");
+        let passenger_id = insert_hidden_passenger(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            41,
+            building_id,
+            "Neutral",
+        );
         block_all_garrison_exit_cells(&mut sim, &rules, 10, 10, 2, 2);
         let rng_before = sim.scenario_rng.state();
 

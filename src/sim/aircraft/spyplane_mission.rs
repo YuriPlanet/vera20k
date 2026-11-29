@@ -27,7 +27,10 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::MissionType;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::aircraft_edge_cell;
+use crate::sim::world::aircraft_house_waypoint_edge;
 use crate::sim::world::edge_cell::Edge;
+use crate::sim::world::refresh_object_sight_border;
 use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
 /// The distance at which Approach turns to Overfly (`0x00415700 CMP
@@ -62,14 +65,21 @@ pub(super) fn approach(
         return frames;
     };
     let target = entity.attack_target.target();
-    let distance = super::target_distance(sim, id, target);
+    let distance = super::target_distance(
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        sim.resolved_terrain.as_ref(),
+        id,
+        target,
+    );
     let range = weapon(sim, id, rules).map(|(range, _)| range);
     match target {
         None => {
             sim.assign_aircraft_destination(id, None, rules, frame_effects);
             super::queue_mission(&mut sim.substrate, id, MissionType::Retreat);
         }
-        Some(target) if super::nav_com_absent(sim, id) => {
+        Some(target) if super::nav_com_absent(&sim.substrate.entities, id) => {
             sim.assign_aircraft_destination(id, Some(target.into()), rules, frame_effects);
         }
         Some(_) => {
@@ -102,11 +112,18 @@ pub(super) fn overfly(
         return OVERFLY_FRAMES;
     };
     let target = entity.attack_target.target();
-    let distance = super::target_distance(sim, id, target);
+    let distance = super::target_distance(
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        sim.resolved_terrain.as_ref(),
+        id,
+        target,
+    );
     if weapon(sim, id, rules).is_some_and(|(range, _)| distance <= range) {
         snapshot(sim, id, rules, false, frame_effects);
     }
-    if super::nav_com_absent(sim, id) {
+    if super::nav_com_absent(&sim.substrate.entities, id) {
         head_for_opposite_edge(sim, id, rules, frame_effects);
     }
     OVERFLY_FRAMES
@@ -134,8 +151,19 @@ fn head_for_opposite_edge(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    let edge = Edge::opposite_edge(sim.aircraft_house_waypoint_edge(id));
-    if let Some((rx, ry)) = sim.aircraft_edge_cell(edge).filter(|&cell| cell != (0, 0)) {
+    let edge = Edge::opposite_edge(aircraft_house_waypoint_edge(
+        &sim.substrate.entities,
+        &sim.houses,
+        id,
+    ));
+    if let Some((rx, ry)) = aircraft_edge_cell(
+        sim.playfield_bounds(),
+        &mut sim.scenario_rng,
+        sim.resolved_terrain.as_ref(),
+        edge,
+    )
+    .filter(|&cell| cell != (0, 0))
+    {
         sim.assign_aircraft_destination(id, Some(NavTargetRef::cell(rx, ry)), rules, frame_effects);
     }
 }
@@ -163,7 +191,16 @@ fn snapshot(
         return;
     };
     sim.refresh_object_sight(id, rules, damage, frame_effects);
-    sim.refresh_object_sight_border(id, UninitContext::new(rules).with_effects(frame_effects));
+    refresh_object_sight_border(
+        &sim.substrate.entities,
+        &sim.session,
+        &mut sim.fog,
+        &sim.houses,
+        &sim.reveal_viewers,
+        &sim.resolved_terrain,
+        id,
+        UninitContext::new(rules).with_effects(frame_effects),
+    );
     if sound
         && let Some(camera) = rules.general.spy_plane_camera.as_deref()
         && let Some(plane) = sim.substrate.entities.get(id)

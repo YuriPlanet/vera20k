@@ -90,9 +90,18 @@
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_state::HouseOutcomeKind;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::sim_frame_upkeep::update_house_anger_and_activation;
+use crate::sim::world::sim_house_ownership::house_by_country_index;
+use crate::sim::world::sim_map_services::publish_trigger_effects;
+use crate::sim::world::world_orders::control_projection;
 use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
 /// Native House cleanup leaves4FC6D0/4FC790/4FC820/4FC8D0 share the
@@ -183,20 +192,30 @@ impl Simulation {
     /// including repeated requests; destruction waits for the House rung.
     /// This producer consumes no RNG and does not flag a match outcome.
     pub fn flag_house_to_die(&mut self, owner: InternedId) -> bool {
-        self.houses
-            .get_mut(&owner)
-            .is_some_and(|house| house.flag_to_die(self.session.binary_frame() as i32))
+        flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner)
     }
+}
 
-    /// `0x005E2BA0`: the human (`+0x1EC`), undefeated (`+0x1F5`) Houses other
-    /// than `owner`.
-    pub(crate) fn other_undefeated_humans(&self, owner: InternedId) -> usize {
-        self.houses
-            .iter()
-            .filter(|(id, house)| **id != owner && house.is_human() && !house.is_defeated())
-            .count()
-    }
+/// HouseClass::Flag_To_Die4FC980, reached at frame zero by LAN
+/// loading timeout684596 ->5DA750 ->5DA86A. Returns the current latch,
+/// including repeated requests; destruction waits for the House rung.
+/// This producer consumes no RNG and does not flag a match outcome.
+pub fn flag_house_to_die(houses: &mut Houses, binary_frame: u32, owner: InternedId) -> bool {
+    houses
+        .get_mut(&owner)
+        .is_some_and(|house| house.flag_to_die(binary_frame as i32))
+}
 
+/// `0x005E2BA0`: the human (`+0x1EC`), undefeated (`+0x1F5`) Houses other
+/// than `owner`.
+pub(crate) fn other_undefeated_humans(houses: &Houses, owner: InternedId) -> usize {
+    houses
+        .iter()
+        .filter(|(id, house)| **id != owner && house.is_human() && !house.is_defeated())
+        .count()
+}
+
+impl Simulation {
     /// The house rung with its defeat pass: see [`Self::house_rung`].
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn check_defeat(
@@ -213,7 +232,15 @@ impl Simulation {
                 None,
             )
             .expect("headless House wait completes immediately");
-        self.queue_commands(generated);
+        crate::sim::world::command_schedule::queue_commands(
+            &self.session,
+            &mut self.pending_commands,
+            &self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+            generated,
+        );
     }
 
     /// House4F9265..4F9302 consumes the private tech-tree request after
@@ -234,7 +261,8 @@ impl Simulation {
             .get_mut(&owner)
             .is_some_and(|house| house.take_tech_recheck())
         {
-            if self.control_projection().local_command_house() == Some(owner) {
+            if control_projection(&self.session, &self.houses).local_command_house() == Some(owner)
+            {
                 for type_id in
                     crate::sim::production::construction_options_for_owner(self, rules, owner)
                 {
@@ -301,7 +329,13 @@ impl Simulation {
                     self.ares_update_toggle_power(owner, rules, frame_effects);
                 }
                 self.assess_house_derived_state(owner, rules, frame_effects);
-                self.update_house_anger_and_activation(owner, rules);
+                update_house_anger_and_activation(
+                    &self.session,
+                    &mut self.house_ai_activation_order_test_trace,
+                    &mut self.houses,
+                    owner,
+                    rules,
+                );
                 self.houses.get(&owner).and_then(|house| {
                     house.pending_outcome(self.session.binary_frame() as i32, outcome_policy)
                 })
@@ -311,7 +345,7 @@ impl Simulation {
                 // before publishing the request and visiting later Houses.
                 // VERA's network state represents every human viewpoint;
                 // only this process's PlayerPtr owns its audio/exit wait.
-                if self.handles_house_outcome_locally(owner) {
+                if handles_house_outcome_locally(&self.session, owner) {
                     frame_effects.consume_prefix_effects(&mut self.trigger_effects);
                     frame_effects.flush_sound(self, rules);
                     if !frame_effects.outcome_wait_complete(owner, kind) {
@@ -323,7 +357,14 @@ impl Simulation {
                     }
                 }
                 self.houses.get_mut(&owner).unwrap().complete_outcome(kind);
-                self.admit_house_outcome(owner, kind);
+                admit_house_outcome(
+                    &self.interner,
+                    &mut self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    owner,
+                    kind,
+                );
             }
             // Original4F87C2..4F87FA runs even on frame zero and before
             // team/EVA/defeat work. Clear1F6 before entering ReceiveDamage.
@@ -358,7 +399,14 @@ impl Simulation {
             // VERA: a Wasm module `Defeat` decision may veto this check
             // (RFC 0001 6f, `sim::ext_modules::decide`).
             if defeat_gate
-                && self.house_holds_nothing(owner, rules)
+                && house_holds_nothing(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    owner,
+                    rules,
+                )
                 && self.module_allows_defeat(rules, owner)
             {
                 self.house_blowup(
@@ -394,148 +442,155 @@ impl Simulation {
         }
         Ok(generated)
     }
+}
 
-    /// House4F865E..4F87BB publishes independent session requests. A later
-    /// House callback may replace PlayerPtr's pending flags, never this fact.
-    fn admit_house_outcome(
-        &mut self,
-        owner: InternedId,
-        kind: crate::sim::house_state::HouseOutcomeKind,
-    ) {
-        use crate::sim::house_state::HouseOutcomeKind;
-        let viewed_house = self.session.current_house();
-        if self.session.watcher() {
-            // Elimination can end the watch when another House's victory
-            // timer matures. Use the shared verdict, including the
-            // Cooperative victory of an eliminated human (4FC5CF..4FC5F1).
-            // A script can finish the followed viewpoint with foes still
-            // alive or under a policy that leaves elimination disabled.
-            let decision = self
-                .session
-                .rule_policy()
-                .uses_elimination_results()
-                .then(|| self.multiplayer_decision())
-                .flatten();
-            let routed = match decision {
-                Some(decision)
-                    if kind == HouseOutcomeKind::Victory || viewed_house == Some(owner) =>
-                {
-                    decision.into_iter().find_map(|(house, won)| {
-                        (Some(house) == viewed_house).then_some(if won {
-                            HouseOutcomeKind::Victory
-                        } else {
-                            HouseOutcomeKind::Defeat
-                        })
+/// House4F865E..4F87BB publishes independent session requests. A later
+/// House callback may replace PlayerPtr's pending flags, never this fact.
+fn admit_house_outcome(
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    owner: InternedId,
+    kind: crate::sim::house_state::HouseOutcomeKind,
+) {
+    use crate::sim::house_state::HouseOutcomeKind;
+    let viewed_house = session.current_house();
+    if session.watcher() {
+        // Elimination can end the watch when another House's victory
+        // timer matures. Use the shared verdict, including the
+        // Cooperative victory of an eliminated human (4FC5CF..4FC5F1).
+        // A script can finish the followed viewpoint with foes still
+        // alive or under a policy that leaves elimination disabled.
+        let decision = session
+            .rule_policy()
+            .uses_elimination_results()
+            .then(|| multiplayer_decision(interner, &*session, alliances, houses))
+            .flatten();
+        let routed = match decision {
+            Some(decision) if kind == HouseOutcomeKind::Victory || viewed_house == Some(owner) => {
+                decision.into_iter().find_map(|(house, won)| {
+                    (Some(house) == viewed_house).then_some(if won {
+                        HouseOutcomeKind::Victory
+                    } else {
+                        HouseOutcomeKind::Defeat
                     })
-                }
-                None if viewed_house == Some(owner) => Some(kind),
-                Some(_) | None => None,
-            };
-            if let Some(outcome) = routed {
-                self.session.admit_outcome(outcome);
-            }
-            return;
-        }
-        if !self.handles_house_outcome_locally(owner) {
-            return;
-        }
-        let house = &self.houses[&owner];
-        let local = if self.outcomes_follow_player_control() {
-            house.is_human() || house.player_control()
-        } else {
-            viewed_house == Some(owner)
-        };
-        let routed = if local {
-            kind
-        } else {
-            match kind {
-                HouseOutcomeKind::Victory => HouseOutcomeKind::Defeat,
-                HouseOutcomeKind::Defeat => HouseOutcomeKind::Victory,
-            }
-        };
-        self.session.admit_outcome(routed);
-    }
-
-    /// The PlayerControl route and its input lock at 0x00684240 apply
-    /// to local outcomes. Lockstep announcements follow the current viewpoint.
-    fn outcomes_follow_player_control(&self) -> bool {
-        !self.session.rule_policy().uses_elimination_results()
-            && !self.session.execution_topology().is_lockstep()
-    }
-
-    /// Native House4F8685/4F87A5 compares PlayerPtr before choosing this
-    /// process's result. Canonical remote network results never choose its
-    /// app route or restart its local Vox timer. Offline routing is unchanged.
-    fn handles_house_outcome_locally(&self, owner: InternedId) -> bool {
-        !self.session.watcher()
-            && (!self.session.execution_topology().is_lockstep()
-                || self.session.current_house() == Some(owner))
-    }
-
-    /// MPlayer_Defeated4FC680/4FC6AC and TAction6DDD77/6DEA37 target
-    /// PlayerPtr in each process. VERA represents all admitted human
-    /// viewpoints in one lockstep world, through the same House flags and
-    /// shared +298 timer; nonhuman House behavior is not broadened.
-    fn outcome_viewpoints(&self) -> Vec<InternedId> {
-        if self.session.execution_topology().is_lockstep() {
-            self.houses
-                .order()
-                .iter()
-                .copied()
-                .filter(|owner| self.houses[owner].is_human())
-                .collect()
-        } else {
-            self.session
-                .current_house()
-                .filter(|owner| self.houses.contains_key(owner))
-                .into_iter()
-                .collect()
-        }
-    }
-    /// The defeat gate's test (`0x004F8E92..0x004F8F77`): a house neither
-    /// defeated nor `MultiplayPassive=` whose counts say it holds nothing.
-    fn house_holds_nothing(&self, owner: InternedId, rules: &RuleSet) -> bool {
-        let Some(house) = self.houses.get(&owner) else {
-            return false;
-        };
-        if house.is_defeated() || house.multiplay_passive() {
-            return false;
-        }
-        // Pure lazy type lookups: retail consumes exactly three entries;
-        // Ares100249B7 consumes the full ordered BaseUnit vector, no allocation.
-        let base_units = rules
-            .general
-            .base_unit_types
-            .iter()
-            .map(|name| self.interner.get(name));
-        let build_refinery_2 = rules
-            .build_refinery_types
-            .get(2)
-            .and_then(|name| self.interner.get(name));
-        !house.tracking().game_alive(
-            rules.ares_form(),
-            self.session.game_options().short_game,
-            base_units,
-            build_refinery_2,
-            |category| {
-                // Native scans Unit/Infantry/Aircraft arrays without mutations.
-                // The existing Foot registry has the same candidate set; its
-                // different inter-class order cannot change this pure boolean.
-                (0..self.substrate.entities.foot_registry_len()).any(|index| {
-                    self.substrate
-                        .entities
-                        .foot_registry_at(index)
-                        .and_then(|id| self.substrate.entities.get(id))
-                        .is_some_and(|entity| {
-                            entity.category() == category
-                                && entity.owner() == owner
-                                && (!entity.in_limbo() || entity.parasite.class().is_some())
-                        })
                 })
-            },
-        )
+            }
+            None if viewed_house == Some(owner) => Some(kind),
+            Some(_) | None => None,
+        };
+        if let Some(outcome) = routed {
+            session.admit_outcome(outcome);
+        }
+        return;
     }
+    if !handles_house_outcome_locally(&*session, owner) {
+        return;
+    }
+    let house = &houses[&owner];
+    let local = if outcomes_follow_player_control(&*session) {
+        house.is_human() || house.player_control()
+    } else {
+        viewed_house == Some(owner)
+    };
+    let routed = if local {
+        kind
+    } else {
+        match kind {
+            HouseOutcomeKind::Victory => HouseOutcomeKind::Defeat,
+            HouseOutcomeKind::Defeat => HouseOutcomeKind::Victory,
+        }
+    };
+    session.admit_outcome(routed);
+}
 
+/// The PlayerControl route and its input lock at 0x00684240 apply
+/// to local outcomes. Lockstep announcements follow the current viewpoint.
+fn outcomes_follow_player_control(session: &ScenarioSession) -> bool {
+    !session.rule_policy().uses_elimination_results() && !session.execution_topology().is_lockstep()
+}
+
+/// Native House4F8685/4F87A5 compares PlayerPtr before choosing this
+/// process's result. Canonical remote network results never choose its
+/// app route or restart its local Vox timer. Offline routing is unchanged.
+fn handles_house_outcome_locally(session: &ScenarioSession, owner: InternedId) -> bool {
+    !session.watcher()
+        && (!session.execution_topology().is_lockstep() || session.current_house() == Some(owner))
+}
+
+/// MPlayer_Defeated4FC680/4FC6AC and TAction6DDD77/6DEA37 target
+/// PlayerPtr in each process. VERA represents all admitted human
+/// viewpoints in one lockstep world, through the same House flags and
+/// shared +298 timer; nonhuman House behavior is not broadened.
+fn outcome_viewpoints(session: &ScenarioSession, houses: &Houses) -> Vec<InternedId> {
+    if session.execution_topology().is_lockstep() {
+        houses
+            .order()
+            .iter()
+            .copied()
+            .filter(|owner| houses[owner].is_human())
+            .collect()
+    } else {
+        session
+            .current_house()
+            .filter(|owner| houses.contains_key(owner))
+            .into_iter()
+            .collect()
+    }
+}
+
+/// The defeat gate's test (`0x004F8E92..0x004F8F77`): a house neither
+/// defeated nor `MultiplayPassive=` whose counts say it holds nothing.
+fn house_holds_nothing(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    owner: InternedId,
+    rules: &RuleSet,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    if house.is_defeated() || house.multiplay_passive() {
+        return false;
+    }
+    // Pure lazy type lookups: retail consumes exactly three entries;
+    // Ares100249B7 consumes the full ordered BaseUnit vector, no allocation.
+    let base_units = rules
+        .general
+        .base_unit_types
+        .iter()
+        .map(|name| interner.get(name));
+    let build_refinery_2 = rules
+        .build_refinery_types
+        .get(2)
+        .and_then(|name| interner.get(name));
+    !house.tracking().game_alive(
+        rules.ares_form(),
+        session.game_options().short_game,
+        base_units,
+        build_refinery_2,
+        |category| {
+            // Native scans Unit/Infantry/Aircraft arrays without mutations.
+            // The existing Foot registry has the same candidate set; its
+            // different inter-class order cannot change this pure boolean.
+            (0..entities.foot_registry_len()).any(|index| {
+                entities
+                    .foot_registry_at(index)
+                    .and_then(|id| entities.get(id))
+                    .is_some_and(|entity| {
+                        entity.category() == category
+                            && entity.owner() == owner
+                            && (!entity.in_limbo() || entity.parasite.class().is_some())
+                    })
+            })
+        },
+    )
+}
+
+impl Simulation {
     /// `HouseClass::MPlayer_Defeated @ 0x004FC0B0`, the represented part:
     /// - the Defeated flag (`+0x1F5`, `0x004FC0C2`);
     /// - for a computer house at `[IQ] MaxIQLevels` under `[AI] Paranoid`,
@@ -575,7 +630,13 @@ impl Simulation {
         // The sidebar part is the app's: PlayerPtr's beacons, command bar and
         // chat mask (0x004FC1BD..0x004FC23E, an observer's too), and the bar's
         // reopening by any defeat that ends the match (0x004FC591..0x004FC59F).
-        let match_decided = self.multiplayer_decision().is_some();
+        let match_decided = multiplayer_decision(
+            &self.interner,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+        )
+        .is_some();
         self.lifecycle_outputs
             .emit(super::LifecycleOutput::MultiplayerHouseDefeated {
                 owner,
@@ -642,7 +703,12 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(decision) = self.multiplayer_decision() else {
+        let Some(decision) = multiplayer_decision(
+            &self.interner,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+        ) else {
             return;
         };
         for (owner, won) in decision {
@@ -658,125 +724,138 @@ impl Simulation {
     /// (MPlayer_Defeated4FC3DE..6B7) flags to win, for the online lobby's
     /// ladder; `None` while the match runs.
     pub fn network_match_winners(&self) -> Option<Vec<InternedId>> {
-        if !self.session.execution_topology().is_lockstep() {
-            return None;
-        }
-        let decision = self.multiplayer_decision()?;
-        Some(
-            decision
-                .into_iter()
-                .filter_map(|(owner, won)| won.then_some(owner))
-                .collect(),
+        network_match_winners(
+            &self.interner,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
         )
     }
+}
 
-    /// VERA: a network match in which every human watches, as VERA's room
-    /// starts while two or more AI play: no House is a human's but an
-    /// observer's. gamemd's rooms never start one.
-    pub(crate) fn network_ai_alone(&self) -> bool {
-        self.session.execution_topology().is_lockstep()
-            && !self.houses.order().iter().any(|owner| {
-                !self.session.is_observer_house(*owner)
-                    && self.houses.get(owner).is_some_and(|house| house.is_human())
-            })
+/// VERA: the human Houses a finished network match's completion
+/// (MPlayer_Defeated4FC3DE..6B7) flags to win, for the online lobby's
+/// ladder; `None` while the match runs.
+pub fn network_match_winners(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+) -> Option<Vec<InternedId>> {
+    if !session.execution_topology().is_lockstep() {
+        return None;
     }
+    let decision = multiplayer_decision(interner, session, alliances, houses)?;
+    Some(
+        decision
+            .into_iter()
+            .filter_map(|(owner, won)| won.then_some(owner))
+            .collect(),
+    )
+}
 
-    /// MPlayer_Defeated4FC3DE..6B7's decision: `None` while hostile
-    /// survivors and a human remain, else each outcome viewpoint and whether
-    /// it wins.
-    fn multiplayer_decision(&self) -> Option<Vec<(InternedId, bool)>> {
-        let alive: Vec<_> = self
-            .houses
-            .order()
-            .iter()
-            .copied()
-            .filter(|owner| {
-                self.houses
-                    .get(owner)
-                    .is_some_and(|house| !house.is_defeated() && !house.multiplay_passive())
-            })
-            .collect();
-        // 0x004FC62C's final human scan checks only Defeated (+0x1F5) before
-        // IsHumanPlayer (+0x1EC) or PlayerControl (+0x1ED), so a living passive
-        // human House counts: VERA's observer keeps a match going while the
-        // person behind it watches. Counted from `alive`, which drops passive
-        // Houses, a watched match ended at the first defeated computer.
-        let living_humans = self
-            .houses
-            .order()
-            .iter()
-            .filter(|owner| {
-                self.houses
-                    .get(owner)
-                    .is_some_and(|house| !house.is_defeated())
-            })
-            .filter(|owner| self.houses[owner].is_controlled_by_human(self.session.rule_policy()))
-            .count();
-        let all_allied = alive.iter().all(|left| {
-            alive.iter().all(|right| {
-                left == right
-                    || (self
-                        .house_alliances
-                        .is_allied(&self.interner, *left, *right)
-                        && self
-                            .house_alliances
-                            .is_allied(&self.interner, *right, *left))
-            })
-        });
-        // VERA: in a match only AI play, no human's defeat ends it; it ends
-        // when one side is left.
-        if !all_allied && alive.len() != 1 && (living_humans != 0 || self.network_ai_alone()) {
-            return None;
-        }
-        // 0x004FC5DD/5EC: both class virtuals return true only for Cooperative
-        // (0x005C4EE0/0x005C4EF0); ordinary 0x005C0E40 returns false. 0x004FC62C's
-        // final human scan intentionally does not filter passive Houses. VERA
-        // projects the factory's shared victory rule through the session.
-        let cooperative_shared_win = self.session.execution_topology().is_lockstep()
-            && self.session.rule_policy().shared_allied_victory()
-            && (all_allied || alive.len() == 1)
-            && self
-                .houses
-                .values()
-                .any(|house| !house.is_defeated() && house.is_human());
-        Some(
-            self.outcome_viewpoints()
-                .into_iter()
-                .map(|owner| {
-                    let won = !self.houses[&owner].is_defeated() || cooperative_shared_win;
-                    (owner, won)
-                })
-                .collect(),
-        )
+/// VERA: a network match in which every human watches, as VERA's room
+/// starts while two or more AI play: no House is a human's but an
+/// observer's. gamemd's rooms never start one.
+pub(crate) fn network_ai_alone(session: &ScenarioSession, houses: &Houses) -> bool {
+    session.execution_topology().is_lockstep()
+        && !houses.order().iter().any(|owner| {
+            !session.is_observer_house(*owner)
+                && houses.get(owner).is_some_and(|house| house.is_human())
+        })
+}
+
+/// MPlayer_Defeated4FC3DE..6B7's decision: `None` while hostile
+/// survivors and a human remain, else each outcome viewpoint and whether
+/// it wins.
+fn multiplayer_decision(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+) -> Option<Vec<(InternedId, bool)>> {
+    let alive: Vec<_> = houses
+        .order()
+        .iter()
+        .copied()
+        .filter(|owner| {
+            houses
+                .get(owner)
+                .is_some_and(|house| !house.is_defeated() && !house.multiplay_passive())
+        })
+        .collect();
+    // 0x004FC62C's final human scan checks only Defeated (+0x1F5) before
+    // IsHumanPlayer (+0x1EC) or PlayerControl (+0x1ED), so a living passive
+    // human House counts: VERA's observer keeps a match going while the
+    // person behind it watches. Counted from `alive`, which drops passive
+    // Houses, a watched match ended at the first defeated computer.
+    let living_humans = houses
+        .order()
+        .iter()
+        .filter(|owner| houses.get(owner).is_some_and(|house| !house.is_defeated()))
+        .filter(|owner| houses[owner].is_controlled_by_human(session.rule_policy()))
+        .count();
+    let all_allied = alive.iter().all(|left| {
+        alive.iter().all(|right| {
+            left == right
+                || (alliances.is_allied(interner, *left, *right)
+                    && alliances.is_allied(interner, *right, *left))
+        })
+    });
+    // VERA: in a match only AI play, no human's defeat ends it; it ends
+    // when one side is left.
+    if !all_allied && alive.len() != 1 && (living_humans != 0 || network_ai_alone(session, houses))
+    {
+        return None;
     }
+    // 0x004FC5DD/5EC: both class virtuals return true only for Cooperative
+    // (0x005C4EE0/0x005C4EF0); ordinary 0x005C0E40 returns false. 0x004FC62C's
+    // final human scan intentionally does not filter passive Houses. VERA
+    // projects the factory's shared victory rule through the session.
+    let cooperative_shared_win = session.execution_topology().is_lockstep()
+        && session.rule_policy().shared_allied_victory()
+        && (all_allied || alive.len() == 1)
+        && houses
+            .values()
+            .any(|house| !house.is_defeated() && house.is_human());
+    Some(
+        outcome_viewpoints(session, houses)
+            .into_iter()
+            .map(|owner| {
+                let won = !houses[&owner].is_defeated() || cooperative_shared_win;
+                (owner, won)
+            })
+            .collect(),
+    )
+}
 
-    /// FlagWin4FCA5C..E7 /FlagLose4FCC45..D0 apply MaxAhead and then align
-    /// the signed wrapping absolute expiry to ten frames. CdTimer owns the
-    /// paused-sentinel and negative-duration semantics used by both bodies.
-    fn outcome_savour_frames(&self, rules: &RuleSet) -> i32 {
-        let duration =
-            crate::rules::ruleset::native_minutes_to_frames(rules.general.savour_delay_minutes);
-        // Native applies this for any GameMode other than 0 or 5 (4FCA5C..6C).
-        // Only LAN/WOL admit a MaxAhead; the other raw modes are unreachable.
-        if !self.session.execution_topology().is_lockstep() {
-            return duration;
-        }
-        let frame = self.session.binary_frame() as i32;
-        let remaining = crate::sim::timer::CdTimer::started(frame, duration).remaining(frame);
-        let ahead = self
-            .session
-            .network_max_ahead_frames()
-            .expect("network mode has admitted timing");
-        let remaining = if remaining <= ahead {
-            crate::sim::timer::CdTimer::started(frame, ahead).remaining(frame)
-        } else {
-            remaining
-        };
-        (frame.wrapping_add(remaining).wrapping_add(9) / 10)
-            .wrapping_mul(10)
-            .wrapping_sub(frame)
+/// FlagWin4FCA5C..E7 /FlagLose4FCC45..D0 apply MaxAhead and then align
+/// the signed wrapping absolute expiry to ten frames. CdTimer owns the
+/// paused-sentinel and negative-duration semantics used by both bodies.
+fn outcome_savour_frames(session: &ScenarioSession, rules: &RuleSet) -> i32 {
+    let duration =
+        crate::rules::ruleset::native_minutes_to_frames(rules.general.savour_delay_minutes);
+    // Native applies this for any GameMode other than 0 or 5 (4FCA5C..6C).
+    // Only LAN/WOL admit a MaxAhead; the other raw modes are unreachable.
+    if !session.execution_topology().is_lockstep() {
+        return duration;
     }
+    let frame = session.binary_frame() as i32;
+    let remaining = crate::sim::timer::CdTimer::started(frame, duration).remaining(frame);
+    let ahead = session
+        .network_max_ahead_frames()
+        .expect("network mode has admitted timing");
+    let remaining = if remaining <= ahead {
+        crate::sim::timer::CdTimer::started(frame, ahead).remaining(frame)
+    } else {
+        remaining
+    };
+    (frame.wrapping_add(remaining).wrapping_add(9) / 10)
+        .wrapping_mul(10)
+        .wrapping_sub(frame)
+}
 
+impl Simulation {
     /// `HouseClass::Flag_To_Win4FC9E0`, shared campaign/multiplayer path.
     /// +298 is the same timer AllowWin Tags and Flag_To_Die mutate;
     /// action67's argument1 preserves it. Native minutes conversion and
@@ -788,7 +867,7 @@ impl Simulation {
         skip_timer: bool,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let savour = self.outcome_savour_frames(rules);
+        let savour = outcome_savour_frames(&self.session, rules);
         let accepted = self.houses.get_mut(&owner).is_some_and(|house| {
             house.accept_win_result(self.session.binary_frame() as i32, savour, skip_timer)
         });
@@ -813,7 +892,7 @@ impl Simulation {
         skip_timer: bool,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let savour = self.outcome_savour_frames(rules);
+        let savour = outcome_savour_frames(&self.session, rules);
         let accepted = self.houses.get_mut(&owner).is_some_and(|house| {
             house.accept_lose_result(self.session.binary_frame() as i32, savour, skip_timer)
         });
@@ -840,7 +919,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let follow_player_control = self.outcomes_follow_player_control();
+        let follow_player_control = outcomes_follow_player_control(&self.session);
         let announce = if follow_player_control {
             self.houses
                 .get(&owner)
@@ -853,12 +932,15 @@ impl Simulation {
         }
         if follow_player_control {
             let was_locked = self.session.lock_input();
-            self.publish_trigger_effects(vec![
-                crate::sim::trigger_runtime::TriggerEffect::InputLockChanged {
-                    locked: true,
-                    was_locked,
-                },
-            ]);
+            publish_trigger_effects(
+                &mut self.trigger_effects,
+                vec![
+                    crate::sim::trigger_runtime::TriggerEffect::InputLockChanged {
+                        locked: true,
+                        was_locked,
+                    },
+                ],
+            );
         }
         // VERA watching: on the observer's sidebar a watcher takes no side,
         // so the House it stands in has no verdict to say to it.
@@ -887,7 +969,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let mut handled = false;
-        for owner in self.outcome_viewpoints() {
+        for owner in outcome_viewpoints(&self.session, &self.houses) {
             let (kind, skip_timer) = match request {
                 PlayerOutcomeRequest::Country {
                     country_index,
@@ -965,12 +1047,27 @@ impl Simulation {
     /// AllToCheer input (`0x00730F30`), the command-bar opener (`0x006D08F5`)
     /// and local planning admission (`0x00731A50`).
     pub fn local_player_defeated(&self) -> bool {
-        self.session
-            .current_house()
-            .and_then(|house| self.houses.get(&house))
-            .is_some_and(|house| house.is_defeated())
+        local_player_defeated(&self.session, &self.houses)
     }
+}
 
+/// Session `+0x300` (`0x00A8B538`), written when the current house is
+/// defeated (`0x004FC205`; the other writer, `0x005C3ABE`, is the
+/// cooperative mode's). VERA reads it as the current house's Defeated
+/// flag, which only [`Self::mplayer_defeated`] sets. Its readers here are
+/// the House radar recheck (`0x004F84FB`), the Lightning Storm's outages
+/// (`0x00539FE0`), the superweapon EVA lines (`0x004468DA`, `0x006CCCF0`
+/// and the other `SuperClass::Launch` cases), selection navigation,
+/// AllToCheer input (`0x00730F30`), the command-bar opener (`0x006D08F5`)
+/// and local planning admission (`0x00731A50`).
+pub fn local_player_defeated(session: &ScenarioSession, houses: &Houses) -> bool {
+    session
+        .current_house()
+        .and_then(|house| houses.get(&house))
+        .is_some_and(|house| house.is_defeated())
+}
+
+impl Simulation {
     /// HouseClass cleanup4FC6D0/4FC790/4FC820/4FC8D0. Original Steam
     ///gamemd; tools/spatial_oracle/house_blowup_all is the oracle.
     /// One owner for defeat and trigger119..122, including limbo/RTTI/Naval
@@ -991,7 +1088,16 @@ impl Simulation {
         let mut last = None;
         while ordinal < self.substrate.entities.techno_registry_len() {
             let id = self.substrate.entities.techno_registry_at(ordinal).unwrap();
-            if !self.blown_up_with(id, house, subset, rules) || last == Some(id) {
+            if !blown_up_with(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                house,
+                subset,
+                rules,
+            ) || last == Some(id)
+            {
                 ordinal += 1;
                 continue;
             }
@@ -1111,191 +1217,221 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// Blowup_All's predicate (`0x004FC6F1..0x004FC731`) for one Techno:
-    /// its original owner (`TechnoClass::GetOriginalOwner @ 0x0070F820`) is
-    /// `house`. Only a unit-controlled captive owned elsewhere can substitute
-    /// a Civilian-side original owner and escape this sweep.
-    fn blown_up_with(
-        &mut self,
-        id: u64,
-        house: InternedId,
-        subset: HouseBlowupSubset,
-        rules: &RuleSet,
-    ) -> bool {
-        if self.techno_original_owner(id) != Some(house) {
+/// Blowup_All's predicate (`0x004FC6F1..0x004FC731`) for one Techno:
+/// its original owner (`TechnoClass::GetOriginalOwner @ 0x0070F820`) is
+/// `house`. Only a unit-controlled captive owned elsewhere can substitute
+/// a Civilian-side original owner and escape this sweep.
+fn blown_up_with(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    id: u64,
+    house: InternedId,
+    subset: HouseBlowupSubset,
+    rules: &RuleSet,
+) -> bool {
+    if techno_original_owner(&*entities, id) != Some(house) {
+        return false;
+    }
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if subset != HouseBlowupSubset::All {
+        //4FC7C3/4FC857/4FC907: typed cleanup excludes limbo, not dead
+        //or unmarked objects. Building RTTI is6; other Technos use the
+        //production type's native Naval read, even Aircraft/Infantry.
+        if entity.lifecycle.in_limbo() {
             return false;
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if subset != HouseBlowupSubset::All {
-            //4FC7C3/4FC857/4FC907: typed cleanup excludes limbo, not dead
-            //or unmarked objects. Building RTTI is6; other Technos use the
-            //production type's native Naval read, even Aircraft/Infantry.
-            if entity.lifecycle.in_limbo() {
-                return false;
+        let building = entity.category() == crate::map::entities::EntityCategory::Structure;
+        return match subset {
+            HouseBlowupSubset::Buildings => building,
+            HouseBlowupSubset::Land | HouseBlowupSubset::Naval => {
+                !building
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|t| t.naval == (subset == HouseBlowupSubset::Naval))
             }
-            let building = entity.category() == crate::map::entities::EntityCategory::Structure;
-            return match subset {
-                HouseBlowupSubset::Buildings => building,
-                HouseBlowupSubset::Land | HouseBlowupSubset::Naval => {
-                    !building
-                        && self
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|t| t.naval == (subset == HouseBlowupSubset::Naval))
-                }
-                HouseBlowupSubset::All => unreachable!(),
-            };
-        }
-        let owner = entity.owner();
-        let Some(controller) = entity.seldom.mind_control.controller() else {
-            //4FC715 jumps to4FC727 when +2C0 is null. Trigger House control
-            //uses +2CC/+2E0, so the current Owner can differ from `house`.
-            return true;
+            HouseBlowupSubset::All => unreachable!(),
         };
-        // CaptureManagerClass::GetOriginalOwner @ 0x004722F0 (null without a
-        // node).
-        if owner == house {
-            return true;
-        }
-        !self.set_original_owner_to_civilian(controller, id, rules)
     }
-
-    /// TechnoGetOriginalOwner70F820: MindControlledBy's CaptureManager is
-    /// read before the current Owner. No manager node means native NULL.
-    /// Trigger transfers retain +2CC/+2E0 independently; an ordinary capture
-    /// clears +2E0 without clearing +2CC, so this can legitimately return None.
-    pub(crate) fn techno_original_owner(&self, id: u64) -> Option<InternedId> {
-        let entity = self.substrate.entities.get(id)?;
-        if let Some(controller) = entity.seldom.mind_control.controller() {
-            self.substrate
-                .entities
-                .get(controller)?
-                .capture_manager
-                .as_ref()?
-                .original_owner(id)
-        } else if entity.seldom.mind_control.house_controller().is_some() {
-            entity.seldom.mind_control.house_original_owner()
-        } else {
-            Some(entity.owner())
-        }
+    let owner = entity.owner();
+    let Some(controller) = entity.seldom.mind_control.controller() else {
+        //4FC715 jumps to4FC727 when +2C0 is null. Trigger House control
+        //uses +2CC/+2E0, so the current Owner can differ from `house`.
+        return true;
+    };
+    // CaptureManagerClass::GetOriginalOwner @ 0x004722F0 (null without a
+    // node).
+    if owner == house {
+        return true;
     }
+    !set_original_owner_to_civilian(entities, interner, houses, controller, id, rules)
+}
 
-    /// Whether `house`'s HouseType side (`[house+0x34]+0xBC`) equals
-    /// `SideClass::Find_Index("Civilian")` (`0x006A46D0`). `Can_Ally` asks it
-    /// of the other house (`0x00501581`); [`Self::civilian_side_house`] of
-    /// each house in turn. No caller guards Find_Index's -1, and a HouseType
-    /// outside every `[Sides]` list keeps its constructor's -1, so without a
-    /// `Civilian` side a sideless type matches (native row
-    /// `missing_side_matches_negative_one_house`,
-    /// `tools/garrison_oracle/allegiance.json`). `HouseState::side_index` is
-    /// not asked: its fallbacks name a side for a country without one.
-    pub(crate) fn house_type_is_civilian(&self, house: InternedId, rules: &RuleSet) -> bool {
-        self.houses.get(&house).is_some_and(|state| {
-            rules.country_side_index(self.interner.resolve(state.house_type_id()))
-                == rules.side_index("Civilian")
-        })
+/// TechnoGetOriginalOwner70F820: MindControlledBy's CaptureManager is
+/// read before the current Owner. No manager node means native NULL.
+/// Trigger transfers retain +2CC/+2E0 independently; an ordinary capture
+/// clears +2E0 without clearing +2CC, so this can legitimately return None.
+pub(crate) fn techno_original_owner(entities: &EntityStore, id: u64) -> Option<InternedId> {
+    let entity = entities.get(id)?;
+    if let Some(controller) = entity.seldom.mind_control.controller() {
+        entities
+            .get(controller)?
+            .capture_manager
+            .as_ref()?
+            .original_owner(id)
+    } else if entity.seldom.mind_control.house_controller().is_some() {
+        entity.seldom.mind_control.house_original_owner()
+    } else {
+        Some(entity.owner())
     }
+}
 
-    /// The first house in HouseClass::Array order whose type is of the
-    /// `Civilian` side ([`Self::house_type_is_civilian`]). Five native callers
-    /// walk the array this way: AI trigger condition 7 (`0x0041ECB5`),
-    /// `SetOriginalOwnerToCivilian` (`0x00472341`), AnimClass::AI's
-    /// MakeInfantry owner (`0x004249A7`), `CheckAutoSellOrCivilian`
-    /// (`0x0045823D`) and FreeSlaves (`0x006B0B0B`).
-    pub(crate) fn civilian_side_house(&self, rules: &RuleSet) -> Option<InternedId> {
-        self.houses
-            .order()
-            .iter()
-            .copied()
-            .find(|&owner| self.house_type_is_civilian(owner, rules))
-    }
+/// Whether `house`'s HouseType side (`[house+0x34]+0xBC`) equals
+/// `SideClass::Find_Index("Civilian")` (`0x006A46D0`). `Can_Ally` asks it
+/// of the other house (`0x00501581`); [`Self::civilian_side_house`] of
+/// each house in turn. No caller guards Find_Index's -1, and a HouseType
+/// outside every `[Sides]` list keeps its constructor's -1, so without a
+/// `Civilian` side a sideless type matches (native row
+/// `missing_side_matches_negative_one_house`,
+/// `tools/garrison_oracle/allegiance.json`). `HouseState::side_index` is
+/// not asked: its fallbacks name a side for a country without one.
+pub(crate) fn house_type_is_civilian(
+    interner: &StringInterner,
+    houses: &Houses,
+    house: InternedId,
+    rules: &RuleSet,
+) -> bool {
+    houses.get(&house).is_some_and(|state| {
+        rules.country_side_index(interner.resolve(state.house_type_id()))
+            == rules.side_index("Civilian")
+    })
+}
 
+/// The first house in HouseClass::Array order whose type is of the
+/// `Civilian` side ([`Self::house_type_is_civilian`]). Five native callers
+/// walk the array this way: AI trigger condition 7 (`0x0041ECB5`),
+/// `SetOriginalOwnerToCivilian` (`0x00472341`), AnimClass::AI's
+/// MakeInfantry owner (`0x004249A7`), `CheckAutoSellOrCivilian`
+/// (`0x0045823D`) and FreeSlaves (`0x006B0B0B`).
+pub(crate) fn civilian_side_house(
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+) -> Option<InternedId> {
+    houses
+        .order()
+        .iter()
+        .copied()
+        .find(|&owner| house_type_is_civilian(interner, houses, owner, rules))
+}
+
+impl Simulation {
     /// [`Self::civilian_side_house`] for `CheckAutoSellOrCivilian`, which
     /// every garrisonable civilian building asks in its turn: inside the
     /// object pass the walk's answer is remembered ([`CivilianSideHouse`]).
     pub(crate) fn civilian_side_house_in_pass(&mut self, rules: &RuleSet) -> Option<InternedId> {
-        let key = (rules.serial(), self.houses.len());
-        let memo = &self.civilian_house_memo;
-        if let Some((_, house)) = memo.answer.filter(|&(walked, _)| walked == key) {
-            debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
-                    || house == self.civilian_side_house(rules),
-                "the remembered Civilian-side house is current"
-            );
-            return house;
-        }
-        let house = self.civilian_side_house(rules);
-        let memo = &mut self.civilian_house_memo;
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            memo.walks += 1;
-        }
-        if memo.remembering {
-            memo.answer = Some((key, house));
-        }
-        house
+        civilian_side_house_in_pass(
+            &self.interner,
+            &self.houses,
+            &mut self.civilian_house_memo,
+            rules,
+        )
     }
+}
 
-    /// Installed Ares `HouseExt::GetHouseKind`10021310, the resolver Phobos'
-    /// `HouseExt::GetHouseKind` shares. The random permission is the consumer's:
-    /// KillDriver10052C31 and UnitDelivery pass it clear (`random_house` None),
-    /// while Phobos' animation-owner tail supplies its Scenario draw. Keep the
-    /// native distinction between a missing invoker/killer/victim (fallback)
-    /// and missing named houses (NULL).
-    pub(crate) fn house_kind(
-        &self,
-        selector: crate::rules::ares_warhead::HouseSelector,
-        fallback: Option<InternedId>,
-        invoker: Option<InternedId>,
-        killer: Option<InternedId>,
-        victim: Option<InternedId>,
-        rules: &RuleSet,
-        random_house: Option<InternedId>,
-    ) -> Option<InternedId> {
-        use crate::rules::ares_warhead::HouseSelector;
-        match selector {
-            HouseSelector::Default => fallback,
-            HouseSelector::Random => random_house.or(fallback),
-            HouseSelector::Invoker => invoker.or(fallback),
-            HouseSelector::Killer => killer.or(fallback),
-            HouseSelector::Victim => victim.or(fallback),
-            HouseSelector::Civilian => self.civilian_side_house(rules),
-            HouseSelector::Special | HouseSelector::Neutral => {
-                let name = if selector == HouseSelector::Special {
-                    "Special"
-                } else {
-                    "Neutral"
-                };
-                self.house_by_country_index(rules.country_index(name)?, rules)
-            }
-        }
+/// [`Self::civilian_side_house`] for `CheckAutoSellOrCivilian`, which
+/// every garrisonable civilian building asks in its turn: inside the
+/// object pass the walk's answer is remembered ([`CivilianSideHouse`]).
+pub(crate) fn civilian_side_house_in_pass(
+    interner: &StringInterner,
+    houses: &Houses,
+    civilian_house_memo: &mut crate::sim::world::house_defeat::CivilianSideHouse,
+    rules: &RuleSet,
+) -> Option<InternedId> {
+    let key = (rules.serial(), houses.len());
+    let memo = &*civilian_house_memo;
+    if let Some((_, house)) = memo.answer.filter(|&(walked, _)| walked == key) {
+        debug_assert!(
+            !crate::sim::touch_log::live_read_check_enabled()
+                || house == civilian_side_house(interner, houses, rules),
+            "the remembered Civilian-side house is current"
+        );
+        return house;
     }
+    let house = civilian_side_house(interner, houses, rules);
+    let memo = &mut *civilian_house_memo;
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        memo.walks += 1;
+    }
+    if memo.remembering {
+        memo.answer = Some((key, house));
+    }
+    house
+}
 
-    /// `CaptureManagerClass::SetOriginalOwnerToCivilian @ 0x00472330`: the
-    /// first house in HouseClass::Array order whose side is `Civilian`
-    /// (`0x006A46D0`) becomes the victim's original owner in every node of
-    /// the controller's manager. False when no such house exists.
-    fn set_original_owner_to_civilian(
-        &mut self,
-        controller: u64,
-        victim: u64,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(civilian) = self.civilian_side_house(rules) else {
-            return false;
-        };
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(controller)
-            .and_then(|controller| controller.capture_manager.as_mut())
-        {
-            manager.set_original_owner(victim, civilian);
+/// Installed Ares `HouseExt::GetHouseKind`10021310, the resolver Phobos'
+/// `HouseExt::GetHouseKind` shares. The random permission is the consumer's:
+/// KillDriver10052C31 and UnitDelivery pass it clear (`random_house` None),
+/// while Phobos' animation-owner tail supplies its Scenario draw. Keep the
+/// native distinction between a missing invoker/killer/victim (fallback)
+/// and missing named houses (NULL).
+pub(crate) fn house_kind(
+    interner: &StringInterner,
+    houses: &Houses,
+    selector: crate::rules::ares_warhead::HouseSelector,
+    fallback: Option<InternedId>,
+    invoker: Option<InternedId>,
+    killer: Option<InternedId>,
+    victim: Option<InternedId>,
+    rules: &RuleSet,
+    random_house: Option<InternedId>,
+) -> Option<InternedId> {
+    use crate::rules::ares_warhead::HouseSelector;
+    match selector {
+        HouseSelector::Default => fallback,
+        HouseSelector::Random => random_house.or(fallback),
+        HouseSelector::Invoker => invoker.or(fallback),
+        HouseSelector::Killer => killer.or(fallback),
+        HouseSelector::Victim => victim.or(fallback),
+        HouseSelector::Civilian => civilian_side_house(interner, houses, rules),
+        HouseSelector::Special | HouseSelector::Neutral => {
+            let name = if selector == HouseSelector::Special {
+                "Special"
+            } else {
+                "Neutral"
+            };
+            house_by_country_index(interner, houses, rules.country_index(name)?, rules)
         }
-        true
     }
+}
+
+/// `CaptureManagerClass::SetOriginalOwnerToCivilian @ 0x00472330`: the
+/// first house in HouseClass::Array order whose side is `Civilian`
+/// (`0x006A46D0`) becomes the victim's original owner in every node of
+/// the controller's manager. False when no such house exists.
+fn set_original_owner_to_civilian(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    controller: u64,
+    victim: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(civilian) = civilian_side_house(interner, houses, rules) else {
+        return false;
+    };
+    if let Some(manager) = entities
+        .get_mut(controller)
+        .and_then(|controller| controller.capture_manager.as_mut())
+    {
+        manager.set_original_owner(victim, civilian);
+    }
+    true
 }
 
 #[cfg(any(test, feature = "test-support"))]

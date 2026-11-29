@@ -2,6 +2,8 @@
 //! retaliation order, grudges and the managers that block it.
 
 use super::*;
+use crate::sim::anim_class::present_effect_anims;
+use crate::sim::native_identity::next_native_runtime_id;
 
 /// One hit from `source` (an unarmed tank `source_cells` west of the victim)
 /// on a VICTIM tank, through the production receiver. Returns whether the
@@ -525,7 +527,14 @@ fn gsi_04_07_should_retaliate_world_refusals() {
     // `0x00708A2C..0x00708A54`: a member of a `Suicide=` team.
     for suicide in [false, true] {
         let (mut sim, rules) = tank(false);
-        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[GATE_VICTIM], suicide, false);
+        crate::sim::team_script_vm::join_team_for_test(
+            &sim.substrate.entities,
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &[GATE_VICTIM],
+            suicide,
+            false,
+        );
         assert_eq!(
             should_retaliate(&sim, &rules, GATE_VICTIM, GATE_SOURCE),
             !suicide,
@@ -1252,7 +1261,7 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
     )))
     .expect("damage-Smoke receiver fixture");
     let mut sim = crate::sim::world::Simulation::new();
-    sim.present_effect_anims();
+    present_effect_anims(&mut sim.effect_anims);
     let source = sim
         .spawn_object("SOURCE", "SourceHouse", 6, 5, 0, &rules)
         .unwrap();
@@ -1306,7 +1315,7 @@ fn a_match_presents_picture_only_damage_smoke_linked_to_its_owner() {
 
     let (rules, mut sim, source, victim) = smoke_receiver("");
     let order = sim.live_object_order_snapshot();
-    let unique = sim.next_native_runtime_id();
+    let unique = next_native_runtime_id(&mut sim.native_unique_ids);
     let scenario = sim.scenario_rng.logical_state();
     smoke_hit(&rules, &mut sim, source, victim, 60);
     assert_eq!(slot(&sim, victim), None, "+0x310 stays empty");
@@ -1323,7 +1332,10 @@ fn a_match_presents_picture_only_damage_smoke_linked_to_its_owner() {
     assert_eq!(systems.presented_damage_smoke(victim), Some(smoke));
     assert!(systems.is_empty(), "no shared system");
     assert_eq!(sim.live_object_order_snapshot(), order);
-    assert_eq!(sim.next_native_runtime_id(), unique + 1);
+    assert_eq!(
+        next_native_runtime_id(&mut sim.native_unique_ids),
+        unique + 1
+    );
     assert_eq!(sim.scenario_rng.logical_state(), scenario);
 
     // 120 to 70 of 300, under ConditionRed's 75: a hit that would smoke.

@@ -114,7 +114,7 @@ pub(crate) fn launch(
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
     super::spawn_cell_anim(
@@ -138,7 +138,9 @@ pub(crate) fn launch(
 
     let mut curtained = 0;
     for (x, y) in native_cells_3x3(target_rx, target_ry) {
-        let Some(((rx, ry), layer)) = selected_cell_list(sim, x, y) else {
+        let Some(((rx, ry), layer)) =
+            selected_cell_list(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy, x, y)
+        else {
             continue;
         };
         let mut next = sim
@@ -168,7 +170,13 @@ pub(crate) fn launch(
                 );
                 curtained += 1;
             }
-            next = live_successor(sim, id, (rx, ry), layer);
+            next = live_successor(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                id,
+                (rx, ry),
+                layer,
+            );
         }
     }
 
@@ -254,7 +262,13 @@ pub(crate) fn at_waypoint(
                     frame_effects,
                 );
             }
-            next = live_successor(sim, id, cell, layer);
+            next = live_successor(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                id,
+                cell,
+                layer,
+            );
         }
     }
     true

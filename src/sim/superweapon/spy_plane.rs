@@ -110,7 +110,7 @@ pub(super) fn ares_launch(
     cell: (u16, u16),
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return;
     }
     let Some(spy_plane) = rules

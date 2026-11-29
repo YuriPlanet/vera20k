@@ -4,7 +4,17 @@
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::sim_state_access::install_session_admission;
 use crate::sim::world::tests::{gsi_04_07_wall_sell_rules, gsi_04_07_wall_sell_seed_houses};
+use crate::sim::world::world_commands::decode_native_command_record;
+use crate::sim::world::world_commands::encode_archive_record;
+use crate::sim::world::world_commands::encode_megamission_record;
+use crate::sim::world::world_commands::encode_scatter_record;
+use crate::sim::world::world_commands::encode_sell_wall_at_cell_record;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 
 #[test]
@@ -51,8 +61,7 @@ fn gsi_04_07_wall_sell_raw_lockstep_replay_converges_with_semantic_execution() {
     );
 
     let (mut raw, raw_rules, raw_overlays, raw_receiver) = seeded_world();
-    let issued = raw
-        .encode_sell_wall_at_cell_record(raw_receiver, 1, 1)
+    let issued = encode_sell_wall_at_cell_record(&raw.session, &raw.houses, raw_receiver, 1, 1)
         .expect("registered receiver encodes");
     let replay = crate::sim::replay::NativeReplay {
         header: crate::sim::replay::NativeReplayHeader::new(1, "wall.map"),
@@ -94,14 +103,26 @@ fn gsi_04_07_wall_sell_raw_lockstep_replay_converges_with_semantic_execution() {
     .encode()
     .unwrap();
     assert!(
-        raw.decode_native_command_record(&invalid_house, raw.session.tick())
-            .is_none()
+        decode_native_command_record(
+            &raw.substrate.entities,
+            &raw.session,
+            &raw.houses,
+            &invalid_house,
+            raw.session.tick()
+        )
+        .is_none()
     );
     let invalid_opcode =
         crate::sim::command::CommandRecord::encode(0x16, 1, 0, &[1, 0, 1, 0]).unwrap();
     assert!(
-        raw.decode_native_command_record(&invalid_opcode, raw.session.tick())
-            .is_none()
+        decode_native_command_record(
+            &raw.substrate.entities,
+            &raw.session,
+            &raw.houses,
+            &invalid_opcode,
+            raw.session.tick()
+        )
+        .is_none()
     );
 }
 
@@ -118,7 +139,7 @@ fn wall_sale_respects_the_admitted_player_control_rule_in_skirmish() {
 
     let mode = ScenarioGameMode::Skirmish;
     let stock = mode.stock_rule_policy(None);
-    sim.install_session_admission(mode, None, stock);
+    install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, stock);
     let sell = |sim: &mut Simulation| {
         sim.sell_wall_at_cell(
             receiver.into(),
@@ -132,7 +153,13 @@ fn wall_sale_respects_the_admitted_player_control_rule_in_skirmish() {
         )
     };
     assert!(!sell(&mut sim));
-    sim.install_session_admission(mode, None, stock.with_counts_player_control_as_human(true));
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        mode,
+        None,
+        stock.with_counts_player_control_as_human(true),
+    );
     assert!(sell(&mut sim));
 }
 
@@ -153,9 +180,14 @@ fn gsi_04_07_wall_sell_raw_signed_linear_coordinates_use_canonical_cell() {
         }
         .encode()
         .expect("wall-sale record");
-        let envelope = sim
-            .decode_native_command_record(&record, sim.session.tick())
-            .expect("registered receiver decodes");
+        let envelope = decode_native_command_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &record,
+            sim.session.tick(),
+        )
+        .expect("registered receiver decodes");
         let receiver = sim.interner.resolve(envelope.owner).to_string();
         (sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(None),
@@ -164,7 +196,8 @@ fn gsi_04_07_wall_sell_raw_signed_linear_coordinates_use_canonical_cell() {
             rules,
             Some(overlays),
             &mut crate::sim::world::FrameEffects::default(),
-        )).is_ok()
+        ))
+        .is_ok()
     }
 
     let (rules, overlays) = gsi_04_07_wall_sell_rules(false, false);
@@ -220,8 +253,8 @@ fn combat_scene() -> (Simulation, RuleSet, u64, u64, u64) {
     ))
     .unwrap();
     let mut sim = Simulation::with_seed(0x0064_dab0);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     for (index, (name, human)) in [("Local", true), ("Enemy", false)].into_iter().enumerate() {
         let owner = sim.interner.intern(name);
         sim.houses
@@ -255,10 +288,29 @@ fn combat_scene() -> (Simulation, RuleSet, u64, u64, u64) {
             })
         })
         .collect();
-    sim.install_resolved_terrain_for_new_map(
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
         crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(64, 64, cells),
     );
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 16,
         off_fc: -64,
@@ -334,14 +386,32 @@ fn two_instance_multiplayer_checksums_match_every_frame_and_catch_a_desync() {
         let mut live_commands = Vec::new();
         if let Some(order) = orders(native_frame) {
             let record = match order {
-                Command::Scatter { entity_id } => raw.encode_scatter_record(local, entity_id),
-                ref megamission => raw.encode_megamission_record(local, megamission),
+                Command::Scatter { entity_id } => encode_scatter_record(
+                    &raw.substrate.entities,
+                    &raw.session,
+                    &raw.houses,
+                    local,
+                    entity_id,
+                ),
+                ref megamission => encode_megamission_record(
+                    &raw.substrate.entities,
+                    &raw.session,
+                    &raw.houses,
+                    local,
+                    megamission,
+                ),
             }
             .expect("the scene's orders have native records");
             let semantic = CommandEnvelope::new(local, execute_tick, order);
             assert_eq!(
-                raw.decode_native_command_record(&record, execute_tick)
-                    .as_ref(),
+                decode_native_command_record(
+                    &raw.substrate.entities,
+                    &raw.session,
+                    &raw.houses,
+                    &record,
+                    execute_tick
+                )
+                .as_ref(),
                 Some(&semantic),
                 "frame {native_frame}"
             );
@@ -401,18 +471,26 @@ fn a_peer_order_onto_a_cell_off_the_map_is_executed_and_play_goes_on() {
     let (mut sim, rules, actor, guard, enemy) = combat_scene();
     let local = sim.interner.get("Local").unwrap();
     let decoded = |sim: &Simulation, record| {
-        sim.decode_native_command_record(&record, sim.session.tick() + 1)
-            .map(|envelope| envelope.payload)
-    };
-    let mut move_record = sim
-        .encode_megamission_record(
-            local,
-            &Command::Guard {
-                entity_id: actor,
-                target: Some(TargetKind::Cell(1, 1)),
-            },
+        decode_native_command_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &record,
+            sim.session.tick() + 1,
         )
-        .unwrap();
+        .map(|envelope| envelope.payload)
+    };
+    let mut move_record = encode_megamission_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        local,
+        &Command::Guard {
+            entity_id: actor,
+            target: Some(TargetKind::Cell(1, 1)),
+        },
+    )
+    .unwrap();
     let mut typed = MegaMissionRecord::decode(&move_record).unwrap();
     typed.order = MegaMissionOrder::Move {
         target_x: -1,
@@ -429,7 +507,10 @@ fn a_peer_order_onto_a_cell_off_the_map_is_executed_and_play_goes_on() {
     );
     let orders = [
         move_record,
-        sim.encode_megamission_record(
+        encode_megamission_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
             local,
             &Command::ForceAttackCell {
                 attacker_id: guard,
@@ -438,7 +519,10 @@ fn a_peer_order_onto_a_cell_off_the_map_is_executed_and_play_goes_on() {
             },
         )
         .unwrap(),
-        sim.encode_megamission_record(
+        encode_megamission_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
             local,
             &Command::AttackMove {
                 entity_id: enemy,
@@ -447,8 +531,14 @@ fn a_peer_order_onto_a_cell_off_the_map_is_executed_and_play_goes_on() {
             },
         )
         .unwrap(),
-        sim.encode_archive_record(guard, MegaMissionTarget::Cell { x: -1, y: -1 })
-            .unwrap(),
+        encode_archive_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            guard,
+            MegaMissionTarget::Cell { x: -1, y: -1 },
+        )
+        .unwrap(),
     ];
     for record in orders {
         assert!(decoded(&sim, record.clone()).is_some());
@@ -461,7 +551,14 @@ fn a_peer_order_onto_a_cell_off_the_map_is_executed_and_play_goes_on() {
         entity_id: guard,
         target: Some(TargetKind::Cell(-999i16 as u16, 0x8000)),
     };
-    let record = sim.encode_megamission_record(local, &guard_post).unwrap();
+    let record = encode_megamission_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        local,
+        &guard_post,
+    )
+    .unwrap();
     assert!(sim.issue_local_command(CommandEnvelope::synchronized(record, sim.session.tick())));
     for _ in 0..60 {
         checksum_frame(&mut sim, &rules, &[]);
@@ -484,10 +581,23 @@ fn a_move_onto_a_high_cell_word_round_trips() {
         target_rx: 0xFFFF,
         target_ry: 0x8000,
     };
-    let record = sim.encode_megamission_record(local, &order).unwrap();
+    let record = encode_megamission_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        local,
+        &order,
+    )
+    .unwrap();
     assert_eq!(
-        sim.decode_native_command_record(&record, sim.session.tick() + 1)
-            .map(|envelope| envelope.payload),
+        decode_native_command_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &record,
+            sim.session.tick() + 1
+        )
+        .map(|envelope| envelope.payload),
         Some(order)
     );
 }

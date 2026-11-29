@@ -17,6 +17,10 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
+use crate::sim::world::planning::reset_planning_after_player_load;
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use std::io::Write;
 
 /// Optional observations of bounded replay fixtures, never golden input.
@@ -93,7 +97,7 @@ pub(super) fn record_replay_diagnostic(
         // owners around that death without inventing or draining any state.
         "lifecycle_hash_attribution":{
             "raw_occupation":format!("{:?}",sim.substrate.raw_cell_occupation),
-            "shared_dummy":format!("{:?}",sim.effective_shared_cell_dummy().snapshot()),
+            "shared_dummy":format!("{:?}",effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy).snapshot()),
             "shared_dummy_raw_occupation":sim.substrate.raw_cell_occupation.dummy_for_hash(),
             "houses":sim.houses.iter().map(|(owner,house)|serde_json::json!({
                 "owner":sim.resolve(*owner),"retained":house,
@@ -308,7 +312,11 @@ fn seed_scenario(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRe
     for entity in &mut authored {
         entity.cell_x += HARNESS_COORD_SHIFT;
         entity.cell_y += HARNESS_COORD_SHIFT;
-        assert!(sim.map_cell_in_bounds((entity.cell_x as i16, entity.cell_y as i16)));
+        assert!(map_cell_in_bounds(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            (entity.cell_x as i16, entity.cell_y as i16)
+        ));
         assert!(
             sim.playfield_bounds
                 .unwrap()
@@ -360,7 +368,7 @@ fn cross_house_move_and_stop_execute_and_replay_without_changing_actor_owner() {
     let overlays = harness_overlays();
     let grid = PathGrid::new(HARNESS_CELL_SIDE, HARNESS_CELL_SIDE);
     let mut recorded = Simulation::with_seed(HARNESS_SEED);
-    recorded.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut recorded.state_hash_interval, std::num::NonZeroU64::MIN);
     seed_scenario(&mut recorded, &rules, &overlays);
     let actor_owner = recorded.substrate.entities.get(6).unwrap().owner();
     let issuer = recorded.interner.get("ScriptIssuer").unwrap();
@@ -460,8 +468,19 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
         let mut sim = Simulation::with_seed(DENSE_SEED);
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         // Source and loaded graphs both use the retained map/bounds inputs.
-        assert!(sim.rebuild_dynamic_navigation(&rules));
-        let grid = (*sim.path_grid_snapshot().unwrap()).clone();
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules
+        ));
+        let grid = (*path_grid_snapshot(&sim.path_grid).unwrap()).clone();
         sim.spawn_from_map(
             &[unit("Americans", "MTNK", 40, 5, EntityCategory::Unit)],
             Some(&rules),
@@ -526,12 +545,20 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
         // Equalize those load effects before comparing the movement state
         // and its continued full-world hashes.
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-        sim.reset_planning_after_player_load();
+        reset_planning_after_player_load(&mut sim.planning);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 1, 0, "Fresh turn", 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
             .sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
         assert!(
             restored
@@ -542,12 +569,30 @@ fn fresh_drive_turn_publishes_on_request_frame_and_restores_before_admission() {
         );
         // Bind scenario terrain before original LoadContent's full hierarchy
         // publication. A decoded saved base is not an active hierarchy.
-        restored.rebuild_caches_after_load(
+        rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.resolved_terrain,
+            &restored.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
             sim.resolved_terrain.as_ref().unwrap().clone(),
             (*sim.terrain_speed_config).clone(),
             &rules,
         );
-        assert!(restored.rebuild_dynamic_navigation(&rules));
+        assert!(rebuild_dynamic_navigation(
+            restored.playfield_bounds(),
+            &restored.substrate.entities,
+            &restored.interner,
+            &mut restored.zone_grid,
+            &mut restored.path_grid,
+            &mut restored.structure_navigation_cells,
+            restored.resolved_terrain.as_ref(),
+            restored.bridge_state.as_ref(),
+            restored.overlay_grid.as_ref(),
+            &rules
+        ));
         assert!(
             !restored
                 .zone_grid

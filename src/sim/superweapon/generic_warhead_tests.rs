@@ -9,6 +9,8 @@ use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::command::Command;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "\
 [SuperWeaponTypes]
@@ -69,7 +71,7 @@ fn ares_common_launch_constructs_hidden_anim_and_sound_only_on_admitted_fire() {
             .any(|name| name == "INVOKE")
     );
     let (mut sim, rules, owner, typ, _) = fixture_with_rules(rules, "Russians");
-    let ground = crate::sim::superweapon::deck_coords(&sim, (15, 15));
+    let ground = crate::sim::superweapon::deck_coords(sim.resolved_terrain.as_ref(), (15, 15));
     assert!(fire(&mut sim, &rules, owner, typ, (15, 15)));
     let animations: Vec<_> = sim
         .anims()
@@ -330,7 +332,7 @@ fn fixture_with_rules(
     owner_name: &str,
 ) -> (Simulation, RuleSet, InternedId, InternedId, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern(owner_name);
     let sw_type = sim.interner.intern("Strike");
@@ -371,7 +373,8 @@ fn fire(
         rules,
         None,
         &mut FrameEffects::default(),
-    )).is_ok()
+    ))
+    .is_ok()
 }
 
 #[test]
@@ -427,7 +430,17 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
     power.set_total_output_for_test(100);
     power.set_total_drain_for_test(10);
     sim.power_states.map_mut_for_test().insert(enemy, power);
-    assert_eq!(sim.building_operational_state(target, &rules), Some(true));
+    assert_eq!(
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            target,
+            &rules
+        ),
+        Some(true)
+    );
     assert_eq!(
         sim.super_weapon_target_check(&rules, owner, sw, (17, 15), false),
         Err(TargetReject::InhibitorInRange)
@@ -442,7 +455,17 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
         .get_mut(&enemy)
         .unwrap()
         .set_total_output_for_test(0);
-    assert_eq!(sim.building_operational_state(target, &rules), Some(false));
+    assert_eq!(
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            target,
+            &rules
+        ),
+        Some(false)
+    );
     assert_eq!(
         sim.super_weapon_target_check(&rules, owner, sw, (15, 15), true),
         Ok(())
@@ -895,7 +918,7 @@ fn successful_ares_launch_history_limits_commands_survives_save_and_keeps_fallba
     // Fixed-ART parsing registers the type; real AnimClass allocation also
     // needs asset bounds. A one-frame fixture is enough to observe the slot.
     rules.bind_anim_frame_count_for_test("RESTING", 1);
-    restored.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut restored.interner, &rules);
     let building = restored.houses[&owner].base_projection().buildings()[0];
     restored.open_super_weapon_anims(building, false, false, &rules);
     let id = restored

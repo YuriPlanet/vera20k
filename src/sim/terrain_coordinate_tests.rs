@@ -5,9 +5,13 @@ use crate::sim::combat::combat_aoe::{
     AoEAirImpact, AoELayerContext, AreaDamageReceiver, TerrainCollectionView,
     apply_aoe_damage_with_terrain,
 };
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::rng_state;
 use crate::util::lepton::CELL_CENTER_LEPTON;
 use std::hash::{Hash, Hasher};
 
@@ -31,7 +35,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     let registry = rules.overlay_registry();
     let ore = registry.id_for_name("TIB01").unwrap();
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let mut grid = crate::map::resolved_terrain::test_flat_ground_grid(8);
     // Real control and its eight neighbors; source0 and its halo are absent,
@@ -62,7 +66,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
     let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
     dummy.write_overlay_identity_state(i32::from(ore), 9);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let objects = crate::map::overlay::parse_terrain_objects(
         &IniFile::from_str("[Terrain]\n-1=TREE01\n3003=TREE01\n"),
         4,
@@ -98,7 +102,10 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         Some(ore),
         "Dummy resource clearing must not write a real slot"
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     // Compute_Game_Sync_Checksum64DD1B reads raw Location, including the
     // live Display nonmember, rather than recentering Get_Cell_Packed.
     use crate::sim::multiplayer_checksum::{ChecksumObject, RetailChecksumAccumulator};
@@ -127,14 +134,20 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     );
     assert_eq!(plane.count_at(2, 3), 1);
 
-    let cursor = sim.native_identity_cursor();
+    let cursor = native_identity_cursor(sim.native_unique_ids.as_ref());
     let bytes =
         GameSnapshot::save_validated(&sim, 0, rules.simulation_config_hash(), "signed Terrain", 0);
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
     // Same Resize/reset and restoration owners as PreparedLoad::prepare_snapshot;
     // loading restores actual saved heads, never normal Terrain Unlimbo.
     loaded.bind_shared_cell_dummy(SharedCellDummy::fresh());
-    loaded.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.substrate.base_reservations,
+        loaded.resolved_terrain.as_ref(),
+        &loaded.shared_cell_dummy,
+        &mut loaded.trigger_runtime,
+    );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(grid, Default::default(), &rules);
     loaded
@@ -142,7 +155,10 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         .unwrap();
     loaded.resolve_type_handles(&rules);
     assert_eq!(loaded.terrain_objects.get(id), Some(&retained));
-    assert_eq!(loaded.native_identity_cursor(), cursor);
+    assert_eq!(
+        native_identity_cursor(loaded.native_unique_ids.as_ref()),
+        cursor
+    );
     assert_eq!(loaded.terrain_objects.cell_index().len(), 1);
     let dummy = loaded
         .resolved_terrain

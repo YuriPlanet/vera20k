@@ -58,6 +58,8 @@ use crate::sim::world::FrameEffects;
 use crate::map::entities::EntityCategory;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_claims;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_state::HouseState;
 use crate::sim::houses::Houses;
@@ -163,7 +165,13 @@ fn building_strategy(
             .houses
             .get(&owner)
             .is_some_and(|house| house.strategy_emergency().mode() != 3)
-        && !has_live_factory(sim, rules, owner);
+        && !has_live_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            rules,
+            owner,
+        );
     let build_need =
         policy.runs_ai_strategy() && crate::sim::ai_build_need::check_build_need(sim, rules, owner);
     if no_factory {
@@ -171,7 +179,14 @@ fn building_strategy(
     }
     // VERA: a Wasm module that claimed `Production` manages the build
     // queue instead (RFC 0001 6i, `sim::ext_modules::claims`).
-    if build_need && !sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_PRODUCTION) {
+    if build_need
+        && !module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            owner,
+            vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        )
+    {
         crate::sim::ai_build_need::manage_build_queue(sim, rules, owner, registry, frame_effects);
     }
 
@@ -195,10 +210,20 @@ fn sell_off_and_hunt(
     );
     // VERA: a Wasm module's claims take the sale (`Production`) and the
     // hunt (`Forces`) from the native AI (RFC 0001 6i).
-    if !sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_PRODUCTION) {
+    if !module_claims(
+        &sim.houses,
+        &sim.ext_modules,
+        owner,
+        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+    ) {
         fire_sale(sim, rules, owner, registry, frame_effects);
     }
-    if !sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_FORCES) {
+    if !module_claims(
+        &sim.houses,
+        &sim.ext_modules,
+        owner,
+        vera20k_wasm_ext::DOMAIN_FORCES,
+    ) {
         all_to_hunt(sim, rules, owner, registry, frame_effects);
     }
 }
@@ -252,12 +277,26 @@ fn phobos_last_legs_actions(
                 None => false,
             }
         };
-        if sale_due && !sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_PRODUCTION) {
+        if sale_due
+            && !module_claims(
+                &sim.houses,
+                &sim.ext_modules,
+                owner,
+                vera20k_wasm_ext::DOMAIN_PRODUCTION,
+            )
+        {
             log::debug!("{} sells off on its last legs", sim.interner.resolve(owner));
             fire_sale(sim, rules, owner, registry, frame_effects);
         }
     }
-    if rules.general.ai_all_to_hunt && !sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_FORCES) {
+    if rules.general.ai_all_to_hunt
+        && !module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            owner,
+            vera20k_wasm_ext::DOMAIN_FORCES,
+        )
+    {
         all_to_hunt(sim, rules, owner, registry, frame_effects);
     }
 }
@@ -370,13 +409,19 @@ fn forget_defeated_enemy(
 /// `0x004FD879..0x004FD8C3`: a building in the house's list (House+0x68)
 /// that is alive (`+0x90`), not in limbo (`+0x81`) and whose type has
 /// `Factory=` (`+0xEB8`).
-fn has_live_factory(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
-    sim.houses.get(&owner).is_some_and(|house| {
+fn has_live_factory(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    houses.get(&owner).is_some_and(|house| {
         house.base_projection().buildings().iter().any(|&id| {
-            sim.substrate.entities.get(id).is_some_and(|building| {
+            entities.get(id).is_some_and(|building| {
                 building.is_ai_alive()
                     && !building.lifecycle.in_limbo()
-                    && sim
+                    && interner
                         .object_type(building.type_ref(), rules)
                         .is_some_and(|ty| ty.has_factory())
             })

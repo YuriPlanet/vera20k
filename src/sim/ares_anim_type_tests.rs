@@ -5,6 +5,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 /// Three looping damage anims on a target: PULSE every frame, SLOW with
 /// `Damage.Delay=3`, ZAPPER with `Weapon=ZAP`. `DropPodWeapon=` allocates
@@ -36,7 +37,7 @@ fn scene() -> (Simulation, RuleSet) {
     }
     rules.install_art_data(registry);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x424538);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     for (x, name) in [(10, "PULSE"), (20, "SLOW"), (30, "ZAPPER")] {
         let target = sim

@@ -3,6 +3,15 @@
 //! orders and Construction Yard undeploy into an MCV.
 
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_map_services::drain_trigger_effects;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 /// One ordinary type plus one carrying `Selectable=no` — the flag stock puts on
 /// the scripted aircraft (`PDPLANE`, `SPYP`, `BPLN`), walls, and civilian props.
@@ -213,25 +222,52 @@ fn event33_select_command_raises_tags_once_in_payload_order_after_admission() {
           SECOND=1,11,4,MISSION:Second,0,0,0,0,A\n",
     )
     .unwrap();
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.classify_map_triggers(&rules);
-    sim.attach_object_trigger_tag(first, Some("ONE"));
-    sim.attach_object_trigger_tag(second, Some("TWO"));
-    sim.attach_object_trigger_tag(refused, Some("ONE"));
-    let _ = sim.drain_trigger_effects();
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        first,
+        Some("ONE"),
+    );
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        second,
+        Some("TWO"),
+    );
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        refused,
+        Some("ONE"),
+    );
+    let _ = drain_trigger_effects(&mut sim.trigger_effects);
     let command = Command::Select {
         entity_ids: vec![second, refused, second, first],
         additive: false,
     };
     assert!(sim.apply_command("Americans", &command, Some(&rules)));
     assert_eq!(
-        sim.drain_trigger_effects(),
+        drain_trigger_effects(&mut sim.trigger_effects),
         vec![
             crate::sim::trigger_runtime::TriggerEffect::LocalizedMessage {
                 csf_label: "MISSION:Second".to_string(),
@@ -253,7 +289,7 @@ fn event33_select_command_raises_tags_once_in_payload_order_after_admission() {
     );
     assert!(sim.apply_command("Americans", &command, Some(&rules)));
     assert!(
-        sim.drain_trigger_effects().is_empty(),
+        drain_trigger_effects(&mut sim.trigger_effects).is_empty(),
         "retained members do not run Select again"
     );
     assert!(sim.apply_command(
@@ -266,7 +302,7 @@ fn event33_select_command_raises_tags_once_in_payload_order_after_admission() {
     ));
     assert!(sim.apply_command("Americans", &command, Some(&rules)));
     assert_eq!(
-        sim.drain_trigger_effects().len(),
+        drain_trigger_effects(&mut sim.trigger_effects).len(),
         2,
         "a fresh selection raises the repeat2 Tags again"
     );
@@ -360,7 +396,13 @@ fn phase14_drive_move_command_preserves_fractions_until_scheduled_visit() {
         );
         let expected_owner = (SimFixed::from_num(raw_stage) * expected_current).to_num::<i32>();
         assert_eq!(
-            sim.current_speed_for_test(entity_id, &rules),
+            current_speed_for_test(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                entity_id,
+                &rules
+            ),
             expected_owner
         );
     }
@@ -401,8 +443,19 @@ fn gsi_04_05_stop_preserves_committed_drive_until_reserved_head_finishes() {
 
     install_rectangular_test_map(&mut sim, 16, 16);
     *sim.resolved_terrain = Some(gsi_04_10_clear_terrain(16, 16));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
-    let grid = (*sim.path_grid_snapshot().unwrap()).clone();
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
+    let grid = (*path_grid_snapshot(&sim.path_grid).unwrap()).clone();
     assert!(sim.set_unit_destination(
         1,
         crate::sim::components::NavTargetRef::cell(8, 4),
@@ -581,8 +634,19 @@ fn gsi_13_06_stop_preserves_committed_ship_segment_and_speed_state() {
 
     install_rectangular_test_map(&mut sim, 16, 16);
     *sim.resolved_terrain = Some(water_terrain(16, 16));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
-    let grid = (*sim.path_grid_snapshot().unwrap()).clone();
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
+    let grid = (*path_grid_snapshot(&sim.path_grid).unwrap()).clone();
     assert!(sim.set_unit_destination(
         1,
         crate::sim::components::NavTargetRef::cell(8, 4),
@@ -745,7 +809,17 @@ fn a_paralyzed_or_warping_in_teleport_infantryman_refuses_a_move_order() {
         // Infantry718B70/51BF90 require allocated cells, a passable Foot row
         // and a usable playfield; the command fixture supplies clear ground.
         install_rectangular_test_map(sim, 32, 32);
-        sim.install_resolved_terrain_for_new_map(gsi_04_10_clear_terrain(32, 32));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            gsi_04_10_clear_terrain(32, 32),
+        );
         sim.spawn_object("CLEG", "Americans", 2, 2, 64, &rules)
             .expect("spawn legionnaire")
     };

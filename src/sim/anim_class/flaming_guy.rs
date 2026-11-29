@@ -3,9 +3,11 @@
 
 use super::{AnimId, AnimWorldCoord};
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::{
     art_data::AnimTypeRuntimeConfig, overlay_types::OverlayTypeRegistry, ruleset::RuleSet,
 };
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::movement::{
     ground_pose::{corrected_deck_z, deck_surface_z, query_ground_height, z_at_height},
@@ -13,6 +15,9 @@ use crate::sim::movement::{
 };
 use crate::sim::object_fall::ObjectFallState;
 use crate::sim::occupancy::RawCellKey;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::rng::SimRng;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::{ObjectKind, Simulation};
 use crate::util::direction::direction_delta;
@@ -73,127 +78,133 @@ fn runner_prefers_deck(z: i32, ground: i32, fixed_deck: Option<i32>) -> bool {
     }
 }
 
-impl Simulation {
-    /// Native4260F0 reads raw occupation, not mover pathfinding costs.
-    fn flaming_guy_can_enter(
-        &self,
-        coord: AnimWorldCoord,
-        candidate: (i16, i16),
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> bool {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return false;
-        };
+/// Native4260F0 reads raw occupation, not mover pathfinding costs.
+fn flaming_guy_can_enter(
+    raw_occupation: &RawCellOccupationGrid,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    coord: AnimWorldCoord,
+    candidate: (i16, i16),
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    let Some(terrain) = resolved_terrain else {
+        return false;
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let cell = cells.lookup(candidate);
+    let level_z =
+        i32::from(cells.ground_fields(cell).0 as i8).wrapping_mul(GROUND_LEVEL_HEIGHT_LEPTONS);
+    let key = RawCellKey::from_native(terrain, cell);
+    if cells.flags(cell) & 0x100 != 0
+        && runner_prefers_deck(coord.z, level_z, corrected_deck_z(terrain, cell))
+    {
+        return raw_occupation.bits_at(key, MovementLayer::Bridge) & 0xE0 == 0;
+    }
+    if matches!(cells.land_type(cell), 3 | 10 | 4) {
+        return false;
+    }
+    let overlay = cell_overlay(resolved_terrain, overlays, cell).overlay_id;
+    if overlay
+        .and_then(|id| registry.and_then(|registry| registry.flags(id)))
+        .is_some_and(|flags| flags.wall)
+    {
+        return false;
+    }
+    raw_occupation.bits_at(key, MovementLayer::Ground) & 0xE0 == 0
+        && level_z.wrapping_sub(coord.z) <= 2 * GROUND_LEVEL_HEIGHT_LEPTONS
+}
+
+///425D10: X-outer/Y-inner [-5,+5), biased strict nearest, then diagonal,
+///X, Y. Only a failed water route spends the one Scenario fallback draw.
+fn flaming_guy_next_coord(
+    playfield_bounds: Option<PlayfieldBounds>,
+    raw_occupation: &RawCellOccupationGrid,
+    rng: &mut SimRng,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    coord: AnimWorldCoord,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Option<AnimWorldCoord> {
+    let current = ((coord.x / 256) as i16, (coord.y / 256) as i16);
+    let mut best = None;
+    let mut distance = 10000;
+    if let Some(terrain) = resolved_terrain {
         let cells = NativeCellQuery::canonical(terrain);
-        let cell = cells.lookup(candidate);
-        let level_z =
-            i32::from(cells.ground_fields(cell).0 as i8).wrapping_mul(GROUND_LEVEL_HEIGHT_LEPTONS);
-        let key = RawCellKey::from_native(terrain, cell);
-        if cells.flags(cell) & 0x100 != 0
-            && runner_prefers_deck(coord.z, level_z, corrected_deck_z(terrain, cell))
-        {
-            return self
-                .substrate
-                .raw_cell_occupation
-                .bits_at(key, MovementLayer::Bridge)
-                & 0xE0
-                == 0;
-        }
-        if matches!(cells.land_type(cell), 3 | 10 | 4) {
-            return false;
-        }
-        let overlay = cell_overlay(
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            cell,
-        )
-        .overlay_id;
-        if overlay
-            .and_then(|id| registry.and_then(|registry| registry.flags(id)))
-            .is_some_and(|flags| flags.wall)
-        {
-            return false;
-        }
-        self.substrate
-            .raw_cell_occupation
-            .bits_at(key, MovementLayer::Ground)
-            & 0xE0
-            == 0
-            && level_z.wrapping_sub(coord.z) <= 2 * GROUND_LEVEL_HEIGHT_LEPTONS
-    }
-
-    ///425D10: X-outer/Y-inner [-5,+5), biased strict nearest, then diagonal,
-    ///X, Y. Only a failed water route spends the one Scenario fallback draw.
-    fn flaming_guy_next_coord(
-        &mut self,
-        coord: AnimWorldCoord,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Option<AnimWorldCoord> {
-        let current = ((coord.x / 256) as i16, (coord.y / 256) as i16);
-        let mut best = None;
-        let mut distance = 10000;
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
-            let cells = NativeCellQuery::canonical(terrain);
-            for dx in -5i32..5 {
-                for dy in -5i32..5 {
-                    let candidate = (
-                        current.0.wrapping_add(dx as i16),
-                        current.1.wrapping_add(dy as i16),
-                    );
-                    if !crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
-                        (i32::from(candidate.0), i32::from(candidate.1)),
-                        self.playfield_bounds(),
-                        Some(terrain),
-                        Some(&cells),
-                    ) {
-                        continue;
-                    }
-                    let cell = cells.lookup(candidate);
-                    if cells.land_type(cell) != 2 || cells.flags(cell) & 0x100 != 0 {
-                        continue;
-                    }
-                    let selected = cells.coord(cell);
-                    if cells.flags(cells.lookup(neighbor(selected, 6))) & 0x100 != 0
-                        || cells.flags(cells.lookup(neighbor(selected, 0))) & 0x100 != 0
-                    {
-                        continue;
-                    }
-                    let raw = if cells.coord(cell) == current {
-                        0
-                    } else {
-                        crate::util::native_x87::sqrt_approx_length([dx, dy, 0])
-                    };
-                    let score = raw - if dx > 0 || dy > 0 { 3 } else { 0 };
-                    if score < distance {
-                        best = Some(candidate);
-                        distance = score;
-                    }
+        for dx in -5i32..5 {
+            for dy in -5i32..5 {
+                let candidate = (
+                    current.0.wrapping_add(dx as i16),
+                    current.1.wrapping_add(dy as i16),
+                );
+                if !crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
+                    (i32::from(candidate.0), i32::from(candidate.1)),
+                    playfield_bounds,
+                    Some(terrain),
+                    Some(&cells),
+                ) {
+                    continue;
+                }
+                let cell = cells.lookup(candidate);
+                if cells.land_type(cell) != 2 || cells.flags(cell) & 0x100 != 0 {
+                    continue;
+                }
+                let selected = cells.coord(cell);
+                if cells.flags(cells.lookup(neighbor(selected, 6))) & 0x100 != 0
+                    || cells.flags(cells.lookup(neighbor(selected, 0))) & 0x100 != 0
+                {
+                    continue;
+                }
+                let raw = if cells.coord(cell) == current {
+                    0
+                } else {
+                    crate::util::native_x87::sqrt_approx_length([dx, dy, 0])
+                };
+                let score = raw - if dx > 0 || dy > 0 { 3 } else { 0 };
+                if score < distance {
+                    best = Some(candidate);
+                    distance = score;
                 }
             }
         }
-        if let Some(target) = best {
-            let x = current
-                .0
-                .wrapping_add((i32::from(target.0) - i32::from(current.0)).signum() as i16);
-            let y = current
-                .1
-                .wrapping_add((i32::from(target.1) - i32::from(current.1)).signum() as i16);
-            for cell in [(x, y), (x, current.1), (current.0, y)] {
-                if self.flaming_guy_can_enter(coord, cell, registry) {
-                    return Some(center(cell));
-                }
-            }
-        }
-        let start = self.scenario_rng.next_range_i32_inclusive(0, 7) as u8;
-        for offset in 0..8 {
-            let candidate = neighbor(current, start.wrapping_add(offset) & 7);
-            if self.flaming_guy_can_enter(coord, candidate, registry) {
-                return Some(center(candidate));
-            }
-        }
-        None
     }
+    if let Some(target) = best {
+        let x = current
+            .0
+            .wrapping_add((i32::from(target.0) - i32::from(current.0)).signum() as i16);
+        let y = current
+            .1
+            .wrapping_add((i32::from(target.1) - i32::from(current.1)).signum() as i16);
+        for cell in [(x, y), (x, current.1), (current.0, y)] {
+            if flaming_guy_can_enter(
+                raw_occupation,
+                resolved_terrain,
+                overlays,
+                coord,
+                cell,
+                registry,
+            ) {
+                return Some(center(cell));
+            }
+        }
+    }
+    let start = rng.next_range_i32_inclusive(0, 7) as u8;
+    for offset in 0..8 {
+        let candidate = neighbor(current, start.wrapping_add(offset) & 7);
+        if flaming_guy_can_enter(
+            raw_occupation,
+            resolved_terrain,
+            overlays,
+            coord,
+            candidate,
+            registry,
+        ) {
+            return Some(center(candidate));
+        }
+    }
+    None
+}
 
+impl Simulation {
     /// Original425670 then ObjectAI5F3E70, before the ordinary Anim AI tail.
     pub(super) fn anim_flaming_guy_ai(
         &mut self,
@@ -215,7 +226,15 @@ impl Simulation {
         let mut begin_expiry = false;
         if state.destination.is_none() || state.expired {
             if !state.fall.falling() && !state.expired {
-                state.destination = self.flaming_guy_next_coord(coord, registry);
+                state.destination = flaming_guy_next_coord(
+                    self.playfield_bounds(),
+                    &self.substrate.raw_cell_occupation,
+                    &mut self.scenario_rng,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    coord,
+                    registry,
+                );
                 begin_expiry = state.destination.is_none();
             }
         } else {
@@ -228,7 +247,15 @@ impl Simulation {
             if distance < 19 {
                 if !state.fall.falling() {
                     // Selection/RNG precedes the water/retry termination tests.
-                    let next = self.flaming_guy_next_coord(coord, registry);
+                    let next = flaming_guy_next_coord(
+                        self.playfield_bounds(),
+                        &self.substrate.raw_cell_occupation,
+                        &mut self.scenario_rng,
+                        self.resolved_terrain.as_ref(),
+                        self.overlay_grid.as_ref(),
+                        coord,
+                        registry,
+                    );
                     let water = self.resolved_terrain.as_ref().is_some_and(|terrain| {
                         let cells = NativeCellQuery::canonical(terrain);
                         let cell = cells.lookup_world(destination.x, destination.y);

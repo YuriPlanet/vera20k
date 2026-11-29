@@ -6,6 +6,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
 
 const OWNER: &str = "Americans";
 const BASE: &str = "[InfantryTypes]\n0=E1\n1=DESO\n[VehicleTypes]\n0=MTNK\n\
@@ -29,12 +30,20 @@ fn rules_with(extra: &str) -> RuleSet {
 
 fn world(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::with_seed(23);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern(OWNER);
     sim.houses
         .register(HouseState::new(owner, 0u8, None, true, 2000, 10));
-    construct_house_supers(&mut sim, rules, owner, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        false,
+    );
     sim.session.game_options_mut_for_test().super_weapons = true;
     *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
         super::cell_receiver_tests::test_terrain_cell(x, y)
@@ -223,7 +232,15 @@ fn phobos_limbo_gates_survive_save_transfer_and_uninit() {
     let other = sim.interner.intern("Other");
     sim.houses
         .register(HouseState::new(other, 1u8, None, true, 2000, 10));
-    construct_house_supers(&mut sim, &rules, other, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        other,
+        false,
+    );
     let owner = sim.interner.get(OWNER).unwrap();
     spawn(&mut sim, &rules, "GACLAB", 4);
     sim.spawn_object_at_height("GACLAB", "Other", 20, 10, 0, 0, &rules)

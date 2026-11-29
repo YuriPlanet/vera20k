@@ -7,7 +7,10 @@ use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::intern_rule_type_ids;
 
 fn campaign(difficulty: i32) -> (Simulation, RuleSet, InternedId, InternedId) {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -26,9 +29,15 @@ fn campaign(difficulty: i32) -> (Simulation, RuleSet, InternedId, InternedId) {
     let registry = TeamAiIniRegistry::from_sources(&fixed, &map, RulePolicy::stock_campaign());
     let mut sim = Simulation::with_seed(0xA11CE);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     sim.session
         .initialize_campaign_startup(
             difficulty,
@@ -226,10 +235,20 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         &rules,
         Some(&map.ini),
     );
-    sim.install_team_ai_registry(&registry, &rules);
-    let owner = sim
-        .house_by_country_index(rules.country_index("BadGuy1").unwrap(), &rules)
-        .unwrap();
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
+    let owner = house_by_country_index(
+        &sim.interner,
+        &sim.houses,
+        rules.country_index("BadGuy1").unwrap(),
+        &rules,
+    )
+    .unwrap();
     let owner_name = sim.interner.resolve(owner).to_owned();
     let team_type_id = sim.interner.get("090E667C").unwrap();
     let team_type = sim
@@ -289,9 +308,15 @@ fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
         );
         let mut sim = Simulation::with_seed(0x50965E);
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         let owner = sim.interner.intern("Computer");
         let country = sim.interner.intern("C0");
         sim.houses

@@ -634,7 +634,7 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/world/lifecycle/reveal.rs", 1),
                 ("sim/world/object_turn.rs", 1),
                 ("sim/world/planning.rs", 2),
-                ("sim/world/shroud_refresh.rs", 18),
+                ("sim/world/shroud_refresh.rs", 20),
                 ("sim/world/sim_combat_commit.rs", 1),
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/sim_house_ownership.rs", 3),
@@ -690,36 +690,38 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "house_is_human_player",
             &[
-                ("sim/building_art.rs", 2),
-                ("sim/building_entry.rs", 1),
-                ("sim/building_power.rs", 2),
-                ("sim/capture_manager.rs", 1),
-                ("sim/combat/destruction_effects.rs", 1),
-                ("sim/combat/parasite.rs", 2),
-                ("sim/combat/techno_death.rs", 1),
-                ("sim/combat/world_receiver.rs", 2),
+                ("sim/building_art.rs", 3),
+                ("sim/building_entry.rs", 2),
+                ("sim/building_power.rs", 3),
+                ("sim/capture_manager.rs", 2),
+                ("sim/combat/destruction_effects.rs", 2),
+                ("sim/combat/parasite.rs", 3),
+                ("sim/combat/techno_death.rs", 2),
+                ("sim/combat/world_receiver.rs", 3),
                 // Campaign Money crates (0x004824A7): mode 0 only, where it
                 // reads the House's own control flags.
-                ("sim/crates/pickup.rs", 1),
-                ("sim/docking/hospital.rs", 1),
+                ("sim/crates/pickup.rs", 2),
+                ("sim/docking/hospital.rs", 2),
                 ("sim/flashing.rs", 1),
-                ("sim/infantry.rs", 1),
+                ("sim/infantry.rs", 2),
                 ("sim/movement/per_cell.rs", 1),
                 // Process's deselect over the player's shroud (0x007290F6).
                 ("sim/movement/tunnel_process.rs", 1),
-                ("sim/passenger.rs", 1),
-                ("sim/production/can_build.rs", 1),
-                ("sim/production/production_repair.rs", 1),
-                ("sim/production/production_sell.rs", 1),
-                ("sim/reverse_engineering.rs", 1),
-                ("sim/world/camera_home.rs", 1),
+                ("sim/passenger.rs", 2),
+                ("sim/production/can_build.rs", 2),
+                ("sim/production/production_repair.rs", 2),
+                ("sim/production/production_sell.rs", 2),
+                ("sim/reverse_engineering.rs", 2),
+                ("sim/world/camera_home.rs", 2),
                 ("sim/world/fly_process.rs", 1),
-                ("sim/world/lifecycle/detach.rs", 1),
-                ("sim/world/planning.rs", 1),
-                ("sim/world/shroud_refresh.rs", 2),
-                ("sim/world/techno_ai/common_body.rs", 1),
+                ("sim/world/lifecycle/detach.rs", 2),
+                // The re-export of the converted function.
+                ("sim/world/mod.rs", 1),
+                ("sim/world/planning.rs", 2),
+                ("sim/world/shroud_refresh.rs", 3),
+                ("sim/world/techno_ai/common_body.rs", 2),
                 // Native Techno control/active checks and the infiltrate cue.
-                ("sim/world/world_orders.rs", 4),
+                ("sim/world/world_orders.rs", 5),
             ],
         ),
         (
@@ -772,10 +774,12 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "local_player_defeated",
             &[
-                ("sim/house_diplomacy.rs", 1),
+                ("sim/house_diplomacy.rs", 2),
                 ("sim/superweapon/lightning_storm.rs", 3),
-                ("sim/world/house_defeat.rs", 1),
-                ("sim/world/sim_house_ownership.rs", 1),
+                ("sim/world/house_defeat.rs", 3),
+                // The re-export of the converted function.
+                ("sim/world/mod.rs", 1),
+                ("sim/world/sim_house_ownership.rs", 2),
             ],
         ),
     ];
@@ -1670,6 +1674,9 @@ const ROOTS: &[(&str, &str)] = &[
 #[test]
 fn composition_root_slots_are_owner_types() {
     // Root slots that are not owner structs, each with its reason.
+    const GATED: &str = "a slot only some builds use (`sim::world::gated`): the state's own type \
+                         where that build keeps it and `()` elsewhere, read and written only \
+                         behind the same cfg";
     const PINNED: &[(&str, &str, &str)] = &[
         (
             "Simulation",
@@ -1700,6 +1707,11 @@ fn composition_root_slots_are_owner_types() {
              (docs/sim-thread.md); its fields keep their visibility and owning modules, \
              so the slot opens nothing that was closed",
         ),
+        ("Simulation", "debug_tools", GATED),
+        ("Simulation", "reflected_warhead", GATED),
+        ("Simulation", "receiver_fixture", GATED),
+        ("Simulation", "bale_events", GATED),
+        ("Simulation", "bunker_wall_events", GATED),
         (
             "GameEntity",
             "damage_fires",

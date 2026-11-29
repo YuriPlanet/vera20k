@@ -140,18 +140,22 @@ pub fn owner_current_speed(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl crate::sim::world::Simulation {
-    /// An entity's live GetCurrentSpeed, for tests that observe a step's
-    /// speed budget.
-    pub(crate) fn current_speed_for_test(&self, id: u64, rules: &RuleSet) -> i32 {
-        let entity = self.substrate.entities.get(id).expect("live entity");
-        owner_current_speed(
-            entity,
-            self.object_type(entity.type_ref(), rules),
-            rules.general.veteran_speed,
-            &self.houses,
-        )
-    }
+/// An entity's live GetCurrentSpeed, for tests that observe a step's
+/// speed budget.
+pub(crate) fn current_speed_for_test(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let entity = entities.get(id).expect("live entity");
+    owner_current_speed(
+        entity,
+        interner.object_type(entity.type_ref(), rules),
+        rules.general.veteran_speed,
+        houses,
+    )
 }
 
 #[cfg(all(test, tests_sim_movement))]
@@ -199,7 +203,7 @@ mod tests {
             } else {
                 crate::sim::arena_fixture::rival_arena_with_size(&rules, 43710, 64)
             };
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             sim.session.game_options_mut_for_test().short_game = false;
             let owner = sim.interner.get("Americans").unwrap();

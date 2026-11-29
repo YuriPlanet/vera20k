@@ -1,5 +1,6 @@
 //! Building slot producers formerly approximated by presentation predicates.
 use super::*;
+use crate::sim::building_art::power::building_anim_power_flags;
 
 /// HasEngineer, `BuildingClass+0x6CC`. The constructor clears it; every
 /// changed-owner Building path sets it (`0x004484AF`), including transfers
@@ -52,9 +53,14 @@ impl Simulation {
             );
         }
         for (slot, anim_id) in slots.into_iter().enumerate() {
-            if self
-                .building_anim_power_flags(id, slot as u8, rules)
-                .powered
+            if building_anim_power_flags(
+                &self.substrate.entities,
+                &self.interner,
+                id,
+                slot as u8,
+                rules,
+            )
+            .powered
                 && let Some(anim) = anim_id.and_then(|id| self.substrate.anims.get_mut(id))
             {
                 if enabled {
@@ -275,7 +281,17 @@ mod tests {
         assert!(sim.anim(anim).unwrap().effective_end() > 3);
         let frame = sim.anim(anim).unwrap().runtime().current_frame;
         assert!(!sim.entities().get(id).unwrap().building_art.stuff_enabled);
-        assert_eq!(sim.building_operational_state(id, &rules), Some(false));
+        assert_eq!(
+            crate::sim::world::building_operational_state(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.power_states,
+                sim.session.binary_frame(),
+                id,
+                &rules
+            ),
+            Some(false)
+        );
         for _ in 0..6 {
             tick(&mut sim, &rules);
         }
@@ -324,7 +340,15 @@ mod tests {
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
             .sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        crate::sim::world::retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
         assert!(
             restored
@@ -413,7 +437,15 @@ mod tests {
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
             .sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        crate::sim::world::retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(
             restored.entities().get(id).unwrap().building_art.anim_slots[4],

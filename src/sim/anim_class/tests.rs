@@ -5,8 +5,28 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::lifecycle::anim_absolute_coord;
+use crate::sim::anim_class::lifecycle::anim_display_layer;
+use crate::sim::anim_class::lifecycle::anim_owner_coords;
+use crate::sim::anim_class::lifecycle::detach_anim_from_owner;
+use crate::sim::anim_class::lifecycle::presentation_anims;
+use crate::sim::anim_class::lifecycle::set_anim_owner_object;
+use crate::sim::anim_class::lifecycle::submit_anim_display;
+use crate::sim::anim_class::store::present_effect_anims;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::world::conceal_anim;
+use crate::sim::world::picture_draw_order;
+use crate::sim::world::rebuild_logic_membership;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::resubmit_entity_display_for_test;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 
 /// Phobos' `AnimClass_AI_Early @ 0x423B95` replacement of the stock
 /// `HideIfNoOre` test: the anim's cell `Get_Tiberium_Value @ 0x00485020`
@@ -81,7 +101,13 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
     for row in rows {
         let slot = row["slot"].as_u64().unwrap() as usize;
         let (mut sim, rules, building_id) = damage_fire_fixture(false);
-        let owner_coord = sim.anim_owner_coords(building_id).unwrap();
+        let owner_coord = anim_owner_coords(
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            building_id,
+        )
+        .unwrap();
         let type_id = sim.interner.intern("FIRE01");
         let id = sim
             .spawn_anim_at_world(
@@ -94,7 +120,15 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
                 },
             )
             .unwrap();
-        sim.set_anim_owner_object(id, Some(building_id), &rules);
+        set_anim_owner_object(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            id,
+            Some(building_id),
+            &rules,
+        );
         sim.substrate
             .entities
             .get_mut(building_id)
@@ -157,7 +191,15 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
     // This is the explicit attached-owner expiry control, as in the
     // native eight-slot corpus. The ordinary fire producer leavesCC0.
     for id in ids.into_iter().flatten() {
-        sim.set_anim_owner_object(id, Some(building_id), &rules);
+        set_anim_owner_object(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            id,
+            Some(building_id),
+            &rules,
+        );
     }
     let coords: Vec<_> = ids
         .iter()
@@ -311,12 +353,28 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
             .mark_anim_display(id, input["marked"].as_bool().unwrap());
         for observation in row["observations"].as_array().unwrap() {
             match observation["op"].as_str().unwrap() {
-                "submit" => sim.submit_anim_display(id, &rules),
+                "submit" => submit_anim_display(&mut sim.substrate, &sim.interner, id, &rules),
                 "attach" => {
-                    assert!(sim.set_anim_owner_object(id, Some(owner_id), &rules));
+                    assert!(set_anim_owner_object(
+                        &mut sim.substrate,
+                        &sim.interner,
+                        &mut sim.terrain_objects,
+                        sim.resolved_terrain.as_ref(),
+                        id,
+                        Some(owner_id),
+                        &rules
+                    ));
                 }
                 "detach" => {
-                    assert!(sim.set_anim_owner_object(id, None, &rules));
+                    assert!(set_anim_owner_object(
+                        &mut sim.substrate,
+                        &sim.interner,
+                        &mut sim.terrain_objects,
+                        sim.resolved_terrain.as_ref(),
+                        id,
+                        None,
+                        &rules
+                    ));
                 }
                 "move_owner" => {
                     let owner = sim.substrate.entities.get_mut(owner_id).unwrap();
@@ -352,7 +410,15 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
                 "{}: {observation}",
                 input["name"]
             );
-            assert_eq!(sim.anim_absolute_coord(id), Some(coord("absolute")));
+            assert_eq!(
+                anim_absolute_coord(
+                    &sim.substrate.entities,
+                    &sim.substrate.anims,
+                    sim.resolved_terrain.as_ref(),
+                    id
+                ),
+                Some(coord("absolute"))
+            );
             assert_eq!(
                 anim.owner_entity.is_some(),
                 expected["owner"].as_bool().unwrap()
@@ -373,7 +439,10 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
             let queried = u8::try_from(queried)
                 .ok()
                 .and_then(DisplayLayer::from_index);
-            assert_eq!(sim.anim_display_layer(id, &rules), queried);
+            assert_eq!(
+                anim_display_layer(&sim.substrate.anims, &sim.interner, id, &rules),
+                queried
+            );
             for layer in 0..5 {
                 let expected_ids = if expected["layers"][layer] == 0 {
                     vec![]
@@ -653,7 +722,12 @@ fn an_owned_anim_leaves_display_as_construct_then_attach_does() {
                         5,
                         false,
                     ));
-                sim.resubmit_entity_display_for_test(id);
+                resubmit_entity_display_for_test(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.resolved_terrain,
+                    id,
+                );
                 id
             })
             .collect();
@@ -673,7 +747,15 @@ fn an_owned_anim_leaves_display_as_construct_then_attach_does() {
     let id = native
         .spawn_anim_at_world(&rules, runtime_descriptor(type_id, 0), coord)
         .unwrap();
-    assert!(native.set_anim_owner_object(id, Some(owner), &rules));
+    assert!(set_anim_owner_object(
+        &mut native.substrate,
+        &native.interner,
+        &mut native.terrain_objects,
+        native.resolved_terrain.as_ref(),
+        id,
+        Some(owner),
+        &rules
+    ));
     let (mut sim, _, _) = scene();
     let descriptor = AnimClassSpawnDescriptor {
         owner: Some(owner),
@@ -691,7 +773,15 @@ fn an_owned_anim_leaves_display_as_construct_then_attach_does() {
     assert!(sim.anim(id).unwrap().display.marked_on_map);
     assert_eq!(layers(&sim), layers(&native));
 
-    assert!(native.set_anim_owner_object(id, None, &rules));
+    assert!(set_anim_owner_object(
+        &mut native.substrate,
+        &native.interner,
+        &mut native.terrain_objects,
+        native.resolved_terrain.as_ref(),
+        id,
+        None,
+        &rules
+    ));
     native.destroy_anim(id, &rules);
     sim.destroy_anim(id, &rules);
     assert_eq!(
@@ -737,7 +827,15 @@ fn deployment_attachment_expiry_clears_only_the_matching_pointer() {
             .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
             .unwrap();
         for id in [other, retained] {
-            sim.set_anim_owner_object(id, Some(owner_id), &rules);
+            set_anim_owner_object(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                id,
+                Some(owner_id),
+                &rules,
+            );
         }
         sim.substrate
             .entities
@@ -746,7 +844,17 @@ fn deployment_attachment_expiry_clears_only_the_matching_pointer() {
             .retain_deploy_anim(retained);
         for (id, expected) in [(other, Some(retained)), (retained, None)] {
             if detach_with_coords {
-                assert_eq!(sim.detach_anim_from_owner(id, &rules), Some(owner_id));
+                assert_eq!(
+                    detach_anim_from_owner(
+                        &mut sim.substrate,
+                        &sim.interner,
+                        &mut sim.terrain_objects,
+                        sim.resolved_terrain.as_ref(),
+                        id,
+                        &rules
+                    ),
+                    Some(owner_id)
+                );
             } else {
                 assert!(sim.anim_pointer_expired(id, owner_id, &rules));
             }
@@ -779,7 +887,15 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
         .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
         .unwrap();
     for anim in [first, second] {
-        assert!(sim.set_anim_owner_object(anim, Some(100), &rules));
+        assert!(set_anim_owner_object(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            anim,
+            Some(100),
+            &rules
+        ));
     }
     // The native scan includes an inactive Anim while its CC still names
     // this owner; filtering to Logic/Display/live entries clears too early.
@@ -789,7 +905,15 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
         .unwrap()
         .runtime
         .inactive = true;
-    assert!(sim.set_anim_owner_object(first, Some(101), &rules));
+    assert!(set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        first,
+        Some(101),
+        &rules
+    ));
     assert!(sim.substrate.entities.get(100).unwrap().is_parachuted());
     assert!(sim.substrate.entities.get(101).unwrap().is_parachuted());
 
@@ -859,7 +983,15 @@ fn the_last_anim_naming_an_owner_releases_it_through_writes_loads_and_removals()
             .unwrap()
     });
     for (anim, owner) in [(a, 100), (b, 100), (c, 101)] {
-        assert!(sim.set_anim_owner_object(anim, Some(owner), &rules));
+        assert!(set_anim_owner_object(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            anim,
+            Some(owner),
+            &rules
+        ));
     }
     let parachuted =
         |sim: &Simulation, owner| sim.substrate.entities.get(owner).unwrap().is_parachuted();
@@ -867,15 +999,47 @@ fn the_last_anim_naming_an_owner_releases_it_through_writes_loads_and_removals()
         &crate::util::save_codec::serialize(&sim.substrate.anims).unwrap(),
     )
     .unwrap();
-    assert!(sim.set_anim_owner_object(a, Some(101), &rules));
+    assert!(set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        a,
+        Some(101),
+        &rules
+    ));
     assert!(parachuted(&sim, 100), "the loaded b still names 100");
     // PointerExpired's bare CC clear leaves b no longer naming 100.
     assert_eq!(sim.substrate.release_anim_owner_reference(b), Some(100));
-    assert!(sim.set_anim_owner_object(c, Some(100), &rules));
+    assert!(set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        c,
+        Some(100),
+        &rules
+    ));
     assert!(parachuted(&sim, 101), "a still names 101");
-    assert!(sim.set_anim_owner_object(c, None, &rules));
+    assert!(set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        c,
+        None,
+        &rules
+    ));
     assert!(!parachuted(&sim, 100), "c was the last Anim naming 100");
-    assert!(sim.set_anim_owner_object(b, Some(101), &rules));
+    assert!(set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        b,
+        Some(101),
+        &rules
+    ));
     assert!(sim.substrate.anims.remove(b).is_some());
     sim.scalar_delete_anim(a);
     assert!(
@@ -897,11 +1061,25 @@ fn deployment_attachment_retirement_without_rules_keeps_absolute_sound_position(
     let id = sim
         .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
         .unwrap();
-    sim.set_anim_owner_object(id, Some(owner_id), &rules);
+    set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        id,
+        Some(owner_id),
+        &rules,
+    );
     let entity = sim.substrate.entities.get_mut(owner_id).unwrap();
     entity.retain_deploy_anim(id);
     entity.position.set_rx_for_test(entity.position.rx() + 1);
-    let absolute = sim.anim_absolute_coord(id).unwrap();
+    let absolute = anim_absolute_coord(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        sim.resolved_terrain.as_ref(),
+        id,
+    )
+    .unwrap();
     assert_ne!(sim.anim(id).unwrap().world_coord, absolute);
 
     sim.destroy_anim_with_context(id, crate::rules::ruleset::RuleSet::empty_for_test());
@@ -1040,7 +1218,12 @@ fn combat_anim_shadow_endpoint_retires_in_runtime_and_survives_restore() {
             assert_eq!(runtime.simulation.session.binary_frame(), frame);
             if restore && frame == 8 {
                 assert_eq!(
-                    runtime.simulation.rng_state().scenario,
+                    rng_state(
+                        &runtime.simulation.scenario_rng,
+                        &runtime.simulation.main_rng,
+                        &runtime.simulation.mapgen_rng
+                    )
+                    .scenario,
                     Simulation::with_seed(0).rng_state().scenario,
                     "endpoint fixture has consumed no Scenario RNG"
                 );
@@ -1060,10 +1243,27 @@ fn combat_anim_shadow_endpoint_retires_in_runtime_and_survives_restore() {
                 restored
                     .restore_after_snapshot_load()
                     .expect("live Anim references restore");
-                restored.retain_process_state_for_load(
+                retain_process_state_for_load(
+                    &mut restored.substrate.raw_cell_occupation,
+                    &mut restored.session,
+                    &mut restored.main_rng,
+                    &mut restored.mapgen_rng,
+                    &mut restored.resolved_terrain,
+                    &mut restored.shared_cell_dummy,
                     crate::sim::world::SnapshotProcessState::Live(&runtime.simulation),
                 );
-                assert_eq!(restored.rng_state(), runtime.simulation.rng_state());
+                assert_eq!(
+                    rng_state(
+                        &restored.scenario_rng,
+                        &restored.main_rng,
+                        &restored.mapgen_rng
+                    ),
+                    rng_state(
+                        &runtime.simulation.scenario_rng,
+                        &runtime.simulation.main_rng,
+                        &runtime.simulation.mapgen_rng
+                    )
+                );
                 runtime.replace_simulation(restored);
                 assert_eq!(runtime.simulation.state_hash(), before);
             }
@@ -1273,7 +1473,7 @@ fn a_ground_presentation_anim_sorts_among_the_ground_members() {
     let rules = runtime_rules("[PUFF]\nEnd=8\nLayer=Ground\n", &[("PUFF", 8)]);
     let zero = crate::util::fixed_math::SIM_ZERO;
     let mut sim = Simulation::new();
-    sim.present_effect_anims();
+    present_effect_anims(&mut sim.effect_anims);
     let type_id = sim.interner.intern("PUFF");
     let near = sim
         .spawn_combat_explosion_anim(&rules, type_id, 1, 1, zero, zero, 0, 0)
@@ -1285,14 +1485,21 @@ fn a_ground_presentation_anim_sorts_among_the_ground_members() {
     let point = crate::sim::projectile::ProjectileCoord::new(1000, 1000, 0);
     let packet = crate::sim::combat::detonation_anim::placed_effect(type_id, point);
     crate::sim::world::damage_consequences::admit_explosion_effect(&mut sim, &rules, packet);
-    let (puff, layer) = sim.presentation_anims().next().unwrap();
+    let (puff, layer) = presentation_anims(&sim.substrate.anims).next().unwrap();
     assert_eq!(layer, DisplayLayer::GROUND);
-    let ground: Vec<u64> = sim
-        .picture_draw_order(Some(&rules))
-        .into_iter()
-        .filter(|&(layer, _)| layer == DisplayLayer::GROUND)
-        .map(|(_, id)| id)
-        .collect();
+    let ground: Vec<u64> = picture_draw_order(
+        &sim.substrate.display,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.particle_systems,
+        &sim.interner,
+        &sim.terrain_objects,
+        Some(&rules),
+    )
+    .into_iter()
+    .filter(|&(layer, _)| layer == DisplayLayer::GROUND)
+    .map(|(_, id)| id)
+    .collect();
     assert_eq!(ground, [near, puff, far]);
 }
 
@@ -1309,15 +1516,15 @@ fn only_an_unkept_picture_only_impact_is_a_presentation_anim() {
     let packet = crate::sim::combat::detonation_anim::placed_effect(type_id, point);
     crate::sim::world::damage_consequences::admit_explosion_effect(&mut native, &rules, packet);
     assert_eq!(native.anims().count(), 1, "in the Anim array, as gamemd's");
-    assert_eq!(native.presentation_anims().count(), 0);
+    assert_eq!(presentation_anims(&native.substrate.anims).count(), 0);
 
     let mut sim = Simulation::new();
-    sim.present_effect_anims();
+    present_effect_anims(&mut sim.effect_anims);
     let type_id = sim.interner.intern("PUFF");
     let packet = crate::sim::combat::detonation_anim::placed_effect(type_id, point);
     crate::sim::world::damage_consequences::admit_explosion_effect(&mut sim, &rules, packet);
     assert_eq!(sim.anims().count(), 0, "not in the Anim array");
-    assert_eq!(sim.presentation_anims().count(), 1);
+    assert_eq!(presentation_anims(&sim.substrate.anims).count(), 1);
 
     let zero = crate::util::fixed_math::SIM_ZERO;
     let kept = sim
@@ -1344,7 +1551,13 @@ fn signed_impact_packet_keeps_exact_xy_through_explosion_admission() {
             1,
             "the real constructor admits the impact packet"
         );
-        let coord = sim.anim_absolute_coord(ids[0]).unwrap();
+        let coord = anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            ids[0],
+        )
+        .unwrap();
         assert_eq!(coord, AnimWorldCoord { x, y, z: 209 });
         let (rx, ry, sub_x, sub_y, _) = coord.to_cell_sub_z();
         assert_eq!((rx, ry, sub_x, sub_y), packed);
@@ -1425,7 +1638,13 @@ fn combat_explosion_uses_the_verified_constructor_row_and_plays_report() {
 
     // The level-keyed spawn coordinate decomposes back to the same cell,
     // sub-cell and level.
-    let coord = sim.anim_absolute_coord(id).expect("absolute coordinate");
+    let coord = anim_absolute_coord(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        sim.resolved_terrain.as_ref(),
+        id,
+    )
+    .expect("absolute coordinate");
     assert_eq!(
         coord.to_cell_sub_z(),
         (
@@ -1606,7 +1825,7 @@ fn preconsumed_anim_constructor_retains_identity_without_redrawing_or_reassignin
         y: 128,
         z: 20,
     };
-    let native_unique_id = sim.next_native_runtime_id();
+    let native_unique_id = next_native_runtime_id(&mut sim.native_unique_ids);
     let mut draws = anim_constructor_draws(
         rules.art().anim_runtime_config("DEBRIS").unwrap(),
         coord,
@@ -1615,7 +1834,7 @@ fn preconsumed_anim_constructor_retains_identity_without_redrawing_or_reassignin
     .unwrap();
     draws.native_unique_id = Some(native_unique_id);
     let after_draws = sim.scenario_rng.logical_state();
-    let next_constructor = sim.next_native_runtime_id();
+    let next_constructor = next_native_runtime_id(&mut sim.native_unique_ids);
     let id = sim
         .spawn_anim_at_world_with_constructor(
             &rules,
@@ -2147,7 +2366,7 @@ fn bouncer_launch_matches_the_original() {
             );
             let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
             let type_id = sim.interner.intern("T");
-            let native_id = sim.next_native_runtime_id();
+            let native_id = next_native_runtime_id(&mut sim.native_unique_ids);
             let id = sim
                 .spawn_anim_at_world_with_constructor(
                     &rules,
@@ -2212,7 +2431,7 @@ fn bouncer_launch_int_min_axes_match_the_original() {
             row["rng_before"].as_str().unwrap(),
         );
         let type_id = sim.interner.intern(name);
-        let native_id = sim.next_native_runtime_id();
+        let native_id = next_native_runtime_id(&mut sim.native_unique_ids);
         let at = |axis: usize| input["coord"][axis].as_i64().unwrap() as i32;
         let (id, raw) = crate::sim::rng::trace_draws(|| {
             sim.spawn_anim_at_world_with_constructor(
@@ -2457,8 +2676,8 @@ fn spawn_mark(sim: &mut Simulation, rules: &RuleSet, world_z: i32) -> AnimId {
         .unwrap()
 }
 
-fn marks_placed(sim: &Simulation) -> usize {
-    sim.smudge_grid.as_ref().unwrap().iter_occupied().count()
+fn marks_placed(smudge_grid: Option<&crate::sim::smudge_grid::SmudgeGrid>) -> usize {
+    smudge_grid.unwrap().iter_occupied().count()
 }
 
 /// `AnimClass::AI 0x0042465D`: a 13-frame crater anim (S_CLSN22, the
@@ -2469,7 +2688,7 @@ fn a_crater_anim_marks_the_ground_at_its_middle_frame() {
     let (rules, mut sim) = middle_world("[MARK]\nRate=900\nCrater=yes\n", 13);
     let id = spawn_mark(&mut sim, &rules, 0);
     assert_eq!(
-        marks_placed(&sim),
+        marks_placed(sim.smudge_grid.as_ref()),
         0,
         "Start leaves a 13-frame anim to its middle frame"
     );
@@ -2488,10 +2707,14 @@ fn a_crater_anim_marks_the_ground_at_its_middle_frame() {
         };
         let stage = anim.runtime.current_frame;
         saw_middle |= stage == 6;
-        assert_eq!(marks_placed(&sim), usize::from(stage >= 6), "stage {stage}");
+        assert_eq!(
+            marks_placed(sim.smudge_grid.as_ref()),
+            usize::from(stage >= 6),
+            "stage {stage}"
+        );
     }
     assert!(saw_middle);
-    assert_eq!(marks_placed(&sim), 1);
+    assert_eq!(marks_placed(sim.smudge_grid.as_ref()), 1);
     assert_eq!(
         sim.smudge_grid.as_ref().unwrap().cell(4, 4).type_id,
         Some(0)
@@ -2515,7 +2738,11 @@ fn an_anim_thirty_leptons_up_leaves_no_mark() {
             )
             .unwrap();
         }
-        assert_eq!(marks_placed(&sim), expected, "z {world_z}");
+        assert_eq!(
+            marks_placed(sim.smudge_grid.as_ref()),
+            expected,
+            "z {world_z}"
+        );
     }
 }
 
@@ -2525,7 +2752,7 @@ fn an_anim_thirty_leptons_up_leaves_no_mark() {
 fn a_single_frame_anim_marks_at_start() {
     let (rules, mut sim) = middle_world("[MARK]\nRate=900\nScorch=yes\n", 1);
     spawn_mark(&mut sim, &rules, 0);
-    assert_eq!(marks_placed(&sim), 1);
+    assert_eq!(marks_placed(sim.smudge_grid.as_ref()), 1);
     assert_eq!(
         sim.smudge_grid.as_ref().unwrap().cell(4, 4).type_id,
         Some(1)
@@ -2745,7 +2972,13 @@ fn destroy_releases_report_before_optional_stop_sound_once() {
     let id = sim
         .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
         .unwrap();
-    let world = sim.anim_absolute_coord(id).unwrap();
+    let world = anim_absolute_coord(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        sim.resolved_terrain.as_ref(),
+        id,
+    )
+    .unwrap();
     let stop = sim.interner.intern("ENDCUE");
     sim.sound_events.clear_for_test();
     sim.destroy_anim(id, &rules);
@@ -2819,7 +3052,15 @@ fn owner_expiry_marks_anim_inactive_until_its_next_ai_visit() {
         .damage_fires
         .anim_ids[0]
         .unwrap();
-    sim.set_anim_owner_object(anim_id, Some(building_id), &rules);
+    set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        anim_id,
+        Some(building_id),
+        &rules,
+    );
     assert_eq!(sim.anim(anim_id).unwrap().owner_entity, Some(building_id));
 
     assert!(sim.anim_pointer_expired(
@@ -2900,7 +3141,15 @@ fn pointer_expiry_runs_owner_and_attached_bullet_arms_independently() {
     let anim = sim
         .spawn_anim_object(&rules, runtime_descriptor(fire_type, 0))
         .unwrap();
-    sim.set_anim_owner_object(anim, Some(owner), &rules);
+    set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        anim,
+        Some(owner),
+        &rules,
+    );
     sim.substrate.set_anim_attached_bullet(anim, Some(owner));
     // Pointer fields are independently compared at425164 and4251AD;
     // clearing the owner must not skip attached-Bullet UnInit.
@@ -2936,7 +3185,14 @@ fn finalizer_defensively_clears_remaining_owner_slot() {
     sim.substrate.rebuild_building_anim_slot_indices();
     // Supply the common post-UnInit retirement state through its existing
     // membership owner;19B remains the independent native expiry byte.
-    sim.conceal_anim(anim_id);
+    conceal_anim(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        anim_id,
+    );
     sim.substrate.pending_delete.queue_object(anim_id);
 
     sim.process_pending_delete();
@@ -2977,8 +3233,22 @@ fn gsi_05_12_attached_anim_follows_a_moving_owner_and_detaches_absolute() {
         .damage_fires
         .anim_ids[0]
         .expect("slot zero");
-    sim.set_anim_owner_object(anim_id, Some(building_id), &rules);
-    let before = sim.anim_absolute_coord(anim_id).expect("attached anim");
+    set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        anim_id,
+        Some(building_id),
+        &rules,
+    );
+    let before = anim_absolute_coord(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        sim.resolved_terrain.as_ref(),
+        anim_id,
+    )
+    .expect("attached anim");
     let stored_before = sim.anim(anim_id).unwrap().world_coord;
 
     // Move the owner one cell east and one cell south.
@@ -2994,7 +3264,13 @@ fn gsi_05_12_attached_anim_follows_a_moving_owner_and_detaches_absolute() {
         "the stored delta is untouched by owner movement"
     );
     assert_eq!(
-        sim.anim_absolute_coord(anim_id).unwrap(),
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            anim_id
+        )
+        .unwrap(),
         AnimWorldCoord {
             x: before.x + LEPTONS_PER_CELL,
             y: before.y + LEPTONS_PER_CELL,
@@ -3003,9 +3279,22 @@ fn gsi_05_12_attached_anim_follows_a_moving_owner_and_detaches_absolute() {
         "the resolved coordinate follows the owner one cell on each axis"
     );
 
-    let moved = sim.anim_absolute_coord(anim_id).unwrap();
+    let moved = anim_absolute_coord(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        sim.resolved_terrain.as_ref(),
+        anim_id,
+    )
+    .unwrap();
     assert_eq!(
-        sim.detach_anim_from_owner(anim_id, &rules),
+        detach_anim_from_owner(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            anim_id,
+            &rules
+        ),
         Some(building_id)
     );
     assert!(sim.anim(anim_id).unwrap().owner_entity.is_none());
@@ -3014,7 +3303,16 @@ fn gsi_05_12_attached_anim_follows_a_moving_owner_and_detaches_absolute() {
         moved,
         "detach writes the resolved absolute back into the stored field"
     );
-    assert_eq!(sim.anim_absolute_coord(anim_id).unwrap(), moved);
+    assert_eq!(
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            anim_id
+        )
+        .unwrap(),
+        moved
+    );
 }
 
 /// One Z frame: a producer's height level is `Level * 104` world leptons
@@ -3069,8 +3367,22 @@ fn gsi_05_12_attached_anim_follows_the_owners_height() {
         .damage_fires
         .anim_ids[0]
         .expect("slot zero");
-    sim.set_anim_owner_object(anim_id, Some(building_id), &rules);
-    let before = sim.anim_absolute_coord(anim_id).expect("attached anim");
+    set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        anim_id,
+        Some(building_id),
+        &rules,
+    );
+    let before = anim_absolute_coord(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        sim.resolved_terrain.as_ref(),
+        anim_id,
+    )
+    .expect("attached anim");
 
     sim.substrate
         .entities
@@ -3080,7 +3392,13 @@ fn gsi_05_12_attached_anim_follows_the_owners_height() {
         .set_exact_z_leptons_for_test(Some(before.z + 250));
 
     assert_eq!(
-        sim.anim_absolute_coord(anim_id).unwrap(),
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            anim_id
+        )
+        .unwrap(),
         AnimWorldCoord {
             z: before.z + 250,
             ..before
@@ -3126,7 +3444,13 @@ fn building_damage_fire_uses_exact_threshold_slots_coords_and_depth() {
     // Original43C0D0 stores absolute coordinates and leaves ctor+CC0.
     // Its Building5C8 slot/listener is independent of Object attachment.
     assert_eq!(
-        sim.anim_absolute_coord(first).unwrap(),
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            first
+        )
+        .unwrap(),
         AnimWorldCoord {
             x: 2450,
             y: 2653,
@@ -3151,7 +3475,13 @@ fn building_damage_fire_uses_exact_threshold_slots_coords_and_depth() {
     );
     assert_eq!(second_anim.runtime.current_frame, expected_frames[1]);
     assert_eq!(
-        sim.anim_absolute_coord(second).unwrap(),
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            second
+        )
+        .unwrap(),
         AnimWorldCoord {
             x: 3140,
             y: 2594,
@@ -3365,7 +3695,13 @@ fn anim_store_slots_scheduler_and_hash_roundtrip() {
     let bytes = crate::util::save_codec::serialize(&sim).expect("serialize sim with AnimStore");
     let mut restored: Simulation =
         crate::util::save_codec::deserialize(&bytes).expect("deserialize AnimStore");
-    restored.rebuild_logic_membership();
+    rebuild_logic_membership(
+        &mut restored.substrate,
+        &mut restored.terrain_objects,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        restored.smudge_grid.as_ref(),
+    );
     assert_eq!(restored.live_object_order_snapshot(), expected_order);
     assert_eq!(restored.state_hash(), expected_hash);
     assert!(restored.sound_events.is_empty());
@@ -3417,14 +3753,23 @@ fn waypoint_cue_flare_scene() -> (Simulation, RuleSet, crate::sim::intern::Inter
     sim.session.set_current_house_for_test(Some(player));
     sim.session.set_binary_frame_for_test(1000);
     sim.session.install_waypoints(&map.waypoints);
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.classify_map_triggers(&rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     (sim, rules, player)
 }
 
@@ -3505,7 +3850,7 @@ fn waypoint_cue_flare_ground_building_ends_before_first_guard_and_deck_does_not(
         );
         building.health.set(0); //Native Cell47C520 has no Health/Alive admission.
         sim.substrate.entities.insert(building);
-        sim.set_next_stable_object_id_for_test(101);
+        set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 101);
         sim.substrate.occupancy.add(
             10,
             10,
@@ -3524,7 +3869,7 @@ fn waypoint_cue_flare_ground_building_ends_before_first_guard_and_deck_does_not(
             }
         );
         sim.sound_events.clear_for_test();
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         sim.visit_anim(
             id,
             &rules,
@@ -3548,7 +3893,10 @@ fn waypoint_cue_flare_ground_building_ends_before_first_guard_and_deck_does_not(
             assert!(!anim.runtime.first_ai_guard);
             assert!(!sim.substrate.pending_delete.contains_object(&id));
         }
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
     }
 }
 

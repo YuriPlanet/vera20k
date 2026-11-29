@@ -28,6 +28,10 @@ use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::TechnoTypeReference;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -55,7 +59,7 @@ impl Simulation {
         };
         if self.ares_reverse_engineer(grinder, victim_type, rules) {
             // The victim's owner, ControlledByPlayer.
-            if self.house_is_human_player(victim_owner) {
+            if house_is_human_player(&self.session, &self.houses, victim_owner) {
                 for event in [
                     if vehicle {
                         "EVA_ReverseEngineeredVehicle"
@@ -82,7 +86,14 @@ impl Simulation {
             self.dispatch_object_tag_event(grinder, 79, Some(grinder), None, context);
         }
         if vehicle {
-            self.refund_ground_hijacker(victim, grinder, rules);
+            refund_ground_hijacker(
+                &self.substrate.entities,
+                &self.session,
+                &mut self.houses,
+                victim,
+                grinder,
+                rules,
+            );
         }
     }
 
@@ -157,39 +168,46 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// UnitClass_UpdatePosition_EnteredGrinder's hijacker refund (#368): a
-    /// vehicle whose captor InfantryType index (Techno `+0x338`) is not
-    /// negative credits the grinder's owner that type's refund to the
-    /// vehicle's owner (`GetRefund(owner, 0)`).
-    fn refund_ground_hijacker(&mut self, vehicle: u64, grinder: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(vehicle) else {
-            return;
-        };
-        let captor = entity.seldom.capture_infantry_type_index.get();
-        let owner = entity.owner();
-        if captor < 0 {
-            return;
-        }
-        let Some(hijacker) = rules.type_array_at(ObjectCategory::Infantry, captor) else {
-            return;
-        };
-        let (Some(house), Some(factors)) = (
-            self.houses.get(&owner),
-            Simulation::house_cost_factors(&self.houses, owner),
-        ) else {
-            return;
-        };
-        let refund = crate::sim::production::type_refund(
-            rules,
-            hijacker,
-            house,
-            &factors,
-            self.session.rule_policy(),
-            false,
-        );
-        if let Some(receiver) = self.substrate.entities.get(grinder).map(|b| b.owner()) {
-            crate::sim::credit_income::add_credits(&mut self.houses, receiver, refund);
-        }
+/// UnitClass_UpdatePosition_EnteredGrinder's hijacker refund (#368): a
+/// vehicle whose captor InfantryType index (Techno `+0x338`) is not
+/// negative credits the grinder's owner that type's refund to the
+/// vehicle's owner (`GetRefund(owner, 0)`).
+fn refund_ground_hijacker(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    vehicle: u64,
+    grinder: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(vehicle) else {
+        return;
+    };
+    let captor = entity.seldom.capture_infantry_type_index.get();
+    let owner = entity.owner();
+    if captor < 0 {
+        return;
+    }
+    let Some(hijacker) = rules.type_array_at(ObjectCategory::Infantry, captor) else {
+        return;
+    };
+    let (Some(house), Some(factors)) = (
+        houses.get(&owner),
+        Simulation::house_cost_factors(&*houses, owner),
+    ) else {
+        return;
+    };
+    let refund = crate::sim::production::type_refund(
+        rules,
+        hijacker,
+        house,
+        &factors,
+        session.rule_policy(),
+        false,
+    );
+    if let Some(receiver) = entities.get(grinder).map(|b| b.owner()) {
+        crate::sim::credit_income::add_credits(&mut *houses, receiver, refund);
     }
 }

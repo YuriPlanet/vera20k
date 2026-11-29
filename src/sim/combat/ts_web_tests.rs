@@ -19,6 +19,8 @@ use crate::sim::projectile::{
     ProjectileTarget,
 };
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 /// Firestorm's web gun on a `SPIDER`, an `E1` and a web-immune `CYBORG`;
 /// the web lasts 60 frames with no variation and reaches one cell.
@@ -126,11 +128,10 @@ fn rules_from(text: &str) -> RuleSet {
 /// The spider at (20,20), the E1 at (23,20) and the cyborg beside him.
 fn scene(rules: &RuleSet) -> (Simulation, PathGrid, [u64; 3]) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4465B0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.set_input_delay_ticks(0);
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     let mut spawn = |kind, owner, rx| {

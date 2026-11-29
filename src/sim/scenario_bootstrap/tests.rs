@@ -43,7 +43,7 @@ fn starting_role_alliances_follow_admitted_rules_without_replacing_teams() {
     let class = Some(launch.mode.class);
     let stock = mode.stock_rule_policy(class);
 
-    sim.install_session_admission(mode, class, stock);
+    install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, class, stock);
     apply_skirmish_launch_alliances(&mut sim, &launch, &rules);
     let alliances = sim.house_alliances.as_map();
     assert!(are_houses_mutually_allied(alliances, "Player", "Computer1"));
@@ -53,7 +53,13 @@ fn starting_role_alliances_follow_admitted_rules_without_replacing_teams() {
         "Computer2"
     ));
 
-    sim.install_session_admission(mode, class, stock.with_starting_house_role_alliances(true));
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        mode,
+        class,
+        stock.with_starting_house_role_alliances(true),
+    );
     apply_skirmish_launch_alliances(&mut sim, &launch, &rules);
     let alliances = sim.house_alliances.as_map();
     assert!(are_houses_mutually_allied(alliances, "Player", "Computer1"));
@@ -828,7 +834,13 @@ fn scripted_result_network_views_keep_both_humans_and_local_exit_consistent() {
             &ini,
             RulePolicy::stock_multiplayer(),
         );
-        sim.install_team_ai_registry(&registry, rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            rules,
+        );
         let ty = sim.interner.get("RESULT-TEAM").unwrap();
         let team = sim.create_team(ty, Some(owner), rules).unwrap();
         let player = sim.session.current_house().unwrap();
@@ -910,23 +922,36 @@ fn network_local_perspectives_share_startup_fog_and_ordinary_frame_hashes() {
         }
         if frame == 3 {
             let owner = left.simulation.interner.get("Host").unwrap();
-            let record = left
-                .simulation
-                .encode_megamission_record(
-                    owner,
-                    &Command::Move {
-                        entity_id: actors[0],
-                        target_rx: 12,
-                        target_ry: 8,
-                    },
-                )
-                .unwrap();
+            let record = encode_megamission_record(
+                &left.simulation.substrate.entities,
+                &left.simulation.session,
+                &left.simulation.houses,
+                owner,
+                &Command::Move {
+                    entity_id: actors[0],
+                    target_rx: 12,
+                    target_ry: 8,
+                },
+            )
+            .unwrap();
             assert!(left.simulation.admit_native_command_record(record.clone()));
             assert!(right.simulation.admit_native_command_record(record));
         }
-        assert!(left.simulation.prepare_fog_view_for("Host"));
-        assert!(right.simulation.prepare_fog_view_for("Guest"));
-        assert!(right.simulation.prepare_fog_view_for("Guest"));
+        assert!(prepare_fog_view_for(
+            &left.simulation.interner,
+            &mut left.simulation.fog,
+            "Host"
+        ));
+        assert!(prepare_fog_view_for(
+            &right.simulation.interner,
+            &mut right.simulation.fog,
+            "Guest"
+        ));
+        assert!(prepare_fog_view_for(
+            &right.simulation.interner,
+            &mut right.simulation.fog,
+            "Guest"
+        ));
         let a = left
             .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::empty())
             .unwrap();
@@ -966,8 +991,20 @@ fn network_zero_sight_discovery_uses_each_human_admission_and_retains_shared_has
             .simulation
             .spawn_object("E1", "Guest", 16, 16, 0, &runtime.resources.rules)
             .unwrap();
-        assert!(!runtime.simulation.techno_discovered_by_viewer(id, host));
-        assert!(!runtime.simulation.techno_discovered_by_viewer(id, guest));
+        assert!(!techno_discovered_by_viewer(
+            &runtime.simulation.substrate.entities,
+            &runtime.simulation.session,
+            &runtime.simulation.houses,
+            id,
+            host
+        ));
+        assert!(!techno_discovered_by_viewer(
+            &runtime.simulation.substrate.entities,
+            &runtime.simulation.session,
+            &runtime.simulation.houses,
+            id,
+            guest
+        ));
         ids.push(id);
     }
     assert_eq!(ids[0], ids[1]);
@@ -982,11 +1019,13 @@ fn network_zero_sight_discovery_uses_each_human_admission_and_retains_shared_has
                     .discover_techno(ids[0], viewer, context.reborrow())
             );
             assert!(!runtime.simulation.discover_techno(ids[0], viewer, context));
-            assert!(
-                runtime
-                    .simulation
-                    .techno_discovered_by_viewer(ids[0], viewer)
-            );
+            assert!(techno_discovered_by_viewer(
+                &runtime.simulation.substrate.entities,
+                &runtime.simulation.session,
+                &runtime.simulation.houses,
+                ids[0],
+                viewer
+            ));
         }
         assert_eq!(left.simulation.state_hash(), right.simulation.state_hash());
     }
@@ -1037,15 +1076,42 @@ fn network_high_discovery_bits_survive_observer_and_early_player_removal() {
         for runtime in [&mut left, &mut right] {
             let mut context = UninitContext::new(&runtime.resources.rules);
             let sim = &mut runtime.simulation;
-            assert!(!sim.techno_discovered_by_viewer(ids[0], viewer));
+            assert!(!techno_discovered_by_viewer(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                ids[0],
+                viewer
+            ));
             assert!(sim.discover_techno(ids[0], viewer, context.reborrow()));
-            assert!(sim.techno_discovered_by_viewer(ids[0], viewer));
+            assert!(techno_discovered_by_viewer(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                ids[0],
+                viewer
+            ));
             if viewer == last {
-                assert!(!sim.techno_discovered_by_viewer(ids[0], observer));
+                assert!(!techno_discovered_by_viewer(
+                    &sim.substrate.entities,
+                    &sim.session,
+                    &sim.houses,
+                    ids[0],
+                    observer
+                ));
             }
-            let retained = (sim.state_hash(), sim.rng_state());
+            let retained = (
+                sim.state_hash(),
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            );
             assert!(!sim.discover_techno(ids[0], viewer, context));
-            assert_eq!((sim.state_hash(), sim.rng_state()), retained);
+            assert_eq!(
+                (
+                    sim.state_hash(),
+                    rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                ),
+                retained
+            );
         }
         assert_ne!(left.simulation.state_hash(), before);
         assert_eq!(left.simulation.state_hash(), right.simulation.state_hash());
@@ -1059,10 +1125,13 @@ fn network_high_discovery_bits_survive_observer_and_early_player_removal() {
         .iter()
         .position(|&owner| owner == early)
         .unwrap() as i32;
-    let record = left
-        .simulation
-        .encode_remove_player_record(host, early_index)
-        .unwrap();
+    let record = encode_remove_player_record(
+        &left.simulation.session,
+        &left.simulation.houses,
+        host,
+        early_index,
+    )
+    .unwrap();
     assert!(left.simulation.admit_native_command_record(record.clone()));
     assert!(right.simulation.admit_native_command_record(record));
     for _ in 0..6 {
@@ -1084,14 +1153,29 @@ fn network_high_discovery_bits_survive_observer_and_early_player_removal() {
                 .is_some_and(|entity| entity.lifecycle.object_alive())
         );
         for viewer in [last, observer] {
-            assert!(sim.techno_discovered_by_viewer(ids[0], viewer));
-            let retained = (sim.state_hash(), sim.rng_state());
+            assert!(techno_discovered_by_viewer(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                ids[0],
+                viewer
+            ));
+            let retained = (
+                sim.state_hash(),
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            );
             assert!(!sim.discover_techno(
                 ids[0],
                 viewer,
                 UninitContext::new(&runtime.resources.rules)
             ));
-            assert_eq!((sim.state_hash(), sim.rng_state()), retained);
+            assert_eq!(
+                (
+                    sim.state_hash(),
+                    rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                ),
+                retained
+            );
         }
     }
     assert_eq!(left.simulation.state_hash(), right.simulation.state_hash());
@@ -1110,7 +1194,13 @@ fn network_high_discovery_bits_survive_observer_and_early_player_removal() {
             .discovery,
     );
     for viewer in [last, observer] {
-        assert!(restored.techno_discovered_by_viewer(ids[0], viewer));
+        assert!(techno_discovered_by_viewer(
+            &restored.substrate.entities,
+            &restored.session,
+            &restored.houses,
+            ids[0],
+            viewer
+        ));
     }
 }
 
@@ -1163,7 +1253,13 @@ fn network_trigger_and_reveal_to_all_lifecycle_update_both_logical_maps() {
         assert!(camera.in_playfield());
         assert!(camera.building_art.actually_placed());
         assert!(sim.fog.sight_is_latched(id, host));
-        assert!(sim.techno_discovered_by_viewer(id, guest));
+        assert!(techno_discovered_by_viewer(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            id,
+            guest
+        ));
         assert!(sim.houses[&guest].initial_sight_refresh_pending());
         // CellPUT discovery can open this Human building before Unlimbo
         // establishes3D5 (6F6CFE). Native UpdateReveal70AF58..60 rejects
@@ -1217,7 +1313,9 @@ fn network_two_human_destruct_keeps_full_frame_and_terminal_score_hashes_equal()
     let mut finished = false;
     for frame in 0..600 {
         if frame == 30 {
-            let record = left.simulation.encode_destruct_record(guest).unwrap();
+            let record =
+                encode_destruct_record(&left.simulation.session, &left.simulation.houses, guest)
+                    .unwrap();
             assert!(left.simulation.admit_native_command_record(record.clone()));
             assert!(right.simulation.admit_native_command_record(record));
         }
@@ -1282,7 +1380,8 @@ fn network_defeated_viewer_and_storm_keep_shared_maps_and_radar() {
     let (mut right, _) = network_hash_perspective_with_survivor(1, true);
     let guest = left.simulation.interner.get("Guest").unwrap();
     let host = left.simulation.interner.get("Host").unwrap();
-    let record = left.simulation.encode_destruct_record(guest).unwrap();
+    let record =
+        encode_destruct_record(&left.simulation.session, &left.simulation.houses, guest).unwrap();
     assert!(left.simulation.admit_native_command_record(record.clone()));
     assert!(right.simulation.admit_native_command_record(record));
     for _ in 0..6 {
@@ -1638,15 +1737,15 @@ fn humans_on_one_start_share_a_house_as_separate_senders() {
     )
     .unwrap();
     assert_eq!(
-        sim.control_scope_for_source(0, rival),
+        control_scope_for_source(&sim.session, &sim.houses, 0, rival),
         ControlScope::FullControl
     );
     assert_eq!(
-        sim.control_scope_for_source(2, rival),
+        control_scope_for_source(&sim.session, &sim.houses, 2, rival),
         ControlScope::UnitsOnly
     );
     assert_eq!(
-        sim.control_scope_for_source(1, rival),
+        control_scope_for_source(&sim.session, &sim.houses, 1, rival),
         ControlScope::OwnFull
     );
 }
@@ -1745,7 +1844,7 @@ fn scenario_side_campaign_uses_its_own_basic_player_reader() {
     let roster = crate::map::houses::parse_house_roster(&map, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::new();
     initialize_map_roster_houses(&mut sim, &roster, &rules, None);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     for (basic, expected) in [
         (String::new(), 1),
         ("[Basic]\n".to_owned(), 1),
@@ -1763,10 +1862,19 @@ fn scenario_side_campaign_uses_its_own_basic_player_reader() {
         if basic.ends_with("suffix\n") {
             assert_eq!(current, sim.interner.get(long_name));
         }
-        initialize_campaign_scenario_side(&mut sim, &ini, &rules);
+        initialize_campaign_scenario_side(
+            &sim.interner,
+            &mut sim.session,
+            &sim.houses,
+            &ini,
+            &rules,
+        );
         assert_eq!(sim.session.scenario_side(), expected, "{basic}");
         assert_eq!(sim.session.current_house(), current);
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
     }
 }
 
@@ -1789,12 +1897,15 @@ fn scenario_side_skirmish_uses_local_source_identity_before_house_color_order() 
     assert_eq!(sim.houses[&sim.houses.order()[0]].side_index(), 0);
     assert_eq!(sim.session.scenario_side(), 1);
     let hash = sim.state_hash();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.session
         .install_current_house(Some(sim.houses.order()[0]));
     assert_eq!(sim.session.scenario_side(), 1);
     assert_eq!(sim.state_hash(), hash);
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 /// x87 chop (cw `0x0E7F`) versus f64 round-to-nearest for the AI opening
@@ -1830,6 +1941,15 @@ fn native_ai_opening_grant_chops_where_round_to_nearest_differs() {
 }
 use crate::map::resolved_terrain::ResolvedTerrainCell;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::control_scope_for_source;
+use crate::sim::world::encode_destruct_record;
+use crate::sim::world::encode_megamission_record;
+use crate::sim::world::encode_remove_player_record;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::prepare_fog_view_for;
+use crate::sim::world::rng_state;
+use crate::sim::world::techno_discovered_by_viewer;
 
 fn descriptor(seed: u32) -> ScenarioDescriptor {
     ScenarioDescriptor {
@@ -3135,7 +3255,13 @@ fn scenario_prefix_projection_is_draw_free() {
     assert_eq!(sim.session.current_house(), Some(sim.houses.order()[0]));
     let before = sim.scenario_rng.logical_state();
     let slots = normalized_launch_slots(launch.session());
-    project_pre_fill_start_assignment(&mut sim, &slots, projection.assignment());
+    project_pre_fill_start_assignment(
+        &mut sim.interner,
+        &mut sim.session,
+        &mut sim.houses,
+        &slots,
+        projection.assignment(),
+    );
     assert_eq!(sim.scenario_rng.logical_state(), before);
     assert_eq!(
         sim.houses
@@ -3170,7 +3296,13 @@ fn scenario_prefix_start_leaves_the_house_edge_north() {
     let rules = techno_constructor_start_rules();
     initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
     let slots = normalized_launch_slots(launch.session());
-    project_pre_fill_start_assignment(&mut sim, &slots, projection.assignment());
+    project_pre_fill_start_assignment(
+        &mut sim.interner,
+        &mut sim.session,
+        &mut sim.houses,
+        &slots,
+        projection.assignment(),
+    );
     let house = &sim.houses[&sim.houses.order()[0]];
     assert_eq!(house.base_center(), Some((60, 30)));
     assert_eq!(
@@ -3322,7 +3454,8 @@ fn staged_simulation_owns_fill_and_generated_replay_without_reconstruction() {
     let retained_handle = sim.substrate.allocate_stable_id();
 
     {
-        let (mut scenario_fill, variant_main) = sim.terrain_load_draws();
+        let (mut scenario_fill, variant_main) =
+            terrain_load_draws(&mut sim.scenario_rng, &mut sim.main_rng);
         assert_eq!(
             scenario_fill.next_range_u32_inclusive(5, 17),
             reference.next_range_u32_inclusive(5, 17),
@@ -3338,9 +3471,13 @@ fn staged_simulation_owns_fill_and_generated_replay_without_reconstruction() {
         (10, 11),
     );
     let expected_word = (reference.next_u32() & 0xFFFF) as u16;
-    let bindings = sim
-        .replay_staged_generated_construction_trace(&trace)
-        .expect("staged owner replays the accepted constructor event");
+    let bindings = replay_staged_generated_construction_trace(
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &trace,
+    )
+    .expect("staged owner replays the accepted constructor event");
 
     assert_eq!(
         bindings
@@ -3349,7 +3486,10 @@ fn staged_simulation_owns_fill_and_generated_replay_without_reconstruction() {
             .techno_ctor_random_word,
         expected_word,
     );
-    assert_eq!(sim.rng_state().scenario, reference.logical_state());
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).scenario,
+        reference.logical_state()
+    );
     assert_eq!(sim.session.binary_frame(), 77);
     assert_eq!(retained_handle, 1);
     assert_eq!(sim.substrate.allocate_stable_id(), 2);
@@ -3381,7 +3521,8 @@ fn gsi_04_12_prefix_fill_and_generated_trace_share_one_scenario_owner() {
     *sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
     {
-        let (mut scenario_fill, _main) = sim.terrain_load_draws();
+        let (mut scenario_fill, _main) =
+            terrain_load_draws(&mut sim.scenario_rng, &mut sim.main_rng);
         let actual = scenario_fill.next_range_u32_inclusive(5, 17);
         let expected = reference.next_range_u32_inclusive(5, 17);
         assert_eq!(actual, expected);
@@ -3405,9 +3546,13 @@ fn gsi_04_12_prefix_fill_and_generated_trace_share_one_scenario_owner() {
     let _discarded_word = reference.next_u32();
     let second_word = (reference.next_u32() & 0xFFFF) as u16;
 
-    let bindings = sim
-        .replay_staged_generated_construction_trace(&trace)
-        .expect("ordered trace binds emitted constructors");
+    let bindings = replay_staged_generated_construction_trace(
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &trace,
+    )
+    .expect("ordered trace binds emitted constructors");
     assert_eq!(
         bindings
             .entry(0)
@@ -3424,7 +3569,7 @@ fn gsi_04_12_prefix_fill_and_generated_trace_share_one_scenario_owner() {
     );
     assert!(bindings.entry(1).is_none(), "discarded row binds no entity");
 
-    let actual = sim.rng_state();
+    let actual = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(actual.scenario, reference.logical_state());
     assert_eq!(actual.main, before.logical_state());
 }
@@ -3520,7 +3665,8 @@ fn gsi_04_12_generated_trace_continues_into_starting_techno_and_post_map_crate()
     *sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
     {
-        let (mut scenario_fill, _main) = sim.terrain_load_draws();
+        let (mut scenario_fill, _main) =
+            terrain_load_draws(&mut sim.scenario_rng, &mut sim.main_rng);
         let actual = scenario_fill.next_range_u32_inclusive(5, 17);
         let expected = reference.next_range_u32_inclusive(5, 17);
         assert_eq!(actual, expected, "terrain Fill continues the prefix");
@@ -3543,9 +3689,13 @@ fn gsi_04_12_generated_trace_continues_into_starting_techno_and_post_map_crate()
     let first_trace_word = (reference.next_u32() & 0xFFFF) as u16;
     let _discarded_trace_word = reference.next_u32();
     let second_trace_word = (reference.next_u32() & 0xFFFF) as u16;
-    let bindings = sim
-        .replay_staged_generated_construction_trace(&trace)
-        .expect("ordered trace binds emitted constructors");
+    let bindings = replay_staged_generated_construction_trace(
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &trace,
+    )
+    .expect("ordered trace binds emitted constructors");
     assert_eq!(
         bindings.entry(0).unwrap().techno_ctor_random_word,
         first_trace_word
@@ -3556,7 +3706,7 @@ fn gsi_04_12_generated_trace_continues_into_starting_techno_and_post_map_crate()
     );
     assert!(bindings.entry(2).is_none());
     assert_eq!(
-        sim.rng_state().scenario,
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).scenario,
         reference.logical_state(),
         "the independently walked intermediate cursor must match after replay"
     );
@@ -3635,7 +3785,13 @@ fn gsi_04_12_generated_trace_continues_into_starting_techno_and_post_map_crate()
     // The queues are built where the load builds them, before the post-map
     // tail, which leaves them alone.
     let _ = crate::sim::runtime::initialize_native_tiberium_queues(
-        &mut sim,
+        &sim.substrate.occupancy,
+        &sim.terrain_objects,
+        &mut sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         &map.basic,
         &rules,
         &overlays,
@@ -3697,7 +3853,12 @@ fn generated_trace_rejects_bad_ordinal_before_spending_scenario() {
     trace.events[0].ordinal = 4;
 
     assert!(matches!(
-        sim.replay_staged_generated_construction_trace(&trace),
+        replay_staged_generated_construction_trace(
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &trace
+        ),
         Err(
             crate::sim::world::GeneratedTechnoInitError::TraceOrdinalMismatch {
                 expected: 0,
@@ -3706,7 +3867,7 @@ fn generated_trace_rejects_bad_ordinal_before_spending_scenario() {
         )
     ));
     assert_eq!(
-        sim.rng_state().scenario,
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).scenario,
         SimRng::new(u64::from(seed)).logical_state()
     );
 }

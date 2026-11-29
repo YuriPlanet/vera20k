@@ -59,8 +59,9 @@ use crate::sim::movement::air_movement::{
 use crate::sim::movement::ground_pose::{
     object_center_xy, object_get_coords, object_world_z_leptons,
 };
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectState;
-use crate::sim::world::Simulation;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{LEPTONS_PER_LEVEL, WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS};
 use crate::util::native_ballistics::{
@@ -381,7 +382,8 @@ pub fn compute_in_range(
     weapon: &WeaponType,
     rules: &RuleSet,
     interner: &StringInterner,
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
     terrain: &ResolvedTerrainGrid,
     los: &LineOfFireInputs<'_>,
 ) -> bool {
@@ -392,7 +394,8 @@ pub fn compute_in_range(
         weapon,
         rules,
         interner,
-        world,
+        entities,
+        terrain_objects,
         &NativeCellQuery::canonical(terrain),
         los,
     )
@@ -408,20 +411,21 @@ pub(crate) fn compute_in_range_in_query(
     weapon: &WeaponType,
     rules: &RuleSet,
     interner: &StringInterner,
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
     cells: &NativeCellQuery<'_>,
     los: &LineOfFireInputs<'_>,
 ) -> bool {
     compute_range_target(
         attacker,
         src,
-        RangeTarget::from_target(target, world, cells.terrain()),
+        RangeTarget::from_target(target, entities, terrain_objects, cells.terrain()),
         weapon,
         rules,
         interner,
         cells,
         los,
-        Some(&world.substrate.entities),
+        Some(entities),
     )
 }
 
@@ -440,16 +444,15 @@ pub(crate) enum RangeTarget<'a> {
 impl<'a> RangeTarget<'a> {
     fn from_target(
         target: &TargetKind,
-        world: &'a Simulation,
+        entities: &'a crate::sim::entity_store::EntityStore,
+        terrain_objects: &'a TerrainObjectStore,
         terrain: &ResolvedTerrainGrid,
     ) -> Self {
         match *target {
-            TargetKind::Entity(id) => world
-                .substrate
-                .entities
+            TargetKind::Entity(id) => entities
                 .get(id)
                 .map(Self::Techno)
-                .or_else(|| world.terrain_objects.objects().get(&id).map(Self::Terrain))
+                .or_else(|| terrain_objects.objects().get(&id).map(Self::Terrain))
                 .unwrap_or(Self::Missing),
             TargetKind::Cell(..) => target
                 .cell_identity(terrain)
@@ -669,13 +672,14 @@ fn line_of_fire_clear(
 /// FootApproach4D5F6F shares this target surface read before its candidate scan.
 pub(crate) fn resolve_target_coords_3d(
     target: &TargetKind,
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
     rules: &RuleSet,
     interner: &StringInterner,
     cells: &NativeCellQuery<'_>,
 ) -> Option<(i64, i64, i64)> {
     range_target_coords_3d(
-        RangeTarget::from_target(target, world, cells.terrain()),
+        RangeTarget::from_target(target, entities, terrain_objects, cells.terrain()),
         rules,
         interner,
         cells,
@@ -819,7 +823,8 @@ pub fn fire_source_coords(
     attacker: &GameEntity,
     target: &TargetKind,
     weapon: &WeaponType,
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
     terrain: &ResolvedTerrainGrid,
     rules_context: (&RuleSet, &StringInterner),
 ) -> Option<(i64, i64, i64)> {
@@ -827,7 +832,8 @@ pub fn fire_source_coords(
         attacker,
         target,
         weapon,
-        world,
+        entities,
+        terrain_objects,
         &NativeCellQuery::canonical(terrain),
         rules_context,
     )
@@ -838,13 +844,14 @@ pub(crate) fn fire_source_coords_in_query(
     attacker: &GameEntity,
     target: &TargetKind,
     weapon: &WeaponType,
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
     cells: &NativeCellQuery<'_>,
     rules_context: (&RuleSet, &StringInterner),
 ) -> Option<(i64, i64, i64)> {
     fire_source_for_target(
         attacker,
-        RangeTarget::from_target(target, world, cells.terrain()),
+        RangeTarget::from_target(target, entities, terrain_objects, cells.terrain()),
         weapon,
         cells,
         rules_context,
@@ -930,7 +937,10 @@ mod cell_query_tests;
 /// (`0x006F77B0`) and ordinary `TechnoClass::InRange` @ `0x006F7220`. It asks
 /// no legality: a target the weapon may not fire at is still in range.
 pub fn can_fire_at_target(
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     interner: &StringInterner,
     attacker_id: u64,
@@ -941,7 +951,10 @@ pub fn can_fire_at_target(
 ) -> bool {
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     can_fire_at_target_in_query(
-        world,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
         rules,
         interner,
         attacker_id,
@@ -991,7 +1004,10 @@ impl crate::sim::world::Simulation {
     ) -> bool {
         self.resolved_terrain.as_ref().is_some_and(|terrain| {
             can_fire_at_target(
-                self,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
                 rules,
                 &self.interner,
                 id,
@@ -1015,7 +1031,10 @@ impl crate::sim::world::Simulation {
 /// wrappers (740793/7403AA) explicitly select against NULL before measuring
 /// their original target. The range itself remains one owner.
 pub fn can_fire_at_target_in_query(
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     interner: &StringInterner,
     attacker_id: u64,
@@ -1025,7 +1044,7 @@ pub fn can_fire_at_target_in_query(
     los: &line_of_fire::LineOfFireInputs<'_>,
     selection_target: Option<&TargetKind>,
 ) -> bool {
-    let Some(attacker) = world.substrate.entities.get(attacker_id) else {
+    let Some(attacker) = entities.get(attacker_id) else {
         return false;
     };
     let Some(attacker_obj) = interner.object_type(attacker.type_ref(), rules) else {
@@ -1037,10 +1056,10 @@ pub fn can_fire_at_target_in_query(
         attacker_obj,
         &combat_weapon::attacker_facts(attacker, attacker_obj),
         selection_target,
-        &world.substrate.entities,
-        &world.terrain_objects,
-        world.overlay_grid.as_ref(),
-        world.session.binary_frame(),
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
         interner,
         Some(cells),
         alliances,
@@ -1049,17 +1068,12 @@ pub fn can_fire_at_target_in_query(
     };
     // CanFireAt6F77B0 reads GetWeapon(index), not a Warhead pointer. Keep
     // selection's index even when the selected slot has no resolved warhead.
-    let Some(weapon) = combat_weapon::get_weapon(
-        attacker,
-        attacker_obj,
-        index,
-        &world.substrate.entities,
-        rules,
-        interner,
-    ) else {
+    let Some(weapon) =
+        combat_weapon::get_weapon(attacker, attacker_obj, index, entities, rules, interner)
+    else {
         return false;
     };
-    let target = RangeTarget::from_target(target, world, cells.terrain());
+    let target = RangeTarget::from_target(target, entities, terrain_objects, cells.terrain());
     let Some(source) = fire_source_for_target(attacker, target, weapon, cells, (rules, interner))
     else {
         return false;
@@ -1073,7 +1087,7 @@ pub fn can_fire_at_target_in_query(
         interner,
         cells,
         los,
-        Some(&world.substrate.entities),
+        Some(entities),
     )
 }
 
@@ -1520,7 +1534,8 @@ mod tests {
                     &actor,
                     &target,
                     &weapon,
-                    &objects,
+                    &objects.substrate.entities,
+                    &objects.terrain_objects,
                     &cells,
                     (rules, &interner),
                 )
@@ -1537,7 +1552,8 @@ mod tests {
                     &weapon,
                     rules,
                     &interner,
-                    &objects,
+                    &objects.substrate.entities,
+                    &objects.terrain_objects,
                     &cells,
                     &LineOfFireInputs::terrain_only(),
                 );
@@ -1545,7 +1561,12 @@ mod tests {
                 let dummy = cells.dummy().snapshot().coord;
                 assert_eq!(serde_json::json!([dummy.0, dummy.1]), row["dummy_coord"]);
                 assert_bonuses(
-                    RangeTarget::from_target(&target, &objects, &terrain),
+                    RangeTarget::from_target(
+                        &target,
+                        &objects.substrate.entities,
+                        &objects.terrain_objects,
+                        &terrain,
+                    ),
                     &cells,
                 );
                 continue;
@@ -1615,7 +1636,8 @@ mod tests {
                     &actor,
                     &target,
                     &weapon,
-                    &entities,
+                    &entities.substrate.entities,
+                    &entities.terrain_objects,
                     &cells,
                     (rules, &interner),
                 )
@@ -1627,7 +1649,8 @@ mod tests {
                     &weapon,
                     rules,
                     &interner,
-                    &entities,
+                    &entities.substrate.entities,
+                    &entities.terrain_objects,
                     &cells,
                     &LineOfFireInputs::terrain_only(),
                 );
@@ -1742,7 +1765,8 @@ mod tests {
                     weapon,
                     &rules,
                     &interner,
-                    &entities,
+                    &entities.substrate.entities,
+                    &entities.terrain_objects,
                     &terrain,
                     &LineOfFireInputs::terrain_only(),
                 ),
@@ -1776,7 +1800,8 @@ mod tests {
             weapon,
             &rules,
             &test_interner(),
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         ));
@@ -1802,7 +1827,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         );
@@ -1820,7 +1846,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            &entities2,
+            &entities2.substrate.entities,
+            &entities2.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         );
@@ -1841,7 +1868,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            &entities2,
+            &entities2.substrate.entities,
+            &entities2.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         ));
@@ -1871,7 +1899,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         );
@@ -1892,7 +1921,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            &entities2,
+            &entities2.substrate.entities,
+            &entities2.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         );
@@ -1922,7 +1952,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         );
@@ -1947,7 +1978,8 @@ mod tests {
 
         let (_, _, target_z) = resolve_target_coords_3d(
             &TargetKind::Entity(200),
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &rules,
             &interner,
             &NativeCellQuery::canonical(&terrain),
@@ -1969,7 +2001,8 @@ mod tests {
 
         let non_structural_z = resolve_target_coords_3d(
             &TargetKind::Entity(200),
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &rules,
             &interner,
             &NativeCellQuery::canonical(&terrain),
@@ -1985,7 +2018,8 @@ mod tests {
             crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
         let structural_z = resolve_target_coords_3d(
             &TargetKind::Entity(200),
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &rules,
             &interner,
             &NativeCellQuery::canonical(&terrain),
@@ -2058,7 +2092,8 @@ mod tests {
             kirov,
             &target,
             weapon,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             (rules, &test_interner()),
         )
@@ -2070,7 +2105,8 @@ mod tests {
             weapon,
             rules,
             &interner,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         )
@@ -2144,7 +2180,8 @@ mod tests {
                 &low,
                 &target,
                 without.weapon("BlimpBomb").unwrap(),
-                &entities,
+                &entities.substrate.entities,
+                &entities.terrain_objects,
                 &terrain,
                 (&without, &test_interner()),
             ),
@@ -2162,7 +2199,8 @@ mod tests {
                 &low,
                 &target,
                 with.weapon("BlimpBomb").unwrap(),
-                &entities,
+                &entities.substrate.entities,
+                &entities.terrain_objects,
                 &terrain,
                 (&with, &test_interner()),
             ),
@@ -2190,7 +2228,8 @@ mod tests {
                 &ground,
                 &target,
                 weapon,
-                &entities,
+                &entities.substrate.entities,
+                &entities.terrain_objects,
                 &terrain,
                 (&rules, &test_interner()),
             )
@@ -2205,7 +2244,8 @@ mod tests {
                 &ground,
                 &target,
                 weapon,
-                &entities,
+                &entities.substrate.entities,
+                &entities.terrain_objects,
                 &terrain,
                 (&rules, &test_interner()),
             )
@@ -2244,7 +2284,8 @@ mod tests {
             &cruising,
             &target,
             weapon,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             (&rules, &test_interner()),
         )
@@ -2261,7 +2302,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         ));
@@ -2279,7 +2321,8 @@ mod tests {
             &climbing,
             &target,
             weapon,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             (&rules, &test_interner()),
         )
@@ -2293,7 +2336,8 @@ mod tests {
                 weapon,
                 &rules,
                 &interner,
-                &entities,
+                &entities.substrate.entities,
+                &entities.terrain_objects,
                 &terrain,
                 &LineOfFireInputs::terrain_only(),
             ),
@@ -2341,7 +2385,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &terrain,
             &LineOfFireInputs::terrain_only(),
         ));
@@ -2363,7 +2408,8 @@ mod tests {
                 weapon,
                 &rules,
                 &interner,
-                &close_entities,
+                &close_entities.substrate.entities,
+                &close_entities.terrain_objects,
                 &close,
                 &LineOfFireInputs::terrain_only(),
             ),
@@ -2398,7 +2444,8 @@ mod tests {
         src: (i64, i64, i64),
         target: &TargetKind,
         terrain: &ResolvedTerrainGrid,
-        entities: &Simulation,
+        entity_store: &crate::sim::entity_store::EntityStore,
+        terrain_objects: &TerrainObjectStore,
     ) -> bool {
         let rules = rules_with_weapon("Damage=1\nROF=20\nRange=6\nWarhead=WH", "", "");
         let weapon = rules.weapon("GUN").expect("weapon");
@@ -2410,7 +2457,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            entities,
+            entity_store,
+            terrain_objects,
             terrain,
             &LineOfFireInputs::terrain_only(),
         )
@@ -2435,7 +2483,8 @@ mod tests {
                 on_deck,
                 &TargetKind::Cell(5, 5),
                 &terrain,
-                &entities
+                &entities.substrate.entities,
+                &entities.terrain_objects
             ),
             "attacker standing on the deck is above the strict source test"
         );
@@ -2462,14 +2511,16 @@ mod tests {
             src(831),
             &target,
             &terrain,
-            &entities
+            &entities.substrate.entities,
+            &entities.terrain_objects
         ));
         assert!(in_range_at(
             &attacker,
             src(832),
             &target,
             &terrain,
-            &entities
+            &entities.substrate.entities,
+            &entities.terrain_objects
         ));
     }
 
@@ -2483,7 +2534,14 @@ mod tests {
 
         let src = (5i64 * 256 + 128, 5i64 * 256 + 128, 0i64);
         assert!(
-            in_range_at(&attacker, src, &TargetKind::Cell(5, 6), &terrain, &entities),
+            in_range_at(
+                &attacker,
+                src,
+                &TargetKind::Cell(5, 6),
+                &terrain,
+                &entities.substrate.entities,
+                &entities.terrain_objects
+            ),
             "only the attacker's own cell is consulted at 0x006F7601"
         );
     }
@@ -2513,7 +2571,8 @@ mod tests {
                 under,
                 &TargetKind::Cell(5, 5),
                 &terrain,
-                &entities
+                &entities.substrate.entities,
+                &entities.terrain_objects
             ),
             "no 0x100 flag means no gate"
         );
@@ -2537,7 +2596,8 @@ mod tests {
                 under,
                 &TargetKind::Entity(200),
                 &terrain,
-                &entities
+                &entities.substrate.entities,
+                &entities.terrain_objects
             ),
             "ground target below the deck top is reachable"
         );
@@ -2628,7 +2688,8 @@ mod tests {
                 weapon,
                 &rules,
                 &interner,
-                &entities,
+                &entities.substrate.entities,
+                &entities.terrain_objects,
                 &flat,
                 &LineOfFireInputs::terrain_only(),
             ),
@@ -2647,7 +2708,8 @@ mod tests {
                 weapon,
                 &rules,
                 &interner,
-                &entities,
+                &entities.substrate.entities,
+                &entities.terrain_objects,
                 &ridged,
                 &LineOfFireInputs::terrain_only(),
             ),
@@ -2696,7 +2758,8 @@ mod tests {
                 weapon,
                 &rules,
                 &interner,
-                &entities,
+                &entities.substrate.entities,
+                &entities.terrain_objects,
                 &ridged,
                 &LineOfFireInputs::terrain_only(),
             ),
@@ -2762,7 +2825,8 @@ mod tests {
                 weapon,
                 &rules,
                 &interner,
-                &world,
+                &world.substrate.entities,
+                &world.terrain_objects,
                 &terrain,
                 &LineOfFireInputs {
                     buildings: Some(line_of_fire::CellBuildings::of(&world)),
@@ -2807,7 +2871,8 @@ mod tests {
             weapon,
             &rules,
             &interner,
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &ridged,
             &LineOfFireInputs::terrain_only(),
         ));
@@ -2870,7 +2935,8 @@ mod tests {
         let rules = rules_with_weapon("Damage=1\nROF=20\nRange=6\nWarhead=WH", "", "");
         let target_point = resolve_target_coords_3d(
             &TargetKind::Entity(200),
-            &entities,
+            &entities.substrate.entities,
+            &entities.terrain_objects,
             &rules,
             &test_interner(),
             &NativeCellQuery::canonical(&terrain),
@@ -2885,7 +2951,8 @@ mod tests {
                 under,
                 &TargetKind::Entity(200),
                 &terrain,
-                &entities
+                &entities.substrate.entities,
+                &entities.terrain_objects
             ),
             "a target sitting exactly at the deck top must be refused"
         );
@@ -2917,7 +2984,8 @@ mod tests {
             let cells = NativeCellQuery::isolated(&terrain);
             let resolved = resolve_target_coords_3d(
                 &TargetKind::Entity(200),
-                &entities,
+                &entities.substrate.entities,
+                &entities.terrain_objects,
                 &rules,
                 &interner,
                 &cells,
@@ -2933,7 +3001,8 @@ mod tests {
                     weapon,
                     &rules,
                     &interner,
-                    &entities,
+                    &entities.substrate.entities,
+                    &entities.terrain_objects,
                     &cells,
                     &LineOfFireInputs::terrain_only(),
                 )

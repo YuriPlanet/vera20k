@@ -8,6 +8,7 @@
 use super::*;
 use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::fixed_math::SimFixed;
 
 /// A repair IFV at (16, 16) on `mission` and a damaged allied Grizzly
@@ -15,7 +16,7 @@ use crate::util::fixed_math::SimFixed;
 /// scan picks and the Grizzly.
 fn repair_scan(rules: &RuleSet, offset: (i32, i32), mission: MissionType) -> (Option<u64>, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let ifv = sim
         .spawn_object("FV", "Americans", 16, 16, 64, rules)

@@ -7,6 +7,7 @@ use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_hierarchy::ZoneRecord;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 // Supplied branch-test bounds, as in zone_map_tests::repair_test_bounds. They
 // admit the retained flat cells through the native mode1 query; None rejects.
@@ -35,7 +36,17 @@ fn world(terrain: ResolvedTerrainGrid) -> Simulation {
     let zones = ZoneGrid::build_with_native_map_context(&path, &terrain, &[], None, Some(bounds()));
     let mut sim = Simulation::new();
     *sim.playfield_bounds = Some(bounds());
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     *sim.zone_grid = Some(zones.into());
     sim
 }

@@ -5,7 +5,9 @@ use crate::map::waypoints::Waypoint;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
+use crate::sim::world::retain_process_state_for_load;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
 use crate::util::sha256::sha256_hex;
 use serde_json::Value;
@@ -175,7 +177,7 @@ fn original_anim_ore_loop_keeps_direction_aliasing_density_and_constructor_refus
         //Every native allocation spends an Abstract identity even if Mark
         //refuses; no child animations or other allocations exist in this case.
         assert_eq!(
-            sim.native_identity_cursor().unwrap_or(0),
+            native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap_or(0),
             expected["construct"].as_array().unwrap().len() as u32
         );
         assert!(sim.anims().next().is_none());
@@ -339,7 +341,15 @@ fn meteor_flight_restores_native_rng_prior_and_cleans_up() {
     //Terrain is an asset-derived resource skipped by Simulation's snapshot.
     //This flight has not mutated the formed template; bind that same resource
     //before comparing hashes or continuing its ground queries after loading.
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(

@@ -2,6 +2,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::RulesLayerStack;
 use crate::rules::retail_ini_fixture::{art_registry, retail_assets, retail_rules_and_art};
+use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::overlay_grid::OverlayGrid;
 
 /// AnimAI4243BC..424427 checks the shifted virtual coordinate after the
@@ -64,7 +65,15 @@ fn animated_tiberium_checks_live_cell_identity_after_delay_without_cutting_the_v
             },
         )
         .unwrap();
-    assert!(sim.set_anim_owner_object(id, Some(owner), &rules));
+    assert!(set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        id,
+        Some(owner),
+        &rules
+    ));
     assert!(
         sim.anim(id).unwrap().world_coord.x < 0,
         "stored and virtual coordinates differ"

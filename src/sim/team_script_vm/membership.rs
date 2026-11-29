@@ -46,6 +46,10 @@ use super::{
     AiTriggerFeedbackRules, TeamMember, TeamMemberTypeIdentity, member_type_identity,
     script_action_at,
 };
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::team_ai::team_target_xy;
 
 /// `Recruit`'s penalty on a candidate outside the team's group, added to
 /// the squared distance (`0x006EABFA`).
@@ -161,69 +165,71 @@ fn other_group_key(distance: i64, vera_only_map: bool) -> i64 {
     }
 }
 
-impl Simulation {
-    /// gamemd.exe, `TeamTypeClass::Can_Recruit @ 0x006F1E20`, called by
-    /// HouseClass::Has_Factories_For_TeamType509610 before a Team exists.
-    /// Reads the existing membership, life, mission, radio and recruitment
-    /// owners. Unlike TeamClass::Can_Add, this has no TaskForce-slot test,
-    /// placement-scope, airport-contact or unloading exceptions, or entry,
-    /// bunker, drain and Magnetron gates. It performs no writes or RNG draws.
-    pub(crate) fn team_type_can_recruit(
-        &self,
-        team_type_id: crate::sim::intern::InternedId,
-        entity_id: u64,
-        owner: crate::sim::intern::InternedId,
-        rules: &RuleSet,
-    ) -> bool {
-        let vm = &self.team_script_vm;
-        let Some(team_type) = vm.team_type_definition(team_type_id) else {
-            return false;
-        };
-        let current_type = vm.member_team_type(entity_id);
-        if current_type.is_some_and(|current| current.id == team_type_id) {
-            return false;
-        }
-        let Some(entity) = self.substrate.entities.get(entity_id) else {
-            return false;
-        };
-        if entity.health.current() <= 0
-            || !entity.lifecycle.object_alive()
-            || entity.lifecycle.in_limbo()
-            || !entity.seldom.radio_contacts.is_empty()
-            || entity.owner() != owner
-            || !crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective())
-        {
-            return false;
-        }
-        let autocreate = vm
-            .team_type_ini
-            .get(&team_type_id)
-            .is_some_and(|metadata| metadata.autocreate);
-        if (!entity.seldom.base_defense_response.recruitable_a() && !autocreate)
-            || (!entity.seldom.base_defense_response.recruitable_b() && autocreate)
-            || current_type.is_some_and(|current| current.priority >= team_type.priority)
-        {
-            return false;
-        }
-        if entity.category() == EntityCategory::Aircraft
-            && self
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| {
-                    crate::sim::combat::combat_weapon::weapon_for_index(
-                        object,
-                        entity.veterancy.rank(),
-                        0,
-                    )
-                    .and_then(|record| record.weapon_id)
-                    .is_some()
-                })
-            && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
-        {
-            return false;
-        }
-        true
+/// gamemd.exe, `TeamTypeClass::Can_Recruit @ 0x006F1E20`, called by
+/// HouseClass::Has_Factories_For_TeamType509610 before a Team exists.
+/// Reads the existing membership, life, mission, radio and recruitment
+/// owners. Unlike TeamClass::Can_Add, this has no TaskForce-slot test,
+/// placement-scope, airport-contact or unloading exceptions, or entry,
+/// bunker, drain and Magnetron gates. It performs no writes or RNG draws.
+pub(crate) fn team_type_can_recruit(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    team_type_id: crate::sim::intern::InternedId,
+    entity_id: u64,
+    owner: crate::sim::intern::InternedId,
+    rules: &RuleSet,
+) -> bool {
+    let vm = teams;
+    let Some(team_type) = vm.team_type_definition(team_type_id) else {
+        return false;
+    };
+    let current_type = vm.member_team_type(entity_id);
+    if current_type.is_some_and(|current| current.id == team_type_id) {
+        return false;
     }
+    let Some(entity) = entities.get(entity_id) else {
+        return false;
+    };
+    if entity.health.current() <= 0
+        || !entity.lifecycle.object_alive()
+        || entity.lifecycle.in_limbo()
+        || !entity.seldom.radio_contacts.is_empty()
+        || entity.owner() != owner
+        || !crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective())
+    {
+        return false;
+    }
+    let autocreate = vm
+        .team_type_ini
+        .get(&team_type_id)
+        .is_some_and(|metadata| metadata.autocreate);
+    if (!entity.seldom.base_defense_response.recruitable_a() && !autocreate)
+        || (!entity.seldom.base_defense_response.recruitable_b() && autocreate)
+        || current_type.is_some_and(|current| current.priority >= team_type.priority)
+    {
+        return false;
+    }
+    if entity.category() == EntityCategory::Aircraft
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| {
+                crate::sim::combat::combat_weapon::weapon_for_index(
+                    object,
+                    entity.veterancy.rank(),
+                    0,
+                )
+                .and_then(|record| record.weapon_id)
+                .is_some()
+            })
+        && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
+    {
+        return false;
+    }
+    true
+}
 
+impl Simulation {
     /// `TeamClass::Can_Add @ 0x006EA610`: whether `entity_id` may join team
     /// `team_id`, and the TaskForce entry it counts against, the first of
     /// its type. A `constrained` add (mind control's `0x006EA4F0`) skips the
@@ -503,20 +509,25 @@ impl Simulation {
             team.altered = true;
         }
     }
+}
 
-    /// `TeamClass::Has_Entered_Map @ 0x006EC370`: no member of team `team_id`
-    /// is outside the playfield (`+0x3D5`); an empty team answers true.
-    pub(crate) fn team_has_entered_map(&self, team_id: u64) -> bool {
-        self.team_script_vm.team(team_id).is_none_or(|team| {
-            team.members().all(|member| {
-                self.substrate
-                    .entities
-                    .get(member)
-                    .is_some_and(|entity| entity.in_playfield())
-            })
+/// `TeamClass::Has_Entered_Map @ 0x006EC370`: no member of team `team_id`
+/// is outside the playfield (`+0x3D5`); an empty team answers true.
+pub(crate) fn team_has_entered_map(
+    entities: &EntityStore,
+    teams: &TeamScriptVm,
+    team_id: u64,
+) -> bool {
+    teams.team(team_id).is_none_or(|team| {
+        team.members().all(|member| {
+            entities
+                .get(member)
+                .is_some_and(|entity| entity.in_playfield())
         })
-    }
+    })
+}
 
+impl Simulation {
     /// Remove `entity_id` from whatever team it is in; the object side's
     /// `if (Team) Team->Remove_Member(this, -1, no_idle)`.
     pub(crate) fn leave_team(
@@ -594,7 +605,15 @@ impl Simulation {
         // Recruit6EAAAD first queries the retained zone. A nonempty packed
         // waypoint then overrides it with literal XY/Z0 (6EAAFE..6EAB20),
         // without Map lookup or terrain height; Empty keeps the zone.
-        let mut origin = team.zone.map_or([0, 0], |zone| self.team_target_xy(zone));
+        let mut origin = team.zone.map_or([0, 0], |zone| {
+            team_target_xy(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                zone,
+            )
+        });
         if let Some(cell) = (waypoint >= 0)
             .then(|| self.session.waypoint_cell(waypoint))
             .flatten()

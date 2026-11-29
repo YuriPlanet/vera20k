@@ -3,6 +3,7 @@
 
 use super::rocking_system::{RockingUpdateInputs, advance_state};
 use super::{RockerImpulse, RockingState, apply_rocker_impulse};
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF32Bits;
 use serde_json::Value;
@@ -218,7 +219,7 @@ fn production_update_materializes_zero_state_for_a_newly_sinking_ship_only() {
     };
     let rules = fixture.rules;
     let mut sim = crate::sim::arena_fixture::rival_water_arena(&rules, 7, 32);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let ship = sim
         .spawn_object("DEST", "Americans", 10, 10, 0, &rules)

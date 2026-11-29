@@ -67,11 +67,15 @@ use crate::sim::combat::{
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::locomotor_owner::end_admitted_piggyback;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::production::unit_in_contact_war_factory;
 use crate::sim::world::cell_objects;
 use crate::sim::world::next_cell_object;
+use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// Magnetron shot admission compares signed Bullet strength to the current
@@ -324,7 +328,15 @@ impl Simulation {
         {
             return;
         }
-        let in_factory = object.is_some_and(|id| self.unit_in_contact_war_factory(id, rules));
+        let in_factory = object.is_some_and(|id| {
+            unit_in_contact_war_factory(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                id,
+                rules,
+            )
+        });
         if firer.lift.target().is_some() {
             self.release_locomotor(owner, false, rules, registry, effects);
         }
@@ -444,7 +456,16 @@ impl Simulation {
                 .is_some_and(|locomotor| locomotor.is_overridden())
         {
             if crate::sim::movement::locomotor_owner::piggyback_end_admitted(entity) {
-                self.end_admitted_piggyback(target, rules);
+                end_admitted_piggyback(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    target,
+                    rules,
+                );
             } else {
                 if let Err(cause) = self.locomotor_stop_moving(target, rules, registry, effects) {
                     log::debug!("lifted gatherer {target} Stop_Moving: {cause}");
@@ -452,7 +473,13 @@ impl Simulation {
                 let _ = self
                     .substrate
                     .mission_assign_exact(target, MissionId::NONE, now);
-                let _ = self.mission_queue_exact(
+                let _ = mission_queue_exact(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     target,
                     MissionId::from_known(MissionType::Stop),
                     0,
@@ -552,7 +579,11 @@ impl Simulation {
             log::debug!("lifted {target} destination: {error:?}");
         }
         // The target's Deselect (vt+0x150, `0x00710334`).
-        self.object_deselect(target);
+        object_deselect(
+            &mut self.substrate.entities,
+            &mut self.lifecycle_outputs,
+            target,
+        );
         self.leave_team(target, false, rules, effects);
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
@@ -567,7 +598,13 @@ impl Simulation {
         if building_contact {
             crate::sim::radio::broadcast_break(self, target, rules, effects);
         }
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             target,
             MissionId::from_known(MissionType::Guard),
             1,
@@ -580,7 +617,13 @@ impl Simulation {
                 .is_some_and(|house| !house.is_human() && !gatherer && !house.multiplay_passive())
         });
         if hunts {
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 target,
                 MissionId::from_known(MissionType::Hunt),
                 0,

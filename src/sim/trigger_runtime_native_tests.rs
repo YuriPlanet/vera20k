@@ -49,6 +49,17 @@ fn team_lookup_events_preserve_names_order_and_do_not_allocate() {
     );
 }
 use crate::rules::rule_policy::RulePolicy;
+use crate::sim::trigger_runtime::dispatch::trigger_action_context;
+use crate::sim::trigger_runtime::lifecycle::construct_trigger_tag;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::world::classify_object;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::house_by_country_index;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::sight_height_grid;
+use crate::sim::world::sight_reveal_config;
 use crate::sim::world::{DeferredDeleteQueue, DeferredDeleteTicket};
 use crate::util::save_codec;
 use serde_json::{Value, json};
@@ -96,7 +107,12 @@ fn loss_threshold_events_match_original_incoming_house_and_signed_counters() {
             ),
         );
         let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-        let tag = sim.shared_trigger_tag(typ);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            typ,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
         sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
@@ -187,7 +203,7 @@ fn loss_threshold_events_bind_retail_all04_reinforcement_operands() {
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::scenario_bootstrap::initialize_map_roster_houses(
         &mut sim,
@@ -195,8 +211,22 @@ fn loss_threshold_events_bind_retail_all04_reinforcement_operands() {
         &rules,
         Some(&map.ini),
     );
-    sim.install_team_ai_registry(&teams, &rules);
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
     let routes = corpus["retail_routes"].as_array().unwrap();
     assert_eq!(routes.len(), 2);
     for route in routes {
@@ -214,7 +244,12 @@ fn loss_threshold_events_bind_retail_all04_reinforcement_operands() {
             .definitions
             .tag_type(route["tag_id"].as_str().unwrap())
             .unwrap();
-        let tag = sim.shared_trigger_tag(tag_type);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            tag_type,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let definition = &sim.trigger_runtime.definitions.trigger_types
             [sim.trigger_runtime.trigger(live).unwrap().type_index];
@@ -224,8 +259,13 @@ fn loss_threshold_events_bind_retail_all04_reinforcement_operands() {
         let threshold = condition.value;
         assert_eq!(kind, integer(&route["native_read"]["kind"]));
         assert_eq!(threshold, integer(&route["native_read"]["value"]));
-        let owner = resolve_trigger_house(&sim, definition.owner.as_deref(), &rules)
-            .expect("the authored trigger House exists in the campaign roster");
+        let owner = resolve_trigger_house(
+            &sim.interner,
+            &sim.houses,
+            definition.owner.as_deref(),
+            &rules,
+        )
+        .expect("the authored trigger House exists in the campaign roster");
         assert_eq!(sim.interner.resolve(owner), route["team"]["House"]);
         let action = definition
             .actions
@@ -334,7 +374,12 @@ fn naval_land_events_match_original_signed_tracking_and_country_selection() {
             ),
         );
         let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-        let tag = sim.shared_trigger_tag(typ);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            typ,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
         sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
@@ -513,21 +558,46 @@ fn naval_event_retail_all05_removal_enables_black_eagle_support_once() {
         &rules,
         Some(&map.ini),
     );
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.get(selected).unwrap();
     assert_eq!(
-        sim.house_by_country_index(crate::rules::ruleset::CountryIdx(17), &rules),
+        house_by_country_index(
+            &sim.interner,
+            &sim.houses,
+            crate::rules::ruleset::CountryIdx(17),
+            &rules
+        ),
         Some(owner)
     );
     let eva = crate::rules::sound_ini::EvaRegistry::from_ini(
         &IniFile::from_bytes(assets.get_ref("EVAMD.INI").unwrap()).unwrap(),
     );
     let cue = eva.index_of("Mis_xA5_EvaBlackEagles").unwrap();
-    sim.initialize_trigger_definitions(&excerpt, &Default::default(), Some(&eva), None, None);
-    sim.classify_map_triggers(&rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &excerpt,
+        &Default::default(),
+        Some(&eva),
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     let tag_type = sim.trigger_runtime.definitions.tag_type(tag_id).unwrap();
-    let tag = sim.shared_trigger_tag(tag_type);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        tag_type,
+    );
     let enabled = |sim: &Simulation, id: &str| {
         let typ = sim
             .trigger_runtime
@@ -629,7 +699,12 @@ fn funds_events_match_original_signed_wallet_predicates() {
             ),
         );
         let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-        let tag = sim.shared_trigger_tag(typ);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            typ,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
         sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
@@ -852,13 +927,26 @@ fn funds_event_sov06_retail_cash_taunt_reaches_named_eva_once() {
         crate::sim::credit_income::available_money(&sim.houses, owner),
         70000
     );
-    sim.initialize_trigger_definitions(&map, &Default::default(), Some(&eva), None, None);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &Default::default(),
+        Some(&eva),
+        None,
+        None,
+    );
     let typ = sim
         .trigger_runtime
         .definitions
         .tag_type("0D6BF7EC")
         .unwrap();
-    let tag = sim.shared_trigger_tag(typ);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        typ,
+    );
     let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
     let definition = &sim.trigger_runtime.definitions.trigger_types
         [sim.trigger_runtime.trigger(live).unwrap().type_index];
@@ -937,7 +1025,12 @@ fn building_loss_event_matches_original_tracked_count_and_country_order() {
             ),
         );
         let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-        let tag = sim.shared_trigger_tag(typ);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            typ,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
         sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
@@ -1023,15 +1116,28 @@ fn building_loss_event_retail_all04_sets_the_rescue_route_local() {
         &rules,
         Some(&map.ini),
     );
-    let owner = sim.house_by_country_index(CountryIdx(9), &rules).unwrap();
+    let owner = house_by_country_index(&sim.interner, &sim.houses, CountryIdx(9), &rules).unwrap();
     assert_eq!(sim.interner.resolve(owner), "YuriCountry");
-    sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &Default::default(),
+        None,
+        None,
+        None,
+    );
     let typ = sim
         .trigger_runtime
         .definitions
         .tag_type("07C973FC")
         .unwrap();
-    let tag = sim.shared_trigger_tag(typ);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        typ,
+    );
     let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
     let definition = &sim.trigger_runtime.definitions.trigger_types
         [sim.trigger_runtime.trigger(live).unwrap().type_index];
@@ -1124,7 +1230,12 @@ fn damage_source_event44_matches_original_registered_house_index() {
             ),
         );
         let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-        let tag = sim.shared_trigger_tag(typ);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            typ,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
         sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
@@ -1212,7 +1323,13 @@ fn surviving_object_damage_tag_ingress_matches_original_call_admission() {
             ),
         );
         if case["input"]["tag_context"]["tag"].as_bool().unwrap() {
-            sim.attach_object_trigger_tag(victim, Some("TAG"));
+            attach_object_trigger_tag(
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.trigger_runtime,
+                victim,
+                Some("TAG"),
+            );
         }
         let source = if case["input"]["tag_context"]["source"].as_bool().unwrap() {
             source
@@ -1299,7 +1416,12 @@ fn entered_cell_predicates_match_original_country_and_retained_house_identity() 
             ),
         );
         let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-        let tag = sim.shared_trigger_tag(typ);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            typ,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
         sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
@@ -1548,7 +1670,12 @@ fn fresh_line_marker_writer_and_arrival_consumers_match_original_sparse_cells() 
                     .definitions
                     .tag_type(&format!("TAG{ordinal}"))
                     .unwrap();
-                sim.shared_trigger_tag(typ)
+                shared_trigger_tag(
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.trigger_runtime,
+                    typ,
+                )
             })
             .collect();
         sim.per_cell_process(
@@ -1704,7 +1831,7 @@ fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
     let mut sim = Simulation::with_seed(31);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let roster = crate::map::houses::parse_house_roster(&map.ini, &[], Some(&rules));
     crate::sim::scenario_bootstrap::initialize_map_roster_houses(
@@ -1716,7 +1843,9 @@ fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
     let aimd = IniFile::from_bytes(assets.get_ref("AIMD.INI").unwrap()).unwrap();
     let teams = TeamAiIniRegistry::from_sources(&aimd, &map.ini, RulePolicy::stock_campaign());
     let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &teams,
         Some(audio.eva()),
@@ -1745,7 +1874,14 @@ fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
         sim.spawn_from_map_with_resolved(&records, Some(&rules), Some(&terrain)),
         2
     );
-    sim.classify_map_triggers(&rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     for (position, expected) in [(72, "0B7C03FC"), (107, "0878524C")] {
         let tag = sim.trigger_runtime.tags[sim.trigger_runtime.logic_tags[position]]
             .as_ref()
@@ -1969,7 +2105,7 @@ fn native_all01_super_charge_dispatch_uses_retail_type_and_retained_operands() {
     for row in controls {
         let input = &row["input"];
         let mut sim = Simulation::with_seed(31);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.session
             .set_binary_frame_for_test(integer(&input["frame"]) as u32);
         let owner = sim.interner.intern("RetainedHouse");
@@ -2033,7 +2169,15 @@ fn native_all01_super_charge_dispatch_uses_retail_type_and_retained_operands() {
         assert_eq!(row["rng_calls"], json!([]));
         let returned = sim.apply_live_trigger_action(
             &action,
-            sim.trigger_action_context(typ, None, TagEventInput::default(), &rules),
+            trigger_action_context(
+                &sim.interner,
+                &sim.houses,
+                &sim.trigger_runtime,
+                typ,
+                None,
+                TagEventInput::default(),
+                &rules,
+            ),
             &mut Vec::new(),
             &rules,
             None,
@@ -2098,7 +2242,7 @@ fn native_damage_at_waypoint_dispatch_matches_original_controls() {
         let identity = terrain.native_cell_identity((x as i16, y as i16));
         terrain.write_native_cell_flags(identity, flags);
         let mut sim = Simulation::with_seed(31);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.install_resolved_terrain_for_new_map(terrain);
         let index = integer(&row["read"]["value"]) as u32;
@@ -2142,7 +2286,15 @@ fn native_damage_at_waypoint_dispatch_matches_original_controls() {
         let (returned, visits) = crate::sim::combat::receiver_fixture::trace_area_visits(|| {
             sim.apply_live_trigger_action(
                 &action,
-                sim.trigger_action_context(typ, None, TagEventInput::default(), &rules),
+                trigger_action_context(
+                    &sim.interner,
+                    &sim.houses,
+                    &sim.trigger_runtime,
+                    typ,
+                    None,
+                    TagEventInput::default(),
+                    &rules,
+                ),
                 &mut Vec::new(),
                 &rules,
                 None,
@@ -2280,7 +2432,7 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
     // at10,10, null Tag and empty animation slots. This is a receiver/power
     // comparison, not full campaign admission, difficulty or rendered parity.
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_grid(
         32,
@@ -2367,7 +2519,15 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
     let (returned, visits) = crate::sim::combat::receiver_fixture::trace_area_visits(|| {
         sim.apply_live_trigger_action(
             &action,
-            sim.trigger_action_context(typ, None, TagEventInput::default(), &rules),
+            trigger_action_context(
+                &sim.interner,
+                &sim.houses,
+                &sim.trigger_runtime,
+                typ,
+                None,
+                TagEventInput::default(),
+                &rules,
+            ),
             &mut Vec::new(),
             &rules,
             None,
@@ -2526,7 +2686,7 @@ fn native_trigger_reveal_action_matches_original_controls() {
         let mut sim = Simulation::with_seed(31);
         let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
         sim.install_resolved_terrain_for_new_map(terrain);
-        sim.install_fixture_path_grid(Some(&path));
+        install_fixture_path_grid(&mut sim.path_grid, Some(&path));
         sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
             theater: "TEMPERATE".into(),
             fill: "Clear".into(),
@@ -2625,7 +2785,15 @@ fn native_trigger_reveal_action_matches_original_controls() {
         let (returned, draws) = crate::sim::rng::trace_draws(|| {
             sim.apply_live_trigger_action(
                 &action,
-                sim.trigger_action_context(typ, None, TagEventInput::default(), &rules),
+                trigger_action_context(
+                    &sim.interner,
+                    &sim.houses,
+                    &sim.trigger_runtime,
+                    typ,
+                    None,
+                    TagEventInput::default(),
+                    &rules,
+                ),
                 &mut effects,
                 &rules,
                 None,
@@ -2718,8 +2886,18 @@ fn native_trigger_reveal_action_matches_original_controls() {
             }
         };
         compare(&sim.fog, &row["final_cells"]);
-        let config = sim.sight_reveal_config(&rules);
-        let heights = sim.sight_height_grid(&config);
+        let config = sight_reveal_config(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.houses,
+            &rules,
+        );
+        let heights = sight_height_grid(
+            &sim.fog,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &config,
+        );
         let mut probe = Simulation::with_seed(31);
         *probe.fog = FogState::new(128, 128);
         probe.session.set_current_house_for_test(Some(player));
@@ -2761,7 +2939,11 @@ fn native_trigger_reveal_action_matches_original_controls() {
                 .rev()
                 .find(|call| call["call"] == "packed_lookup")
             {
-                let dummy = sim.effective_shared_cell_dummy().snapshot();
+                let dummy = effective_shared_cell_dummy(
+                    sim.resolved_terrain.as_ref(),
+                    &sim.shared_cell_dummy,
+                )
+                .snapshot();
                 assert_eq!(
                     json!([dummy.coord.0, dummy.coord.1]),
                     last["cell"],
@@ -2951,7 +3133,10 @@ fn action_11_inline_labels_and_ordered_effects_match_original_controls() {
         let mut effects = vec![preceding.clone()];
         let result = sim.apply_live_trigger_action(
             &action,
-            sim.trigger_action_context(
+            trigger_action_context(
+                &sim.interner,
+                &sim.houses,
+                &sim.trigger_runtime,
                 typ,
                 None,
                 TagEventInput::default(),
@@ -2997,7 +3182,12 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         crate::map::resolved_terrain::test_clear_cell,
     ));
     let house = supplied_house(&mut sim, input);
-    let tag = sim.shared_trigger_tag(0);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        0,
+    );
     let object = sim.substrate.allocate_stable_id();
     let type_id = sim.interner.intern("E1");
     let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
@@ -3081,7 +3271,12 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
     sim.substrate
         .pending_delete
         .remove_ticket_for_test(crate::sim::world::DeferredDeleteTicket::Tag(tag));
-    sim.delete_live_tag(
+    delete_live_tag(
+        &mut sim.substrate.pending_delete,
+        &sim.interner,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        sim.session.binary_frame(),
         tag,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         0,
@@ -3159,7 +3354,16 @@ fn physical_team_tag_references_match_original_retention_and_long_id_controls() 
             sim.trigger_runtime.definitions = definitions;
             let typ = sim.interner.intern("TT");
             let before = sim.trigger_runtime.definitions.clone();
-            let (_, draws) = crate::sim::rng::trace_draws(|| sim.attach_team_trigger_tag(7, typ));
+            let (_, draws) = crate::sim::rng::trace_draws(|| {
+                attach_team_trigger_tag(
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.trigger_runtime,
+                    7,
+                    typ,
+                )
+            });
             assert!(draws.is_empty());
             assert_eq!(sim.trigger_runtime.definitions, before);
             let attachment = sim.trigger_runtime.attachments.get(&TagAttachment::Team(7));
@@ -3173,7 +3377,14 @@ fn physical_team_tag_references_match_original_retention_and_long_id_controls() 
             }
             let bytes = save_codec::serialize(&sim.trigger_runtime).unwrap();
             *sim.trigger_runtime = save_codec::deserialize(&bytes).unwrap();
-            sim.attach_team_trigger_tag(8, typ);
+            attach_team_trigger_tag(
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.trigger_runtime,
+                8,
+                typ,
+            );
             assert_eq!(sim.trigger_runtime.definitions, before);
             if let Some(retained) = retained {
                 let first = sim.trigger_runtime.attachments[&TagAttachment::Team(7)];
@@ -3229,7 +3440,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
         let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
         rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -3248,7 +3459,13 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
             &IniFile::from_str(""),
             RulePolicy::stock_campaign(),
         );
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         let author_type = sim.trigger_runtime.definitions.tag_type("author").unwrap();
         let team_type = sim.trigger_runtime.definitions.tag_type("team").unwrap();
         sim.trigger_runtime.definitions.team_types = vec!["TT".into()];
@@ -3274,7 +3491,12 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
                 )
             })
             .unwrap();
-        let author_tag = sim.construct_trigger_tag(author_type);
+        let author_tag = construct_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            author_type,
+        );
         // Supplied anchor attachments retain refs2/1 throughout the original
         // control. Zero-ref destruction and deferred drain are excluded here.
         sim.trigger_runtime
@@ -3597,7 +3819,15 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
                     house, 0, country, false, 0, 10,
                 ));
         }
-        sim.initialize_trigger_definitions(&map, &teams, Some(&eva), None, None);
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &teams,
+            Some(&eva),
+            None,
+            None,
+        );
         sim.trigger_runtime.fixture_difficulty = Some(integer(&row["input"]["difficulty"]));
         let runtime = &sim.trigger_runtime;
         let final_order = row["type_orders"].as_array().unwrap().last().unwrap();
@@ -3672,11 +3902,27 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
             }).collect();
             assert_eq!(json!(actions), selected["actions"]);
         }
-        let ((), draws) =
-            crate::sim::rng::trace_draws(|| sim.install_authored_cell_trigger_tags(&map));
+        let ((), draws) = crate::sim::rng::trace_draws(|| {
+            install_authored_cell_trigger_tags(
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.resolved_terrain,
+                &mut sim.trigger_runtime,
+                &map,
+            )
+        });
         let mut draw_count = draws.len();
         compare_stock_state(&sim, draw_count, &row["history"][0]);
-        let ((), draws) = crate::sim::rng::trace_draws(|| sim.classify_map_triggers(&rules));
+        let ((), draws) = crate::sim::rng::trace_draws(|| {
+            classify_map_triggers(
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.houses,
+                &mut sim.trigger_runtime,
+                &rules,
+            )
+        });
         draw_count += draws.len();
         compare_stock_state(&sim, draw_count, &row["history"][1]);
         sim.trigger_runtime.stop_before_action = Some(integer(&row["first_poll"]["action_kind"]));
@@ -3720,7 +3966,10 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
                 if observation["phase"] == "resolved53_enable" {
                     sim.apply_live_trigger_action(
                         &enable,
-                        sim.trigger_action_context(
+                        trigger_action_context(
+                            &sim.interner,
+                            &sim.houses,
+                            &sim.trigger_runtime,
                             setup_type,
                             None,
                             TagEventInput::default(),
@@ -3961,7 +4210,22 @@ fn history_state(
         let retained_objects = if mixed {
             objects
                 .iter()
-                .filter(|&&id| sim.classify_object(id).is_some())
+                .filter(|&&id| {
+                    classify_object(
+                        &sim.substrate.logic,
+                        &sim.substrate.entities,
+                        &sim.substrate.anims,
+                        &sim.substrate.voxel_anims,
+                        &sim.substrate.spotlights,
+                        &sim.substrate.particle_systems,
+                        &sim.terrain_objects,
+                        &sim.projectiles,
+                        &sim.waves,
+                        sim.smudge_grid.as_ref(),
+                        id,
+                    )
+                    .is_some()
+                })
                 .count()
         } else {
             objects.len()
@@ -4141,9 +4405,19 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                     "shared" | "fresh" => {
                         let typ = args.get(1).map_or(0, integer) as usize;
                         let index = if args[0] == "shared" {
-                            sim.shared_trigger_tag(typ)
+                            shared_trigger_tag(
+                                &sim.session,
+                                &mut sim.scenario_rng,
+                                &mut sim.trigger_runtime,
+                                typ,
+                            )
                         } else {
-                            sim.construct_trigger_tag(typ)
+                            construct_trigger_tag(
+                                &sim.session,
+                                &mut sim.scenario_rng,
+                                &mut sim.trigger_runtime,
+                                typ,
+                            )
                         };
                         if !identities.contains(&index) {
                             identities.push(index);
@@ -4290,7 +4564,15 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                         };
                         returned = Some(i32::from(sim.apply_live_trigger_action(
                             &action,
-                            sim.trigger_action_context(0, None, TagEventInput::default(), &rules),
+                            trigger_action_context(
+                                &sim.interner,
+                                &sim.houses,
+                                &sim.trigger_runtime,
+                                0,
+                                None,
+                                TagEventInput::default(),
+                                &rules,
+                            ),
                             &mut effects,
                             &rules,
                             None,
@@ -4496,7 +4778,9 @@ fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch
             .register(HouseState::new(player, 0, None, true, 0, 10));
         sim.houses
             .register(HouseState::new(owner, 0, None, false, 0, 10));
-        sim.initialize_trigger_definitions(
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
             &map,
             &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
             None,
@@ -4522,7 +4806,13 @@ fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch
         );
         entity.building_art.set_actually_placed_for_test(true);
         sim.substrate.entities.insert(entity);
-        sim.attach_object_trigger_tag(id, Some(lead["tag"].as_str().unwrap()));
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            id,
+            Some(lead["tag"].as_str().unwrap()),
+        );
         let tag = sim.trigger_runtime.attachments[&TagAttachment::Object(id)];
         let chain = sim.trigger_runtime.tag(tag).unwrap().triggers.clone();
         assert_eq!(chain.len(), 1);

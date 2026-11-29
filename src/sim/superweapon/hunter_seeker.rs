@@ -91,7 +91,13 @@ pub(super) fn launch(
         ) else {
             continue;
         };
-        if (x, y) == (0, 0) || !super::targeting::on_map(sim, (x, y)) {
+        if (x, y) == (0, 0)
+            || !super::targeting::on_map(
+                sim.playfield_bounds(),
+                sim.resolved_terrain.as_ref(),
+                (x, y),
+            )
+        {
             continue;
         }
         let Some(id) =

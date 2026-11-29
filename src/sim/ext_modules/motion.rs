@@ -107,10 +107,13 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::foot_current_coordinate;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::track_process::TrackFamily;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 
 /// The longest `Push`, in leptons (eight cells).
@@ -227,14 +230,13 @@ struct Stepped {
     frame: ModuleFrame,
 }
 
-impl Simulation {
-    /// Whether [`Self::module_locomotor_frame`] can take any frame: a push
-    /// runs or a `MoveFrame` decider exists. One test per Process.
-    pub(crate) fn module_motion_active(&self) -> bool {
-        !self.ext_modules.motions.is_empty()
-            || self.trigger_runtime.module_decides(EVENT_MOVE_FRAME)
-    }
+/// Whether [`Self::module_locomotor_frame`] can take any frame: a push
+/// runs or a `MoveFrame` decider exists. One test per Process.
+pub(crate) fn module_motion_active(triggers: &TriggerRuntime, ext_modules: &ExtModules) -> bool {
+    !ext_modules.motions.is_empty() || triggers.module_decides(EVENT_MOVE_FRAME)
+}
 
+impl Simulation {
     /// A push's step or `MoveFrame`'s answer for mover `id` at its
     /// locomotor's Process (module docs); `None` leaves the frame to the
     /// native Process.
@@ -296,7 +298,12 @@ impl Simulation {
         if step.flags & MoveStep::FACING != 0
             && let Ok(facing) = u8::try_from(step.facing)
         {
-            self.module_turn(id, facing);
+            module_turn(
+                &mut self.substrate.entities,
+                self.session.binary_frame(),
+                id,
+                facing,
+            );
         }
         if step.flags & MoveStep::MOVE == 0 {
             return Ok(None);
@@ -304,16 +311,18 @@ impl Simulation {
         let stepped = self.module_ground_step(id, step.displacement, rules, registry, effects)?;
         Ok(Some(stepped.frame))
     }
+}
 
-    /// The locomotor's Do_Turn toward body facing `facing` (0..255);
-    /// false without a locomotor.
-    fn module_turn(&mut self, id: u64, facing: u8) -> bool {
-        let frame = self.session.binary_frame();
-        self.substrate.entities.get_mut(id).is_some_and(|entity| {
-            crate::sim::movement::locomotor_do_turn(entity, u16::from(facing) << 8, frame)
-        })
-    }
+/// The locomotor's Do_Turn toward body facing `facing` (0..255);
+/// false without a locomotor.
+fn module_turn(entities: &mut EntityStore, binary_frame: u32, id: u64, facing: u8) -> bool {
+    let frame = binary_frame;
+    entities.get_mut(id).is_some_and(|entity| {
+        crate::sim::movement::locomotor_do_turn(entity, u16::from(facing) << 8, frame)
+    })
+}
 
+impl Simulation {
     /// One module step of mover `id` by `delta` (module docs).
     fn module_ground_step(
         &mut self,
@@ -402,62 +411,68 @@ impl Simulation {
         }
         Ok(Stepped { moved: true, frame })
     }
+}
 
-    /// `Push` on object `id` toward `cell` (module docs).
-    pub(crate) fn start_module_push(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        force: i64,
-        frames: i64,
-    ) -> Status {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Status::Gone;
-        };
-        if !module_mover(entity) || entity.active_chrono_warp().is_some() {
-            return Status::Refused;
-        }
-        if force == 0 {
-            self.ext_modules.motions.end_push(id);
-            return Status::Ok;
-        }
-        let Ok(from) = foot_current_coordinate(&self.substrate.entities, id) else {
-            return Status::Refused;
-        };
-        let dx = i64::from(cell.0) * 256 + 128 - i64::from(from.x);
-        let dy = i64::from(cell.1) * 256 + 128 - i64::from(from.y);
-        let length = isqrt((dx * dx + dy * dy) as u64) as i64;
-        if length == 0 {
-            return Status::Refused;
-        }
-        let distance = force.unsigned_abs().min(MAX_PUSH as u64) as i64 * force.signum();
-        let frames = match frames {
-            frames if frames > 0 => frames.min(MAX_PUSH_FRAMES),
-            _ => distance.unsigned_abs().div_ceil(PUSH_LEPTONS_PER_FRAME) as i64,
-        }
-        .clamp(1, MAX_PUSH_FRAMES);
-        let push = Push {
-            total: [dx, dy].map(|d| (d * distance / length) as i32),
-            frames: frames as u16,
-            done: 0,
-        };
-        self.ext_modules.motions.pushes.insert(id, push);
-        // A sleeping infantryman (`world::idle_sleep`) takes its turns again.
-        self.substrate.entities.wake(id);
-        Status::Ok
+/// `Push` on object `id` toward `cell` (module docs).
+pub(crate) fn start_module_push(
+    entities: &mut EntityStore,
+    ext_modules: &mut ExtModules,
+    id: u64,
+    cell: (i16, i16),
+    force: i64,
+    frames: i64,
+) -> Status {
+    let Some(entity) = entities.get(id) else {
+        return Status::Gone;
+    };
+    if !module_mover(entity) || entity.active_chrono_warp().is_some() {
+        return Status::Refused;
     }
+    if force == 0 {
+        ext_modules.motions.end_push(id);
+        return Status::Ok;
+    }
+    let Ok(from) = foot_current_coordinate(&*entities, id) else {
+        return Status::Refused;
+    };
+    let dx = i64::from(cell.0) * 256 + 128 - i64::from(from.x);
+    let dy = i64::from(cell.1) * 256 + 128 - i64::from(from.y);
+    let length = isqrt((dx * dx + dy * dy) as u64) as i64;
+    if length == 0 {
+        return Status::Refused;
+    }
+    let distance = force.unsigned_abs().min(MAX_PUSH as u64) as i64 * force.signum();
+    let frames = match frames {
+        frames if frames > 0 => frames.min(MAX_PUSH_FRAMES),
+        _ => distance.unsigned_abs().div_ceil(PUSH_LEPTONS_PER_FRAME) as i64,
+    }
+    .clamp(1, MAX_PUSH_FRAMES);
+    let push = Push {
+        total: [dx, dy].map(|d| (d * distance / length) as i32),
+        frames: frames as u16,
+        done: 0,
+    };
+    ext_modules.motions.pushes.insert(id, push);
+    // A sleeping infantryman (`world::idle_sleep`) takes its turns again.
+    entities.wake(id);
+    Status::Ok
+}
 
-    /// `SetFacing` on object `id` (module docs).
-    pub(crate) fn module_set_facing(&mut self, id: u64, facing: u8) -> Status {
-        let live = match self.substrate.entities.get(id) {
-            None => return Status::Gone,
-            Some(entity) => entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo(),
-        };
-        if live && self.module_turn(id, facing) {
-            Status::Ok
-        } else {
-            Status::Refused
-        }
+/// `SetFacing` on object `id` (module docs).
+pub(crate) fn module_set_facing(
+    entities: &mut EntityStore,
+    binary_frame: u32,
+    id: u64,
+    facing: u8,
+) -> Status {
+    let live = match entities.get(id) {
+        None => return Status::Gone,
+        Some(entity) => entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo(),
+    };
+    if live && module_turn(entities, binary_frame, id, facing) {
+        Status::Ok
+    } else {
+        Status::Refused
     }
 }
 

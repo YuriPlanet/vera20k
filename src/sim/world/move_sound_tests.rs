@@ -12,6 +12,9 @@ use crate::sim::house_state::HouseState;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
@@ -49,8 +52,8 @@ fn scene(input: &Value, before: &Value, rules: &RuleSet) -> (Simulation, u64) {
     *sim.main_rng = SimRng::new(seed);
     *sim.scenario_rng = SimRng::new(seed);
     *sim.mapgen_rng = SimRng::new(seed);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
@@ -400,9 +403,17 @@ fn native_foot_load_reset_runs_through_snapshot_restore_then_the_next_visit() {
             expected_state(&row["before"]),
             "{name}: raw snapshot fields reach the restore owner"
         );
-        loaded.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut loaded.substrate.raw_cell_occupation,
+            &mut loaded.session,
+            &mut loaded.main_rng,
+            &mut loaded.mapgen_rng,
+            &mut loaded.resolved_terrain,
+            &mut loaded.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         loaded.restore_after_snapshot_load().unwrap();
-        loaded.resolve_type_handles(&rules);
+        resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &rules);
         assert_eq!(
             actor_state(&loaded, id),
             expected_state(&row["after"]),

@@ -10,6 +10,7 @@ use super::{
 };
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::native_x87::MaskedX87Chop53;
 
 fn rules(primary: &str, secondary: &str, flags: &str) -> RuleSet {
@@ -35,7 +36,7 @@ fn rules(primary: &str, secondary: &str, flags: &str) -> RuleSet {
 
 fn scene(rules: &RuleSet) -> (Simulation, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let scorer = sim
         .spawn_object("SCORER", "Russians", 10, 10, 0, rules)
@@ -168,7 +169,16 @@ fn custom_armor_positive_receive_and_estimate_share_the_effective_record() {
     let weapon = rules.weapon("PRIMARY").unwrap();
     // Complete native GetTotalDamage control:101 * custom25% produces25.
     assert_eq!(
-        world_fire::estimated_damage_on(&sim, &rules, scorer, target, weapon),
+        world_fire::estimated_damage_on(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            scorer,
+            target,
+            weapon
+        ),
         25
     );
     // A real damage emitter interns the selected warhead when building its

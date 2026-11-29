@@ -10,6 +10,11 @@ use crate::sim::movement::FacingClass;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::rng::SimRng;
 use crate::sim::world::cell_content::next_cell_object;
+use crate::sim::world::object_entry::aircraft_can_enter;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_object_admission::construct_projectile;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::util::fixed_math::SimFixed;
 
 /// Supplied post-Chronosphere arrival: native Chrono7199D2..7199DF puts an
@@ -165,8 +170,8 @@ fn lifted_impact_scene(kind: &str, overrides: &str) -> (Simulation, RuleSet, u64
         assert_eq!(multiplier(armor_index("light")), 0.0);
     }
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     let falling = sim
@@ -382,7 +387,16 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
         };
         cell.base_speed_costs = cell.speed_costs.clone();
         assert_eq!(
-            sim.aircraft_can_enter(falling, (10, 16)),
+            aircraft_can_enter(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.fog,
+                &sim.team_script_vm,
+                sim.resolved_terrain.as_ref(),
+                falling,
+                (10, 16)
+            ),
             row["can_enter_cell"]
         );
         sim.remove_entity_occupancy(falling);
@@ -515,7 +529,14 @@ fn magnetron_temporary_bullet_state_matches_original_construction() {
                     .map(|name| sim.interner.intern(name)),
                 true,
             );
-            let id = sim.construct_projectile(
+            let id = construct_projectile(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &sim.houses,
+                sim.session.binary_frame(),
                 source,
                 ProjectileTarget::Entity(falling),
                 payload,
@@ -663,7 +684,19 @@ fn magnetron_temporary_bullet_tails_match_original_rng_lights_and_ids() {
             state["bright"].as_bool().unwrap(),
         );
         let target = ProjectileTarget::Cell { rx: 10, ry: 20 };
-        let id = sim.construct_projectile(RAD_NO_ATTACKER, target, payload, &rules);
+        let id = construct_projectile(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &sim.houses,
+            sim.session.binary_frame(),
+            RAD_NO_ATTACKER,
+            target,
+            payload,
+            &rules,
+        );
         assert_eq!(
             sim.projectiles.get(id).unwrap().native_unique_id(),
             state["native_id"]
@@ -1415,7 +1448,15 @@ fn a_crash_saved_in_mid_fall_lands_like_the_original() {
     *sim.scenario_rng = SimRng::new(0);
     let bytes = GameSnapshot::save(&sim, 0, 0, "crash in mid-fall", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
@@ -1456,7 +1497,7 @@ fn a_death_weapon_detonates_once_without_cluster_draws() {
          [CrashWH]\nCellSpread=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
     ))
     .unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let payload = ProjectilePayload::new(
         150,
         sim.interner.intern("CrashWH"),
@@ -1798,7 +1839,7 @@ fn a_death_frames_jumpjet_explodes_when_its_count_ends() {
 fn a_shot_down_drainer_drops_its_link_and_ray_at_the_kill() {
     let (mut sim, mut rules, victim, shooter) = jumpjet_fixture(false);
     rules.combat_damage.drain_animation_type = Some("BOOM".to_string());
-    crate::sim::credit_income::link_for_test(&mut sim, 1, victim);
+    crate::sim::credit_income::link_for_test(&mut sim.substrate.entities, 1, victim);
     crate::sim::credit_income::attach_drain_anim(&mut sim, 1, &rules);
     let ray = sim
         .substrate
@@ -2191,7 +2232,7 @@ fn retail_dustbowl_flak_shoots_a_harrier_down() {
             Some((harrier, flak, (x, y)))
         })
         .expect("open level ground for the fight");
-    sim.resolve_type_handles(&resources.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     let americans = sim.interner.intern("Americans");
     let russians = sim.interner.intern("Russians");
     let smoke_type = sim.interner.intern("SGRYSMK1");
@@ -2545,7 +2586,7 @@ fn retail_dustbowl_flak_shoots_down_a_nighthawk_and_a_kirov() {
         .unwrap()
         .health
         .set_for_test(1);
-    sim.resolve_type_handles(&resources.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     let americans = sim.interner.intern("Americans");
     let russians = sim.interner.intern("Russians");
     let intern_all = |sim: &mut Simulation, names: &[String]| -> BTreeSet<_> {

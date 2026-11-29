@@ -67,13 +67,17 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::object_location;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::powered_by::ares_is_powered;
+use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// String `0x00824E4C`.
@@ -285,12 +289,20 @@ impl Simulation {
     }
 
     /// `HouseClass @ 0x0050E1B0`: the house counts a powered center.
+    #[cfg(test)]
     pub(crate) fn has_powered_center(&self, owner: InternedId) -> bool {
-        self.houses
-            .get(&owner)
-            .is_some_and(|house| house.has_powered_center())
+        has_powered_center(&self.houses, owner)
     }
+}
 
+/// `HouseClass @ 0x0050E1B0`: the house counts a powered center.
+pub(crate) fn has_powered_center(houses: &Houses, owner: InternedId) -> bool {
+    houses
+        .get(&owner)
+        .is_some_and(|house| house.has_powered_center())
+}
+
+impl Simulation {
     /// `TechnoClass::Deactivate @ 0x0070FC90`. A tethered object (`+0x418`)
     /// whose radio contact is the building in its cell stays as it is
     /// (`0x0070FC97..0x0070FCCA`). Otherwise: ResetOrdersToGuard (vt+0x3D0),
@@ -326,7 +338,11 @@ impl Simulation {
         let foot = entity.category().is_foot();
         let was_offline = entity.deactivated.is_offline();
         self.reset_orders_to_guard(id, rules, effects);
-        self.object_deselect(id);
+        object_deselect(
+            &mut self.substrate.entities,
+            &mut self.lifecycle_outputs,
+            id,
+        );
         if foot {
             self.locomotor_power_off(id, rules, Some(rules.overlay_registry()), effects);
         }
@@ -441,7 +457,7 @@ impl Simulation {
             (
                 actor.deactivated.is_offline(),
                 powered,
-                self.ares_is_operated(id, rules),
+                ares_is_operated(&self.substrate.entities, &self.interner, id, rules),
             )
         };
         if !operated {
@@ -521,11 +537,17 @@ impl Simulation {
                 return;
             }
             //100454F0: a PoweredUnit= center or the PoweredBy source.
-            if !self.ares_is_powered(id, rules) {
+            if !ares_is_powered(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                rules,
+            ) {
                 return;
             }
             // Activate1004CCE2..1004CCF4 applies this after power admission.
-            if !self.ares_is_operated(id, rules) {
+            if !ares_is_operated(&self.substrate.entities, &self.interner, id, rules) {
                 return;
             }
         }
@@ -618,7 +640,7 @@ impl Simulation {
         if !self
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.powered_unit)
-            || self.has_powered_center(entity.owner())
+            || has_powered_center(&self.houses, entity.owner())
             || self
                 .substrate
                 .occupancy
@@ -658,7 +680,15 @@ impl Simulation {
         // Ares UnitClass_Update_Deactivated1004CFD0 (hook736135) skips the
         // draws and the sparks while IsPowered100454F0 holds: EMP and
         // Operator victims do not sparkle.
-        if rules.ares_form() && self.ares_is_powered(id, rules) {
+        if rules.ares_form()
+            && ares_is_powered(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                rules,
+            )
+        {
             return;
         }
         let dy = self.scenario_rng.next_range_i32_inclusive(-100, 100);

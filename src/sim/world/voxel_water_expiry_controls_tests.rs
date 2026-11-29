@@ -6,6 +6,7 @@
 //! flight test supplies neither after construction.
 
 use crate::sim::bounce::BounceState;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::runtime::SimRuntime;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -141,7 +142,7 @@ fn tire_out_of_domain_update_deletes_without_water_expiry_effects() {
         body.rotation(),
     ));
     let rng_before = sim.scenario_rng.native_state_hex();
-    let native_id_before = sim.native_identity_cursor();
+    let native_id_before = native_identity_cursor(sim.native_unique_ids.as_ref());
     let stable_id_before = sim.next_stable_object_id();
     sim.visit_voxel_anim(id, &resources.rules, &mut super::FrameEffects::default())
         .unwrap();
@@ -162,7 +163,10 @@ fn tire_out_of_domain_update_deletes_without_water_expiry_effects() {
     );
     assert!(sim.voxel_anims().get(id).is_none());
     assert!(sim.anims().next().is_none());
-    assert_eq!(sim.native_identity_cursor(), native_id_before);
+    assert_eq!(
+        native_identity_cursor(sim.native_unique_ids.as_ref()),
+        native_id_before
+    );
     assert_eq!(sim.next_stable_object_id(), stable_id_before);
     assert_eq!(sim.scenario_rng.native_state_hex(), rng_before);
     // This exercises VERA's finite-domain safety policy, not native NaN parity.

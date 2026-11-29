@@ -16,6 +16,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::rng::SimRng;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The oracle fixture's frame.
@@ -112,7 +113,17 @@ fn mission(name: &str) -> MissionId {
 /// (`Russians`), at the oracle's frame and Scenario seed.
 fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, u64, Option<u64>) {
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(24));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(24),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     for (house, human) in [
         ("Americans", input["human"].as_bool().unwrap_or(false)),
@@ -346,7 +357,17 @@ fn production_fixture(
     cell: (u16, u16),
 ) -> (Simulation, u64, u64) {
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(24));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(24),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     for (house, human) in [("Americans", human), ("Russians", false)] {
         let id = sim.interner.intern(house);

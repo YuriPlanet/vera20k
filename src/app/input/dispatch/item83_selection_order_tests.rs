@@ -525,7 +525,12 @@ fn undeployable_building_band_commits_and_tracks_bunker_occupancy() {
     let tank = sim
         .spawn_object("MTNK", "Americans", 12, 16, 0, rules)
         .unwrap();
-    assert!(can_auto_deploy_here(&sim, tank, rules));
+    assert!(can_auto_deploy_here(
+        sim.entities(),
+        sim.interner(),
+        tank,
+        rules
+    ));
     assert_eq!(
         sim.unit_building_click_action(tank, pill, rules),
         Some(crate::sim::world::EntryClickAction::Enter)

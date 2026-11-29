@@ -388,7 +388,10 @@ impl SlotScene {
             Some(terrain),
         );
         let can_fire = crate::sim::combat::can_fire_at_target(
-            sim,
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
             &self.scene.runtime.resources.rules,
             sim.interner(),
             attacker,

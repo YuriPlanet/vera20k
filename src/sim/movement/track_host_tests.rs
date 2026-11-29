@@ -2,6 +2,12 @@ use super::*;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::util::save_codec;
 
+use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::world::house_return_cell;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::SimFixed;
 
 fn fixture(family: TrackFamily, budget: i32) -> (Simulation, TrackInvocation, i32) {
@@ -1402,7 +1408,7 @@ fn per_cell_factory_clearance_precedes_ready_and_preserves_foot_stop_scope() {
     .unwrap();
     let path_runtime = unit.navigation.path_runtime().clone();
     let producer_mission = sim.substrate.entities.get(2).unwrap().mission.clone();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(
         sim.substrate
             .occupancy
@@ -1468,7 +1474,10 @@ fn per_cell_factory_clearance_precedes_ready_and_preserves_foot_stop_scope() {
         sim.substrate.entities.get(2).unwrap().mission,
         producer_mission
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 /// Instruction-level gate coverage for73A7D2..73A943, through the production
@@ -1597,7 +1606,7 @@ fn per_cell_factory_clearance_keeps_reason_mission_rtti_and_ground_building_gate
             ai_counter: 0,
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         sim.per_cell_process(
             1,
             reason,
@@ -1655,7 +1664,11 @@ fn per_cell_factory_clearance_keeps_reason_mission_rtti_and_ground_building_gate
             (!sends_clearance).then_some(1),
             "{name}"
         );
-        assert_eq!(sim.rng_state(), rng, "{name}");
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng,
+            "{name}"
+        );
     }
     // As_Techno40DD70 admits all four Techno RTTIs, not only Building. Each
     // Enter destination differs from Contact0; the producer is on deck so
@@ -1782,9 +1795,24 @@ fn per_cell_factory_clearance_sends_a_computer_unit_to_its_post() {
     };
     let (mut twin, _) = world();
     let owner = twin.substrate.entities.get(1).unwrap().owner();
-    let post = twin
-        .house_return_cell(owner, 1)
-        .expect("a post near the base");
+    let post = house_return_cell(
+        twin.playfield_bounds(),
+        twin.playfield_size_height(),
+        &twin.substrate.occupancy,
+        &twin.substrate.raw_cell_occupation,
+        &twin.substrate.entities,
+        &twin.terrain_objects,
+        &mut twin.scenario_rng,
+        &twin.houses,
+        twin.zone_grid.as_ref(),
+        twin.path_grid.as_deref(),
+        twin.resolved_terrain.as_ref(),
+        twin.overlay_grid.as_ref(),
+        twin.session.binary_frame(),
+        owner,
+        1,
+    )
+    .expect("a post near the base");
     let (mut sim, rules) = world();
     sim.per_cell_process(
         1,
@@ -1814,8 +1842,8 @@ fn per_cell_factory_clearance_sends_a_computer_unit_to_its_post() {
         Some(TargetKind::Cell(post.0, post.1))
     );
     assert_eq!(
-        sim.rng_state(),
-        twin.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng_state(&twin.scenario_rng, &twin.main_rng, &twin.mapgen_rng),
         "House500200's draws only"
     );
 }
@@ -1863,7 +1891,7 @@ fn per_cell_factory_clearance_reads_unit_archive_through_the_shared_setter() {
     unit.set_archive_target(Some(TargetKind::Cell(12, 10)));
     let mission = unit.mission.clone();
     let position = unit.position;
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.per_cell_process(
         1,
         super::super::PerCellReason::Arrival,
@@ -1899,7 +1927,10 @@ fn per_cell_factory_clearance_reads_unit_archive_through_the_shared_setter() {
         serde_json::to_value(position).unwrap(),
         "SetDestination does not execute a movement turn"
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 /// Type+E0E/E0F ->73AAE6 queues Harvest with commence=1. This consumer must
@@ -1952,7 +1983,7 @@ fn per_cell_factory_harvester_queue_uses_live_readiness_and_preserves_miner_stat
             let miner = serde_json::to_value(&unit.miner).unwrap();
             let lifecycle = unit.lifecycle;
             let position = unit.position;
-            let rng = sim.rng_state();
+            let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             sim.per_cell_process(
                 1,
                 super::super::PerCellReason::Arrival,
@@ -1994,7 +2025,7 @@ fn per_cell_factory_harvester_queue_uses_live_readiness_and_preserves_miner_stat
                 assert_eq!(entity.seldom.tether.partner(), None);
             }
             assert_eq!(
-                sim.rng_state(),
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
                 rng,
                 "{key}, middle_row={middle_row_underneath}"
             );
@@ -2240,7 +2271,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         let mut sim = Simulation::new();
         sim.session
             .set_binary_frame_for_test(integer(&before["frame"]) as u32);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         // Same declared clear-map membership as the native joined fixture.
         let bounds = crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
@@ -2544,7 +2575,7 @@ fn idle_base_fixture(category: EntityCategory) -> Simulation {
     actor.lifecycle.set_in_limbo_for_test(false);
     actor.lifecycle.set_cell_marked_for_test(false);
     sim.substrate.entities.insert(actor);
-    sim.set_next_stable_object_id_for_test(2);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     sim
 }
 
@@ -2580,7 +2611,7 @@ fn foot_idle_empty_queue_admission_matches_original_latch_rows() {
         actor
             .mission_leaf
             .set_foot_idle_entry_latch(row["before"]["latch"].as_u64().unwrap() as u8);
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let returned = sim.foot_enter_idle_base(
             1,
             crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -2598,7 +2629,10 @@ fn foot_idle_empty_queue_admission_matches_original_latch_rows() {
         );
         assert!(actor.navigation.nav_queue().is_empty());
         assert_eq!(actor.navigation.nav_com(), None);
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
         compared += 1;
     }
     assert_eq!(compared, 2, "both zero and set native latch controls");
@@ -2635,7 +2669,7 @@ fn foot_idle_set_latch_refuses_queue_and_speed_setters_without_effects() {
     actor.foot_speed.set_speed_fraction(SimFixed::lit("0.625"));
     let before = save_codec::serialize(actor).unwrap();
     let hash = sim.state_hash();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(
         u8::from(sim.foot_enter_idle_base(
             1,
@@ -2650,7 +2684,10 @@ fn foot_idle_set_latch_refuses_queue_and_speed_setters_without_effects() {
         before
     );
     assert_eq!(sim.state_hash(), hash);
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 /// Foot4D831A..4D8376 asks the active locomotor's IPiggyback, whatever its
@@ -2758,14 +2795,25 @@ fn inherited_foot_idle_latch_roundtrips_and_hashes_for_every_foot_category() {
         assert_eq!(actor.category(), category);
         assert_eq!(actor.mission_leaf.foot_idle_entry_latch(), 1);
         assert_eq!(restored.state_hash(), entered_hash);
-        let rng = restored.rng_state();
+        let rng = rng_state(
+            &restored.scenario_rng,
+            &restored.main_rng,
+            &restored.mapgen_rng,
+        );
         assert!(!restored.foot_enter_idle_base(
             1,
             crate::rules::ruleset::RuleSet::empty_for_test(),
             None,
             &mut crate::sim::world::FrameEffects::default()
         ));
-        assert_eq!(restored.rng_state(), rng);
+        assert_eq!(
+            rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng
+            ),
+            rng
+        );
         assert_eq!(restored.state_hash(), entered_hash);
         restored
             .substrate
@@ -3071,7 +3119,14 @@ fn the_unit_guard_pick_follows_house_iq_team_and_type() {
                 crate::sim::docking::bunker_link::BunkerLink::Installed(id + 1),
             ),
             "team" => {
-                crate::sim::team_script_vm::join_team_for_test(&mut sim, &[id], false, false);
+                crate::sim::team_script_vm::join_team_for_test(
+                    &sim.substrate.entities,
+                    &mut sim.interner,
+                    &mut sim.team_script_vm,
+                    &[id],
+                    false,
+                    false,
+                );
             }
             _ => {}
         }
@@ -3184,7 +3239,14 @@ fn a_mission_only_transport_with_passengers_selects_unload() {
                 .board_forced_chain(&[(passenger, 1.0)]);
         }
         if case == "teamed" {
-            crate::sim::team_script_vm::join_team_for_test(&mut sim, &[id], false, false);
+            crate::sim::team_script_vm::join_team_for_test(
+                &sim.substrate.entities,
+                &mut sim.interner,
+                &mut sim.team_script_vm,
+                &[id],
+                false,
+                false,
+            );
         }
         sim.unit_enter_idle_mode(
             id,
@@ -3990,7 +4052,16 @@ fn drive_arrival_commences_the_infantrys_queued_mission() {
     let mut track = loco.track_progress(TrackFamily::Drive).unwrap();
     track.set_cursor(super::super::drive_track::raw_track_points(1).len() as i32);
     assert!(loco.store_track_progress(TrackFamily::Drive, track));
-    assert!(!sim.mission_ready_to_commence(1, &rules));
+    assert!(!mission_ready_to_commence(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        &rules
+    ));
 
     sim.run_track_points_observed(
         invocation,

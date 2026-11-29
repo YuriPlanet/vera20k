@@ -42,21 +42,31 @@ use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
+use crate::sim::ext_modules::module_claims;
 use crate::sim::house_state::HouseState;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::production::find_factory;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::{super_nearly_ready, super_types_with_type};
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::team_type_can_recruit;
 use crate::sim::team_script_vm::{
     TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamMemberTypeIdentity, TeamTypeDefinition,
 };
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
+use crate::sim::world::civilian_side_house;
 use crate::util::native_x87::MaskedX87Chop53;
 
 /// The AI trigger weight that takes precedence (`0x006F0C72`): once one
@@ -147,7 +157,12 @@ pub(crate) fn update_team_creation(
     // VERA: a Wasm module that claimed `Forces` raises the house's forces
     // itself; the timer stays expired, as for a human house (RFC 0001 6i,
     // `sim::ext_modules::claims`).
-    if sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_FORCES) {
+    if module_claims(
+        &sim.houses,
+        &sim.ext_modules,
+        owner,
+        vera20k_wasm_ext::DOMAIN_FORCES,
+    ) {
         return;
     }
     let admission = AiTriggerAdmission::resolve(&sim.session, house);
@@ -233,11 +248,11 @@ pub(crate) fn select_team_types_with(
     let mut picked = Vec::new();
     let roll = draw(sim, 1, 100);
     if roll <= ratio && triggers_active {
-        let (mut teams, defense_teams) = count_teams(sim, owner);
+        let (mut teams, defense_teams) = count_teams(&sim.team_script_vm, owner);
         let mut defense_full = false;
         if teams < team_cap || defense_teams < teams / 2 {
             defense_full = max_defensive < defense_teams;
-        } else if let Some(oldest) = oldest_defense_team(sim, owner) {
+        } else if let Some(oldest) = oldest_defense_team(&sim.team_script_vm, owner) {
             teams -= 1;
             defense_full = true;
             sim.destroy_team(oldest, rules, frame_effects);
@@ -266,8 +281,8 @@ pub(crate) fn select_team_types_with(
 /// The house's teams, and those of an `IsBaseDefense=` TeamType. The latter
 /// is also the house's `+0x566C`, which the TeamClass constructor and
 /// destructor keep (`0x006E8D14`, `0x006E8E58`).
-fn count_teams(sim: &Simulation, owner: InternedId) -> (i32, i32) {
-    let vm = &sim.team_script_vm;
+fn count_teams(team_script_vm: &TeamScriptVm, owner: InternedId) -> (i32, i32) {
+    let vm = team_script_vm;
     vm.teams_in_order()
         .filter(|team| team.owner() == owner)
         .fold((0, 0), |(teams, defense), team| {
@@ -281,8 +296,8 @@ fn count_teams(sim: &Simulation, owner: InternedId) -> (i32, i32) {
 
 /// The house's defense team of the lowest creation frame (`+0x50`, signed
 /// `<` from `0x7FFFFFFF`, so the first of equals).
-fn oldest_defense_team(sim: &Simulation, owner: InternedId) -> Option<u64> {
-    let vm = &sim.team_script_vm;
+fn oldest_defense_team(teams: &TeamScriptVm, owner: InternedId) -> Option<u64> {
+    let vm = teams;
     let mut oldest: Option<(u64, i32)> = None;
     for team in vm.teams_in_order() {
         let is_defense = team
@@ -459,7 +474,7 @@ fn is_eligible(
         return false;
     };
     let base_defense = primary.is_base_defense || secondary.is_some_and(|tt| tt.is_base_defense);
-    let (_, defense_teams) = count_teams(sim, owner);
+    let (_, defense_teams) = count_teams(&sim.team_script_vm, owner);
     let defense_admits = defense_gate(
         enemy.is_some(),
         rules.general.use_min_defense_rule,
@@ -499,18 +514,34 @@ fn is_eligible(
     {
         return false;
     }
-    if !condition_holds(sim, rules, trigger, owner, enemy) {
+    if !condition_holds(
+        &sim.interner,
+        &sim.houses,
+        &sim.power_states,
+        &sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        trigger,
+        owner,
+        enemy,
+    ) {
         return false;
     }
     // AITriggerTypeClass::Is_Eligible (41EA71/41EAA4) checks the
     // creating House even in a campaign.
     let team_types = std::iter::once(primary).chain(secondary);
-    team_types
+    team_types.clone().all(|tt| {
+        zones_admit(
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            tt,
+            owner,
+            enemy,
+        )
+    }) && team_types
         .clone()
-        .all(|tt| zones_admit(sim, tt, owner, enemy))
-        && team_types
-            .clone()
-            .all(|tt| factories_admit(sim, rules, tt, owner, !admission.uses_house_team_rules))
+        .all(|tt| factories_admit(sim, rules, tt, owner, !admission.uses_house_team_rules))
         && team_types
             .clone()
             .all(|tt| !vm.at_max_teams(tt.id, owner, TeamLimitScope::PerHouse))
@@ -550,7 +581,11 @@ pub(crate) fn defense_gate(
 /// - 7: the first house of the Civilian side owns (`0x0041EC90`);
 /// - any other fails.
 fn condition_holds(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
     rules: &RuleSet,
     trigger: &TeamAiTriggerDefinition,
     owner: InternedId,
@@ -559,32 +594,45 @@ fn condition_holds(
     let Some(enemy) = enemy else {
         return match trigger.condition {
             -1 => true,
-            1 => owned_count_holds(sim, trigger, owner),
+            1 => owned_count_holds(houses, trigger, owner),
             _ => false,
         };
     };
     let power = || {
-        sim.power_states
+        power_states
             .get(&enemy)
             .map_or((0, 0), |power| (power.total_output(), power.total_drain()))
     };
     match trigger.condition {
         -1 => true,
-        0 => owned_count_holds(sim, trigger, enemy),
-        1 => owned_count_holds(sim, trigger, owner),
+        0 => owned_count_holds(houses, trigger, enemy),
+        1 => owned_count_holds(houses, trigger, owner),
         2 | 3 => {
             let (output, drain) = power();
             power_condition_holds(trigger.condition, output, drain)
         }
         4 => compare(
             &trigger.comparison_mask,
-            crate::sim::credit_income::available_money(&sim.houses, enemy),
+            crate::sim::credit_income::available_money(houses, enemy),
         ),
-        5 => super_weapon_nearly_ready(sim, rules, owner, SuperWeaponKind::IronCurtain),
-        6 => super_weapon_nearly_ready(sim, rules, owner, SuperWeaponKind::ChronoSphere),
-        7 => sim
-            .civilian_side_house(rules)
-            .is_some_and(|house| owned_count_holds(sim, trigger, house)),
+        5 => super_weapon_nearly_ready(
+            interner,
+            super_weapons,
+            binary_frame,
+            rules,
+            owner,
+            SuperWeaponKind::IronCurtain,
+        ),
+        6 => super_weapon_nearly_ready(
+            interner,
+            super_weapons,
+            binary_frame,
+            rules,
+            owner,
+            SuperWeaponKind::ChronoSphere,
+        ),
+        7 => civilian_side_house(interner, houses, rules)
+            .is_some_and(|house| owned_count_holds(houses, trigger, house)),
         _ => false,
     }
 }
@@ -622,11 +670,11 @@ pub(crate) fn compare(mask: &[u8; 32], value: i32) -> bool {
 /// (`HouseTracking::active_count`: `+0x5564`, `+0x5578`, `+0x558C`,
 /// `+0x5550` by class) compares; a trigger without a type counts 0.
 fn owned_count_holds(
-    sim: &Simulation,
+    houses: &Houses,
     trigger: &TeamAiTriggerDefinition,
     house: InternedId,
 ) -> bool {
-    let count = match (trigger.object_type, sim.houses.get(&house)) {
+    let count = match (trigger.object_type, houses.get(&house)) {
         (Some(TeamMemberTypeIdentity { category, id }), Some(house)) => house
             .tracking()
             .active_count(EntityCategory::from(category), id),
@@ -639,14 +687,25 @@ fn owned_count_holds(
 /// first super weapon of `kind`, in `[SuperWeaponTypes]` order, is
 /// [`super_nearly_ready`].
 fn super_weapon_nearly_ready(
-    sim: &Simulation,
+    interner: &StringInterner,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     kind: SuperWeaponKind,
 ) -> bool {
     super_types_with_type(rules, kind.native_index())
         .next()
-        .is_some_and(|type_name| super_nearly_ready(sim, rules, owner, type_name))
+        .is_some_and(|type_name| {
+            super_nearly_ready(
+                interner,
+                super_weapons,
+                binary_frame,
+                rules,
+                owner,
+                type_name,
+            )
+        })
 }
 
 /// `0x0041FEE0` for TeamType `team_type`: with `+0xF0` and an enemy, the
@@ -654,7 +713,9 @@ fn super_weapon_nearly_ready(
 /// `0x0050DEF0`) share a zone under the TeamType's movement zone (`+0xEC`);
 /// with `+0xF1` they must not, but must share one as Amphibious.
 fn zones_admit(
-    sim: &Simulation,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     team_type: &TeamTypeDefinition,
     owner: InternedId,
     enemy: Option<InternedId>,
@@ -666,17 +727,15 @@ fn zones_admit(
         return true;
     }
     let base_cell = |house: InternedId| {
-        let (x, y) = sim
-            .houses
+        let (x, y) = houses
             .get(&house)
             .map_or((0, 0), |house| house.base_origin());
         (i32::from(x), i32::from(y))
     };
     let (own, theirs) = (base_cell(owner), base_cell(enemy));
     let zone = |cell: (i32, i32), movement_zone: MovementZone| {
-        sim.zone_grid
-            .as_ref()
-            .zip(sim.resolved_terrain.as_ref())
+        zone_grid
+            .zip(resolved_terrain)
             .and_then(|(zones, terrain)| {
                 zones.get_zone_id_native(
                     terrain,
@@ -732,8 +791,14 @@ fn factories_admit(
                 || object.is_some_and(|obj| {
                     sim.houses.get(&owner).is_some_and(|house| {
                         rules.ares_ai_bypasses_build_limit(house.difficulty().table_index())
-                    }) || crate::sim::production::ares_build_limit_remaining(sim, rules, owner, obj)
-                        >= entry.count
+                    }) || crate::sim::production::ares_build_limit_remaining(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.houses,
+                        rules,
+                        owner,
+                        obj,
+                    ) >= entry.count
                 }));
         if factory {
             return true;
@@ -748,7 +813,15 @@ fn factories_admit(
             .any(|foot| {
                 foot.owner() == owner
                     && crate::sim::team_script_vm::member_type_identity(foot) == entry.member_type
-                    && sim.team_type_can_recruit(team_type.id, foot.stable_id(), owner, rules)
+                    && team_type_can_recruit(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.team_script_vm,
+                        team_type.id,
+                        foot.stable_id(),
+                        owner,
+                        rules,
+                    )
             })
     })
 }

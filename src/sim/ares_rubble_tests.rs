@@ -4,6 +4,7 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{EngineerBuildingAction, FrameEffects, Simulation};
 
 const RULES: &str = "[InfantryTypes]\n0=ENGI\n\
@@ -27,7 +28,7 @@ fn arena() -> (Simulation, RuleSet) {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x441F12);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     (sim, rules)
 }

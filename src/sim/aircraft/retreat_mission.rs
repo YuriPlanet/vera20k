@@ -27,6 +27,8 @@ use crate::sim::cell_rect::CellRef;
 use crate::sim::components::NavTargetRef;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::aircraft_edge_cell;
+use crate::sim::world::aircraft_house_waypoint_edge;
 use crate::sim::world::edge_cell::Edge;
 
 #[cfg(all(test, tests_sim_a_b))]
@@ -103,7 +105,7 @@ pub(super) fn retreat(
             }
         }
     };
-    let waypoint_edge = sim.aircraft_house_waypoint_edge(id);
+    let waypoint_edge = aircraft_house_waypoint_edge(&sim.substrate.entities, &sim.houses, id);
     let house_edge = sim
         .houses
         .get(&entity.owner())
@@ -130,7 +132,12 @@ struct WorldRetreat<'a> {
 
 impl RetreatHost for WorldRetreat<'_> {
     fn edge_cell(&mut self, edge: Edge) -> Option<(u16, u16)> {
-        self.sim.aircraft_edge_cell(edge)
+        aircraft_edge_cell(
+            self.sim.playfield_bounds(),
+            &mut self.sim.scenario_rng,
+            self.sim.resolved_terrain.as_ref(),
+            edge,
+        )
     }
 
     fn assign_destination(&mut self, cell: Option<(u16, u16)>) {

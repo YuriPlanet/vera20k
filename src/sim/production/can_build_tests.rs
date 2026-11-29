@@ -6,6 +6,8 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::production::ProductionCategory;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 #[path = "can_build_ares_tests.rs"]
@@ -177,7 +179,7 @@ fn sim_for(row: &Value, rules: &RuleSet) -> (Simulation, InternedId) {
     let house = &row["house"];
     let flag = |key: &str, default: bool| house[key].as_bool().unwrap_or(default);
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session.set_game_mode(
         crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(
@@ -517,7 +519,7 @@ fn double_owned_opens_a_foreign_factory_only_outside_campaign() {
     assert_eq!(product.owner_mask(&rules) & building.owner_mask(&rules), 0);
 
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Self");
     let factory = 1;
@@ -531,7 +533,9 @@ fn double_owned_opens_a_foreign_factory_only_outside_campaign() {
     let mode = ScenarioGameMode::Skirmish;
     sim.session.set_game_mode(mode);
     assert_eq!(query(&sim), Some(factory));
-    sim.install_session_admission(
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
         mode,
         None,
         mode.stock_rule_policy(None)
@@ -559,7 +563,7 @@ fn captured_secret_lab_grants_before_normal_tech_admission_and_retracts_on_loss(
     )
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let country = sim.interner.intern("C0");
     let owner = sim.interner.intern("Self");
@@ -636,7 +640,7 @@ fn retail_slave_miner_meets_proc_and_docks_limit_harriers() {
         Some("SMIN")
     );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
@@ -726,7 +730,7 @@ fn retail_room_bans_refuse_the_spy_and_stolen_tech_units() {
     };
     let rules = &retail.rules;
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));

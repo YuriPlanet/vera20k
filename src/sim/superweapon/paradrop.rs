@@ -82,6 +82,8 @@ use crate::rules::superweapon_type::{AresParaDropOwner, SuperWeaponType, TechnoT
 use crate::sim::combat::TargetKind;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::FrameEffects;
@@ -109,15 +111,16 @@ pub enum ParaDropKind {
 /// unless `-1` (unset or `none`), then PDPLANE. A game without Ares reads
 /// neither.
 pub(crate) fn house_paradrop_plane<'r>(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &'r RuleSet,
     owner: InternedId,
 ) -> &'r str {
-    let house = sim.houses.get(&owner);
+    let house = houses.get(&owner);
     let side = house.map(|house| house.side_index());
     let country = house
         .and_then(|house| house.country())
-        .map(|country| sim.interner().resolve(country));
+        .map(|country| interner.resolve(country));
     country
         .and_then(|country| rules.country_paradrop_aircraft(country))
         .or_else(|| rules.side_paradrop_aircraft(side.unwrap_or(-1)))
@@ -136,7 +139,7 @@ pub(crate) fn launch(
     sw_type: InternedId,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
     // This case plays no positional cue: the target cell's centre, with no
@@ -202,7 +205,7 @@ pub(super) fn ares_launch(
     target: (u16, u16),
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
     let Some(cell) = drop_cell(sim, target) else {
@@ -243,7 +246,13 @@ fn send_paradrop(
         .unwrap_or_default();
     let fallback_types: Vec<TechnoTypeReference> =
         types.iter().map(|name| listed_type(rules, name)).collect();
-    let fallback_plane = Some(house_paradrop_plane(sim, rules, owner)).filter(|plane| {
+    let fallback_plane = Some(house_paradrop_plane(
+        &sim.interner,
+        &sim.houses,
+        rules,
+        owner,
+    ))
+    .filter(|plane| {
         rules
             .aircraft_ids
             .iter()

@@ -3,6 +3,7 @@
 //! duplicate uninit handling.
 
 use super::*;
+use crate::sim::world::lifecycle::reveal_particle_system;
 
 #[test]
 fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrier_notify() {
@@ -1011,7 +1012,15 @@ fn completed_empty_smoke_limbo_clears_every_matching_techno_before_late_drain() 
     }
     for id in [4, 5] {
         insert_particle_system(&mut sim, id);
-        assert!(sim.reveal_particle_system(id));
+        assert!(reveal_particle_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            id
+        ));
     }
     sim.substrate
         .particle_systems

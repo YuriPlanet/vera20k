@@ -3,6 +3,12 @@
 //! starts.
 
 use super::*;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_object_admission::admit_projectile;
+use crate::sim::world::sim_object_admission::admit_wave;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
 fn gsi_01_05_damage_rules() -> crate::rules::ruleset::RuleSet {
     crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
@@ -58,7 +64,16 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
         ProjectileCoord::new(128, 128, 0),
         ProjectileCoord::new(4 * 256 + 128, 128, 50),
     );
-    sim.admit_wave(wave_id, wave);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
     sim.active_wave_links.insert(owner_id, wave_id);
 
     let represented = sim.wave_update_context(sim.waves.get(wave_id).unwrap(), &rules);
@@ -131,7 +146,16 @@ fn wave_pointer_expiry_owner_allows_dying_damage_then_uninit_nulls_later_calls()
         ProjectileCoord::new(4 * 256, 5 * 256, 50),
     );
     wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 5)]);
-    sim.admit_wave(wave_id, wave);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
     sim.active_wave_links.insert(owner_id, wave_id);
     let request = crate::sim::wave::WaveDamageRequest {
         wave_id,
@@ -211,7 +235,13 @@ fn wave_pointer_expiry_ignores_unrelated_object_and_preserves_owner_link() {
         .attack_target
         .set_for_test(Some(TargetKind::Entity(target_id)));
     let wave_id = sim.substrate.allocate_stable_id();
-    sim.admit_wave(
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
         wave_id,
         Wave::new_owned(
             0,
@@ -268,14 +298,34 @@ fn gsi_01_05_lethal_bullet_commits_receiver_before_retirement_and_double_compact
     spawn.target = ProjectileTarget::Entity(victim_id);
     spawn.initial_target_position = impact;
     spawn.payload = ProjectilePayload::new(10, sim.interner.intern("KILLWH"), None, false);
-    sim.admit_projectile(projectile_id, spawn);
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        projectile_id,
+        spawn,
+    );
     // Supply an already-arrived impact boundary for the lethal transaction;
     // native launch-floor placement is covered by projectile_trailer tests.
     sim.projectiles
         .get_mut(projectile_id)
         .unwrap()
         .set_position_for_test(impact);
-    sim.set_logic_order_for_test(vec![projectile_id, victim_id, successor_id]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![projectile_id, victim_id, successor_id],
+    );
     sim.lifecycle_test_events.clear();
 
     let mut visited = Vec::new();
@@ -388,8 +438,24 @@ fn gsi_01_05_terminal_wave_damages_once_before_single_current_removal() {
     wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 5)]);
-    sim.admit_wave(wave_id, wave);
-    sim.set_logic_order_for_test(vec![wave_id, victim_id, successor_id]);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![wave_id, victim_id, successor_id],
+    );
     sim.lifecycle_test_events.clear();
 
     let mut visited = Vec::new();
@@ -471,7 +537,16 @@ fn terminal_type_zero_wave_with_empty_recorded_vector_has_no_damage_area_tail() 
     wave.set_decaying_for_test(true);
     wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
-    sim.admit_wave(wave_id, wave);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
     sim.active_wave_links.insert(firer_id, wave_id);
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0x45_4d_50_54_59);
     let expected_rng = sim.scenario_rng.logical_state();
@@ -567,7 +642,16 @@ fn wave_elite_ambient_damage_carries_within_cell_and_resets_on_next_cell() {
         WaveRecordedCell::real(4, 5),
         WaveRecordedCell::real(5, 5),
     ]);
-    sim.admit_wave(wave_id, wave);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
     sim.active_wave_links.insert(firer_id, wave_id);
     sim.lifecycle_test_events.clear();
 
@@ -700,7 +784,16 @@ fn wave_shared_damage_passes_a_unit_inside_its_war_factory() {
     wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 5)]);
-    sim.admit_wave(wave_id, wave);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
 
     assert!(sim.object_ai_visit_one(wave_id, Some(&rules), &mut ObjectAiCtx::default()));
     let health = |id: u64| sim.substrate.entities.get(id).unwrap().health.current();
@@ -789,7 +882,16 @@ fn wave_walks_nonbuilding_terrain_building_order_and_terrain_owns_wood_gate() {
         wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
         wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
         wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 5)]);
-        sim.admit_wave(wave_id, wave);
+        admit_wave(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            wave_id,
+            wave,
+        );
         sim.lifecycle_test_events.clear();
 
         assert!(sim.object_ai_visit_one(wave_id, Some(&rules), &mut ObjectAiCtx::default()));
@@ -905,7 +1007,16 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
     wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 1)]);
-    sim.admit_wave(wave_id, wave);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
 
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0x57_41_4c_4c);
     let mut expected = sim.scenario_rng.clone();
@@ -1023,7 +1134,16 @@ fn assert_direct_fatal_death_weapon_starts_crater(bridge: bool) {
         wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
         wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
         wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 5)]);
-        sim.admit_wave(wave_id, wave);
+        admit_wave(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            wave_id,
+            wave,
+        );
 
         // Wave vslot call 0x0075F42C -> DeathWeapon Detonate 0x0070D782 ->
         // zero-delay Anim constructor 0x00469C93 -> 0x00422702/0x00424D5A.
@@ -1135,7 +1255,18 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
     assert_eq!(bridge_records[0].endpoint_b, (12, 10));
     let pristine_terrain = terrain.clone();
     *sim.resolved_terrain = Some(terrain);
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     let remote_bridge_route = |zones: &crate::sim::pathfinding::zone_map::ZoneGrid| {
         let hierarchy = zones.hierarchy_for(MovementZone::Normal).unwrap();
         let start = hierarchy.level(0).unwrap().zone_at(9, 10);
@@ -1205,7 +1336,16 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
     wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
     wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 1)]);
-    sim.admit_wave(wave_id, wave);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
 
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0x43_4c_49_46_46);
     let mut expected_rng = sim.scenario_rng.clone();
@@ -1380,7 +1520,18 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
         save_codec::serialize(restored.zone_grid.as_ref().unwrap()).unwrap(),
         expected_base
     );
-    restored.rebuild_caches_after_load(pristine_terrain, Default::default(), &rules);
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
+        pristine_terrain,
+        Default::default(),
+        &rules,
+    );
     restored
         .restore_map_authority_after_snapshot_load(&rules, &overlay_registry, None)
         .expect("dynamic cliff terrain reprojects over the pristine map");
@@ -1473,8 +1624,24 @@ fn gsi_01_05_wave_reselects_live_cell_list_after_fatal_receiver_unmark() {
         WaveRecordedCell::real(4, 5),
         WaveRecordedCell::real(5, 5),
     ]);
-    sim.admit_wave(wave_id, wave);
-    sim.set_logic_order_for_test(vec![wave_id, building_id]);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![wave_id, building_id],
+    );
     sim.lifecycle_test_events.clear();
 
     assert!(sim.object_ai_visit_one(wave_id, Some(&rules), &mut ObjectAiCtx::default()));

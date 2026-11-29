@@ -6,6 +6,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::team_script_vm::actions::canonical_team_cell;
 
 impl Simulation {
     /// 6EE81D..6EEAB7 chooses an unmarked House and one of its buildings;
@@ -118,9 +119,9 @@ impl Simulation {
                             ),
                         )
                     });
-                    let target = cell
-                        .filter(|&cell| cell != (0, 0))
-                        .map(|(x, y)| self.canonical_team_cell((x as i16, y as i16)));
+                    let target = cell.filter(|&cell| cell != (0, 0)).map(|(x, y)| {
+                        canonical_team_cell(self.resolved_terrain.as_ref(), (x as i16, y as i16))
+                    });
                     self.team_assign_mission_target(team_id, target, rules, effects);
                 }
             }

@@ -8,6 +8,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::aircraft::aircraft_may_leave_map;
 use crate::sim::ammo::TechnoAmmo;
 use crate::sim::combat::{Health, TargetKind};
 use crate::sim::components::{DriveCoord, NavTargetRef};
@@ -20,7 +21,14 @@ use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::fly_orders::fly_stop_order;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
 use crate::sim::world::lifecycle_tests::{insert_entity, install_common_raw_terrain};
+use crate::sim::world::sim_map_services::set_input_delay_ticks;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 
@@ -47,7 +55,7 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
         ..crate::sim::arena_fixture::OPEN_PLAYFIELD
     }));
     sim.set_playfield_size_height_for_test(Some(64));
-    sim.set_input_delay_ticks(0);
+    set_input_delay_ticks(&mut sim.input_delay_ticks, 0);
     for (kind, house, cell) in [
         ("GAPOWR", "Americans", (40, 48)),
         ("NAPOWR", "Russians", (90, 80)),
@@ -96,11 +104,11 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
                 physical_step + 1
             );
         }
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.path_grid);
         sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
         if let Some(restored) = restored.as_mut() {
             let restored: &mut Simulation = restored;
-            let grid = restored.path_grid_snapshot();
+            let grid = path_grid_snapshot(&restored.path_grid);
             restored.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             let continued = sim.entities().get(plane).unwrap();
             let loaded = restored.entities().get(plane).unwrap();
@@ -113,7 +121,7 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
                 continued.locomotor.as_ref().unwrap().fly_runtime()
             );
         }
-        commands = sim.take_due_commands();
+        commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         let plane = sim.entities().get(plane).expect("moving Harrier survives");
         if before_paid > 0 {
             // Motion pays the retained pre-tick current before the late ramp.
@@ -152,8 +160,15 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
             // Save the live, non-dyadic acceleration state without changing it.
             let bytes = GameSnapshot::save(&sim, 0, 0, "Fly acceleration", 0);
             let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
-            loaded
-                .retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+            retain_process_state_for_load(
+                &mut loaded.substrate.raw_cell_occupation,
+                &mut loaded.session,
+                &mut loaded.main_rng,
+                &mut loaded.mapgen_rng,
+                &mut loaded.resolved_terrain,
+                &mut loaded.shared_cell_dummy,
+                crate::sim::world::SnapshotProcessState::Live(&sim),
+            );
             *loaded.resolved_terrain = (*sim.resolved_terrain).clone();
             loaded.restore_after_snapshot_load().unwrap();
             let loaded_plane = loaded.entities().get(plane.stable_id()).unwrap();
@@ -816,7 +831,15 @@ fn fly_map_edge_gate_matches_native_rows() {
             sim.substrate.entities.insert(target);
         }
         assert_eq!(
-            sim.aircraft_may_leave_map(AIRCRAFT),
+            aircraft_may_leave_map(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.team_script_vm,
+                sim.resolved_terrain.as_ref(),
+                AIRCRAFT
+            ),
             native,
             "{}",
             input["name"]
@@ -856,7 +879,27 @@ fn fly_stop_matches_native_rows() {
             );
         }
         let (mut sim, rules) = stop_fixture(input);
-        let order = sim.fly_stop_order(AIRCRAFT, &rules);
+        let order = fly_stop_order(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            *sim.object_placement_scope_depth,
+            &mut sim.scenario_rng,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            AIRCRAFT,
+            &rules,
+        );
         let native = row["calls"].as_array().unwrap();
         let expected = match native.first() {
             None => None,
@@ -917,7 +960,7 @@ fn fly_death_stun_matches_native_rows() {
                 .attack_target
                 .set_for_test(Some(TargetKind::Entity(10 + n)));
         }
-        sim.clear_lifecycle_test_events_for_test();
+        clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
         sim.stun(AIRCRAFT, crate::sim::world::UninitContext::new(&rules));
         let orders: Vec<_> = sim
             .lifecycle_test_events_for_test()
@@ -989,7 +1032,7 @@ fn a_harrier_powered_off_while_moving_spins_until_power_returns() {
             .current(frame)
     };
     let step = |sim: &mut Simulation| {
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.path_grid);
         sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 33);
     };
     let rate = spin(&sim).expect("a moving Fly spins");

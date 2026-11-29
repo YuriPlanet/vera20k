@@ -9,6 +9,8 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::update_techno_discovery_from_shroud;
 
 /// A guarding MTNK on the rival arena with one enemy candidate of
 /// `target_type` the player has discovered, through the production spawn and
@@ -23,7 +25,7 @@ fn guard_scene(rules: &RuleSet, target_type: &str) -> (Simulation, u64, u64) {
 /// (computer) `target_type` on the rival arena.
 fn rival_pair(rules: &RuleSet, scanner_type: &str, target_type: &str) -> (Simulation, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let scanner = sim
         .spawn_object(scanner_type, "Americans", 16, 16, 64, rules)
@@ -137,12 +139,24 @@ fn campaign_discovery_prelude_admits_an_enemy_once_its_ground_is_revealed() {
             .discovery
             .discovered_by_current_house()
     };
-    sim.update_techno_discovery_from_shroud(enemy);
+    update_techno_discovery_from_shroud(
+        &mut sim.substrate.entities,
+        &sim.session,
+        &sim.fog,
+        sim.resolved_terrain.as_ref(),
+        enemy,
+    );
     assert!(!discovered(&sim), "the enemy's ground is shrouded");
     assert_eq!(guard_pick(&mut sim, rules, tank), None);
 
     crate::sim::vision::reveal_radius(&mut sim.fog, player, 18, 16, 1);
-    sim.update_techno_discovery_from_shroud(enemy);
+    update_techno_discovery_from_shroud(
+        &mut sim.substrate.entities,
+        &sim.session,
+        &sim.fog,
+        sim.resolved_terrain.as_ref(),
+        enemy,
+    );
     assert!(
         discovered(&sim),
         "the player has revealed the enemy's ground"

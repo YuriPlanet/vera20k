@@ -51,10 +51,22 @@
 use super::Simulation;
 use super::techno_ai::{ObjectAiCtx, ObjectAiOutcome};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::sound_ini::SoundReference;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
+use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::LogicVector;
+use crate::sim::world::idle_sleep::IdleSleep;
+use crate::sim::world::idle_sleep::extension_steps_unsorted;
+use crate::sim::world::quiet_units::quiet_candidate;
 
 /// One object's resting marks to publish: its id, whether it goes quiet and
 /// then whether its ground Process rests too
@@ -90,7 +102,11 @@ impl Simulation {
         // The `+0xC4` step (`0x006FA646`) and the stage clock, the visit's
         // two writes (`world::techno_ai::common_body`).
         self.substrate.entities.count_mission_ai_visit(id);
-        super::techno_ai::stage_step(self, id);
+        super::techno_ai::stage_step(
+            &mut self.substrate.entities,
+            self.session.binary_frame(),
+            id,
+        );
         ObjectAiOutcome::visited()
     }
 
@@ -116,7 +132,7 @@ impl Simulation {
             || self.unit_voice_visit_interest.contains(&id)
             || (entity.attack_target.target().is_some()
                 && (illegal_target_drop_frame(frame)
-                    || target_reach_asks(self, id, entity)
+                    || target_reach_asks(&self.team_script_vm, id, entity)
                     || allied_target_drops(self, id, rules)))
             || (house_heal_frame(frame, rules)
                 && self
@@ -148,97 +164,160 @@ impl Simulation {
         }
         self.sleep_check("steady AI", id, expected, hash)
     }
+}
 
-    /// Whether `id` goes steady: the steady gates and [`ai_rests`] hold for
-    /// the state the pass left it in, and no trigger has given it a sound.
-    /// Read-only, so [`Self::mark_resting_after_pass`] may ask every object
-    /// side by side before it publishes the marks.
-    pub(super) fn steady_candidate(&self, id: u64, rules: &RuleSet) -> bool {
-        if !self.idle_sleep.is_on()
-            || !matches!(
-                self.substrate.entities.category_of(id),
-                Some(EntityCategory::Unit | EntityCategory::Infantry)
-            )
-            || self.substrate.entities.is_steady(id)
-            || self.object_custom_sounds.contains_key(&id)
-            || self.extension_steps_unsorted(rules)
-            || self.session.uses_local_player_shroud()
-            || !self.session.rule_policy().allows_idle_object_sleep()
-        {
-            return false;
-        }
-        let frame = self.session.binary_frame();
-        self.substrate.entities.get(id).is_some_and(|entity| {
-            self.interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| {
-                    ai_rests(entity, object, frame, rules)
-                        // The healer drops (`0x006FA9D8`): only a healer's
-                        // target goes.
-                        && (entity.attack_target.target().is_none()
-                            || !super::techno_ai::combat_damage_heals(self, entity, object, rules))
-                        // The Behind indicator: no Cell of its that could
-                        // hide it, whatever stands there.
-                        && super::techno_ai::behind_indicator_coord(self, id, entity, object)
-                            .and_then(super::techno_ai::behind_indicator_cell)
-                            .is_none_or(|(rx, ry)| {
-                                self.substrate.hidden_occupation.count(rx, ry) == 0
-                            })
-                })
-        })
+/// Whether `id` goes steady: the steady gates and [`ai_rests`] hold for
+/// the state the pass left it in, and no trigger has given it a sound.
+/// Read-only, so [`Self::mark_resting_after_pass`] may ask every object
+/// side by side before it publishes the marks.
+pub(super) fn steady_candidate(
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    idle_sleep: &IdleSleep,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !idle_sleep.is_on()
+        || !matches!(
+            entities.category_of(id),
+            Some(EntityCategory::Unit | EntityCategory::Infantry)
+        )
+        || entities.is_steady(id)
+        || object_custom_sounds.contains_key(&id)
+        || extension_steps_unsorted(rules)
+        || session.uses_local_player_shroud()
+        || !session.rule_policy().allows_idle_object_sleep()
+    {
+        return false;
     }
-
-    /// The resting marks of the object at `index` in the live Logic order,
-    /// or `None` when it has none to publish. Read-only.
-    fn resting_candidate_at(
-        &self,
-        index: usize,
-        rules: &RuleSet,
-        speed: crate::sim::movement::SpeedRules<'_>,
-    ) -> Option<RestMark> {
-        let id = *self.substrate.logic.as_slice().get(index)?;
-        let quiet = self.quiet_candidate(id, rules, speed);
-        let steady = self.steady_candidate(id, rules);
-        (quiet.is_some() || steady).then_some((id, quiet, steady))
-    }
-
-    /// Ask every live object, after the object pass, whether it goes quiet
-    /// or steady, and publish the marks in Logic order (VERA-only,
-    /// sim-scale; results unchanged). The questions only read, so they are
-    /// asked side by side on every core.
-    ///
-    /// They were asked at the end of each object's own turn. [`rests`] and
-    /// [`ai_rests`] hold for an object's state at whatever moment they are
-    /// asked, and every mutable hand-out after that clears the mark, so
-    /// asking once the pass is over marks an object by the state its next
-    /// turn starts from: one a later object wrote after its turn is asked
-    /// about what that write left. A mark only lets the object's own next
-    /// turn skip steps that would find their state off.
-    ///
-    /// The sleep mark is not asked here (`idle_sleep::sleep_after_turn`):
-    /// its owner note has to be the power the object's own turn ran under.
-    ///
-    /// [`rests`]: super::quiet_units::rests
-    pub(super) fn mark_resting_after_pass(&mut self, rules: &RuleSet) {
-        if !self.idle_sleep.is_on() {
-            return;
-        }
-        let marks = {
-            let speed = crate::sim::movement::SpeedRules::new(rules, &self.interner, &self.houses);
-            crate::sim::parallel::filter_map_indices(self.substrate.logic.len(), |index| {
-                self.resting_candidate_at(index, rules, speed)
+    let frame = session.binary_frame();
+    entities.get(id).is_some_and(|entity| {
+        interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| {
+                ai_rests(entity, object, frame, rules)
+                    // The healer drops (`0x006FA9D8`): only a healer's
+                    // target goes.
+                    && (entity.attack_target.target().is_none()
+                        || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
+                    // The Behind indicator: no Cell of its that could
+                    // hide it, whatever stands there.
+                    && super::techno_ai::behind_indicator_coord(hidden_occupation, entities, terrain_objects, terrain, id, entity, object)
+                        .and_then(super::techno_ai::behind_indicator_cell)
+                        .is_none_or(|(rx, ry)| {
+                            hidden_occupation.count(rx, ry) == 0
+                        })
             })
-        };
-        for (id, quiet, steady) in marks {
-            if let Some(locomotor_rests) = quiet {
-                self.substrate.entities.set_quiet(id);
-                if locomotor_rests {
-                    self.substrate.entities.set_locomotor_resting(id);
-                }
+    })
+}
+
+/// The resting marks of the object at `index` in the live Logic order,
+/// or `None` when it has none to publish. Read-only.
+fn resting_candidate_at(
+    logic: &LogicVector,
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    idle_sleep: &IdleSleep,
+    terrain: Option<&ResolvedTerrainGrid>,
+    index: usize,
+    rules: &RuleSet,
+    speed: crate::sim::movement::SpeedRules<'_>,
+) -> Option<RestMark> {
+    let id = *logic.as_slice().get(index)?;
+    let quiet = quiet_candidate(
+        entities,
+        interner,
+        idle_sleep,
+        session.binary_frame(),
+        id,
+        rules,
+        speed,
+    );
+    let steady = steady_candidate(
+        hidden_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        object_custom_sounds,
+        idle_sleep,
+        terrain,
+        id,
+        rules,
+    );
+    (quiet.is_some() || steady).then_some((id, quiet, steady))
+}
+
+/// Ask every live object, after the object pass, whether it goes quiet
+/// or steady, and publish the marks in Logic order (VERA-only,
+/// sim-scale; results unchanged). The questions only read, so they are
+/// asked side by side on every core.
+///
+/// They were asked at the end of each object's own turn. [`rests`] and
+/// [`ai_rests`] hold for an object's state at whatever moment they are
+/// asked, and every mutable hand-out after that clears the mark, so
+/// asking once the pass is over marks an object by the state its next
+/// turn starts from: one a later object wrote after its turn is asked
+/// about what that write left. A mark only lets the object's own next
+/// turn skip steps that would find their state off.
+///
+/// The sleep mark is not asked here (`idle_sleep::sleep_after_turn`):
+/// its owner note has to be the power the object's own turn ran under.
+///
+/// [`rests`]: super::quiet_units::rests
+pub(super) fn mark_resting_after_pass(
+    logic: &LogicVector,
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    houses: &Houses,
+    idle_sleep: &IdleSleep,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+) {
+    if !idle_sleep.is_on() {
+        return;
+    }
+    let marks = {
+        let speed = crate::sim::movement::SpeedRules::new(rules, interner, houses);
+        crate::sim::parallel::filter_map_indices(logic.len(), |index| {
+            resting_candidate_at(
+                logic,
+                hidden_occupation,
+                &*entities,
+                interner,
+                terrain_objects,
+                session,
+                object_custom_sounds,
+                idle_sleep,
+                terrain,
+                index,
+                rules,
+                speed,
+            )
+        })
+    };
+    for (id, quiet, steady) in marks {
+        if let Some(locomotor_rests) = quiet {
+            entities.set_quiet(id);
+            if locomotor_rests {
+                entities.set_locomotor_resting(id);
             }
-            if steady {
-                self.substrate.entities.set_steady(id);
-            }
+        }
+        if steady {
+            entities.set_steady(id);
         }
     }
 }

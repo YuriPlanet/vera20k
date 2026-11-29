@@ -46,7 +46,9 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{CanBuild, can_build};
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::world::Simulation;
+use crate::sim::world::cost_of;
 use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 
@@ -405,14 +407,18 @@ fn candidates(
         type_count,
         teams,
         objects,
-        |entity| is_recruitable(sim, rules, entity, owner),
+        |entity| is_recruitable(&sim.team_script_vm, rules, entity, owner),
         money,
         |index| {
             class_type(index).map_or(CanBuild::No, |obj| {
                 can_build(sim, rules, owner, obj, false, false)
             })
         },
-        |index| class_type(index).map_or(i32::MAX, |obj| sim.cost_of(owner, obj, rules)),
+        |index| {
+            class_type(index).map_or(i32::MAX, |obj| {
+                cost_of(&sim.interner, &sim.houses, owner, obj, rules)
+            })
+        },
     )
 }
 
@@ -468,7 +474,7 @@ fn tally<T>(
 /// Native has no Health gate: retained Infantry corpses still cover needs.
 /// `is_active` only excludes VERA's records awaiting native-equivalent removal.
 fn is_recruitable(
-    sim: &Simulation,
+    teams: &TeamScriptVm,
     rules: &RuleSet,
     entity: &GameEntity,
     owner: InternedId,
@@ -476,7 +482,7 @@ fn is_recruitable(
     entity.owner() == owner
         && entity.is_active()
         && !entity.lifecycle.in_limbo()
-        && sim.team_script_vm.team_of(entity.stable_id()).is_none()
+        && teams.team_of(entity.stable_id()).is_none()
         && crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective())
         && entity.seldom.base_defense_response.recruitable_a()
 }

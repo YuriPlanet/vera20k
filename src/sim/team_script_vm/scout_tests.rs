@@ -5,7 +5,12 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::team_script_vm::packed_cell_tests::{frame, reload, scene};
+use crate::sim::team_script_vm::team_ai::team_target_coord;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::UninitContext;
+use crate::sim::world::intern_rule_type_ids;
 
 #[test]
 fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes() {
@@ -33,7 +38,14 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
         state.owner(),
         "native query uses PlayerPtr, not Team House"
     );
-    let point = sim.team_target_coord(target).unwrap();
+    let point = team_target_coord(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        target,
+    )
+    .unwrap();
     let cells = NativeCellQuery::canonical(sim.resolved_terrain().unwrap());
     assert!(crate::sim::vision::point_is_shrouded(
         &sim.fog, &cells, viewer, point
@@ -196,20 +208,41 @@ pub(super) fn campaign_scene(
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(0x580BC0);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .initialize_campaign_startup(1, 1, None, 0, CampaignCarryOver::CLEARED, None)
         .unwrap();
     bootstrap::initialize_map_roster_houses(&mut sim, &roster, &rules, Some(&map.ini));
     bootstrap::initialize_campaign_current_house(&mut sim.session, &mut sim.houses, &map.ini);
-    sim.install_team_ai_registry(&teams, &rules);
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
     sim.session.install_waypoints(&map.waypoints);
     assert_eq!(sim.spawn_from_map(&map.entities, Some(&rules)), 1);
     // Full_Init's Fill registers unattached timed Tags after the map actors;
     // definitions alone do not put Event13 into Logic's update list.
-    sim.classify_map_triggers(&rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     sim.initialize_scenario_sight(UninitContext::new(&rules));
     sim.initialize_fog_of_war(UninitContext::new(&rules));
     let member = sim.entities().values().next().unwrap().stable_id();

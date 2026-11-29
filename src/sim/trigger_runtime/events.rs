@@ -2,44 +2,67 @@
 //! lookups, and EventRegister7264C0's per-Trigger event registration.
 
 use super::{EVENT_ANY, TagEventInput, resolve_trigger_house};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::cloak_disguise::forced_disguise_type;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::ares::ares_has_occurred;
+#[cfg(any(test, feature = "dev-overlays"))]
+use crate::sim::trigger_runtime::trace::trace_predicate;
 use crate::sim::world::Simulation;
+use crate::sim::world::base_reservation_house_index;
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::house_by_trigger_selector;
+use crate::sim::world::trigger_waypoint_location;
+
+/// HasOccurred's House lookup of Event.value (Country502D30 at 71ED01,
+/// 71ED33, 71F06C, 71F1C9 and 71F1ED). Ares 3.0 replaces each with
+/// TEventExt::ResolveHouseParam (PlayerAtX1 10050430, PlayerAtX2
+/// 10050460): 8997 names no House here, a Player@X selector its start
+/// slot's House (HouseClass::FindByIndex), any other value a Country.
+pub(super) fn event_value_house(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    value: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<crate::sim::intern::InternedId> {
+    if rules.ares_form() {
+        (value != 0x2325)
+            .then(|| house_by_trigger_selector(interner, session, houses, value, rules))
+            .flatten()
+    } else {
+        u16::try_from(value).ok().and_then(|country| {
+            house_by_country_index(
+                interner,
+                houses,
+                crate::rules::ruleset::CountryIdx(country),
+                rules,
+            )
+        })
+    }
+}
+
+/// The shared lookup at 71F069 continues with a null House in stock
+/// gamemd. Ares PlayerAtX1 (10050430, hook 0x71F06C) instead returns
+/// false (71F0D5) when Event.value is a Player@X selector without a House,
+/// so events do not fire for players who are not in the game.
+fn event_house_lookup_rejects(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    value: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    rules.ares_form()
+        && crate::rules::native_processing::HOUSE_TYPE_PLAYER_AT_SELECTORS.contains(&value)
+        && house_by_trigger_selector(interner, session, houses, value, rules).is_none()
+}
 
 impl Simulation {
-    /// HasOccurred's House lookup of Event.value (Country502D30 at 71ED01,
-    /// 71ED33, 71F06C, 71F1C9 and 71F1ED). Ares 3.0 replaces each with
-    /// TEventExt::ResolveHouseParam (PlayerAtX1 10050430, PlayerAtX2
-    /// 10050460): 8997 names no House here, a Player@X selector its start
-    /// slot's House (HouseClass::FindByIndex), any other value a Country.
-    pub(super) fn event_value_house(
-        &self,
-        value: i32,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<crate::sim::intern::InternedId> {
-        if rules.ares_form() {
-            (value != 0x2325)
-                .then(|| self.house_by_trigger_selector(value, rules))
-                .flatten()
-        } else {
-            u16::try_from(value).ok().and_then(|country| {
-                self.house_by_country_index(crate::rules::ruleset::CountryIdx(country), rules)
-            })
-        }
-    }
-
-    /// The shared lookup at 71F069 continues with a null House in stock
-    /// gamemd. Ares PlayerAtX1 (10050430, hook 0x71F06C) instead returns
-    /// false (71F0D5) when Event.value is a Player@X selector without a House,
-    /// so events do not fire for players who are not in the game.
-    fn event_house_lookup_rejects(
-        &self,
-        value: i32,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        rules.ares_form()
-            && crate::rules::native_processing::HOUSE_TYPE_PLAYER_AT_SELECTORS.contains(&value)
-            && self.house_by_trigger_selector(value, rules).is_none()
-    }
-
     /// Selected HasOccurred71E940 predicates. Numeric/timer controls execute
     /// the retail body; shared +54 and mutable persistence belong to this owner.
     pub(super) fn has_occurred(
@@ -51,7 +74,12 @@ impl Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         live_index: usize,
     ) -> bool {
-        crate::sim::ra2_all02_diagnostic::on_trigger_evaluation(self, rules);
+        crate::sim::ra2_all02_diagnostic::on_trigger_evaluation(
+            &self.interner,
+            &self.houses,
+            self.session.binary_frame(),
+            rules,
+        );
         let type_index = self
             .trigger_runtime
             .trigger(live_index)
@@ -66,7 +94,16 @@ impl Simulation {
         // its own kinds before the stock switch.
         let ares = rules.ares_form();
         if ares
-            && let Some(occurred) = self.ares_has_occurred(condition, input, incoming_house, rules)
+            && let Some(occurred) = ares_has_occurred(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                condition,
+                input,
+                incoming_house,
+                rules,
+            )
         {
             return occurred;
         }
@@ -98,7 +135,13 @@ impl Simulation {
                     .then(|| self.session.current_house())
                     .flatten();
                 let displayed = actor.disguise_house(true, viewer, false);
-                let selected = self.event_value_house(condition.value, rules);
+                let selected = event_value_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    condition.value,
+                    rules,
+                );
                 let matched = displayed.is_some() && displayed == selected;
                 if matched {
                     *persistence = true;
@@ -116,7 +159,14 @@ impl Simulation {
                 if self.buildup_bypass_active() {
                     return false;
                 }
-                let Some(kind) = self.forced_disguise_type(actor, rules) else {
+                let Some(kind) = forced_disguise_type(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    actor,
+                    rules,
+                ) else {
                     return false;
                 };
                 let matched = condition.value != -1
@@ -145,7 +195,13 @@ impl Simulation {
                     return false;
                 }
                 if incoming_house.is_none() {
-                    return !self.event_house_lookup_rejects(condition.value, rules);
+                    return !event_house_lookup_rejects(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        condition.value,
+                        rules,
+                    );
                 }
                 let team_type = match condition.team_name.as_deref() {
                     Some(name) => {
@@ -170,9 +226,15 @@ impl Simulation {
                 if input.kind != 34 || self.buildup_bypass_active() {
                     return false;
                 }
-                input
-                    .actor
-                    .is_some_and(|actor| self.near_waypoint(condition.value, actor))
+                input.actor.is_some_and(|actor| {
+                    near_waypoint(
+                        &self.substrate.entities,
+                        &self.session,
+                        self.resolved_terrain.as_ref(),
+                        condition.value,
+                        actor,
+                    )
+                })
             }
             14 => self.session.scenario_timer_elapsed(),
             // HasOccurred45@71EAE7 /46@71EB06 read Scenario+352C,
@@ -191,16 +253,42 @@ impl Simulation {
                 // No persistence, Event+54, timer, RNG or detach write.
                 // Executed controls: tag_lifecycle --no-factories-events.
                 let Some(owner) = incoming_house else {
-                    return !self.event_house_lookup_rejects(condition.value, rules);
+                    return !event_house_lookup_rejects(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        condition.value,
+                        rules,
+                    );
                 };
-                self.house_event_holds(17, condition.value, owner, rules)
+                house_event_holds(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    &self.power_states,
+                    17,
+                    condition.value,
+                    owner,
+                    rules,
+                )
             }
             18 => {
                 // HasOccurred71E940, arm71EF8E: null incoming House is
                 // true, otherwise read its retained CiviliansEvacuated+1F9.
                 // No raised-kind/value gate, persistence or timer write.
                 // Source: original gamemd.exe instructions.
-                incoming_house.is_none_or(|owner| self.house_event_holds(18, 0, owner, rules))
+                incoming_house.is_none_or(|owner| {
+                    house_event_holds(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        &self.power_states,
+                        18,
+                        0,
+                        owner,
+                        rules,
+                    )
+                })
             }
             19..=22 => {
                 // Steam gamemd: HasOccurred71EFEB..71F03D reads incoming
@@ -209,9 +297,24 @@ impl Simulation {
                 // House takes the generic true tail without that write.
                 // Original execution: tag_lifecycle --build-type-events.
                 let Some(owner) = incoming_house else {
-                    return !self.event_house_lookup_rejects(condition.value, rules);
+                    return !event_house_lookup_rejects(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        condition.value,
+                        rules,
+                    );
                 };
-                let matched = self.house_event_holds(condition.kind, condition.value, owner, rules);
+                let matched = house_event_holds(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    &self.power_states,
+                    condition.kind,
+                    condition.value,
+                    owner,
+                    rules,
+                );
                 if matched {
                     *persistence = true;
                 }
@@ -225,9 +328,24 @@ impl Simulation {
                 // Executed: tag_lifecycle --funds-events. The shared Economy
                 // getter retains its documented empty-silo coverage boundary.
                 let Some(owner) = incoming_house else {
-                    return !self.event_house_lookup_rejects(condition.value, rules);
+                    return !event_house_lookup_rejects(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        condition.value,
+                        rules,
+                    );
                 };
-                self.house_event_holds(condition.kind, condition.value, owner, rules)
+                house_event_holds(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    &self.power_states,
+                    condition.kind,
+                    condition.value,
+                    owner,
+                    rules,
+                )
             }
             1 | 24 | 25 | 26 | 59 => {
                 //71ECAF ->71F1BD compares actor6F9DB0's House ArrayIndex
@@ -249,7 +367,13 @@ impl Simulation {
                 if !self.houses.contains_key(&owner) {
                     return false;
                 }
-                let selected_house = self.event_value_house(condition.value, rules);
+                let selected_house = event_value_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    condition.value,
+                    rules,
+                );
                 if condition.value != -1 && selected_house != Some(owner) {
                     return false;
                 }
@@ -263,9 +387,17 @@ impl Simulation {
                 //The null incoming House reaches the original generic true
                 //tail without writing persistence.
                 let Some(owner) = incoming_house else {
-                    let fallback = !self.event_house_lookup_rejects(condition.value, rules);
+                    let fallback = !event_house_lookup_rejects(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        condition.value,
+                        rules,
+                    );
                     crate::sim::ra2_all02_diagnostic::on_building_count_event(
-                        self,
+                        &self.interner,
+                        &self.houses,
+                        self.session.binary_frame(),
                         rules,
                         None,
                         condition.kind,
@@ -275,12 +407,20 @@ impl Simulation {
                     );
                     return fallback;
                 };
-                let Some(count) = self.house_building_count(condition.value, owner, rules) else {
+                let Some(count) = house_building_count(
+                    &self.interner,
+                    &self.houses,
+                    condition.value,
+                    owner,
+                    rules,
+                ) else {
                     return false;
                 };
                 let result = (count != 0) == (condition.kind == 32);
                 crate::sim::ra2_all02_diagnostic::on_building_count_event(
-                    self,
+                    &self.interner,
+                    &self.houses,
+                    self.session.binary_frame(),
                     rules,
                     Some(owner),
                     condition.kind,
@@ -301,9 +441,24 @@ impl Simulation {
                 // the timer/retained House, draws RNG or detaches anything.
                 // Steam gamemd; tag_lifecycle --loss-threshold-events.
                 let Some(owner) = incoming_house else {
-                    return !self.event_house_lookup_rejects(condition.value, rules);
+                    return !event_house_lookup_rejects(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        condition.value,
+                        rules,
+                    );
                 };
-                self.house_event_holds(condition.kind, condition.value, owner, rules)
+                house_event_holds(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    &self.power_states,
+                    condition.kind,
+                    condition.value,
+                    owner,
+                    rules,
+                )
             }
             3 | 5 | 9 | 10 | 11 | 55 | 56 => {
                 // Steam gamemd,71EC9A/71F0E1/71F0FB:3 requires
@@ -328,23 +483,65 @@ impl Simulation {
                 //56's TEST after SUB observes wrapping subtraction, not a
                 //signed comparison of the two source counts. These events
                 //read tracked scalars, unlike9's on-map CounterClass totals.
-                if self.event_house_lookup_rejects(condition.value, rules) {
+                if event_house_lookup_rejects(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    condition.value,
+                    rules,
+                ) {
                     return false;
                 }
-                let owner = self.event_value_house(condition.value, rules);
+                let owner = event_value_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    condition.value,
+                    rules,
+                );
                 owner.is_none_or(|owner| {
-                    self.house_event_holds(condition.kind, condition.value, owner, rules)
+                    house_event_holds(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        &self.power_states,
+                        condition.kind,
+                        condition.value,
+                        owner,
+                        rules,
+                    )
                 })
             }
             30 | 58 => {
                 //71F099/71F0BD select Event.value's Country, then the retained
                 //House power ratio. Neither branch writes persistence.
-                if self.event_house_lookup_rejects(condition.value, rules) {
+                if event_house_lookup_rejects(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    condition.value,
+                    rules,
+                ) {
                     return false;
                 }
-                let owner = self.event_value_house(condition.value, rules);
+                let owner = event_value_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    condition.value,
+                    rules,
+                );
                 owner.is_none_or(|owner| {
-                    self.house_event_holds(condition.kind, condition.value, owner, rules)
+                    house_event_holds(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        &self.power_states,
+                        condition.kind,
+                        condition.value,
+                        owner,
+                        rules,
+                    )
                 })
             }
             44 => {
@@ -363,16 +560,22 @@ impl Simulation {
                     && crate::rules::native_processing::HOUSE_TYPE_PLAYER_AT_SELECTORS
                         .contains(&condition.value)
                 {
-                    self.house_by_trigger_selector(condition.value, rules)
-                        .and_then(|house| self.base_reservation_house_index(house))
-                        .unwrap_or(-1)
+                    house_by_trigger_selector(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        condition.value,
+                        rules,
+                    )
+                    .and_then(|house| base_reservation_house_index(&self.houses, house))
+                    .unwrap_or(-1)
                 } else {
                     condition.value
                 };
                 input
                     .source
                     .and_then(|source| self.substrate.entities.get(source))
-                    .and_then(|source| self.base_reservation_house_index(source.owner()))
+                    .and_then(|source| base_reservation_house_index(&self.houses, source.owner()))
                     .is_some_and(|index| index == expected)
             }
             13 | 51 => self
@@ -400,158 +603,176 @@ impl Simulation {
             35 => {
                 input.kind == 35
                     && !self.buildup_bypass_active()
-                    && !self.event_house_lookup_rejects(condition.value, rules)
+                    && !event_house_lookup_rejects(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        condition.value,
+                        rules,
+                    )
             }
             2 | 4 | 6 | 7 | 29 | 31 | 33 | 38 | 39 | 40 | 41 | 42 | 43 | 48 | 49 | 50 => {
                 input.kind == condition.kind
                     && !self.buildup_bypass_active()
-                    && !self.event_house_lookup_rejects(condition.value, rules)
+                    && !event_house_lookup_rejects(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        condition.value,
+                        rules,
+                    )
             }
             //71F28B selects the generic true tail71F1B4, no persistence write.
             EVENT_ANY => true,
             _ => self.trigger_runtime.evaluate_event(
                 condition,
                 self.session.binary_frame(),
-                self,
+                &self.substrate.entities,
+                &self.interner,
                 rules,
             ),
         }
     }
+}
 
-    /// Events 32/57's count: how many of BuildingTypes entry `value`
-    /// house `owner` has active; `None` when `value` names no entry.
-    fn house_building_count(
-        &self,
-        value: i32,
-        owner: crate::sim::intern::InternedId,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<i32> {
-        let type_name = usize::try_from(value).ok().and_then(|index| {
-            rules
-                .type_array_ids(crate::rules::object_type::ObjectCategory::Building)
-                .get(index)
-        })?;
-        Some(self.houses.get(&owner).map_or(0, |house| {
-            self.interner.get(type_name).map_or(0, |id| {
+/// Events 32/57's count: how many of BuildingTypes entry `value`
+/// house `owner` has active; `None` when `value` names no entry.
+fn house_building_count(
+    interner: &StringInterner,
+    houses: &Houses,
+    value: i32,
+    owner: crate::sim::intern::InternedId,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<i32> {
+    let type_name = usize::try_from(value).ok().and_then(|index| {
+        rules
+            .type_array_ids(crate::rules::object_type::ObjectCategory::Building)
+            .get(index)
+    })?;
+    Some(houses.get(&owner).map_or(0, |house| {
+        interner.get(type_name).map_or(0, |id| {
+            house
+                .tracking()
+                .active_count(crate::map::entities::EntityCategory::Structure, id)
+        })
+    }))
+}
+
+/// The House half of HasOccurred71E940's House events, once the caller
+/// chose `owner`: the incoming House (12, 15..22, 32, 52, 57) or
+/// Event.value's (3, 5, 9..11, 30, 55, 56, 58). Persistence and the
+/// null-House tails stay with the caller. Module triggers
+/// (`module_events`) read the same predicates. False for other kinds.
+pub(super) fn house_event_holds(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    power_states: &PowerStates,
+    kind: i32,
+    value: i32,
+    owner: crate::sim::intern::InternedId,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    use crate::rules::object_type::ObjectCategory;
+    match kind {
+        17 => {
+            let Some(house) = houses.get(&owner) else {
+                return false;
+            };
+            if house.tracking().buildings() <= 0 {
+                return true;
+            }
+            !house.base_projection().buildings().iter().any(|&id| {
+                entities.get(id).is_some_and(|building| {
+                    !building.lifecycle.in_limbo()
+                        && interner
+                            .object_type(building.type_ref(), rules)
+                            .is_some_and(|ty| ty.has_factory())
+                })
+            })
+        }
+        18 => houses
+            .get(&owner)
+            .is_some_and(|house| house.civilians_evacuated()),
+        19..=22 => {
+            let category = match kind {
+                19 => ObjectCategory::Building,
+                20 => ObjectCategory::Vehicle,
+                21 => ObjectCategory::Infantry,
+                _ => ObjectCategory::Aircraft,
+            };
+            houses
+                .get(&owner)
+                .is_some_and(|house| house.last_built_type_index(category) == value)
+        }
+        12 | 52 => {
+            let funds = crate::sim::credit_income::available_money(houses, owner);
+            if kind == 12 {
+                funds >= value
+            } else {
+                funds <= value
+            }
+        }
+        32 | 57 => house_building_count(interner, houses, value, owner, rules)
+            .is_some_and(|count| (count != 0) == (kind == 32)),
+        15 | 16 => {
+            let Some(house) = houses.get(&owner) else {
+                return false;
+            };
+            let losses = if kind == 15 {
+                house.stats().buildings_lost()
+            } else {
+                house.stats().units_lost()
+            };
+            (losses as i32) >= value
+        }
+        3 | 5 | 9 | 10 | 11 | 55 | 56 => houses.get(&owner).is_none_or(|house| match kind {
+            3 => house.building_capture_notified(),
+            5 => house.discovered_by_current_house(),
+            9 => house.tracking().units_destroyed(),
+            10 => house.tracking().buildings() <= 0,
+            11 => house.tracking().all_destroyed(),
+            55 => house.tracking().navy() <= 0,
+            _ => {
                 house
                     .tracking()
-                    .active_count(crate::map::entities::EntityCategory::Structure, id)
-            })
-        }))
-    }
-
-    /// The House half of HasOccurred71E940's House events, once the caller
-    /// chose `owner`: the incoming House (12, 15..22, 32, 52, 57) or
-    /// Event.value's (3, 5, 9..11, 30, 55, 56, 58). Persistence and the
-    /// null-House tails stay with the caller. Module triggers
-    /// (`module_events`) read the same predicates. False for other kinds.
-    pub(super) fn house_event_holds(
-        &self,
-        kind: i32,
-        value: i32,
-        owner: crate::sim::intern::InternedId,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        use crate::rules::object_type::ObjectCategory;
-        match kind {
-            17 => {
-                let Some(house) = self.houses.get(&owner) else {
-                    return false;
-                };
-                if house.tracking().buildings() <= 0 {
-                    return true;
-                }
-                !house.base_projection().buildings().iter().any(|&id| {
-                    self.substrate.entities.get(id).is_some_and(|building| {
-                        !building.lifecycle.in_limbo()
-                            && self
-                                .object_type(building.type_ref(), rules)
-                                .is_some_and(|ty| ty.has_factory())
-                    })
-                })
+                    .vehicles()
+                    .wrapping_sub(house.tracking().navy())
+                    <= 0
+                    && house.tracking().infantry() <= 0
             }
-            18 => self
-                .houses
+        }),
+        30 | 58 => {
+            power_states
                 .get(&owner)
-                .is_some_and(|house| house.civilians_evacuated()),
-            19..=22 => {
-                let category = match kind {
-                    19 => ObjectCategory::Building,
-                    20 => ObjectCategory::Vehicle,
-                    21 => ObjectCategory::Infantry,
-                    _ => ObjectCategory::Aircraft,
-                };
-                self.houses
-                    .get(&owner)
-                    .is_some_and(|house| house.last_built_type_index(category) == value)
-            }
-            12 | 52 => {
-                let funds = crate::sim::credit_income::available_money(&self.houses, owner);
-                if kind == 12 {
-                    funds >= value
-                } else {
-                    funds <= value
-                }
-            }
-            32 | 57 => self
-                .house_building_count(value, owner, rules)
-                .is_some_and(|count| (count != 0) == (kind == 32)),
-            15 | 16 => {
-                let Some(house) = self.houses.get(&owner) else {
-                    return false;
-                };
-                let losses = if kind == 15 {
-                    house.stats().buildings_lost()
-                } else {
-                    house.stats().units_lost()
-                };
-                (losses as i32) >= value
-            }
-            3 | 5 | 9 | 10 | 11 | 55 | 56 => {
-                self.houses.get(&owner).is_none_or(|house| match kind {
-                    3 => house.building_capture_notified(),
-                    5 => house.discovered_by_current_house(),
-                    9 => house.tracking().units_destroyed(),
-                    10 => house.tracking().buildings() <= 0,
-                    11 => house.tracking().all_destroyed(),
-                    55 => house.tracking().navy() <= 0,
-                    _ => {
-                        house
-                            .tracking()
-                            .vehicles()
-                            .wrapping_sub(house.tracking().navy())
-                            <= 0
-                            && house.tracking().infantry() <= 0
-                    }
-                })
-            }
-            30 | 58 => {
-                self.power_states
-                    .get(&owner)
-                    .is_none_or(crate::sim::power_system::PowerState::has_full_power)
-                    == (kind == 58)
-            }
-            _ => false,
+                .is_none_or(crate::sim::power_system::PowerState::has_full_power)
+                == (kind == 58)
         }
+        _ => false,
     }
+}
 
-    /// HasOccurred71EDBB..71EE54's event-34 distance: waypoint `waypoint`'s
-    /// Location (68BD00) against `actor`'s GetCoords, signed wrapping deltas,
-    /// sqrtApprox/ftol, within 0x500 leptons. Module triggers share it.
-    pub(super) fn near_waypoint(&self, waypoint: i32, actor: u64) -> bool {
-        let Some(location) = self.trigger_waypoint_location(waypoint) else {
-            return false;
-        };
-        let Some(actor) = self.substrate.entities.get(actor) else {
-            return false;
-        };
-        let point = crate::sim::movement::ground_pose::object_get_coords(
-            actor,
-            self.resolved_terrain.as_ref(),
-        );
-        crate::util::native_x87::distance_3d_leptons([point.x, point.y, point.z], location) <= 0x500
-    }
+/// HasOccurred71EDBB..71EE54's event-34 distance: waypoint `waypoint`'s
+/// Location (68BD00) against `actor`'s GetCoords, signed wrapping deltas,
+/// sqrtApprox/ftol, within 0x500 leptons. Module triggers share it.
+pub(super) fn near_waypoint(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    waypoint: i32,
+    actor: u64,
+) -> bool {
+    let Some(location) = trigger_waypoint_location(session, terrain, waypoint) else {
+        return false;
+    };
+    let Some(actor) = entities.get(actor) else {
+        return false;
+    };
+    let point = crate::sim::movement::ground_pose::object_get_coords(actor, terrain);
+    crate::util::native_x87::distance_3d_leptons([point.x, point.y, point.z], location) <= 0x500
+}
 
+impl Simulation {
     pub(super) fn register_live_trigger_event(
         &mut self,
         index: usize,
@@ -569,7 +790,8 @@ impl Simulation {
         }
         let type_index = trigger.type_index;
         let incoming_house = resolve_trigger_house(
-            self,
+            &self.interner,
+            &self.houses,
             self.trigger_runtime.definitions.trigger_types[type_index]
                 .owner
                 .as_deref(),
@@ -601,7 +823,14 @@ impl Simulation {
                         index,
                     );
                     #[cfg(any(test, feature = "dev-overlays"))]
-                    self.trace_predicate(index, ordinal, occurred, persistence && !before);
+                    trace_predicate(
+                        &mut self.trigger_runtime,
+                        self.session.binary_frame(),
+                        index,
+                        ordinal,
+                        occurred,
+                        persistence && !before,
+                    );
                     if !occurred {
                         result = false;
                         continue;

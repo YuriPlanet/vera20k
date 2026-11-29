@@ -4,8 +4,13 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_garrison::ares_can_traverse_to;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
+use crate::sim::world::decode_native_command_record;
+use crate::sim::world::encode_ares_trench_redirect_record;
+use crate::sim::world::install_control_grants;
+use crate::sim::world::object_coords_cell;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 const RULES: &str = "\
@@ -218,24 +223,64 @@ fn trench_redirect_moves_heads_into_a_neighbour_and_returns_a_raided_trench() {
     }
     assert_eq!(owner(&sim, raided), "Americans", "raided");
     assert!(
-        !sim.ares_can_traverse_to(raided, diagonal, &rules),
+        !ares_can_traverse_to(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            raided,
+            diagonal,
+            &rules
+        ),
         "362 leptons"
     );
     assert!(
-        !sim.ares_can_traverse_to(raided, other_kind, &rules),
+        !ares_can_traverse_to(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            raided,
+            other_kind,
+            &rules
+        ),
         "another kind"
     );
     assert!(
-        !sim.ares_can_traverse_to(south, raided, &rules),
+        !ares_can_traverse_to(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            south,
+            raided,
+            &rules
+        ),
         "nobody to move"
     );
 
     let redirect = |sim: &mut Simulation, target| {
-        let cell = sim.object_coords_cell(target).unwrap();
-        let record = sim
-            .encode_ares_trench_redirect_record(raided, cell)
-            .unwrap();
-        let envelope = sim.decode_native_command_record(&record, 0).unwrap();
+        let cell = object_coords_cell(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            target,
+        )
+        .unwrap();
+        let record = encode_ares_trench_redirect_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            raided,
+            cell,
+        )
+        .unwrap();
+        let envelope = decode_native_command_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &record,
+            0,
+        )
+        .unwrap();
         let sender = sim.interner.resolve(envelope.owner).to_owned();
         sim.apply_command(&sender, &envelope.payload, Some(&rules))
     };
@@ -243,7 +288,14 @@ fn trench_redirect_moves_heads_into_a_neighbour_and_returns_a_raided_trench() {
     // the head fits, and blocks a transfer that would include both.
     sim.entity_mut_for_test(gis[1]).unwrap().seldom.slave =
         crate::sim::slave_manager::SlaveLink::for_test(Some(raided), Vec::new());
-    assert!(!sim.ares_can_traverse_to(raided, south, &rules));
+    assert!(!ares_can_traverse_to(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        raided,
+        south,
+        &rules
+    ));
     assert!(!redirect(&mut sim, south));
     // One free slot east: only the head moves.
     assert!(redirect(&mut sim, east));
@@ -294,11 +346,15 @@ fn delegated_trench_redirect_only_checks_occupants_that_would_move() {
     sim.session.set_current_house_for_test(Some(alpha));
     sim.session
         .install_shared_house_sources_for_test(vec![0, 0], Some(0));
-    sim.install_control_grants(vec![ControlGrant {
-        source: 0,
-        house: 1,
-        level: ControlGrantLevel::UnitsOnly,
-    }])
+    install_control_grants(
+        &mut sim.session,
+        &sim.houses,
+        vec![ControlGrant {
+            source: 0,
+            house: 1,
+            level: ControlGrantLevel::UnitsOnly,
+        }],
+    )
     .unwrap();
 
     let source = spawn(&mut sim, &rules, "TRN", "Russians", 10, 10);
@@ -330,12 +386,31 @@ fn delegated_trench_redirect_only_checks_occupants_that_would_move() {
             .to_vec()
     };
     let redirect = |sim: &mut Simulation, target| {
-        let cell = sim.object_coords_cell(target).unwrap();
-        let record = sim
-            .encode_ares_trench_redirect_record(source, cell)
-            .unwrap();
+        let cell = object_coords_cell(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            target,
+        )
+        .unwrap();
+        let record = encode_ares_trench_redirect_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            source,
+            cell,
+        )
+        .unwrap();
         assert_eq!(record.house_id(), 0);
-        let envelope = sim.decode_native_command_record(&record, 0).unwrap();
+        let envelope = decode_native_command_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &record,
+            0,
+        )
+        .unwrap();
         assert_eq!(envelope.owner, alpha);
         sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(Some(record.house_id())),

@@ -959,7 +959,10 @@ pub(crate) fn resolved_unit_in_range(
     if let Some(terrain) = terrain {
         let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
         return crate::sim::combat::can_fire_at_target_in_query(
-            sim,
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
             rules,
             sim.interner(),
             actor_id,

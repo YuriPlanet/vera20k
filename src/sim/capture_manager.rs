@@ -74,16 +74,32 @@ use crate::sim::world::FrameEffects;
 use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::mind_control_rules::CaptureReason;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::{AnimId, AnimWorldCoord};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::modifiers::Immunity::MindControl;
+use crate::sim::ext_modules::module_claims;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::announce_building_capture;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The manager constructor's overload check countdown (`+0x4C = 30`).
@@ -288,9 +304,46 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
     ) -> Vec<CaptureLinkCoordinates> {
-        self.capture_link_coordinates_inner(id, rules, false)
+        capture_link_coordinates(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            self.session.binary_frame(),
+            id,
+            rules,
+        )
     }
+}
 
+/// DrawLinks472160..472299, reverse node order. The caller owns Tactical's
+/// Health/planning gate; the node predicate is selected owner/victim OR a
+/// positive timer remainder. No RNG draws, timer writes or detach calls.
+pub fn capture_link_coordinates(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Vec<CaptureLinkCoordinates> {
+    capture_link_coordinates_inner(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
+        binary_frame,
+        id,
+        rules,
+        false,
+    )
+}
+
+impl Simulation {
     /// NPatch (NPExt items 62-63, #2974/#2975): a selected transport or
     /// battle fortress also exposes the links of the psychics riding inside,
     /// and their origin follows the outermost hull the chain rides in.
@@ -299,133 +352,189 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
     ) -> Vec<CaptureLinkCoordinates> {
-        let mut links = self.capture_link_coordinates_inner(id, rules, false);
-        if !rules.npatch_fixes() {
-            return links;
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return links;
-        };
-        if entity.capture_manager.is_some() {
-            return links;
-        }
-        if let Some(cargo) = entity.passenger_role().cargo() {
-            for passenger in cargo.passengers() {
-                links.extend(self.capture_link_coordinates_inner(*passenger, rules, true));
-            }
-        }
-        links
+        selected_capture_link_coordinates(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            self.session.binary_frame(),
+            id,
+            rules,
+        )
     }
+}
 
-    fn capture_link_coordinates_inner(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-        force_selected: bool,
-    ) -> Vec<CaptureLinkCoordinates> {
-        use crate::rules::flh::Flh;
-        use crate::sim::combat::fire_coord::{FireSource, fire_coordinate};
-        use crate::sim::movement::ground_pose::position_world_coord;
-        let Some(controller) = self.substrate.entities.get(id) else {
-            return Vec::new();
-        };
-        let Some(manager) = controller.capture_manager.as_ref() else {
-            return Vec::new();
-        };
-        let Some(object) = self.object_type(controller.type_ref(), rules) else {
-            return Vec::new();
-        };
-        let selected = force_selected || controller.seldom.selection.is_selected();
-        // A controller riding in a hull keeps a stale position. NPExt draws
-        // from the outermost transport instead.
-        let origin = if rules.npatch_fixes() {
-            self.outermost_transporter(id).unwrap_or(id)
-        } else {
-            id
-        };
-        let Some(origin_entity) = self.substrate.entities.get(origin) else {
-            return Vec::new();
-        };
-        #[cfg(feature = "phobos")]
-        let visible_to = rules.mind_control_link_visible_to_house_for(object);
-        // Rendering queries isolate the canonical fallback CellClass.
-        self.effective_shared_cell_dummy().detached(|| {
-            manager
-                .nodes
-                .iter()
-                .enumerate()
-                .rev()
-                .filter_map(|(index, node)| {
-                    let victim = self.substrate.entities.get(node.victim)?;
-                    if !selected
-                        && !victim.seldom.selection.is_selected()
-                        && node
-                            .line_timer
-                            .remaining(self.session.binary_frame() as i32)
-                            <= 0
-                    {
-                        return None;
-                    }
-                    let victim_type = self.object_type(victim.type_ref(), rules)?;
-                    let mut to = position_world_coord(&victim.position);
-                    to.z = to.z.wrapping_add(victim_type.lepton_mind_control_offset);
-                    let from = fire_coordinate(
-                        self,
-                        rules,
-                        &FireSource::of_entity_at(controller, origin_entity),
-                        object,
-                        -1 - (index % 5) as i32,
-                        controller.seldom.weapon_burst.index() as u8,
-                        Flh::default(),
-                    )
-                    .coord;
-                    Some(CaptureLinkCoordinates {
-                        victim: node.victim,
-                        from: crate::sim::components::DriveCoord {
-                            x: from.x,
-                            y: from.y,
-                            z: from.z,
-                        },
-                        to,
-                        owner: controller.owner(),
-                        #[cfg(feature = "phobos")]
-                        visible_to,
-                    })
+/// NPatch (NPExt items 62-63, #2974/#2975): a selected transport or
+/// battle fortress also exposes the links of the psychics riding inside,
+/// and their origin follows the outermost hull the chain rides in.
+pub fn selected_capture_link_coordinates(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Vec<CaptureLinkCoordinates> {
+    let mut links = capture_link_coordinates_inner(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
+        binary_frame,
+        id,
+        rules,
+        false,
+    );
+    if !rules.npatch_fixes() {
+        return links;
+    }
+    let Some(entity) = entities.get(id) else {
+        return links;
+    };
+    if entity.capture_manager.is_some() {
+        return links;
+    }
+    if let Some(cargo) = entity.passenger_role().cargo() {
+        for passenger in cargo.passengers() {
+            links.extend(capture_link_coordinates_inner(
+                entities,
+                interner,
+                terrain_objects,
+                terrain,
+                shared_cell_dummy,
+                binary_frame,
+                *passenger,
+                rules,
+                true,
+            ));
+        }
+    }
+    links
+}
+
+fn capture_link_coordinates_inner(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    force_selected: bool,
+) -> Vec<CaptureLinkCoordinates> {
+    use crate::rules::flh::Flh;
+    use crate::sim::combat::fire_coord::{FireSource, fire_coordinate};
+    use crate::sim::movement::ground_pose::position_world_coord;
+    let Some(controller) = entities.get(id) else {
+        return Vec::new();
+    };
+    let Some(manager) = controller.capture_manager.as_ref() else {
+        return Vec::new();
+    };
+    let Some(object) = interner.object_type(controller.type_ref(), rules) else {
+        return Vec::new();
+    };
+    let selected = force_selected || controller.seldom.selection.is_selected();
+    // A controller riding in a hull keeps a stale position. NPExt draws
+    // from the outermost transport instead.
+    let origin = if rules.npatch_fixes() {
+        outermost_transporter(entities, id).unwrap_or(id)
+    } else {
+        id
+    };
+    let Some(origin_entity) = entities.get(origin) else {
+        return Vec::new();
+    };
+    #[cfg(feature = "phobos")]
+    let visible_to = rules.mind_control_link_visible_to_house_for(object);
+    // Rendering queries isolate the canonical fallback CellClass.
+    effective_shared_cell_dummy(terrain, shared_cell_dummy).detached(|| {
+        manager
+            .nodes
+            .iter()
+            .enumerate()
+            .rev()
+            .filter_map(|(index, node)| {
+                let victim = entities.get(node.victim)?;
+                if !selected
+                    && !victim.seldom.selection.is_selected()
+                    && node.line_timer.remaining(binary_frame as i32) <= 0
+                {
+                    return None;
+                }
+                let victim_type = interner.object_type(victim.type_ref(), rules)?;
+                let mut to = position_world_coord(&victim.position);
+                to.z = to.z.wrapping_add(victim_type.lepton_mind_control_offset);
+                let from = fire_coordinate(
+                    entities,
+                    interner,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    rules,
+                    &FireSource::of_entity_at(controller, origin_entity),
+                    object,
+                    -1 - (index % 5) as i32,
+                    controller.seldom.weapon_burst.index() as u8,
+                    Flh::default(),
+                )
+                .coord;
+                Some(CaptureLinkCoordinates {
+                    victim: node.victim,
+                    from: crate::sim::components::DriveCoord {
+                        x: from.x,
+                        y: from.y,
+                        z: from.z,
+                    },
+                    to,
+                    owner: controller.owner(),
+                    #[cfg(feature = "phobos")]
+                    visible_to,
                 })
-                .collect()
-        })
-    }
+            })
+            .collect()
+    })
+}
 
+impl Simulation {
     /// Whether `id`'s cloak is active (state 1..3), for draw consumers that
     /// must not reveal a cloaked owner.
     pub fn is_object_cloaked(&self, id: u64) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.cloak.as_ref())
-            .is_some_and(|cloak| cloak.state() != 0)
+        is_object_cloaked(&self.substrate.entities, id)
     }
+}
 
-    /// Follow `TechnoClass+0x11C` links outward. A cycle or a missing hull
-    /// keeps the last known controller position.
-    pub(crate) fn outermost_transporter(&self, id: u64) -> Option<u64> {
-        let mut current = id;
-        for _ in 0..8 {
-            let Some(next) = self
-                .substrate
-                .entities
-                .get(current)
-                .and_then(|entity| entity.passenger_role().transporter())
-            else {
-                break;
-            };
-            if next == id || self.substrate.entities.get(next).is_none() {
-                break;
-            }
-            current = next;
+/// Whether `id`'s cloak is active (state 1..3), for draw consumers that
+/// must not reveal a cloaked owner.
+pub fn is_object_cloaked(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get(id)
+        .and_then(|entity| entity.cloak.as_ref())
+        .is_some_and(|cloak| cloak.state() != 0)
+}
+
+/// Follow `TechnoClass+0x11C` links outward. A cycle or a missing hull
+/// keeps the last known controller position.
+pub(crate) fn outermost_transporter(entities: &EntityStore, id: u64) -> Option<u64> {
+    let mut current = id;
+    for _ in 0..8 {
+        let Some(next) = entities
+            .get(current)
+            .and_then(|entity| entity.passenger_role().transporter())
+        else {
+            break;
+        };
+        if next == id || entities.get(next).is_none() {
+            break;
         }
-        (current != id).then_some(current)
+        current = next;
     }
+    (current != id).then_some(current)
 }
 
 /// The victim side: `TechnoClass+0x2C0` MindControlledBy, `+0x2C4` the
@@ -631,7 +740,9 @@ impl CaptureControllerFacts {
         let total_size = if manager.infinite || manager.max_control == 1 || ignore_size {
             0
         } else {
-            manager.controlled_total_size(|victim| world.mind_control_size_of(victim, rules))
+            manager.controlled_total_size(|victim| {
+                mind_control_size_of(&world.substrate.entities, &world.interner, victim, rules)
+            })
         };
         #[cfg(not(feature = "phobos"))]
         let total_size = 0;
@@ -757,59 +868,105 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// Phobos `GetControlledTotalSize` for one live victim.
-    #[cfg(feature = "phobos")]
-    fn mind_control_size_of(&self, victim: u64, rules: &RuleSet) -> i32 {
-        self.substrate
-            .entities
-            .get(victim)
-            .and_then(|entity| self.object_type(entity.type_ref(), rules))
-            .map_or(0, |object| object.mind_control_size)
-    }
+/// Phobos `GetControlledTotalSize` for one live victim.
+#[cfg(feature = "phobos")]
+fn mind_control_size_of(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    victim: u64,
+    rules: &RuleSet,
+) -> i32 {
+    entities
+        .get(victim)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map_or(0, |object| object.mind_control_size)
+}
 
+impl Simulation {
     /// Phobos `GetControlledCount` (`0x004722D0`): node count unless the
     /// controller type's `MindControl.IgnoreSize=` is false, then the sum of
     /// the victims' `MindControlSize=`.
     #[cfg(feature = "phobos")]
     pub fn capture_effective_count(&self, controller_id: u64, rules: &RuleSet) -> Option<i32> {
-        let controller = self.substrate.entities.get(controller_id)?;
-        let object = self.object_type(controller.type_ref(), rules)?;
-        let manager = controller.capture_manager.as_ref()?;
-        Some(if rules.mind_control_ignore_size_for(object) {
-            manager.count()
-        } else {
-            manager.controlled_total_size(|victim| self.mind_control_size_of(victim, rules))
-        })
+        capture_effective_count(
+            &self.substrate.entities,
+            &self.interner,
+            controller_id,
+            rules,
+        )
     }
+}
 
+/// Phobos `GetControlledCount` (`0x004722D0`): node count unless the
+/// controller type's `MindControl.IgnoreSize=` is false, then the sum of
+/// the victims' `MindControlSize=`.
+#[cfg(feature = "phobos")]
+pub fn capture_effective_count(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    controller_id: u64,
+    rules: &RuleSet,
+) -> Option<i32> {
+    let controller = entities.get(controller_id)?;
+    let object = interner.object_type(controller.type_ref(), rules)?;
+    let manager = controller.capture_manager.as_ref()?;
+    Some(if rules.mind_control_ignore_size_for(object) {
+        manager.count()
+    } else {
+        manager
+            .controlled_total_size(|victim| mind_control_size_of(entities, interner, victim, rules))
+    })
+}
+
+impl Simulation {
     /// Non-Phobos builds keep the stock node count for shared callers.
     #[cfg(not(feature = "phobos"))]
     pub fn capture_effective_count(&self, controller_id: u64, _rules: &RuleSet) -> Option<i32> {
-        self.substrate
-            .entities
-            .get(controller_id)?
-            .capture_manager
-            .as_deref()
-            .map(CaptureManagerState::count)
+        capture_effective_count(
+            &self.substrate.entities,
+            &self.interner,
+            controller_id,
+            _rules,
+        )
     }
+}
 
-    /// `IsFull`/`CannotControlAnyMore` over the effective count.
-    pub(crate) fn capture_manager_is_full(&self, controller_id: u64, rules: &RuleSet) -> bool {
-        let Some(manager) = self
-            .substrate
-            .entities
-            .get(controller_id)
-            .and_then(|controller| controller.capture_manager.as_ref())
-        else {
-            return false;
-        };
-        let count = self
-            .capture_effective_count(controller_id, rules)
-            .unwrap_or_else(|| manager.count());
-        manager.is_full(count)
-    }
+/// Non-Phobos builds keep the stock node count for shared callers.
+#[cfg(not(feature = "phobos"))]
+pub fn capture_effective_count(
+    entities: &EntityStore,
+    _interner: &StringInterner,
+    controller_id: u64,
+    _rules: &RuleSet,
+) -> Option<i32> {
+    entities
+        .get(controller_id)?
+        .capture_manager
+        .as_deref()
+        .map(CaptureManagerState::count)
+}
 
+/// `IsFull`/`CannotControlAnyMore` over the effective count.
+pub(crate) fn capture_manager_is_full(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    controller_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(manager) = entities
+        .get(controller_id)
+        .and_then(|controller| controller.capture_manager.as_ref())
+    else {
+        return false;
+    };
+    let count = capture_effective_count(entities, interner, controller_id, rules)
+        .unwrap_or_else(|| manager.count());
+    manager.is_full(count)
+}
+
+impl Simulation {
     /// Phobos `TechnoExt::ApplyMindControlRangeLimit` (`OnEarlyUpdate`): a
     /// victim farther than its controller's type's `MindControlRangeLimit=`
     /// is freed. The distance is `ObjectClass::Distance_To` (`0x005F6440`),
@@ -843,7 +1000,10 @@ impl Simulation {
         let distance = crate::sim::combat::object_distance_to(
             controller_id,
             &crate::sim::combat::TargetKind::Entity(id),
-            self,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            &self.projectiles,
+            self.resolved_terrain.as_ref(),
         );
         if distance.is_some_and(|distance| distance > limit) {
             self.free_unit(controller_id, id, rules, registry, frame_effects);
@@ -874,28 +1034,34 @@ impl Simulation {
             ),
         )
     }
+}
 
-    /// The announce=1 that CaptureUnit (`0x00471DAE`) and FreeUnit
-    /// (`0x004720D5`) pass to the target's ChangeOwner (vt+0x3D4). Only
-    /// `BuildingClass::ChangeOwner @ 0x00448260` reads it: radar event 10 and
-    /// `EVA_BuildingCaptured` for the player on either side. Run before the
-    /// owner swap, as that block reads the old owner.
-    fn announce_controlled_building(
-        &mut self,
-        target_id: u64,
-        new_owner: InternedId,
-        rules: &RuleSet,
-    ) {
-        if self
-            .substrate
-            .entities
-            .get(target_id)
-            .is_some_and(|target| target.category() == EntityCategory::Structure)
-        {
-            self.announce_building_capture(target_id, new_owner, rules);
-        }
+/// The announce=1 that CaptureUnit (`0x00471DAE`) and FreeUnit
+/// (`0x004720D5`) pass to the target's ChangeOwner (vt+0x3D4). Only
+/// `BuildingClass::ChangeOwner @ 0x00448260` reads it: radar event 10 and
+/// `EVA_BuildingCaptured` for the player on either side. Run before the
+/// owner swap, as that block reads the old owner.
+fn announce_controlled_building(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    target_id: u64,
+    new_owner: InternedId,
+    rules: &RuleSet,
+) {
+    if entities
+        .get(target_id)
+        .is_some_and(|target| target.category() == EntityCategory::Structure)
+    {
+        announce_building_capture(
+            entities, interner, session, sounds, houses, target_id, new_owner, rules,
+        );
     }
+}
 
+impl Simulation {
     /// `CaptureManagerClass::CaptureUnit @ 0x00471D40`.
     pub(crate) fn capture_unit(
         &mut self,
@@ -974,8 +1140,9 @@ impl Simulation {
             } else if ignore_size {
                 count == max_control
             } else {
-                let total = manager
-                    .controlled_total_size(|victim| self.mind_control_size_of(victim, rules));
+                let total = manager.controlled_total_size(|victim| {
+                    mind_control_size_of(&self.substrate.entities, &self.interner, victim, rules)
+                });
                 target_size > max_control - total
             };
             if !should_release
@@ -1041,7 +1208,16 @@ impl Simulation {
         };
         // 0x00471DB8: ChangeOwner(controller's house, 1). It refuses only an
         // unchanged house, which CanCapture already excluded.
-        self.announce_controlled_building(target_id, controller_owner, rules);
+        announce_controlled_building(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            target_id,
+            controller_owner,
+            rules,
+        );
         self.change_owner_by_mind_control(
             target_id,
             controller_owner,
@@ -1080,40 +1256,49 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// `TechnoClass::CanBePermaMindControlled @ 0x0053C450`, which
-    /// `PsyDom::MindControlArea` inlines (`0x0053B219..0x0053B270`): not a
-    /// Building (vt+0x2C), not `ImmuneToPsionics=` (`+0xD35`), not under an
-    /// Iron Curtain or Force Shield (vt+0x160), not `BalloonHover=`
-    /// (`+0xD6A`) and not in the air (vt+0x54). Nothing tests an object
-    /// already controlled.
-    pub(crate) fn can_be_perma_mind_controlled(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(object) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        // Ares CanBePermaMindControlled10049E54 shares the driverless refusal.
-        if rules.ares_form() && object.driver_killed() {
-            return false;
-        }
-        if object.category() == EntityCategory::Structure {
-            return false;
-        }
-        let Some(object_type) = self.object_type(object.type_ref(), rules) else {
-            return false;
-        };
-        !object.module_immune(MindControl, object_type.immune_to_psionics)
-            && !crate::sim::superweapon::invulnerability::is_invulnerable(
-                object.invulnerability.as_ref(),
-                self.session.binary_frame(),
-            )
-            && !object_type.balloon_hover
-            && !crate::sim::movement::air_movement::is_high_flying(
-                object,
-                self.resolved_terrain.as_ref(),
-                Some((rules, &self.interner)),
-            )
+/// `TechnoClass::CanBePermaMindControlled @ 0x0053C450`, which
+/// `PsyDom::MindControlArea` inlines (`0x0053B219..0x0053B270`): not a
+/// Building (vt+0x2C), not `ImmuneToPsionics=` (`+0xD35`), not under an
+/// Iron Curtain or Force Shield (vt+0x160), not `BalloonHover=`
+/// (`+0xD6A`) and not in the air (vt+0x54). Nothing tests an object
+/// already controlled.
+pub(crate) fn can_be_perma_mind_controlled(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(object) = entities.get(id) else {
+        return false;
+    };
+    // Ares CanBePermaMindControlled10049E54 shares the driverless refusal.
+    if rules.ares_form() && object.driver_killed() {
+        return false;
     }
+    if object.category() == EntityCategory::Structure {
+        return false;
+    }
+    let Some(object_type) = interner.object_type(object.type_ref(), rules) else {
+        return false;
+    };
+    !object.module_immune(MindControl, object_type.immune_to_psionics)
+        && !crate::sim::superweapon::invulnerability::is_invulnerable(
+            object.invulnerability.as_ref(),
+            binary_frame,
+        )
+        && !object_type.balloon_hover
+        && !crate::sim::movement::air_movement::is_high_flying(
+            object,
+            terrain,
+            Some((rules, interner)),
+        )
+}
 
+impl Simulation {
     /// MindControlArea's capture of one object (`0x0053B276..0x0053B31C`):
     /// its controller lets it go (FreeUnit through the controller's manager,
     /// `0x0053B287`), it joins `house` (`SetOwningHouse(house, 1)`, vt+0x3D4),
@@ -1450,7 +1635,12 @@ impl Simulation {
         } else {
             object.mind_control_ring_offset
         };
-        let Some(centre) = self.anim_owner_coords(target_id) else {
+        let Some(centre) = anim_owner_coords(
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            target_id,
+        ) else {
             return;
         };
         let coord = AnimWorldCoord {
@@ -1486,34 +1676,40 @@ impl Simulation {
                 .set_anim_z_adjust(anim_id, BUILDING_RING_Z_ADJUST);
         }
     }
+}
 
-    /// Unit UpdateDisguise's attached-ring tail746A9C..746B19. Read the
-    /// capture owner's existing +2C8 link and the shared House50B6F0 predicate;
-    /// neither allocation nor controller/owner identity changes here.
-    /// In a network game House50B6F0 is each client's own PlayerPtr test, so
-    /// a disguised unit's ring is hidden per viewer: only its owner sees it.
-    pub(crate) fn update_disguise_ring_visibility(&mut self, id: u64) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(ring) = entity.seldom.mind_control.ring_anim else {
-            return;
-        };
-        let owner = entity.owner();
-        let disguised = entity
-            .seldom
-            .disguise
-            .as_ref()
-            .is_some_and(|d| d.is_disguised());
-        if disguised && self.session.execution_topology().is_lockstep() {
-            self.substrate
-                .set_anim_viewer_hidden(ring, vec![(owner, false)], true);
-            return;
-        }
-        let hidden = disguised && !self.house_is_human_player(owner);
-        self.substrate.set_anim_hidden(ring, hidden);
+/// Unit UpdateDisguise's attached-ring tail746A9C..746B19. Read the
+/// capture owner's existing +2C8 link and the shared House50B6F0 predicate;
+/// neither allocation nor controller/owner identity changes here.
+/// In a network game House50B6F0 is each client's own PlayerPtr test, so
+/// a disguised unit's ring is hidden per viewer: only its owner sees it.
+pub(crate) fn update_disguise_ring_visibility(
+    substrate: &mut ObjectSubstrate,
+    session: &ScenarioSession,
+    houses: &Houses,
+    id: u64,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(ring) = entity.seldom.mind_control.ring_anim else {
+        return;
+    };
+    let owner = entity.owner();
+    let disguised = entity
+        .seldom
+        .disguise
+        .as_ref()
+        .is_some_and(|d| d.is_disguised());
+    if disguised && session.execution_topology().is_lockstep() {
+        substrate.set_anim_viewer_hidden(ring, vec![(owner, false)], true);
+        return;
     }
+    let hidden = disguised && !house_is_human_player(session, houses, owner);
+    substrate.set_anim_hidden(ring, hidden);
+}
 
+impl Simulation {
     /// `CaptureManagerClass::FreeUnit @ 0x00471FF0`: every node of `victim`,
     /// newest first. Returns false for a missing controller or manager.
     pub(crate) fn free_unit(
@@ -1579,7 +1775,16 @@ impl Simulation {
                 }
             }
             // 0x004720D5..0x004720DA: ChangeOwner(original house, 1).
-            self.announce_controlled_building(victim_id, original_owner, rules);
+            announce_controlled_building(
+                &self.substrate.entities,
+                &mut self.interner,
+                &self.session,
+                &mut self.sound_events,
+                &self.houses,
+                victim_id,
+                original_owner,
+                rules,
+            );
             self.change_owner_by_mind_control(
                 victim_id,
                 original_owner,
@@ -1686,7 +1891,13 @@ impl Simulation {
         // the other fates do nothing for a building.
         if rules.ares_form() && !unit_is_foot {
             let now = self.session.binary_frame();
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 unit_id,
                 MissionId::from_known(MissionType::Guard),
                 0,
@@ -1705,13 +1916,25 @@ impl Simulation {
         };
         // 0x00472414..0x0047242C: whether this call changed the unit's house.
         let changed_house = unit_owner != controller_owner;
-        let reason = self.capture_reason(controller_owner, health, strength, rules);
+        let reason = capture_reason(
+            &self.houses,
+            &self.power_states,
+            controller_owner,
+            health,
+            strength,
+            rules,
+        );
         // 0x004724E3: `RandomRanged(1, 100)` on the Scenario stream.
         let roll = self.scenario_rng.next_range_i32_inclusive(1, 100);
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i) keeps
         // the unit's orders, as a human's does; the roll is still drawn so
         // the Scenario stream does not move.
-        if self.module_claims(unit_owner, vera20k_wasm_ext::DOMAIN_FORCES) {
+        if module_claims(
+            &self.houses,
+            &self.ext_modules,
+            unit_owner,
+            vera20k_wasm_ext::DOMAIN_FORCES,
+        ) {
             return;
         }
         let Some(choice) = capture_decision(rules.mind_control.ai_capture_table(reason), roll)
@@ -1752,7 +1975,13 @@ impl Simulation {
         }
         let now = self.session.binary_frame();
         let readiness = crate::sim::mission::authority::LiveReadyInputProvider { rules };
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             unit_id,
             MissionId::from_known(MissionType::Hunt),
             0,
@@ -1760,43 +1989,43 @@ impl Simulation {
             &readiness,
         );
     }
+}
 
-    /// DecideUnitFate's reason (`0x00472438..0x004724D5`), read from the
-    /// CONTROLLER's house, on release too: money below
-    /// `AICaptureLowMoneyMark=`, then a power ratio (`GetPowerRatio
-    /// @ 0x004FCE30`) below one, then the unit's Health/Strength below
-    /// `AICaptureWoundedMark=`.
-    fn capture_reason(
-        &self,
-        controller_owner: InternedId,
-        health: crate::sim::combat::Health,
-        strength: i32,
-        rules: &RuleSet,
-    ) -> CaptureReason {
-        let mind_control = &rules.mind_control;
-        if crate::sim::credit_income::available_money(&self.houses, controller_owner)
-            < mind_control.ai_capture_low_money_mark
-        {
-            return CaptureReason::LowMoney;
-        }
-        // A house without a power state has produced 0 of 0 drained: ratio 1.
-        if self
-            .power_states
-            .get(&controller_owner)
-            .is_some_and(|power| !power.has_full_power())
-        {
-            return CaptureReason::LowPower;
-        }
-        // `FILD Health; FSTP float; FILD Strength; FDIVR float; FCOMP mark;
-        // TEST AH,1` (`0x00472497..0x004724C3`): GetHealthRatio's PC53/chop
-        // quotient (Health passes through a float store, exact up to 2^24),
-        // and C0 is set for less OR unordered, so 0/0 is wounded and x/0
-        // (+inf) is not.
-        use crate::util::native_x87::MaskedX87Ordering;
-        match health.compare_ratio(strength, f64::from(mind_control.ai_capture_wounded_mark)) {
-            MaskedX87Ordering::Less | MaskedX87Ordering::Unordered => CaptureReason::Wounded,
-            MaskedX87Ordering::Equal | MaskedX87Ordering::Greater => CaptureReason::Normal,
-        }
+/// DecideUnitFate's reason (`0x00472438..0x004724D5`), read from the
+/// CONTROLLER's house, on release too: money below
+/// `AICaptureLowMoneyMark=`, then a power ratio (`GetPowerRatio
+/// @ 0x004FCE30`) below one, then the unit's Health/Strength below
+/// `AICaptureWoundedMark=`.
+fn capture_reason(
+    houses: &Houses,
+    power_states: &PowerStates,
+    controller_owner: InternedId,
+    health: crate::sim::combat::Health,
+    strength: i32,
+    rules: &RuleSet,
+) -> CaptureReason {
+    let mind_control = &rules.mind_control;
+    if crate::sim::credit_income::available_money(houses, controller_owner)
+        < mind_control.ai_capture_low_money_mark
+    {
+        return CaptureReason::LowMoney;
+    }
+    // A house without a power state has produced 0 of 0 drained: ratio 1.
+    if power_states
+        .get(&controller_owner)
+        .is_some_and(|power| !power.has_full_power())
+    {
+        return CaptureReason::LowPower;
+    }
+    // `FILD Health; FSTP float; FILD Strength; FDIVR float; FCOMP mark;
+    // TEST AH,1` (`0x00472497..0x004724C3`): GetHealthRatio's PC53/chop
+    // quotient (Health passes through a float store, exact up to 2^24),
+    // and C0 is set for less OR unordered, so 0/0 is wounded and x/0
+    // (+inf) is not.
+    use crate::util::native_x87::MaskedX87Ordering;
+    match health.compare_ratio(strength, f64::from(mind_control.ai_capture_wounded_mark)) {
+        MaskedX87Ordering::Less | MaskedX87Ordering::Unordered => CaptureReason::Wounded,
+        MaskedX87Ordering::Equal | MaskedX87Ordering::Greater => CaptureReason::Normal,
     }
 }
 
@@ -1831,7 +2060,12 @@ impl Simulation {
             return;
         }
         // Phobos `GetControlledCount`: size-aware when IgnoreSize=false.
-        let effective_count = self.capture_effective_count(controller_id, rules);
+        let effective_count = capture_effective_count(
+            &self.substrate.entities,
+            &self.interner,
+            controller_id,
+            rules,
+        );
         let Some(entity) = self.substrate.entities.get_mut(controller_id) else {
             return;
         };

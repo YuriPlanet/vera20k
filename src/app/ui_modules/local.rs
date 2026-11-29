@@ -185,7 +185,7 @@ impl LocalState {
         extra: &[u8],
     ) -> Result<Status, Invalid> {
         let sim = &view.runtime.simulation;
-        let cell = |reference| client_cell(sim, reference);
+        let cell = |reference| client_cell(sim.session(), reference);
         Ok(match kind {
             client_action::PLAY_SOUND => {
                 if params.id < 0 {
@@ -456,7 +456,14 @@ impl LocalState {
         }
         let sim = &view.runtime.simulation;
         let rules = &view.runtime.resources.rules;
-        let checked = match check_client_order(sim, rules, view.viewer.house, order)? {
+        let checked = match check_client_order(
+            sim.entities(),
+            sim.session(),
+            sim.houses(),
+            rules,
+            view.viewer.house,
+            order,
+        )? {
             Ok(checked) => checked,
             Err(status) => return Ok(status),
         };
@@ -814,7 +821,10 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 );
             }
             LocalEffect::Speech { event } => {
-                crate::app::input::dispatch::push_local_eva(&mut state.match_state.match_audio, &event);
+                crate::app::input::dispatch::push_local_eva(
+                    &mut state.match_state.match_audio,
+                    &event,
+                );
             }
             LocalEffect::Camera { cell, velocity } => {
                 if let Some(coord) = cell_coord(state, cell.0, cell.1) {
@@ -856,11 +866,19 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
     if effects.commands.is_empty() {
         return;
     }
-    let Some(owner) = crate::app::input::commands::preferred_command_owner(&state.match_state.sim_runtime) else {
+    let Some(owner) =
+        crate::app::input::commands::preferred_command_owner(&state.match_state.sim_runtime)
+    else {
         return;
     };
     for command in effects.commands {
-        if crate::app::input::commands::try_schedule_command(&mut state.match_state, &owner, command).is_none() {
+        if crate::app::input::commands::try_schedule_command(
+            &mut state.match_state,
+            &owner,
+            command,
+        )
+        .is_none()
+        {
             log::debug!("ui.wasm: a module's command did not enter the command stream");
         }
     }

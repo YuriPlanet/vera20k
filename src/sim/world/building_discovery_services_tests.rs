@@ -4,6 +4,11 @@ use crate::map::map_file::MapFile;
 use crate::rules::process_owner::NativeScenarioRulesPrefix;
 use crate::sim::campaign_carry_over::CampaignCarryOver;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::global_variables;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 fn campaign_fixture(triggers: &str) -> Option<(Simulation, RuleSet, InternedId)> {
     let (_, assets) = crate::rules::retail_ini_fixture::retail_assets()?;
@@ -28,8 +33,8 @@ fn campaign_fixture(triggers: &str) -> Option<(Simulation, RuleSet, InternedId)>
     // native tile catalog. Only the empty world is reused: provider types,
     // foundations, power and sight come from the retail campaign reader.
     let (mut sim, _, _) = entry_test_fixture::fixture();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     *sim.fog = vision::FogState::new(33, 33);
     sim.session
         .initialize_campaign_startup(1, 1, None, 0, CampaignCarryOver::CLEARED, None)
@@ -48,8 +53,23 @@ fn campaign_fixture(triggers: &str) -> Option<(Simulation, RuleSet, InternedId)>
         &map.ini,
     );
     sim.session.install_waypoints(&map.waypoints);
-    sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
-    sim.classify_map_triggers(&rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &Default::default(),
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     sim.session.publish_started();
     let remote = sim.interner.get("Remote").unwrap();
     let player = sim.interner.get("Player").unwrap();
@@ -152,7 +172,13 @@ fn remote_campaign_services_wait_for_ordinary_discovery_and_retain_it_on_load() 
     let policy = mode
         .stock_rule_policy(None)
         .with_uses_campaign_discovery(true);
-    lockstep.install_session_admission(mode, None, policy);
+    install_session_admission(
+        &mut lockstep.session,
+        &mut lockstep.mapgen_rng,
+        mode,
+        None,
+        policy,
+    );
     lockstep
         .houses
         .get_mut(&remote)
@@ -267,7 +293,13 @@ fn mapped_retained_objects_promote_silently_in_ordinary_ai_and_action40() {
             .seldom
             .discovery
             .set_discovered_by_current_house_for_test(false);
-        sim.attach_object_trigger_tag(id, Some("DISCOVER_TAG"));
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            id,
+            Some("DISCOVER_TAG"),
+        );
     }
     sim.power_states
         .map_mut_for_test()
@@ -284,7 +316,10 @@ fn mapped_retained_objects_promote_silently_in_ordinary_ai_and_action40() {
                 .discovered_by_current_house()
         );
     }
-    assert!(!sim.global_variables()[7], "70D990 does not raise event4");
+    assert!(
+        !global_variables(&sim.trigger_runtime)[7],
+        "70D990 does not raise event4"
+    );
     assert!(!sim.power_states()[&remote].power_recheck_for_test());
     assert!(!sim.power_states()[&remote].radar_recheck_for_test());
     assert_eq!(sim.power_states()[&remote].total_output(), 0);
@@ -319,7 +354,7 @@ fn mapped_retained_objects_promote_silently_in_ordinary_ai_and_action40() {
                 .discovered_by_current_house()
         );
     }
-    assert!(!sim.global_variables()[7]);
+    assert!(!global_variables(&sim.trigger_runtime)[7]);
     assert!(!sim.power_states()[&remote].power_recheck_for_test());
     assert!(!sim.power_states()[&remote].radar_recheck_for_test());
     assert!(!sim.houses[&remote].spy_sat_active());
@@ -352,7 +387,13 @@ fn building_destroyed_by_its_unlimbo_discovery_stays_out_of_display_and_logic() 
             &mut FrameEffects::default(),
         )
         .unwrap();
-    sim.attach_object_trigger_tag(id, Some("DIE_TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        id,
+        Some("DIE_TAG"),
+    );
     // Open but unmapped ground (`Cell+0x12C` = 0x10): CellPUT's discovery
     // passes the building over, and Unlimbo's own call is its first.
     sim.fog.set_ground_bits_for_test(player, 8, 8, 0x10);

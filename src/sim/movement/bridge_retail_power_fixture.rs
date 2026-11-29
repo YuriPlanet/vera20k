@@ -1,6 +1,7 @@
 //! Establish retail Robot Tank support before measuring bridge movement.
 
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::powered_unit::has_powered_center;
 use crate::sim::runtime::SimRuntime;
 
 pub(super) fn prepare_powered_mover(
@@ -80,7 +81,7 @@ pub(super) fn prepare_powered_mover(
     for _ in 0..300 {
         scenario.tick();
         let sim = scenario.sim();
-        if sim.has_powered_center(owner)
+        if has_powered_center(&sim.houses, owner)
             && sim
                 .entities()
                 .get(center)

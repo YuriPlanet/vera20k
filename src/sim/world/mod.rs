@@ -49,6 +49,7 @@ pub(crate) mod entry_test_fixture;
 mod fork;
 mod frame_channel;
 mod frame_effects;
+pub(crate) mod gated;
 mod ice;
 mod idle_sleep;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -293,7 +294,6 @@ pub(crate) use load_object_lifecycle::LoadOverlayHandle;
 pub use load_object_lifecycle::LoadOverlayLifecycleError;
 pub(crate) use logic_vector::{LogicMembership, LogicVector};
 pub(crate) use object_entry::{EntryFacts, FootEntryReceiver};
-#[cfg(any(test, feature = "test-support"))]
 pub use substrate::DeferredDeleteQueue;
 pub(crate) use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
@@ -568,9 +568,83 @@ mod sim_navigation_rebuild;
 mod sim_object_admission;
 mod sim_state_access;
 
+pub(crate) use aircraft_attack::aircraft_begin_attack;
+pub(crate) use aircraft_move::aircraft_nav_cell_free;
+pub(crate) use camera_home::home_camera_coordinate;
+pub(crate) use camera_home::opening_view_on_player_technos;
+#[cfg(feature = "phobos")]
+pub(crate) use cell_content::cell_has_bridge_head;
 pub(crate) use cell_content::cell_objects;
 pub(crate) use cell_content::cell_overlay;
+pub(crate) use cell_content::first_ground_cell_object;
+pub(crate) use cell_content::native_cell_content;
 pub(crate) use cell_content::next_cell_object;
+pub(crate) use death_frames::defer_unit_death;
+pub(crate) use display_registry::entity_display_layer;
+#[cfg(test)]
+pub(crate) use display_registry::picture_draw_order;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use display_registry::resubmit_entity_display_for_test;
+pub(crate) use fly_orders::aircraft_edge_cell;
+pub(crate) use fly_orders::aircraft_house_waypoint_edge;
+pub(crate) use gap_generator::building_operational_state;
+pub(crate) use gap_generator::building_power_outage;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use house_base::append_house_base_building_for_test;
+pub(crate) use house_base::cost_of;
+pub(crate) use house_base::determine_house_edge;
+pub(crate) use house_base::house_absorbers;
+pub(crate) use house_base::house_base_coordinate;
+pub(crate) use house_base::house_bunkers;
+pub(crate) use house_base::house_grinders;
+pub(crate) use house_base::house_occupiables;
+pub(crate) use house_base::house_random_cell_in_zone;
+pub(crate) use house_base::house_return_cell;
+pub(crate) use house_defeat::civilian_side_house;
+#[cfg(test)]
+pub(crate) use house_defeat::flag_house_to_die;
+pub(crate) use house_defeat::house_kind;
+pub(crate) use house_defeat::house_type_is_civilian;
+pub(crate) use house_defeat::local_player_defeated;
+pub(crate) use house_defeat::network_ai_alone;
+#[cfg(test)]
+pub(crate) use house_defeat::techno_original_owner;
+pub(crate) use lifecycle::base_reservation_house_index;
+pub(crate) use lifecycle::classify_object;
+pub(crate) use lifecycle::conceal_anim;
+pub(crate) use lifecycle::install_watcher;
+pub(crate) use lifecycle::object_placement_scope_active;
+pub(crate) use lifecycle::shared_owned_by_current_house;
+pub(crate) use lifecycle::techno_discovered_by_viewer;
+pub(crate) use lifecycle::unregister_non_entity_object;
+pub(crate) use lifecycle::update_techno_discovery_from_shroud;
+pub(crate) use move_cell_input::object_coords_cell;
+pub(crate) use object_sound::emit_trigger_sound;
+#[cfg(test)]
+pub(crate) use planning::encode_planning_order_record;
+pub(crate) use playfield_membership::promote_entity_playfield_membership_after_move;
+pub(crate) use projectile_collision::map_coordinates_legal;
+pub(crate) use selection_voice::deploy_voice_request;
+#[cfg(test)]
+pub(crate) use selection_voice::selection_voice_request;
+pub(crate) use shroud_refresh::each_represented_player_map;
+pub(crate) use shroud_refresh::fog_viewers;
+pub(crate) use shroud_refresh::human_player_client_set;
+pub(crate) use shroud_refresh::refresh_object_sight_border;
+pub(crate) use shroud_refresh::represented_player_maps;
+pub(crate) use shroud_refresh::reveal_notifies_viewer;
+pub(crate) use shroud_refresh::sight_height_grid;
+pub(crate) use shroud_refresh::sight_reveal_config;
+pub(crate) use sim_combat_commit::dispatch_unit_lost_events;
+pub(crate) use sim_combat_commit::terrain_cell_level;
+#[cfg(test)]
+pub(crate) use sim_construction::clone_scenario_rng;
+pub(in crate::sim) use sim_construction::entities_mut_and_interner;
+pub(crate) use sim_construction::intern_rule_type_ids;
+pub(crate) use sim_construction::particle_rng;
+pub(crate) use sim_construction::particle_stream;
+#[cfg(test)]
+pub(crate) use sim_construction::take_looks;
 pub use sim_events::AllianceEva;
 pub use sim_events::AresTechCaptureLines;
 pub use sim_events::AresUnitLostLine;
@@ -579,10 +653,152 @@ pub use sim_events::FireOriginSnapshot;
 pub use sim_events::SimFireEvent;
 pub use sim_events::SimSoundEvent;
 pub use sim_events::TriggerSoundTarget;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_frame_upkeep::install_fixture_path_grid;
+pub(crate) use sim_house_ownership::grant_house_self_heal;
+pub(crate) use sim_house_ownership::house_added_to_game;
+pub(crate) use sim_house_ownership::house_by_country_index;
+pub(crate) use sim_house_ownership::house_by_trigger_selector;
 pub(crate) use sim_house_ownership::owner_is_human;
 pub(crate) use sim_map_services::cell_grid;
+pub(crate) use sim_map_services::map_cell_in_bounds;
+pub(crate) use sim_map_services::map_rect;
 pub(crate) use sim_map_services::map_size_diamond;
+#[cfg(test)]
+pub(crate) use sim_map_services::prepare_fog_view_for;
+pub(crate) use sim_navigation_rebuild::apply_wall_damage;
+pub(crate) use sim_navigation_rebuild::path_grid_snapshot;
+pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_navigation_rebuild::rebuild_zone_grid;
+#[cfg(all(debug_assertions, test))]
+pub(crate) use sim_object_admission::debug_assert_lifecycle_consistent;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_object_admission::set_logic_order_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_state_access::assess_power_for_test;
+pub(crate) use sim_state_access::bind_shared_cell_dummy;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_state_access::bomb_attach_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_state_access::bomb_defuse_for_test;
+pub(crate) use sim_state_access::control_scope_for_source;
+pub(crate) use sim_state_access::effective_shared_cell_dummy;
+#[cfg(test)]
+pub(crate) use sim_state_access::initialize_random_number_system;
+pub(crate) use sim_state_access::install_bridge_runtime;
+pub(crate) use sim_state_access::install_control_grants;
+#[cfg(test)]
+pub(crate) use sim_state_access::install_fresh_process_main;
+pub(in crate::sim) use sim_state_access::install_generated_mapgen_rng;
+pub(crate) use sim_state_access::install_native_unique_id_cursor;
+pub(crate) use sim_state_access::install_network_timing;
+pub(crate) use sim_state_access::install_session_admission;
+#[cfg(test)]
+pub(crate) use sim_state_access::install_session_mode;
+pub(crate) use sim_state_access::install_smudge_grid;
+pub(in crate::sim) use sim_state_access::install_terrain_load_advanced_scenario_rng;
+pub(in crate::sim) use sim_state_access::install_variant_advanced_main_rng;
+#[cfg(test)]
+pub(crate) use sim_state_access::install_waypoints;
+pub(crate) use sim_state_access::install_wol_start;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_state_access::overlay_cell_mut_for_test;
+#[cfg(test)]
+pub(crate) use sim_state_access::publish_scenario_started;
+pub(crate) use sim_state_access::reconstruct_cellclass_dummy_for_map_resize;
+#[cfg(test)]
+pub(crate) use sim_state_access::register_house;
+pub(crate) use sim_state_access::restore_replay_startup;
+pub(crate) use sim_state_access::retain_process_state_for_load;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_state_access::rng_state;
+#[cfg(test)]
+pub(crate) use sim_state_access::rng_views;
+#[cfg(test)]
+pub(crate) use sim_state_access::set_campaign_map_stage;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_state_access::set_next_stable_object_id_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_state_access::set_trigger_variable_for_test;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use sim_state_access::substrate_mut_for_test;
+pub(crate) use spotlight::spotlight_object_coord;
+pub(crate) use spotlight::validate_restored_spotlights;
+pub(crate) use techno_ai::ares_prism_breaks_support;
+pub(crate) use techno_ai::ares_prism_shot_damage_add;
+pub(crate) use techno_ai::batch_target_scans;
+#[cfg(test)]
+pub(crate) use techno_ai::batched_scans_used;
+pub(crate) use techno_ai::finish_batched_scans;
+#[cfg(test)]
+pub(crate) use techno_ai::infantry_idle_guard_pick_for_test;
+pub(crate) use techno_ai::note_disguise_blink_started;
+pub(crate) use techno_ai::object_ai_post_movement_promote_one;
+pub(crate) use techno_ai::object_seen_by;
+pub(crate) use trigger_camera::trigger_cell_coord;
+pub(crate) use trigger_camera::trigger_waypoint_coord;
+pub(crate) use trigger_camera::trigger_waypoint_location;
+pub(crate) use trigger_chrono::chrono_warp_coord;
+#[cfg(test)]
+pub(crate) use world_commands::decode_native_command_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_ares_trench_redirect_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_destruct_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_detonate_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_megamission_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_module_message_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_object_action_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_place_building_record;
+pub(crate) use world_commands::encode_place_mobile_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_place_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_production_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_remove_player_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_scatter_record;
+pub(crate) use world_commands::encode_selected_production_record;
+#[cfg(test)]
+pub(crate) use world_commands::encode_stop_record;
+pub(crate) use world_commands::house_record_command;
+pub(crate) use world_commands::object_deselect;
+#[cfg(test)]
+pub(crate) use world_commands::order_actor_admits;
+#[cfg(test)]
+pub(crate) use world_commands::order_object_token_admits;
+pub(crate) use world_commands::resolve_event_token;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use world_hash::owned_object_counts;
+pub(crate) use world_orders::announce_building_capture;
+pub(crate) use world_orders::control_projection;
+#[cfg(test)]
+pub(crate) use world_orders::entry_click_action;
+pub(crate) use world_orders::house_is_human_player;
+#[cfg(test)]
+pub(crate) use world_orders::infiltrate_action;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use world_orders::infiltrator_building_action;
+pub(crate) use world_orders::infiltrator_target_building;
+#[cfg(test)]
+pub(crate) use world_orders::techno_is_active;
+#[cfg(test)]
+pub(crate) use world_orders::techno_player_controllable;
+pub(crate) use world_spawn::building_upgrade_host_at;
+#[cfg(test)]
+pub(crate) use world_spawn::can_undeploy_building_runtime;
+pub(crate) use world_spawn::construction_yard_redeploy_core_gate;
 pub(crate) use world_spawn::entity_object_type;
+#[cfg(all(feature = "telemetry", test))]
+pub(crate) use world_spawn::insert_synthetic_techno_for_diagnostics;
+pub(crate) use world_spawn::is_evacuation_civilian;
 
 /// Named observations of the three native RNG authorities. Main is an owned
 /// coherent boundary because retained playback may draw on another thread.
@@ -653,9 +869,8 @@ pub struct Simulation {
     /// diagnostic accumulator. See `sim::scenario_session`.
     pub(crate) session: Forked<ScenarioSession>,
     /// Opt-in trainer state. No save, checksum, or normal-build representation.
-    #[cfg(feature = "debug-tools")]
     #[serde(skip)]
-    pub(crate) debug_tools: Forked<crate::sim::cheats::DebugToolsState>,
+    pub(crate) debug_tools: Forked<gated::DebugTools>,
     /// Opt-in wall-clock observations. Never part of saves, hashes, or gameplay.
     #[serde(skip)]
     frame_profiling: Forked<bool>,
@@ -674,9 +889,8 @@ pub struct Simulation {
     /// Phobos `WarheadTypeExt::Reflected`: the warhead whose own damage is
     /// being reflected right now, so a reflected hit never reflects again.
     /// Synchronous, never saved or hashed.
-    #[cfg(feature = "phobos")]
     #[serde(skip, default)]
-    pub(crate) reflected_warhead: Forked<Option<crate::sim::intern::InternedId>>,
+    pub(crate) reflected_warhead: Forked<gated::ReflectedWarhead>,
     /// Ares CanMakeStuffUp's RulesClass writes (100677B0, hook 0x687C16),
     /// drawn once at scenario start; saved and hashed. See
     /// `sim::ares_make_stuff_up`.
@@ -785,13 +999,10 @@ pub struct Simulation {
     /// One-shot raw post-match score result.
     pub(super) terminal_score_snapshot: Forked<crate::sim::score::TerminalScore>,
     /// Internal order proof; release builds carry no ledger or recording branch.
-    #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
-    lifecycle_test_events: Forked<Vec<LifecycleTestEvent>>,
-    #[cfg(test)]
+    lifecycle_test_events: Forked<gated::LifecycleTestEvents>,
     #[serde(skip)]
-    pub(crate) receiver_fixture:
-        Forked<Option<crate::sim::combat::receiver_fixture::FixturePolicy>>,
+    pub(crate) receiver_fixture: Forked<gated::ReceiverFixture>,
     /// App-visible outcomes produced by the authoritative trigger rung.
     /// Trigger actions mutate `trigger_runtime` during the frame; only their
     /// presentation outcomes are moved into `SimFrameOutput` after the tick.
@@ -801,13 +1012,11 @@ pub struct Simulation {
     /// starts again from zero under its own rules serial.
     #[serde(skip)]
     revision: Forked<u64>,
-    #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
-    frame_step_trace: Forked<Vec<FrameStep>>,
+    frame_step_trace: Forked<gated::FrameStepTrace>,
     /// Focused ordering observer for the bounded House-update activation seam.
-    #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
-    house_ai_activation_order_test_trace: Forked<Vec<HouseAiActivationOrderTestEvent>>,
+    house_ai_activation_order_test_trace: Forked<gated::HouseAiActivationOrderTestTrace>,
     /// Sound events produced during the current tick and moved into the owned
     /// app-frame output batch.
     #[serde(skip)]
@@ -832,9 +1041,9 @@ pub struct Simulation {
     #[serde(default)]
     pub(crate) projectiles: Forked<crate::sim::projectile::ProjectileStore>,
     /// Phobos per-warhead-type animation creation counters.
-    #[cfg(feature = "phobos")]
-    #[serde(default)]
-    pub(crate) warhead_anim_runtime: Forked<crate::sim::warhead_anim::WarheadAnimRuntime>,
+    #[cfg_attr(feature = "phobos", serde(default))]
+    #[cfg_attr(not(feature = "phobos"), serde(skip))]
+    pub(crate) warhead_anim_runtime: Forked<gated::WarheadAnimRuntime>,
     /// Persistent WaveClass registrations. They have their own logic lifetime;
     /// this is not a one-frame weapon-fire presentation list.
     pub(crate) waves: Forked<crate::sim::wave::WaveStore>,
@@ -852,14 +1061,12 @@ pub struct Simulation {
     object_custom_sounds: Forked<BTreeMap<u64, crate::rules::sound_ini::SoundReference>>,
     /// Test observation of each refinery unload gate. The dock commits the
     /// gate's smoke and SpecialAnim itself; the frame tail drops these.
-    #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
-    pub(crate) bale_events: Forked<Vec<crate::sim::components::BaleDepositEvent>>,
+    pub(crate) bale_events: Forked<gated::BaleEvents>,
     /// Test observation of each tank-bunker wall rise or fall. The bunker link
     /// sets the wall anim slots itself; the frame tail drops these.
-    #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
-    pub(crate) bunker_wall_events: Forked<Vec<crate::sim::components::BunkerWallAnimEvent>>,
+    pub(crate) bunker_wall_events: Forked<gated::BunkerWallEvents>,
     /// Resolved TeamClass/ScriptType runtime; scenario INI parsing remains a
     /// separate refused boundary until its record grammar is evidenced.
     pub(crate) team_script_vm: Forked<TeamScriptVm>,
@@ -1189,9 +1396,9 @@ pub(crate) struct SimulationAreaDamageCellPrelude<'a> {
     terrain_object_cells: &'a BTreeMap<(u16, u16), u64>,
     binary_frame: u32,
     spread_enabled: bool,
-    dirty_cells: &'a mut Forked<crate::sim::dirty_cells::DirtyCells>,
-    zone_grid: &'a mut Forked<Option<ZoneGrid>>,
-    path_grid: &'a mut Forked<Option<Arc<PathGrid>>>,
+    dirty_cells: &'a mut crate::sim::dirty_cells::DirtyCells,
+    zone_grid: &'a mut Option<ZoneGrid>,
+    path_grid: &'a mut Option<Arc<PathGrid>>,
     bridge_state: Option<&'a BridgeRuntimeState>,
     playfield_bounds: Option<PlayfieldBounds>,
 }
@@ -1281,9 +1488,9 @@ pub(crate) fn simulation_area_damage_cell_prelude<'a>(
     terrain_object_cells: &'a BTreeMap<(u16, u16), u64>,
     binary_frame: u32,
     spread_enabled: bool,
-    dirty_cells: &'a mut Forked<crate::sim::dirty_cells::DirtyCells>,
-    zone_grid: &'a mut Forked<Option<ZoneGrid>>,
-    path_grid: &'a mut Forked<Option<Arc<PathGrid>>>,
+    dirty_cells: &'a mut crate::sim::dirty_cells::DirtyCells,
+    zone_grid: &'a mut Option<ZoneGrid>,
+    path_grid: &'a mut Option<Arc<PathGrid>>,
     bridge_state: Option<&'a BridgeRuntimeState>,
     playfield_bounds: Option<PlayfieldBounds>,
 ) -> SimulationAreaDamageCellPrelude<'a> {
@@ -1731,17 +1938,27 @@ struct SyncedWorld {
 }
 
 impl SyncedWorld {
-    fn take(sim: &mut Simulation) -> Self {
+    fn take(
+        occupancy: &mut OccupancyGrid,
+        raw_occupation: &mut crate::sim::occupancy::RawCellOccupationGrid,
+        hidden_occupation: &mut crate::sim::occupancy::HiddenOccupationGrid,
+        air_slots: &mut crate::sim::occupancy::AirSlotGrid,
+        interner: &mut StringInterner,
+        terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        overlay_grid: &mut Option<OverlayGrid>,
+        smudge_grid_slot: &mut Option<crate::sim::smudge_grid::SmudgeGrid>,
+    ) -> Self {
         Self {
-            terrain: sim.resolved_terrain.take(),
-            overlays: sim.overlay_grid.take(),
-            smudges: sim.smudge_grid.take(),
-            terrain_objects: std::mem::take(&mut *sim.terrain_objects),
-            interner: std::mem::take(&mut *sim.interner),
-            occupancy: std::mem::take(&mut *sim.substrate.occupancy),
-            raw_cell_occupation: std::mem::take(&mut *sim.substrate.raw_cell_occupation),
-            hidden_occupation: std::mem::take(&mut *sim.substrate.hidden_occupation),
-            air_slots: std::mem::take(&mut *sim.substrate.air_slots),
+            terrain: resolved_terrain.take(),
+            overlays: overlay_grid.take(),
+            smudges: smudge_grid_slot.take(),
+            terrain_objects: std::mem::take(&mut *terrain_objects),
+            interner: std::mem::take(&mut *interner),
+            occupancy: std::mem::take(&mut *occupancy),
+            raw_cell_occupation: std::mem::take(&mut *raw_occupation),
+            hidden_occupation: std::mem::take(&mut *hidden_occupation),
+            air_slots: std::mem::take(&mut *air_slots),
         }
     }
 

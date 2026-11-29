@@ -10,15 +10,22 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::animation::{Animation, SequenceKind};
+use crate::sim::ares_veterancy::apply_ares_academy;
 use crate::sim::combat::Health;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::{GameEntity, TechnoConstructorInit};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
 use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::MAX_SIGHT_RANGE;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 
 /// Grants the type projection its write to the actor's retained house-count inputs.
 pub(in crate::sim) struct TypeProjectionWrite(());
@@ -45,109 +52,151 @@ pub fn entity_object_type<'r>(
     interner.object_type_in_category(entity.type_ref(), entity.category().into(), rules)
 }
 
-impl Simulation {
-    /// Eligibility helper FUN_00413CD0: only an actual InfantryType's Civilian+EC1 and
-    /// the instance's clear nominal-survivor+6D9 qualify. Neither health nor
-    /// limbo adds a gate. Shared by Fly evacuation and Aircraft DOCK_NOW;
-    /// source: original gamemd.exe instructions.
-    pub(crate) fn is_evacuation_civilian(&self, id: u64, rules: &RuleSet) -> bool {
-        self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.category() == EntityCategory::Infantry
-                && !entity.is_nominal_survivor()
-                && entity_object_type(&self.interner, entity, rules)
-                    .is_some_and(|object| object.civilian)
-        })
-    }
+/// Eligibility helper FUN_00413CD0: only an actual InfantryType's Civilian+EC1 and
+/// the instance's clear nominal-survivor+6D9 qualify. Neither health nor
+/// limbo adds a gate. Shared by Fly evacuation and Aircraft DOCK_NOW;
+/// source: original gamemd.exe instructions.
+pub(crate) fn is_evacuation_civilian(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        entity.category() == EntityCategory::Infantry
+            && !entity.is_nominal_survivor()
+            && entity_object_type(interner, entity, rules).is_some_and(|object| object.civilian)
+    })
+}
 
-    pub(super) fn construct_runtime_techno<'k>(
-        &mut self,
-        type_id: impl Into<InternKey<'k>>,
-        owner: impl Into<InternKey<'k>>,
-        rx: u16,
-        ry: u16,
-        facing: u8,
-        z: u8,
-        rules: &RuleSet,
-        init: TechnoConstructorInit,
-    ) -> Result<Option<GameEntity>, GeneratedTechnoInitError> {
-        let type_id = type_id.into();
-        let Some(obj) = self.interner.key_object_type(type_id, rules) else {
-            return Ok(None);
-        };
-        let owner = self.interner.intern_key(owner.into());
-        let type_id = self.interner.intern_key(type_id);
-        self.construct_resolved_runtime_techno(obj, type_id, owner, rx, ry, facing, z, rules, init)
-    }
+pub(super) fn construct_runtime_techno<'k>(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope_depth: u32,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    houses: &Houses,
+    type_id: impl Into<InternKey<'k>>,
+    owner: impl Into<InternKey<'k>>,
+    rx: u16,
+    ry: u16,
+    facing: u8,
+    z: u8,
+    rules: &RuleSet,
+    init: TechnoConstructorInit,
+) -> Result<Option<GameEntity>, GeneratedTechnoInitError> {
+    let type_id = type_id.into();
+    let Some(obj) = interner.key_object_type(type_id, rules) else {
+        return Ok(None);
+    };
+    let owner = interner.intern_key(owner.into());
+    let type_id = interner.intern_key(type_id);
+    construct_resolved_runtime_techno(
+        substrate,
+        interner,
+        session,
+        object_placement_scope_depth,
+        rng,
+        native_unique_ids_slot,
+        houses,
+        obj,
+        type_id,
+        owner,
+        rx,
+        ry,
+        facing,
+        z,
+        rules,
+        init,
+    )
+}
 
-    /// Type::CreateInstance (FactoryStart4C9C70) consumes the selected typed
-    /// pointer. Both broad-name and typed callers share this constructor body.
-    pub(super) fn construct_resolved_runtime_techno(
-        &mut self,
-        obj: &ObjectType,
-        type_iid: InternedId,
-        owner_iid: InternedId,
-        rx: u16,
-        ry: u16,
-        facing: u8,
-        z: u8,
-        rules: &RuleSet,
-        init: TechnoConstructorInit,
-    ) -> Result<Option<GameEntity>, GeneratedTechnoInitError> {
-        // Native class constructors copy signed type Strength unchanged.
-        // Original copy slices: object_health corpus / constructors.
-        let health = Health::new(obj.strength);
-        let category = EntityCategory::from(obj.category);
-        let uses_voxel = GameEntity::object_uses_voxel(self.interner.resolve(type_iid), obj, rules);
-        let sight_range = (obj.sight.max(0) as u16).min(MAX_SIGHT_RANGE);
-        let stable_id = self.substrate.allocate_stable_id();
-        let techno_ctor_random_word =
-            super::resolve_techno_constructor_word(&mut self.scenario_rng, init, None)?;
-        let native_unique_id = self.next_native_runtime_id();
+/// Type::CreateInstance (FactoryStart4C9C70) consumes the selected typed
+/// pointer. Both broad-name and typed callers share this constructor body.
+pub(super) fn construct_resolved_runtime_techno(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope_depth: u32,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    houses: &Houses,
+    obj: &ObjectType,
+    type_iid: InternedId,
+    owner_iid: InternedId,
+    rx: u16,
+    ry: u16,
+    facing: u8,
+    z: u8,
+    rules: &RuleSet,
+    init: TechnoConstructorInit,
+) -> Result<Option<GameEntity>, GeneratedTechnoInitError> {
+    // Native class constructors copy signed type Strength unchanged.
+    // Original copy slices: object_health corpus / constructors.
+    let health = Health::new(obj.strength);
+    let category = EntityCategory::from(obj.category);
+    let uses_voxel = GameEntity::object_uses_voxel(interner.resolve(type_iid), obj, rules);
+    let sight_range = (obj.sight.max(0) as u16).min(MAX_SIGHT_RANGE);
+    let stable_id = substrate.allocate_stable_id();
+    let techno_ctor_random_word = super::resolve_techno_constructor_word(&mut *rng, init, None)?;
+    let native_unique_id = next_native_runtime_id(native_unique_ids_slot);
 
-        let mut ge = GameEntity::new_at_frame_from_constructor_word(
-            stable_id,
-            native_unique_id,
-            rx,
-            ry,
-            z,
-            facing,
-            owner_iid,
-            health,
-            type_iid,
-            category,
-            0, // veterancy = rookie for production spawns
-            sight_range,
-            uses_voxel,
-            self.session.binary_frame(),
-            techno_ctor_random_word,
-        );
+    let mut ge = GameEntity::new_at_frame_from_constructor_word(
+        stable_id,
+        native_unique_id,
+        rx,
+        ry,
+        z,
+        facing,
+        owner_iid,
+        health,
+        type_iid,
+        category,
+        0, // veterancy = rookie for production spawns
+        sight_range,
+        uses_voxel,
+        session.binary_frame(),
+        techno_ctor_random_word,
+    );
 
-        Self::install_techno_components(
-            &mut self.interner,
-            &self.session,
-            &self.houses,
+    Simulation::install_techno_components(
+        &mut *interner,
+        session,
+        houses,
+        &mut ge,
+        Some(obj),
+        rules,
+        ComponentOrigin::Runtime,
+    );
+    // Ares ApplyAcademy10020750 closes each class's InitFromType hook,
+    // after the spy veterancy above; a map's authored objects are read
+    // inside the A8E7AC scope, which skips it.
+    if rules.ares() {
+        apply_ares_academy(
+            &substrate.entities,
+            &*interner,
+            object_placement_scope_depth,
+            houses,
             &mut ge,
-            Some(obj),
+            obj,
             rules,
-            ComponentOrigin::Runtime,
         );
-        // Ares ApplyAcademy10020750 closes each class's InitFromType hook,
-        // after the spy veterancy above; a map's authored objects are read
-        // inside the A8E7AC scope, which skips it.
-        if rules.ares() {
-            self.apply_ares_academy(&mut ge, obj, rules);
-        }
-        // Ares TechnoClass_Init_1 (1004A530, hook 0x6F407D): an object
-        // constructed inside the A8E7AC scope after frame 0 (a conversion
-        // or deploy product) never makes an InitialPayload. A map's authored
-        // objects are constructed at frame 0 (`sim::ares_transports`).
-        if rules.ares() && self.object_placement_scope_active() && self.session.binary_frame() != 0
-        {
-            ge.seldom.ares.ares_initial_payload.mark_created();
-        }
-        Ok(Some(ge))
     }
+    // Ares TechnoClass_Init_1 (1004A530, hook 0x6F407D): an object
+    // constructed inside the A8E7AC scope after frame 0 (a conversion
+    // or deploy product) never makes an InitialPayload. A map's authored
+    // objects are constructed at frame 0 (`sim::ares_transports`).
+    if rules.ares()
+        && object_placement_scope_active(object_placement_scope_depth)
+        && session.binary_frame() != 0
+    {
+        ge.seldom.ares.ares_initial_payload.mark_created();
+    }
+    Ok(Some(ge))
+}
 
+impl Simulation {
     pub(super) fn install_techno_components(
         interner: &mut StringInterner,
         session: &ScenarioSession,

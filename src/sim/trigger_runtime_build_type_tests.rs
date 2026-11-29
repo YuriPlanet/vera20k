@@ -5,6 +5,8 @@
 use super::*;
 use crate::rules::object_type::ObjectCategory;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn corpus() -> &'static Value {
@@ -79,7 +81,12 @@ fn build_type_events_match_native_house_selection_persistence_and_rng() {
             ),
         );
         let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-        let tag = sim.shared_trigger_tag(typ);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            typ,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
         sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
@@ -190,7 +197,12 @@ fn build_type_event_latches_before_elapsed_time_as_in_native_register_history() 
          [Events]\nBUILT=2,13,0,10,19,0,7\n[Tags]\nTAG=0,Built,BUILT\n",
     );
     let tag_type = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-    let tag = sim.shared_trigger_tag(tag_type);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        tag_type,
+    );
     let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
     let typ = sim.trigger_runtime.trigger(live).unwrap().type_index;
     assert_eq!(
@@ -257,7 +269,7 @@ fn building_discovery_updates_last_type_only_after_admission_outside_init() {
     let rules = RuleSet::from_ini(&IniFile::from_str(&body)).unwrap();
     assert_eq!(rules.building_type_index(&name), Some(index));
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner.intern("Owner");
     let player = sim.interner.intern("Player");
     sim.session.set_current_house_for_test(Some(player));
@@ -365,7 +377,7 @@ fn build_type_retail_all07_placement_reaches_house_poll_and_eva_once() {
         &rules,
         Some(&map.ini),
     );
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let house = sim.interner.get("Americans").unwrap();
     sim.session.set_current_house_for_test(Some(house));
@@ -390,10 +402,30 @@ fn build_type_retail_all07_placement_reaches_house_poll_and_eva_once() {
     )
     .unwrap();
     // Bind the original EVA operand through the ordinary definition reader.
-    sim.initialize_trigger_definitions(&excerpt, &Default::default(), Some(&eva), None, None);
-    sim.classify_map_triggers(&rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &excerpt,
+        &Default::default(),
+        Some(&eva),
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     let tag_type = sim.trigger_runtime.definitions.tag_type(tag_id).unwrap();
-    let tag = sim.shared_trigger_tag(tag_type);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        tag_type,
+    );
     let previous = sim.houses[&house].last_built_type_index(ObjectCategory::Building);
     assert_ne!(previous, expected_index);
     sim.raise_house_tags(house, &rules, None, &mut FrameEffects::default());

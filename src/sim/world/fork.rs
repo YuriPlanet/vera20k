@@ -106,13 +106,11 @@ fork_helpers! {
     ore_growth_config,
     ore_growth_state,
     session,
-    #[cfg(feature = "debug-tools")]
     debug_tools,
     frame_profiling,
     frame_profile,
     object_placement_scope_depth,
     buildup_bypass,
-    #[cfg(feature = "phobos")]
     reflected_warhead,
     ares_made_up_rules,
     scenario_rng,
@@ -134,15 +132,11 @@ fork_helpers! {
     frame_overlay_updates,
     frame_overlay_removals,
     terminal_score_snapshot,
-    #[cfg(any(test, feature = "test-support"))]
     lifecycle_test_events,
-    #[cfg(test)]
     receiver_fixture,
     trigger_effects,
     revision,
-    #[cfg(any(test, feature = "test-support"))]
     frame_step_trace,
-    #[cfg(any(test, feature = "test-support"))]
     house_ai_activation_order_test_trace,
     sound_events,
     lighting_sources,
@@ -150,14 +144,11 @@ fork_helpers! {
     combat_light_requests,
     screen_shake_updates,
     projectiles,
-    #[cfg(feature = "phobos")]
     warhead_anim_runtime,
     waves,
     active_wave_links,
     object_custom_sounds,
-    #[cfg(any(test, feature = "test-support"))]
     bale_events,
-    #[cfg(any(test, feature = "test-support"))]
     bunker_wall_events,
     team_script_vm,
     houses,

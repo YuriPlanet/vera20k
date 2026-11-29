@@ -18,6 +18,7 @@ use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
+use crate::sim::world::fly_orders::aircraft_edge_cell;
 
 #[derive(Default)]
 pub(crate) struct AirstrikeAircraftSpawn {
@@ -68,7 +69,12 @@ impl Simulation {
             (house.authored_edge(), house.waypoint_edge())
         });
         let edge = super::edge_cell::Edge::authored_or_waypoint(authored, waypoint);
-        let Some(seed) = self.aircraft_edge_cell(edge) else {
+        let Some(seed) = aircraft_edge_cell(
+            self.playfield_bounds(),
+            &mut self.scenario_rng,
+            self.resolved_terrain.as_ref(),
+            edge,
+        ) else {
             return result;
         };
         for _ in 0..count {

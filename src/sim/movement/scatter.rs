@@ -540,8 +540,11 @@ impl Simulation {
         {
             return Ok(());
         }
-        if crate::sim::combat::target_present(unit.attack_target.target(), self)
-            && !flags.forced
+        if crate::sim::combat::target_present(
+            unit.attack_target.target(),
+            &self.substrate.entities,
+            &self.terrain_objects,
+        ) && !flags.forced
             && self.scenario_rng.next_range_u32_inclusive(1, 4) != 1
         {
             return Ok(());

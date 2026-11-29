@@ -6,10 +6,12 @@
 use super::*;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::command::Command;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::rng_state;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
@@ -212,7 +214,7 @@ fn updater_flags_stage_and_signed_boundaries_match_native_lifecycle() {
         if ares_deploys_in_the_air(&rules, row) {
             continue;
         }
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let deploying = row["input"]["entry"].as_u64().unwrap_or(0x739ac0) != 0x739cd0;
         sim.update_unit_simple_deploy(
             id,
@@ -224,7 +226,11 @@ fn updater_flags_stage_and_signed_boundaries_match_native_lifecycle() {
         let context = format!("lifecycle[{index}] {}", row["input"]);
         assert_native_state(&sim, id, &row["after"], &context);
         if !allocated(&row["events"]) {
-            assert_eq!(sim.rng_state(), rng, "{context}: no allocation draws");
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng,
+                "{context}: no allocation draws"
+            );
         }
     }
 }
@@ -278,7 +284,7 @@ fn mission_then_shared_stage_matches_original_frame_timelines() {
                 sim.session.set_binary_frame_for_test(now);
                 let context = format!("{} frame {now}", row["name"]);
                 assert_native_state(&sim, id, &frame["before"], &context);
-                let rng = sim.rng_state();
+                let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
                 let result = sim
                     .unit_simple_mission_unload(
                         id,
@@ -299,13 +305,17 @@ fn mission_then_shared_stage_matches_original_frame_timelines() {
                     .tick_native_stage(now as i32);
                 assert_native_state(&sim, id, &frame["after_stage_tick"], &context);
                 if !allocated(&frame["events"]) {
-                    assert_eq!(sim.rng_state(), rng, "{context}: no allocation draws");
+                    assert_eq!(
+                        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                        rng,
+                        "{context}: no allocation draws"
+                    );
                 }
             }
         } else {
             let result = &row["result"];
             let (mut sim, rules, id) = native_fixture(&row["input"], &result["before"]);
-            let rng = sim.rng_state();
+            let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             let actual = sim
                 .unit_simple_mission_unload(
                     id,
@@ -320,7 +330,10 @@ fn mission_then_shared_stage_matches_original_frame_timelines() {
                 row["name"]
             );
             assert_native_state(&sim, id, &result["after"], row["name"].as_str().unwrap());
-            assert_eq!(sim.rng_state(), rng);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng
+            );
         }
     }
 }
@@ -428,7 +441,7 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
         let timer = &expected["runtime"]["frame_timer"];
         sim.session
             .set_binary_frame_for_test(timer[0].as_u64().unwrap() as u32);
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let reverse = row["reverse"].as_bool().unwrap();
         let anim_id = sim
             .start_unit_deploy_anim(id, "SCHPDEPL", reverse, &rules)
@@ -456,7 +469,13 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
             i64::from(anim.z_adjust()),
             expected["z_adjust"].as_i64().unwrap()
         );
-        let coord = sim.anim_absolute_coord(anim_id).unwrap();
+        let coord = anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            anim_id,
+        )
+        .unwrap();
         assert_eq!(json!([coord.x, coord.y, coord.z]), expected["location"]);
         assert_eq!(anim.owner_entity(), Some(id));
         assert_eq!(
@@ -468,7 +487,7 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
         assert_eq!(row["raw_scenario_draw_count"], 0);
         assert_eq!(row["scenario_rng_unchanged"], true);
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             rng,
             "stock SCHPDEPL takes no constructor RNG draws"
         );

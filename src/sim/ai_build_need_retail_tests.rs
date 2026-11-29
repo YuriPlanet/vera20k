@@ -158,7 +158,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
             // production state is reached through ordinary play.
             if prepared_at.is_none()
                 && sim.houses[&owner].tracking().war_factories() > 0
-                && balance_owed(sim, rules, owner, |object| {
+                && balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
                     object.category == ObjectCategory::Vehicle && object.resource_gatherer
                 })
                 .is_some_and(|owed| available_money(&sim.houses, owner) < owed)
@@ -187,7 +187,7 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     sim.fog
                         .is_cell_visible(local, miner.position.rx(), miner.position.ry())
                 );
-                let owed = balance_owed(sim, rules, owner, |object| {
+                let owed = balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
                     object.category == ObjectCategory::Vehicle && object.resource_gatherer
                 })
                 .expect("the earlier retained choice reached an actual Factory");

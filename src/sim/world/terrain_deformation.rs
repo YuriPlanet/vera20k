@@ -17,14 +17,19 @@ use crate::map::playfield::size_diamond_contains;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::light_sources::publish_cell_lighting_levels;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::terrain_object::{TerrainObjectState, TerrainObjectStore};
+#[cfg(all(test, tests_sim_world_t_z))]
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::sim_map_services::map_size_diamond;
+use crate::sim::world::sim_navigation_rebuild::publish_recalculated_cells;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
@@ -313,7 +318,17 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let (cx, cy) = (i32::from(cell.0), i32::from(cell.1));
-        let admitted = self.live_corner_cells(false).is_some_and(|(cells, _)| {
+        let admitted = live_corner_cells(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            false,
+        )
+        .is_some_and(|(cells, _)| {
             DIRECTION_DELTAS
                 .iter()
                 .all(|&(dx, dy)| cells.in_bounds(cx + dx, cy + dy))
@@ -355,35 +370,49 @@ impl Simulation {
         self.lower_terrain_corners(dent.cell, u32::from(dent.mask), rules, effects);
         *self.terrain_dent = None;
     }
+}
 
-    /// Fold the pending dent into the world hash; nothing while the slot is
-    /// empty, so a game without terrain deformation hashes as before.
-    pub(super) fn hash_terrain_dent(&self, hasher: &mut impl std::hash::Hasher) {
-        use std::hash::Hash;
-        if let Some(dent) = &*self.terrain_dent {
-            b"terrain-dent-v1".hash(hasher);
-            dent.hash(hasher);
-        }
+/// Fold the pending dent into the world hash; nothing while the slot is
+/// empty, so a game without terrain deformation hashes as before.
+pub(super) fn hash_terrain_dent(
+    terrain_dent_slot: &Option<crate::sim::world::terrain_deformation::PendingTerrainDent>,
+    hasher: &mut impl std::hash::Hasher,
+) {
+    use std::hash::Hash;
+    if let Some(dent) = terrain_dent_slot {
+        b"terrain-dent-v1".hash(hasher);
+        dent.hash(hasher);
     }
+}
 
-    /// The live map for the corner engine, with VERA's wider editable test
-    /// for a `crater`, and the tiles its finalize picks between, while
-    /// deformation is on.
-    fn live_corner_cells(&self, crater: bool) -> Option<(LiveCornerCells<'_>, FinalTiles)> {
-        let terrain = self.resolved_terrain.as_ref()?;
-        let tiles = terrain.deformation_tiles()?;
-        let cells = LiveCornerCells {
-            terrain,
-            size: map_size_diamond(self.playfield_bounds(), self.playfield_size_height()),
-            overlays: self.overlay_grid.as_ref(),
-            occupancy: &self.substrate.occupancy,
-            entities: &self.substrate.entities,
-            terrain_objects: &self.terrain_objects,
-            crater,
-        };
-        Some((cells, tiles))
-    }
+/// The live map for the corner engine, with VERA's wider editable test
+/// for a `crater`, and the tiles its finalize picks between, while
+/// deformation is on.
+fn live_corner_cells<'w>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &'w OccupancyGrid,
+    entities: &'w EntityStore,
+    terrain_objects: &'w TerrainObjectStore,
+    resolved_terrain: Option<&'w ResolvedTerrainGrid>,
+    overlays: Option<&'w OverlayGrid>,
+    crater: bool,
+) -> Option<(LiveCornerCells<'w>, FinalTiles)> {
+    let terrain = resolved_terrain?;
+    let tiles = terrain.deformation_tiles()?;
+    let cells = LiveCornerCells {
+        terrain,
+        size: map_size_diamond(playfield_bounds, playfield_size_height),
+        overlays,
+        occupancy,
+        entities,
+        terrain_objects,
+        crater,
+    };
+    Some((cells, tiles))
+}
 
+impl Simulation {
     /// Firestorm 2.0 0x5F9AB0 lowering `mask`'s corners of `cell` (bits
     /// `NW=0, NE=1, SE=2, SW=3`) with force 0: a corner grid of the cells
     /// within [`DENT_WINDOW`] (0x5F8500), one adjustment that rolls the
@@ -398,7 +427,16 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let finals = {
-            let Some((cells, tiles)) = self.live_corner_cells(false) else {
+            let Some((cells, tiles)) = live_corner_cells(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                false,
+            ) else {
                 return false;
             };
             let (origin, stride) = window(cell, DENT_WINDOW);
@@ -431,7 +469,16 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let finals = {
-            let Some((cells, tiles)) = self.live_corner_cells(true) else {
+            let Some((cells, tiles)) = live_corner_cells(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                true,
+            ) else {
                 return false;
             };
             let (cx, cy) = (i32::from(cell.0), i32::from(cell.1));
@@ -526,10 +573,26 @@ impl Simulation {
             return;
         };
         let changed = terrain.stamp_deformation(finals);
-        self.publish_cell_lighting_levels(changed.iter().copied());
+        publish_cell_lighting_levels(
+            &mut self.lighting_sources,
+            self.resolved_terrain.as_ref(),
+            changed.iter().copied(),
+        );
         // Every stamped tile is a passable Clear or ramp tile, as the
         // Morphable land it replaced: zones stay, the path view republishes.
-        self.publish_recalculated_cells(rules, &changed);
+        publish_recalculated_cells(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            self.resolved_terrain.as_ref(),
+            self.bridge_state.as_ref(),
+            self.overlay_grid.as_ref(),
+            rules,
+            &changed,
+        );
         for &coord in &changed {
             self.dirty_cells.mark_radar([coord]);
             self.dirty_cells.mark_tactical_once(coord);
@@ -615,8 +678,8 @@ mod tests {
         sim
     }
 
-    fn level_slope(sim: &Simulation, x: u16, y: u16) -> (i8, u8) {
-        let cell = sim.resolved_terrain.as_ref().unwrap().cell(x, y).unwrap();
+    fn level_slope(terrain: Option<&ResolvedTerrainGrid>, x: u16, y: u16) -> (i8, u8) {
+        let cell = terrain.unwrap().cell(x, y).unwrap();
         (cell.level as i8, cell.slope_type)
     }
 
@@ -625,11 +688,11 @@ mod tests {
         sim.dent_terrain(cell, rules, Some(warhead), &mut FrameEffects::default())
     }
 
-    fn place(sim: &mut Simulation, (x, y): (u16, u16), category: EntityCategory) -> u64 {
-        let id = sim.substrate.allocate_stable_id();
+    fn place(substrate: &mut ObjectSubstrate, (x, y): (u16, u16), category: EntityCategory) -> u64 {
+        let id = substrate.allocate_stable_id();
         let entity = GameEntity::test_default_of_category(id, "OBJ", "Americans", x, y, category);
-        sim.substrate.entities.insert(entity);
-        sim.substrate.occupancy.add(
+        substrate.entities.insert(entity);
+        substrate.occupancy.add(
             x,
             y,
             id,
@@ -651,7 +714,10 @@ mod tests {
         assert!(sim.dent_terrain((5, 5), &rules, None, effects));
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
         // One corner a level down: slopes 9..=12 hold NW..SW low.
-        assert_eq!(level_slope(&sim, 5, 5), (3, 9 + corner as u8));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 5, 5),
+            (3, 9 + corner as u8)
+        );
         assert_eq!(
             *sim.terrain_dent,
             Some(PendingTerrainDent {
@@ -662,11 +728,14 @@ mod tests {
         );
         sim.session.set_binary_frame_for_test(104);
         sim.finish_terrain_dent(&rules, effects);
-        assert_eq!(level_slope(&sim, 5, 5), (3, 9 + corner as u8));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 5, 5),
+            (3, 9 + corner as u8)
+        );
         sim.session.set_binary_frame_for_test(105);
         sim.finish_terrain_dent(&rules, effects);
-        assert_eq!(level_slope(&sim, 5, 5), (3, 0));
-        assert_eq!(level_slope(&sim, 5, 4), (3, 4));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 5), (3, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 4), (3, 4));
         assert_eq!(*sim.terrain_dent, None);
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
     }
@@ -720,7 +789,10 @@ mod tests {
             // Deform=100% of 101 damage is a 101% chance; the bridge cell
             // keeps its ground.
             let dented = draws == 2 && !bridge;
-            assert_eq!(level_slope(&sim, 5, 5).0, GROUND as i8 - i8::from(dented));
+            assert_eq!(
+                level_slope(sim.resolved_terrain.as_ref(), 5, 5).0,
+                GROUND as i8 - i8::from(dented)
+            );
         }
     }
 
@@ -765,28 +837,37 @@ mod tests {
             (0, 0),
         );
         let rules = rules(true, "");
-        let tank = place(&mut sim, (5, 5), EntityCategory::Unit);
+        let tank = place(&mut sim.substrate, (5, 5), EntityCategory::Unit);
         sim.substrate
             .entities
             .get_mut(tank)
             .unwrap()
             .position
             .set_exact_z_leptons_for_test(Some(GROUND_Z));
-        place(&mut sim, (2, 5), EntityCategory::Structure);
+        place(&mut sim.substrate, (2, 5), EntityCategory::Structure);
         let effects = &mut FrameEffects::default();
         sim.session.set_binary_frame_for_test(0);
         assert!(sim.dent_terrain((5, 5), &rules, None, effects));
         sim.session.set_binary_frame_for_test(SECOND_STEP_FRAMES);
         sim.finish_terrain_dent(&rules, effects);
-        assert_eq!(level_slope(&sim, 5, 5), (GROUND as i8 - 1, 0));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 5, 5),
+            (GROUND as i8 - 1, 0)
+        );
         let position = sim.substrate.entities.get(tank).unwrap().position;
         assert_eq!(position.exact_z_leptons(), Some(GROUND_Z - 104));
         assert_eq!(position.z(), GROUND - 1);
         // The building's cell and the plain clear tile keep their ground.
         assert!(!sim.dent_terrain((2, 5), &rules, None, effects));
         assert!(!sim.dent_terrain((8, 5), &rules, None, effects));
-        assert_eq!(level_slope(&sim, 2, 5), (GROUND as i8, 0));
-        assert_eq!(level_slope(&sim, 8, 5), (GROUND as i8, 0));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 2, 5),
+            (GROUND as i8, 0)
+        );
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 8, 5),
+            (GROUND as i8, 0)
+        );
     }
 
     #[test]
@@ -804,14 +885,23 @@ mod tests {
         let effects = &mut FrameEffects::default();
         sim.session.set_binary_frame_for_test(0);
         assert!(sim.dent_terrain((5, 5), &rules, None, effects));
-        assert_eq!(level_slope(&sim, 5, 5), (-1, 9 + corner as u8));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 5, 5),
+            (-1, 9 + corner as u8)
+        );
         // The second step would pull the locked corner down too, so it
         // leaves the ground as it is.
         sim.session.set_binary_frame_for_test(SECOND_STEP_FRAMES);
         sim.finish_terrain_dent(&rules, effects);
         assert_eq!(*sim.terrain_dent, None);
-        assert_eq!(level_slope(&sim, 5, 5), (-1, 9 + corner as u8));
-        assert_eq!(level_slope(&sim, overlay.0, overlay.1), (0, 0));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 5, 5),
+            (-1, 9 + corner as u8)
+        );
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), overlay.0, overlay.1),
+            (0, 0)
+        );
     }
 
     #[test]
@@ -819,23 +909,32 @@ mod tests {
         let mut sim = flat_sim((0, 0));
         // The blast killed the building on the hit cell and the tank three
         // cells east; their deaths are still to be delivered.
-        let building = place(&mut sim, (5, 5), EntityCategory::Structure);
-        let tank = place(&mut sim, (8, 5), EntityCategory::Unit);
+        let building = place(&mut sim.substrate, (5, 5), EntityCategory::Structure);
+        let tank = place(&mut sim.substrate, (8, 5), EntityCategory::Unit);
         for id in [building, tank] {
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity.health.set_for_test(0);
             entity.position.set_exact_z_leptons_for_test(Some(GROUND_Z));
         }
-        place(&mut sim, (2, 5), EntityCategory::Structure);
+        place(&mut sim.substrate, (2, 5), EntityCategory::Structure);
         let rules = rules(true, "DeformRadius=3\n");
         assert!(crater(&mut sim, &rules, (5, 5)));
-        assert_eq!(level_slope(&sim, 5, 5), (GROUND as i8 - 1, 0));
-        assert_eq!(level_slope(&sim, 8, 5), (GROUND as i8 - 1, 0));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 5, 5),
+            (GROUND as i8 - 1, 0)
+        );
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 8, 5),
+            (GROUND as i8 - 1, 0)
+        );
         // The dead tank is set back on the sunken ground; the living
         // building keeps its cell.
         let position = sim.substrate.entities.get(tank).unwrap().position;
         assert_eq!(position.exact_z_leptons(), Some(GROUND_Z - 104));
-        assert_eq!(level_slope(&sim, 2, 5), (GROUND as i8, 0));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 2, 5),
+            (GROUND as i8, 0)
+        );
     }
 
     #[test]
@@ -858,10 +957,19 @@ mod tests {
         );
         let rules = rules(true, "DeformRadius=3\n");
         assert!(crater(&mut sim, &rules, (5, 5)));
-        assert_eq!(level_slope(&sim, 5, 5), (GROUND as i8 - 1, 0));
-        assert_eq!(level_slope(&sim, 2, 5), (GROUND as i8 - 1, 0));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 5, 5),
+            (GROUND as i8 - 1, 0)
+        );
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 2, 5),
+            (GROUND as i8 - 1, 0)
+        );
         // The road beside the water keeps its ground, as a shore cell would.
-        assert_eq!(level_slope(&sim, 8, 5), (GROUND as i8, 0));
+        assert_eq!(
+            level_slope(sim.resolved_terrain.as_ref(), 8, 5),
+            (GROUND as i8, 0)
+        );
     }
 
     #[test]
@@ -871,16 +979,16 @@ mod tests {
         // it ramps up a level, so the fourth ring keeps its ground.
         let mut sim = flat_sim((0, 0));
         assert!(crater(&mut sim, &rules, (5, 5)));
-        assert_eq!(level_slope(&sim, 5, 5), (1, 0));
-        assert_eq!(level_slope(&sim, 5, 4), (1, 4));
-        assert_eq!(level_slope(&sim, 5, 2), (3, 4));
-        assert_eq!(level_slope(&sim, 5, 1), (4, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 5), (1, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 4), (1, 4));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 2), (3, 4));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 1), (4, 0));
         assert_eq!(*sim.terrain_dent, None);
         // The third level would pull down the corners of the overlay cell
         // three cells east, so the crater stops two levels deep.
         let mut sim = flat_sim((8, 5));
         assert!(crater(&mut sim, &rules, (5, 5)));
-        assert_eq!(level_slope(&sim, 5, 5), (2, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 5), (2, 0));
     }
 
     #[test]
@@ -890,21 +998,21 @@ mod tests {
         // radius one, and a ring of ramps climbs back to the ground.
         let mut sim = flat_sim((0, 0));
         assert!(crater(&mut sim, &rules, (5, 5)));
-        assert_eq!(level_slope(&sim, 5, 5), (2, 0));
-        assert_eq!(level_slope(&sim, 5, 3), (2, 4));
-        assert_eq!(level_slope(&sim, 5, 2), (3, 0));
-        assert_eq!(level_slope(&sim, 5, 1), (3, 4));
-        assert_eq!(level_slope(&sim, 5, 0), (4, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 5), (2, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 3), (2, 4));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 2), (3, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 1), (3, 4));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 0), (4, 0));
         // The rim reaches half a cell past the radius, so the cell (3, 1) off
         // the hit sinks too.
-        assert_eq!(level_slope(&sim, 8, 6), (3, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 8, 6), (3, 0));
         // An overlay on the hit cell keeps its ground, and the crater forms
         // around it.
         let mut sim = flat_sim((5, 5));
         assert!(crater(&mut sim, &rules, (5, 5)));
-        assert_eq!(level_slope(&sim, 5, 5), (4, 0));
-        assert_eq!(level_slope(&sim, 5, 3), (3, 0));
-        assert_eq!(level_slope(&sim, 5, 2), (3, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 5), (4, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 3), (3, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 2), (3, 0));
     }
 
     #[test]
@@ -914,8 +1022,8 @@ mod tests {
         assert!(crater(&mut sim, &rules, (15, 15)));
         // Radius 11: the cell 11 east sinks, 12 east ramps back up, 13 east
         // keeps its ground.
-        assert_eq!(level_slope(&sim, 26, 15), (3, 0));
-        assert_eq!(level_slope(&sim, 28, 15), (4, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 26, 15), (3, 0));
+        assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 28, 15), (4, 0));
     }
 
     #[test]
@@ -933,12 +1041,26 @@ mod tests {
         let bytes = GameSnapshot::save(&sim, 0, 0, "crater", 0);
         let mut restored = GameSnapshot::load(&bytes).expect("load").sim;
         restored.restore_after_snapshot_load().expect("restore");
-        restored.rebuild_caches_after_load(pristine, Default::default(), &rules);
+        crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.resolved_terrain,
+            &restored.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
+            pristine,
+            Default::default(),
+            &rules,
+        );
         restored
             .restore_map_authority_after_snapshot_load(&rules, rules.overlay_registry(), None)
             .expect("map authority");
 
-        assert_eq!(level_slope(&restored, 5, 5), level_slope(&sim, 5, 5));
+        assert_eq!(
+            level_slope(restored.resolved_terrain.as_ref(), 5, 5),
+            level_slope(sim.resolved_terrain.as_ref(), 5, 5)
+        );
         assert_eq!(*restored.dynamic_terrain_cells, *sim.dynamic_terrain_cells);
         assert!(restored.terrain_dent.is_some());
         assert_eq!(*restored.terrain_dent, *sim.terrain_dent);

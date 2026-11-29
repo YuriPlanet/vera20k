@@ -13,6 +13,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rocking::{RockerImpulse, apply_rocker_impulse};
 use crate::sim::world::Simulation;
+use crate::sim::world::effective_shared_cell_dummy;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Ordering, sqrt_approx_f32,
 };
@@ -96,9 +97,11 @@ pub(super) fn apply(
     for x in center.0 - 3..=center.0 + 3 {
         for y in center.1 - 3..=center.1 + 3 {
             let Some(terrain) = world.resolved_terrain.as_ref() else {
-                world
-                    .effective_shared_cell_dummy()
-                    .stamp_coord(x as i16 as i32, y as i16 as i32);
+                effective_shared_cell_dummy(
+                    world.resolved_terrain.as_ref(),
+                    &world.shared_cell_dummy,
+                )
+                .stamp_coord(x as i16 as i32, y as i16 as i32);
                 continue;
             };
             let query = NativeCellQuery::canonical(terrain);
@@ -279,7 +282,7 @@ mod tests {
         for row in corpus["rows"].as_array().unwrap() {
             let input = &row["input"];
             let mut world = crate::sim::arena_fixture::rival_arena_with_size(&rules, 31, 64);
-            world.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut world.interner, &rules);
             world.resolve_type_handles(&rules);
             for cell in world
                 .resolved_terrain
@@ -424,7 +427,7 @@ mod tests {
         let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
         rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
         let mut world = crate::sim::arena_fixture::rival_arena_with_size(&rules, 17, 64);
-        world.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         Some((rules, world))
     }

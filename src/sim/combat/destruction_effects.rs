@@ -76,8 +76,16 @@ use crate::sim::rng::SimRng;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 use super::{ExplosionEffect, SmudgeSpawnRequest};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_grid;
 use crate::sim::world::cell_overlay;
+use crate::sim::world::house_is_human_player;
+use crate::sim::world::house_kind;
 
 /// `AnimClass` constructor `drawFlags` shared by death and SHP debris producers
 /// (`0x0073871E`, `0x00738854`, `0x00416660`, `0x00441A04`, `0x00441D01`,
@@ -173,7 +181,7 @@ impl Simulation {
         coord: AnimWorldCoord,
         anims: &mut Vec<ExplosionEffect>,
     ) -> Result<(), crate::util::native_x87::NativeX87Error> {
-        let native_unique_id = self.next_native_runtime_id();
+        let native_unique_id = next_native_runtime_id(&mut self.native_unique_ids);
         // The lookup matches the name in ASCII uppercase, on the stack.
         let config = name.and_then(|name| rules.art().anim_runtime_config(name));
         let mut draws = if let Some(config) = config {
@@ -223,7 +231,7 @@ impl Simulation {
             owner_house: None,
             death: Some(spawn),
         };
-        if super::world_receiver::callbacks_enabled(self) {
+        if super::world_receiver::callbacks_enabled(&self.receiver_fixture) {
             crate::sim::world::damage_consequences::admit_explosion_effect(self, rules, effect);
         } else {
             anims.push(effect);
@@ -286,7 +294,11 @@ impl Simulation {
                 killer,
                 tail,
             }) => {
-                let kind = self.ares_set_make_inf_owner(
+                let kind = ares_set_make_inf_owner(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.scenario_rng,
+                    &mut self.houses,
                     anim,
                     type_id,
                     invoker,
@@ -313,54 +325,60 @@ impl Simulation {
         }
         Some(anim)
     }
+}
 
-    /// Ares AnimTypeExt::SetMakeInfOwner (installed 1000A5F0), after the
-    /// anim's constructor: HouseExt::GetHouseKind (10021310) of the type's
-    /// `MakeInfantryOwner` with random allowed (one Scenario
-    /// `RandomRanged(0, houses - 1)` for `random`) and no default. A House it
-    /// finds becomes the anim's owner (`+0x180`), and for a `MakeInfantry=`
-    /// type its colour scheme's Convert the anim's remap (`+0xD4`). Answers
-    /// the type's `MakeInfantryOwner`.
-    pub(crate) fn ares_set_make_inf_owner(
-        &mut self,
-        anim: crate::sim::anim_class::AnimId,
-        type_id: InternedId,
-        invoker: Option<InternedId>,
-        victim: Option<InternedId>,
-        killer: Option<InternedId>,
-        rules: &RuleSet,
-    ) -> crate::rules::ares_warhead::HouseSelector {
-        use crate::rules::ares_warhead::HouseSelector;
-        let (selector, make_infantry) = self
-            .interner
-            .anim_type_config(type_id, rules)
-            .map_or((HouseSelector::Invoker, -1), |config| {
-                (config.ares_make_infantry_owner, config.make_infantry)
-            });
-        let order = self.houses.order();
-        let random_house = (selector == HouseSelector::Random && !order.is_empty()).then(|| {
-            let last = order.len() as i32 - 1;
-            let index = self.scenario_rng.next_range_i32_inclusive(0, last);
-            order.get(index as usize).copied()
+/// Ares AnimTypeExt::SetMakeInfOwner (installed 1000A5F0), after the
+/// anim's constructor: HouseExt::GetHouseKind (10021310) of the type's
+/// `MakeInfantryOwner` with random allowed (one Scenario
+/// `RandomRanged(0, houses - 1)` for `random`) and no default. A House it
+/// finds becomes the anim's owner (`+0x180`), and for a `MakeInfantry=`
+/// type its colour scheme's Convert the anim's remap (`+0xD4`). Answers
+/// the type's `MakeInfantryOwner`.
+pub(crate) fn ares_set_make_inf_owner(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    anim: crate::sim::anim_class::AnimId,
+    type_id: InternedId,
+    invoker: Option<InternedId>,
+    victim: Option<InternedId>,
+    killer: Option<InternedId>,
+    rules: &RuleSet,
+) -> crate::rules::ares_warhead::HouseSelector {
+    use crate::rules::ares_warhead::HouseSelector;
+    let (selector, make_infantry) = interner
+        .anim_type_config(type_id, rules)
+        .map_or((HouseSelector::Invoker, -1), |config| {
+            (config.ares_make_infantry_owner, config.make_infantry)
         });
-        let Some(house) = self.house_kind(
-            selector,
-            None,
-            invoker,
-            killer,
-            victim,
-            rules,
-            random_house.flatten(),
-        ) else {
-            return selector;
-        };
-        self.substrate.set_anim_owner_house(anim, house);
-        if make_infantry > -1 {
-            self.substrate.anims.set_anim_house_remap(anim, house);
-        }
-        selector
+    let order = houses.order();
+    let random_house = (selector == HouseSelector::Random && !order.is_empty()).then(|| {
+        let last = order.len() as i32 - 1;
+        let index = rng.next_range_i32_inclusive(0, last);
+        order.get(index as usize).copied()
+    });
+    let Some(house) = house_kind(
+        interner,
+        &*houses,
+        selector,
+        None,
+        invoker,
+        killer,
+        victim,
+        rules,
+        random_house.flatten(),
+    ) else {
+        return selector;
+    };
+    substrate.set_anim_owner_house(anim, house);
+    if make_infantry > -1 {
+        substrate.anims.set_anim_house_remap(anim, house);
     }
+    selector
+}
 
+impl Simulation {
     /// The shared low dropped-bomb water gate in Techno ReceiveDamage
     /// (`0x00702232..0x0070227B`), Unit (`0x00737E78..0x00737EBA`) and
     /// Infantry (`0x005181B5..0x00518200`). The bomb byte persists after
@@ -425,36 +443,44 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// The ship-sinking gate of the Unit NowDead block
-    /// (`UnitClass::ReceiveDamage @ 0x00737C90`, `0x00737DE2..0x00737E32`):
-    /// `Naval=` (`+0xCCE`), not `Underwater=` (`+0xD69`) or `Organic=`
-    /// (`+0xD97`), `Weight=` (`+0x370`) at least `ShipSinkingWeight=` (the
-    /// `FCOMP` skips on less or unordered), the unit's cell (`vt+0x1BC`) of
-    /// LandType water (`+0xEC == 2`), and not being warped (`+0x271`, set by
-    /// the Chronosphere at `0x0065F1F4` and the Teleport locomotor at
-    /// `0x00719579`/`0x007198DA`). Such a unit sinks and never reaches
-    /// `Death_Explosion`; `world::sinking` owns its retained lifetime. The shared
-    /// warp-in accessor reads both the Teleport and ChronoWarp state owners.
-    pub(crate) fn unit_sinks_on_death(&self, rules: &RuleSet, unit_id: u64) -> bool {
-        let Some(entity) = self.substrate.entities.get(unit_id) else {
-            return false;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return false;
-        };
-        object.naval
-            && !object.underwater
-            && !object.organic
-            && object.weight >= rules.general.ship_sinking_weight
-            && self.resolved_terrain.as_ref().is_some_and(|terrain| {
-                terrain
-                    .cell(entity.position.rx(), entity.position.ry())
-                    .is_some_and(|cell| cell.land_type == LandType::Water.as_index())
-            })
-            && !entity.is_warping_in()
-    }
+/// The ship-sinking gate of the Unit NowDead block
+/// (`UnitClass::ReceiveDamage @ 0x00737C90`, `0x00737DE2..0x00737E32`):
+/// `Naval=` (`+0xCCE`), not `Underwater=` (`+0xD69`) or `Organic=`
+/// (`+0xD97`), `Weight=` (`+0x370`) at least `ShipSinkingWeight=` (the
+/// `FCOMP` skips on less or unordered), the unit's cell (`vt+0x1BC`) of
+/// LandType water (`+0xEC == 2`), and not being warped (`+0x271`, set by
+/// the Chronosphere at `0x0065F1F4` and the Teleport locomotor at
+/// `0x00719579`/`0x007198DA`). Such a unit sinks and never reaches
+/// `Death_Explosion`; `world::sinking` owns its retained lifetime. The shared
+/// warp-in accessor reads both the Teleport and ChronoWarp state owners.
+pub(crate) fn unit_sinks_on_death(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    unit_id: u64,
+) -> bool {
+    let Some(entity) = entities.get(unit_id) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    object.naval
+        && !object.underwater
+        && !object.organic
+        && object.weight >= rules.general.ship_sinking_weight
+        && resolved_terrain.is_some_and(|terrain| {
+            terrain
+                .cell(entity.position.rx(), entity.position.ry())
+                .is_some_and(|cell| cell.land_type == LandType::Water.as_index())
+        })
+        && !entity.is_warping_in()
+}
 
+impl Simulation {
     /// `UnitClass::Death_Explosion @ 0x00738680`: one `Explosion=` anim and
     /// then one `DestroyAnim=` at the Location. Each Next pick (7386A7,
     /// 73881D) is followed by its actual Anim constructor, also when a crash
@@ -610,7 +636,7 @@ impl Simulation {
         // (`ReReveal(0, 0, 1, PlayerPtr)`).
         if object.reveal_to_all
             && (self.session.execution_topology().is_lockstep()
-                || !self.house_is_human_player(owner))
+                || !house_is_human_player(&self.session, &self.houses, owner))
         {
             //441718 excludes only this represented player's own building.
             self.rereveal_sight_to_current_house(building_id, rules, true);
@@ -620,7 +646,7 @@ impl Simulation {
         // Techno/contact deaths, before the centre mark. An empty per-type
         // DieSound selects the global, through750E20's copied-coordinate
         // pool (flags0), at Location+9C rather than the foundation centre.
-        if super::world_receiver::callbacks_enabled(self)
+        if super::world_receiver::callbacks_enabled(&self.receiver_fixture)
             && super::world_receiver::sound_enabled(self)
             && object.die_sounds.is_empty()
             && let Some(sound_id) = rules

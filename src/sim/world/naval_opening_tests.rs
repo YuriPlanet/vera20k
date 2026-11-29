@@ -7,6 +7,15 @@ use crate::rules::retail_ini_fixture::retail_battle_rules_for_map;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::world::command_schedule::available_local_command_slots;
+use crate::sim::world::command_schedule::issue_local_commands;
+use crate::sim::world::command_schedule::pending_command_snapshot;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::command_schedule::take_frame_commands_for_test;
+use crate::sim::world::rally_cell_input::factory_rally_cell_input;
+use crate::sim::world::rally_cell_input::initialize_naval_rally_point;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::{FrameEffects, PlacementEvidence};
 
 fn yard_fixture(rules: &RuleSet, name: &str, water: bool) -> (Simulation, u64) {
@@ -15,8 +24,8 @@ fn yard_fixture(rules: &RuleSet, name: &str, water: bool) -> (Simulation, u64) {
     } else {
         crate::sim::arena_fixture::rival_arena(rules, 17)
     };
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let id = sim
         .construct_object_limbo_at_height(
             name,
@@ -51,7 +60,16 @@ fn yard_fixture(rules: &RuleSet, name: &str, water: bool) -> (Simulation, u64) {
         sim.substrate.entities.get(id).unwrap().archive_target(),
         None
     );
-    assert!(sim.pending_command_snapshot().is_empty());
+    assert!(
+        pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        )
+        .is_empty()
+    );
     (sim, id)
 }
 
@@ -67,7 +85,16 @@ fn open(sim: &mut Simulation, id: u64, captured: bool, rules: &RuleSet) {
 }
 
 fn dispatch(sim: &mut Simulation, rules: &RuleSet) {
-    let commands = sim.take_frame_commands_for_test();
+    let commands = take_frame_commands_for_test(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    );
     for command in commands {
         let owner = sim.interner.resolve(command.owner).to_owned();
         assert!(sim.apply_command(&owner, &command.payload, Some(rules)));
@@ -86,7 +113,13 @@ fn retail_shipyard_opening_queues_a_quiet_default_rally_until_the_command_tail()
         let (mut sim, id) = yard_fixture(rules, name, true);
         let sounds = sim.sound_events.len();
         open(&mut sim, id, false, rules);
-        let pending = sim.pending_command_snapshot();
+        let pending = pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands,
+        );
         assert_eq!(pending.len(), 1, "{name}: opening publishes ARCHIVE");
         let Command::SetRally {
             rx,
@@ -113,15 +146,38 @@ fn retail_shipyard_opening_queues_a_quiet_default_rally_until_the_command_tail()
             sim.substrate.entities.get(id).unwrap().rally_cell(),
             Some(destination)
         );
-        assert!(sim.pending_command_snapshot().is_empty());
+        assert!(
+            pending_command_snapshot(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                &sim.pending_commands,
+                &sim.local_commands
+            )
+            .is_empty()
+        );
         open(&mut sim, id, false, rules);
         assert!(
-            sim.pending_command_snapshot().is_empty(),
+            pending_command_snapshot(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                &sim.pending_commands,
+                &sim.local_commands
+            )
+            .is_empty(),
             "ordinary repeated opening returns early"
         );
         open(&mut sim, id, true, rules);
         assert!(
-            sim.pending_command_snapshot().is_empty(),
+            pending_command_snapshot(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                &sim.pending_commands,
+                &sim.local_commands
+            )
+            .is_empty(),
             "capture retains an existing rally"
         );
     }
@@ -141,10 +197,29 @@ fn capture_without_a_rally_generates_one_but_land_factories_do_not() {
         .building_art
         .set_actually_placed_for_test(true);
     open(&mut sim, id, true, rules);
-    assert_eq!(sim.pending_command_snapshot().len(), 1);
+    assert_eq!(
+        pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        )
+        .len(),
+        1
+    );
     let (mut sim, id) = yard_fixture(rules, "GAWEAP", false);
     open(&mut sim, id, false, rules);
-    assert!(sim.pending_command_snapshot().is_empty());
+    assert!(
+        pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -173,8 +248,28 @@ fn a_captured_shipyard_replaces_the_previous_owners_rally_through_the_event_tail
     sim.change_owner_with_rules(id, owner, rules, None, &mut FrameEffects::default());
     assert_eq!(sim.entities().get(id).unwrap().owner(), owner);
     assert_eq!(sim.entities().get(id).unwrap().archive_target(), None);
-    assert_eq!(sim.pending_command_snapshot().len(), 1);
-    assert_eq!(sim.pending_command_snapshot()[0].owner, owner);
+    assert_eq!(
+        pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        )[0]
+        .owner,
+        owner
+    );
     dispatch(&mut sim, rules);
     let rally = sim.entities().get(id).unwrap().rally_cell();
     assert!(rally.is_some());
@@ -189,12 +284,34 @@ fn an_accepted_default_survives_capture_when_the_replacement_event_is_refused() 
     let rules = &retail.rules;
     let (mut sim, id) = yard_fixture(rules, "GAYARD", true);
     let old_owner = sim.entities().get(id).unwrap().owner();
-    let capacity = sim.available_local_command_slots();
+    let capacity = available_local_command_slots(
+        &sim.session,
+        &sim.houses,
+        &sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+    );
     let stop =
         crate::sim::command::CommandEnvelope::new(old_owner, 1, Command::Stop { entity_id: 999 });
-    assert!(sim.issue_local_commands(std::iter::repeat_n(stop, capacity - 1)));
+    assert!(issue_local_commands(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        std::iter::repeat_n(stop, capacity - 1)
+    ));
     open(&mut sim, id, false, rules);
-    let accepted = sim.pending_command_snapshot();
+    let accepted = pending_command_snapshot(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &sim.pending_commands,
+        &sim.local_commands,
+    );
     assert_eq!(accepted.len(), capacity);
     let expected = match accepted.last().unwrap().payload {
         Command::SetRally { rx, ry, .. } => Some((rx, ry)),
@@ -207,12 +324,27 @@ fn an_accepted_default_survives_capture_when_the_replacement_event_is_refused() 
         ));
     sim.change_owner_with_rules(id, new_owner, rules, None, &mut FrameEffects::default());
     assert_eq!(
-        sim.pending_command_snapshot(),
+        pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        ),
         accepted,
         "OutList refuses the replacement"
     );
     assert_eq!(sim.entities().get(id).unwrap().archive_target(), None);
-    for command in sim.take_frame_commands_for_test() {
+    for command in take_frame_commands_for_test(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    ) {
         let owner = sim.interner.resolve(command.owner).to_owned();
         let _ = sim.apply_command(&owner, &command.payload, Some(rules));
     }
@@ -228,26 +360,68 @@ fn naval_default_rally_obeys_outlist_saturation_and_recorded_replay() {
     let rules = &retail.rules;
     let (mut sim, id) = yard_fixture(rules, "GAYARD", true);
     let owner = sim.substrate.entities.get(id).unwrap().owner();
-    let capacity = sim.available_local_command_slots();
+    let capacity = available_local_command_slots(
+        &sim.session,
+        &sim.houses,
+        &sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+    );
     let stop =
         crate::sim::command::CommandEnvelope::new(owner, 1, Command::Stop { entity_id: 999 });
-    assert!(sim.issue_local_commands(std::iter::repeat_n(stop, capacity)));
+    assert!(issue_local_commands(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        std::iter::repeat_n(stop, capacity)
+    ));
     open(&mut sim, id, false, rules);
-    assert_eq!(sim.pending_command_snapshot().len(), capacity);
+    assert_eq!(
+        pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        )
+        .len(),
+        capacity
+    );
     assert_eq!(
         sim.substrate.entities.get(id).unwrap().archive_target(),
         None
     );
     let (mut live, id) = yard_fixture(rules, "GAYARD", true);
     open(&mut live, id, false, rules);
-    let recorded = live.take_frame_commands_for_test();
+    let recorded = take_frame_commands_for_test(
+        &live.substrate.entities,
+        &live.session,
+        &live.houses,
+        &mut live.pending_commands,
+        &mut live.local_commands,
+        &live.dispatch_reserved_slots,
+        &mut live.frame_command_admissions,
+        *live.replaying_recorded_commands,
+    );
     assert_eq!(recorded.len(), 1);
     let (mut replay, replay_id) = yard_fixture(rules, "GAYARD", true);
     assert_eq!(id, replay_id);
     let admitted = replay.take_due_replay_commands(recorded.clone());
     open(&mut replay, replay_id, false, rules);
     assert!(
-        replay.pending_command_snapshot().is_empty(),
+        pending_command_snapshot(
+            &replay.substrate.entities,
+            &replay.session,
+            &replay.houses,
+            &replay.pending_commands,
+            &replay.local_commands
+        )
+        .is_empty(),
         "replay must not regenerate accepted or dropped records"
     );
     for command in admitted {
@@ -345,7 +519,29 @@ fn default_rally_keeps_all_rng_streams_and_survives_a_pending_command_save() {
         sim.scenario_rng.logical_state(),
         sim.mapgen_rng.logical_state(),
     );
-    sim.initialize_naval_rally_point(id, rules);
+    initialize_naval_rally_point(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        id,
+        rules,
+    );
     assert_eq!(
         (
             sim.main_rng.logical_state(),
@@ -354,11 +550,26 @@ fn default_rally_keeps_all_rng_streams_and_survives_a_pending_command_save() {
         ),
         rng
     );
-    let pending = sim.pending_command_snapshot();
+    let pending = pending_command_snapshot(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &sim.pending_commands,
+        &sim.local_commands,
+    );
     assert_eq!(pending.len(), 1);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "naval arena", 0);
     let loaded = crate::sim::snapshot::GameSnapshot::load_unchecked(&bytes).unwrap();
-    assert_eq!(loaded.sim.pending_command_snapshot(), pending);
+    assert_eq!(
+        pending_command_snapshot(
+            &loaded.sim.substrate.entities,
+            &loaded.sim.session,
+            &loaded.sim.houses,
+            &loaded.sim.pending_commands,
+            &loaded.sim.local_commands
+        ),
+        pending
+    );
     assert_eq!(
         loaded.sim.entities().get(id).unwrap().archive_target(),
         None
@@ -377,11 +588,48 @@ fn a_failed_water_search_still_snaps_the_offset_null_cell() {
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
     // NPatch (#2953) refuses a naval yard's land rally cell; this native case
     // pins stock rules.
-    let expected = sim
-        .factory_rally_cell_input(id, (2, 2), rules)
-        .unwrap()
-        .unwrap();
-    sim.initialize_naval_rally_point(id, rules);
+    let expected = factory_rally_cell_input(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        id,
+        (2, 2),
+        rules,
+    )
+    .unwrap()
+    .unwrap();
+    initialize_naval_rally_point(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        id,
+        rules,
+    );
     dispatch(&mut sim, rules);
     assert_eq!(
         sim.substrate.entities.get(id).unwrap().archive_target(),
@@ -436,8 +684,36 @@ fn two_searches_and_event_birth_match_the_original_supplied_map_control() {
         *sim.playfield_bounds = Some(bounds());
         *sim.playfield_size_height = Some(8);
         sim.session.set_binary_frame_for_test(frame);
-        sim.initialize_naval_rally_point(1, &rules);
-        let pending = sim.pending_command_snapshot();
+        initialize_naval_rally_point(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+            1,
+            &rules,
+        );
+        let pending = pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands,
+        );
         // The (7,7) control cell is land in this fixture; stock accepts it.
         assert_eq!(pending.len(), usize::from(!zero_speeds), "frame {frame}");
         if !zero_speeds {

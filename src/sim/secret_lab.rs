@@ -7,6 +7,8 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::StringInterner;
@@ -237,7 +239,7 @@ mod tests {
         for name in earlier_names {
             sim.interner.intern(name);
         }
-        sim.intern_rule_type_ids(rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         let owner = sim.interner.intern("H");
         sim.houses
@@ -246,7 +248,7 @@ mod tests {
     }
 
     #[test]
-        fn secret_lab_assignment_matches_original_rewards_and_all_three_full_rng_states() {
+    fn secret_lab_assignment_matches_original_rewards_and_all_three_full_rng_states() {
         let corpus = native();
         for row in corpus["assignment"]
             .as_array()
@@ -508,7 +510,7 @@ mod tests {
         )))
         .unwrap();
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("H");
         let country = sim.interner.intern("C0");
@@ -557,13 +559,16 @@ mod tests {
         .len()
     }
 
-    fn boon(sim: &Simulation, lab: u64) -> Option<&str> {
-        sim.substrate
-            .entities
+    fn boon<'w>(
+        entities: &'w EntityStore,
+        interner: &'w StringInterner,
+        lab: u64,
+    ) -> Option<&'w str> {
+        entities
             .get(lab)
             .unwrap()
             .secret_lab_fallback()
-            .map(|(_, name)| sim.interner.resolve(name))
+            .map(|(_, name)| interner.resolve(name))
     }
 
     /// Stock Grand_Opening rolls no reward and Post_Map_Init's draw
@@ -576,7 +581,10 @@ mod tests {
         let lab = placed_limbo_lab(&mut sim, &rules);
         let ares = rules.ares_form();
         assert_eq!(open(&mut sim, &rules, lab, false), usize::from(ares));
-        assert_eq!(boon(&sim, lab).is_some(), ares);
+        assert_eq!(
+            boon(&sim.substrate.entities, &sim.interner, lab).is_some(),
+            ares
+        );
         let mut expected = sim.scenario_rng.clone();
         let pick = ["OK", "TANK"][expected.next_range_u32_inclusive(0, 1) as usize];
         let ((), draws) = trace_draws(|| {
@@ -588,7 +596,10 @@ mod tests {
             )
         });
         assert_eq!(draws.len(), 1);
-        assert_eq!(boon(&sim, lab), Some(pick));
+        assert_eq!(
+            boon(&sim.substrate.entities, &sim.interner, lab),
+            Some(pick)
+        );
     }
 
     /// AddToOptions (10011340) keeps the PossibleBoons its owner's Country
@@ -607,7 +618,10 @@ mod tests {
         let mut expected = sim.scenario_rng.clone();
         let pick = ["OK", "RH"][expected.next_range_u32_inclusive(0, 1) as usize];
         assert_eq!(open(&mut sim, &rules, lab, false), 1);
-        assert_eq!(boon(&sim, lab), Some(pick));
+        assert_eq!(
+            boon(&sim.substrate.entities, &sim.interner, lab),
+            Some(pick)
+        );
         assert_eq!(
             sim.scenario_rng.native_state_hex(),
             expected.native_state_hex()

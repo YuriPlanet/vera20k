@@ -142,14 +142,27 @@ impl Simulation {
     /// The existing Techno+324 link, including its native dying/deferred
     /// interval. Readers must not reconstruct it from the Wave registry.
     pub fn active_wave_id(&self, owner_id: u64) -> Option<u64> {
-        self.active_wave_links.get(&owner_id).copied()
+        active_wave_id(&self.active_wave_links, owner_id)
     }
+}
 
-    pub(crate) fn clear_active_wave_link(&mut self, wave_id: u64) {
-        self.active_wave_links
-            .retain(|_, linked_wave_id| *linked_wave_id != wave_id);
-    }
+/// The existing Techno+324 link, including its native dying/deferred
+/// interval. Readers must not reconstruct it from the Wave registry.
+pub fn active_wave_id(
+    active_wave_links: &std::collections::BTreeMap<u64, u64>,
+    owner_id: u64,
+) -> Option<u64> {
+    active_wave_links.get(&owner_id).copied()
+}
 
+pub(crate) fn clear_active_wave_link(
+    active_wave_links: &mut std::collections::BTreeMap<u64, u64>,
+    wave_id: u64,
+) {
+    active_wave_links.retain(|_, linked_wave_id| *linked_wave_id != wave_id);
+}
+
+impl Simulation {
     /// `overlay_registry` reaches the range query an Ares Magnetron asks.
     pub(crate) fn wave_update_context(
         &self,
@@ -159,7 +172,7 @@ impl Simulation {
         use crate::sim::combat::TargetKind;
         use crate::sim::projectile::ProjectileCoord;
         let ares_weapon = if rules.ares() {
-            self.ares_wave_weapon(wave, rules)
+            ares_wave_weapon(&self.interner, wave, rules)
         } else {
             None
         };
@@ -191,7 +204,11 @@ impl Simulation {
             let burst_index = (entity.seldom.weapon_burst.index() & 1) as u8;
             Some(
                 crate::sim::combat::fire_coord::fire_coordinate(
-                    self,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     rules,
                     &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
                     object,
@@ -215,7 +232,12 @@ impl Simulation {
                 )
                 .map(|coords| ProjectileCoord::new(coords.x, coords.y, coords.z))
             }
-            Some(TargetKind::Cell(rx, ry)) => Some(self.wave_cell_target_position(rx, ry)),
+            Some(TargetKind::Cell(rx, ry)) => Some(wave_cell_target_position(
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                rx,
+                ry,
+            )),
             None => None,
         };
         let target_is_unit = match wave.target_ref() {
@@ -325,8 +347,18 @@ impl Simulation {
         wave: &crate::sim::wave::Wave,
         rules: &'r RuleSet,
     ) -> Option<&'r crate::rules::weapon_type::WeaponType> {
-        rules.weapon(self.interner.resolve(wave.ares_weapon()?))
+        ares_wave_weapon(&self.interner, wave, rules)
     }
+}
+
+/// The weapon CreateWave (Ares.dll 10055160) registered in WaveExt for
+/// `wave`; every hooked wave reads it. `None` for a wave without one.
+pub fn ares_wave_weapon<'r>(
+    interner: &StringInterner,
+    wave: &crate::sim::wave::Wave,
+    rules: &'r RuleSet,
+) -> Option<&'r crate::rules::weapon_type::WeaponType> {
+    rules.weapon(interner.resolve(wave.ares_weapon()?))
 }
 
 impl Simulation {
@@ -386,30 +418,60 @@ impl Simulation {
             ) {
                 return;
             }
-            sim.mission_host_promote(id, now, rules);
+            mission_host_promote(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                now,
+                rules,
+            );
             sim.substrate.aircraft_ammo_after_commence(id);
         });
     }
+}
 
-    /// The post-movement Ready-to-Commence checkpoint for one object, called
-    /// immediately after that object's own locomotion. This is the second
-    /// checkpoint for Unit/Infantry and the sole checkpoint for Aircraft.
-    pub(crate) fn object_ai_post_movement_promote_one(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.death.is_dying()
-            || !matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            )
-        {
-            return;
-        }
-        self.mission_host_promote(id, self.session.binary_frame(), rules);
-        self.substrate.aircraft_ammo_after_commence(id);
+/// The post-movement Ready-to-Commence checkpoint for one object, called
+/// immediately after that object's own locomotion. This is the second
+/// checkpoint for Unit/Infantry and the sole checkpoint for Aircraft.
+pub(crate) fn object_ai_post_movement_promote_one(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if entity.death.is_dying()
+        || !matches!(
+            entity.category(),
+            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+        )
+    {
+        return;
     }
+    mission_host_promote(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        binary_frame,
+        rules,
+    );
+    substrate.aircraft_ammo_after_commence(id);
+}
 
+impl Simulation {
     /// `BounceClass::Update @ 0x00439B00` for an `AnimClass` chunk's body over
     /// the live terrain. A body that leaves the verified x87 domain lands.
     pub(crate) fn anim_bounce_update(
@@ -442,7 +504,22 @@ impl Simulation {
         // BulletClass::AI opens with ObjectClass::AI, which Ares'
         // `ObjectClass_Update_AlphaLight` (`0x005F3E70`, `10047730`) heads.
         if rules.ares() {
-            self.update_alpha_shape(id, ObjectKind::Projectile, rules);
+            update_alpha_shape(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                &self.substrate.voxel_anims,
+                &self.substrate.particle_systems,
+                &self.interner,
+                &self.terrain_objects,
+                &self.projectiles,
+                self.resolved_terrain.as_ref(),
+                &self.power_states,
+                &mut self.alpha_shapes,
+                self.session.binary_frame(),
+                id,
+                ObjectKind::Projectile,
+                rules,
+            );
         }
         // Ares hook 46670F (1001AC10), at the wait test (0x0046670F).
         if rules.ares()
@@ -453,7 +530,12 @@ impl Simulation {
                 .warhead_type(bullet.payload().warhead, rules)
                 .and_then(|warhead| warhead.ares_rules())
                 .is_some_and(|ares| ares.combat().pre_impact_anim_moves())
-            && let Some(at) = self.anim_absolute_coord(anim)
+            && let Some(at) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                anim,
+            )
         {
             let target = crate::sim::projectile::ProjectileTarget::looked_up_cell(
                 self.resolved_terrain.as_ref(),
@@ -500,8 +582,11 @@ impl Simulation {
         // `Launch` path, asked here, after the head, the Trailer, target
         // resolution and the frame fuse, before the candidate step. The
         // handler only reads, so nothing moves between this and the flight.
-        let module_motion = if self.module_flight_active() {
-            let shared_cell_dummy = self.effective_shared_cell_dummy();
+        let module_motion = if module_flight_active(&self.trigger_runtime, &self.ext_modules) {
+            let shared_cell_dummy = effective_shared_cell_dummy(
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+            );
             let reaches = {
                 let world = super::projectile_collision::ProjectileCollisionWorld {
                     terrain: self.resolved_terrain.as_ref(),
@@ -559,7 +644,8 @@ impl Simulation {
             _ => false,
         };
         let binary_frame = self.session.binary_frame();
-        let shared_cell_dummy = self.effective_shared_cell_dummy();
+        let shared_cell_dummy =
+            effective_shared_cell_dummy(self.resolved_terrain.as_ref(), &self.shared_cell_dummy);
         let terrain = self.resolved_terrain.as_ref();
         let overlay_grid = self.overlay_grid.as_ref();
         let occupancy = &self.substrate.occupancy;
@@ -648,10 +734,13 @@ impl Simulation {
         // the cells of its previous update, whatever its type; the update and
         // lifecycle follow with the post-damage world.
         if rules.ares()
-            && let Some(request) = self
-                .ares_wave_weapon(self.waves.get(id).expect("represented Wave"), rules)
-                .filter(|weapon| weapon.ambient_damage != 0)
-                .and_then(|_| self.waves.ares_damage_request(id))
+            && let Some(request) = ares_wave_weapon(
+                &self.interner,
+                self.waves.get(id).expect("represented Wave"),
+                rules,
+            )
+            .filter(|weapon| weapon.ambient_damage != 0)
+            .and_then(|_| self.waves.ares_damage_request(id))
         {
             self.commit_logic_wave_damage_request(
                 rules,
@@ -709,7 +798,7 @@ impl Simulation {
         // Fade-terminal UnInit dispatches exact pointer expiry before the
         // stale AI-20 cell vector is damaged on AI-21.
         if result.uninitialized {
-            self.clear_active_wave_link(id);
+            clear_active_wave_link(&mut self.active_wave_links, id);
         }
         if let Some(request) = request {
             self.commit_logic_wave_damage_request(
@@ -740,7 +829,19 @@ impl Simulation {
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
         let mut outcome = ObjectAiOutcome::visited();
-        let kind = self.classify_object(id);
+        let kind = classify_object(
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.terrain_objects,
+            &self.projectiles,
+            &self.waves,
+            self.smudge_grid.as_ref(),
+            id,
+        );
         // These kinds' whole turn is this dispatch.
         let _area = {
             use crate::sim::frame_profile::{area, phase};
@@ -807,7 +908,22 @@ impl Simulation {
                 // (`0x0071C738`), whose entry Ares hooks
                 // (`ObjectClass_Update_AlphaLight`).
                 if rules.ares() {
-                    self.update_alpha_shape(id, ObjectKind::Terrain, rules);
+                    update_alpha_shape(
+                        &self.substrate.entities,
+                        &self.substrate.anims,
+                        &self.substrate.voxel_anims,
+                        &self.substrate.particle_systems,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.projectiles,
+                        self.resolved_terrain.as_ref(),
+                        &self.power_states,
+                        &mut self.alpha_shapes,
+                        self.session.binary_frame(),
+                        id,
+                        ObjectKind::Terrain,
+                        rules,
+                    );
                 }
                 self.object_ai_sounds(id, rules, &mut ctx.effects);
                 if let Err(error) = crate::sim::terrain_spawn::tick_terrain_object_ai(
@@ -1055,7 +1171,13 @@ fn techno_ai_shell(
     let mut turret_rotate_sample = false;
     if category == EntityCategory::Structure {
         sim.update_building_damage_fire(id, rules);
-        turret_rotate_sample = sim.sample_building_turret_rotation(id, rules);
+        turret_rotate_sample = sample_building_turret_rotation(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            id,
+            rules,
+        );
     }
     // A quiet unit is neither warped nor warping (`world::quiet_units`).
     // `quiet` is the mark the caller read with the entity: only an Aircraft
@@ -1106,7 +1228,14 @@ fn techno_ai_shell(
     {
         // OnEarlyUpdate runs UpdateShield first, after the leaf's freeze and
         // death returns. A thawed object can reach it with an erase head.
-        crate::sim::shield::tick(sim, id, rules);
+        crate::sim::shield::tick(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            id,
+            rules,
+        );
         sim.apply_mind_control_range_limit(id, rules, ctx.overlay_registry, &mut ctx.effects);
     }
     // Techno6F9F6E..9F precedes veterancy promotion, missions and acquisition for every
@@ -1171,7 +1300,15 @@ fn techno_ai_shell(
             // update) and43FD2C ProduceCash precede the shared Techno call
             // at43FE56. A yellow-crossing selfheal must not retire damage
             // fire one native frame early.
-            crate::sim::credit_income::produce_cash_step(sim, id, rules);
+            crate::sim::credit_income::produce_cash_step(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.houses,
+                &sim.power_states,
+                sim.session.binary_frame(),
+                id,
+                rules,
+            );
             // UpdateAnimation's depot raise (`0x00450A86..0x00450B34`) runs
             // just before its InfantryAbsorb block (`0x00450B34`).
             sim.update_depot_raise_anim(id, rules);
@@ -1471,7 +1608,33 @@ mod mirage_disguise_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::bridge_test_evidence;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::anim_class::anim_absolute_coord;
+use crate::sim::ext_modules::projectiles::module_flight_active;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::world::alpha_shape::update_alpha_shape;
+use crate::sim::world::lifecycle::classify_object;
+use crate::sim::world::sim_combat_commit::wave_cell_target_position;
 use crate::sim::world::sim_map_services::map_size_diamond;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
+use crate::sim::world::turret_rotate_sound::sample_building_turret_rotation;
+pub(crate) use building_missions::ares_prism_breaks_support;
+pub(crate) use building_missions::ares_prism_change_owner;
+pub(crate) use building_missions::ares_prism_shot_damage_add;
+pub(crate) use common_body::object_seen_by;
+#[cfg(test)]
+pub(crate) use mission_handlers::infantry_idle_guard_pick_for_test;
+pub(crate) use scan_batch::batch_target_scans;
+pub(in crate::sim::world) use scan_batch::batched_scan_objects;
+pub(in crate::sim::world) use scan_batch::batched_scans;
+#[cfg(test)]
+pub(crate) use scan_batch::batched_scans_used;
+pub(crate) use scan_batch::finish_batched_scans;
+pub(in crate::sim::world) use scan_batch::install_scan_answers;
+pub(crate) use scan_batch::note_disguise_blink_started;
+pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/promotion_sound_tests.rs"]

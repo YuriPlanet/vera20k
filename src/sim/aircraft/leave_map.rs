@@ -14,9 +14,16 @@
 //! supplies Trailer, but authored fixed-ART values reach that producer.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
@@ -108,47 +115,65 @@ impl Simulation {
                 self.playfield_bounds(),
                 terrain,
             );
-        if (passes_playfield && self.map_cell_in_bounds(cell)) || !self.aircraft_may_leave_map(id) {
+        if (passes_playfield
+            && map_cell_in_bounds(self.playfield_bounds(), self.playfield_size_height(), cell))
+            || !aircraft_may_leave_map(
+                self.playfield_bounds(),
+                &self.substrate.entities,
+                &self.terrain_objects,
+                &self.session,
+                &self.team_script_vm,
+                self.resolved_terrain.as_ref(),
+                id,
+            )
+        {
             return false;
         }
         self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
         true
     }
+}
 
-    /// `AircraftClass @ 0x0041B890` (vtable `+0x4DC`): whether an aircraft
-    /// outside the map may go. Its Target (`+0x2B4`) must be NULL or its
-    /// current mission (`+0xAC`) Spyplane Overfly; it must have been in the
-    /// playfield (`+0x3D5`); its mission (`Get_Mission`, vt+0x184) must not
-    /// be either paradrop mission; then a team member (`+0x5D4`) asks its
-    /// team (`0x006EC300`), any other the mission-only latch (`+0x3D4`).
-    ///
-    /// The shared Team6EC300 owner reads the Scenario waypoint and its
-    /// mode1 height-aware playfield gate, including the early cursor exits.
-    pub(crate) fn aircraft_may_leave_map(&self, id: u64) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let target = crate::sim::combat::target_present(entity.attack_target.target(), self);
-        if target && entity.mission.current() != MissionId::from_known(MissionType::SpyplaneOverfly)
-        {
-            return false;
+/// `AircraftClass @ 0x0041B890` (vtable `+0x4DC`): whether an aircraft
+/// outside the map may go. Its Target (`+0x2B4`) must be NULL or its
+/// current mission (`+0xAC`) Spyplane Overfly; it must have been in the
+/// playfield (`+0x3D5`); its mission (`Get_Mission`, vt+0x184) must not
+/// be either paradrop mission; then a team member (`+0x5D4`) asks its
+/// team (`0x006EC300`), any other the mission-only latch (`+0x3D4`).
+///
+/// The shared Team6EC300 owner reads the Scenario waypoint and its
+/// mode1 height-aware playfield gate, including the early cursor exits.
+pub(crate) fn aircraft_may_leave_map(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let target = crate::sim::combat::target_present(
+        entity.attack_target.target(),
+        entities,
+        terrain_objects,
+    );
+    if target && entity.mission.current() != MissionId::from_known(MissionType::SpyplaneOverfly) {
+        return false;
+    }
+    let mission = entity.mission.effective();
+    if !entity.in_playfield()
+        || mission == MissionId::from_known(MissionType::ParadropApproach)
+        || mission == MissionId::from_known(MissionType::ParadropOverfly)
+    {
+        return false;
+    }
+    match teams.team_of(id) {
+        Some(_) => {
+            member_team_is_moving_outside_playfield(playfield_bounds, session, teams, terrain, id)
         }
-        let mission = entity.mission.effective();
-        if !entity.in_playfield()
-            || mission == MissionId::from_known(MissionType::ParadropApproach)
-            || mission == MissionId::from_known(MissionType::ParadropOverfly)
-        {
-            return false;
-        }
-        match self.team_script_vm.team_of(id) {
-            Some(_) => member_team_is_moving_outside_playfield(
-                self.playfield_bounds(),
-                &self.session,
-                &self.team_script_vm,
-                self.resolved_terrain.as_ref(),
-                id,
-            ),
-            None => entity.is_mission_only(),
-        }
+        None => entity.is_mission_only(),
     }
 }

@@ -520,8 +520,14 @@ impl Simulation {
             .attack_target
             .target()
             .is_none_or(|target| crate::sim::world::can_fire_at(self, rules, id, target, slot));
-        if crate::sim::world::weapon_at_index(self, rules, id, slot)
-            .is_none_or(|weapon| weapon.area_fire)
+        if crate::sim::world::weapon_at_index(
+            &self.substrate.entities,
+            &self.interner,
+            rules,
+            id,
+            slot,
+        )
+        .is_none_or(|weapon| weapon.area_fire)
         {
             return;
         }
@@ -706,7 +712,10 @@ impl Simulation {
             )
             .ok_or("Approach CanFireAt coordinate failed")?,
             (Some(_), None) => combat::can_fire_at_target_in_query(
-                self,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
                 rules,
                 &self.interner,
                 id,
@@ -909,7 +918,14 @@ impl Simulation {
         let _ = if let Some(identity) = identity {
             in_range::native_cell_range_coords(identity, &cells)
         } else {
-            in_range::resolve_target_coords_3d(&target, self, rules, &self.interner, &cells)
+            in_range::resolve_target_coords_3d(
+                &target,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                rules,
+                &self.interner,
+                &cells,
+            )
         }
         .ok_or("Approach target surface failed")?;
         // VERA: preserve every native ring (including CloseRange infantry spot RNG)
@@ -1370,7 +1386,8 @@ impl Simulation {
                 weapon,
                 rules,
                 &self.interner,
-                self,
+                &self.substrate.entities,
+                &self.terrain_objects,
                 &cells,
                 &combat::line_of_fire::LineOfFireInputs {
                     overlay_grid: self.overlay_grid.as_ref(),

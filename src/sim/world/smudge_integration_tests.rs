@@ -12,8 +12,12 @@
 //! purely about determinism + serialization, so the simpler seeding is enough.
 
 use super::Simulation;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::smudge_grid::{SmudgeCell, SmudgeGrid};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::time_warp::trigger_clear_all_smudges;
 
 /// SmudgeRead6B56D0 retains signed dimensions; CanPlace6B5F80 and Place6B6080
 /// skip empty loops while the ordinary constructor/UnInit still run.
@@ -51,7 +55,9 @@ fn signed_empty_smudge_footprints_still_construct_on_an_occupied_cell() {
         *sim.native_unique_ids_mut_for_test() =
             Some(NativeUniqueIdCursor::for_synthetic_simulation());
         let rng = sim.scenario_rng.native_state_hex();
-        let dummy = sim.effective_shared_cell_dummy().snapshot();
+        let dummy =
+            effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
+                .snapshot();
         sim.commit_smudge_request_inline(
             &rules,
             Some(rules.overlay_registry()),
@@ -79,10 +85,17 @@ fn signed_empty_smudge_footprints_still_construct_on_an_occupied_cell() {
         );
         assert_eq!(objects[0].1.type_id(), selected);
         assert!(!objects[0].1.object_alive() && objects[0].1.in_limbo());
-        assert_eq!(sim.native_identity_cursor(), Some(1));
+        assert_eq!(
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
+            Some(1)
+        );
         assert_eq!(marks.iter_occupied().count(), 1);
         assert_eq!(*marks.cell(10, 10), occupied);
-        assert_eq!(sim.effective_shared_cell_dummy().snapshot(), dummy);
+        assert_eq!(
+            effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
+                .snapshot(),
+            dummy
+        );
         assert_eq!(sim.scenario_rng.native_state_hex(), rng);
     }
 }
@@ -320,7 +333,17 @@ fn action118_matches_original_smudge_fields_dummy_and_first_null_controls() {
         }
         let _ = grid.drain_dirty();
         *sim.smudge_grid = Some(grid);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
         sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
             theater: "TEMPERATE".into(),
             fill: "Clear".into(),
@@ -333,7 +356,19 @@ fn action118_matches_original_smudge_fields_dummy_and_first_null_controls() {
             local_height: 4,
         });
         let rng_before = sim.scenario_rng.native_state_hex();
-        assert!(sim.trigger_clear_all_smudges(&rules), "{}", row["name"]);
+        assert!(
+            trigger_clear_all_smudges(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.resolved_terrain.as_ref(),
+                &mut sim.native_allocated_cell_cursor,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &rules
+            ),
+            "{}",
+            row["name"]
+        );
         assert_eq!(sim.scenario_rng.native_state_hex(), rng_before);
         assert_eq!(row["returned"], 1);
         assert_eq!(row["rng_unchanged"], true);

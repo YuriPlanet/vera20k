@@ -6,6 +6,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::scenario_session::{ScenarioLightingProfile, ScenarioLightingState};
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 fn native() -> &'static Value {
@@ -134,7 +135,7 @@ fn retail_transylv_ambient_action_reaches_native_fade_and_large_flash_request() 
         .unwrap()
         .into_parts();
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_lighting_for_test(ScenarioLightingState::from_map(

@@ -3,255 +3,281 @@
 //! FogState owns stamps, live draw suppression and immutable records. The
 //! live object keeps simulating; only a later reveal removes its saved image.
 
-use super::{Simulation, UninitContext};
+#[cfg(all(test, tests_sim_world_c_o))]
+use super::Simulation;
+use super::UninitContext;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::{CellObjectMember, entity_occupancy_cells};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::vision::{FoggedDrawKind, FoggedDrawRecord, FrozenBuilding};
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LifecycleOutput;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::cell_content::next_cell_object;
+use crate::sim::world::world_commands::object_deselect;
 
-impl Simulation {
-    /// `CellClass::FogCell @ 0x00486A70`: eight height-admitted diagonal
-    /// cells; stamp before visiting the ground list, so IsAllFogged457A10
-    /// freezes a building only after its entire foundation has been stamped.
-    pub(crate) fn fog_cell(
-        &mut self,
-        viewer: InternedId,
-        cell: (u16, u16),
-        mut context: UninitContext<'_>,
-    ) {
-        if !self.session.game_options().fog_of_war {
-            return;
-        }
-        for rung in 0..8i16 {
-            let candidate = {
-                let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref()) else {
-                    return;
-                };
-                let cells = NativeCellQuery::canonical(terrain);
-                let identity = cells.lookup((
-                    (cell.0 as i16).wrapping_add(rung),
-                    (cell.1 as i16).wrapping_add(rung),
-                ));
-                let level = i16::from(cells.ground_fields(identity).0 as i8);
-                if level < 2 * rung - 1 || level > 2 * rung + 1 {
-                    continue;
-                }
-                let coord = cells.coord(identity);
-                let candidate = (coord.0 as u16, coord.1 as u16);
-                if self
-                    .fog
-                    .is_cell_object_fogged(viewer, candidate, Some(&cells))
-                {
-                    continue;
-                }
-                self.fog
-                    .set_cell_object_fogged(viewer, candidate, Some(&cells), true);
-                candidate
+/// `CellClass::FogCell @ 0x00486A70`: eight height-admitted diagonal
+/// cells; stamp before visiting the ground list, so IsAllFogged457A10
+/// freezes a building only after its entire foundation has been stamped.
+pub(crate) fn fog_cell(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    anims: &AnimStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    viewer: InternedId,
+    cell: (u16, u16),
+    mut context: UninitContext<'_>,
+) {
+    if !session.game_options().fog_of_war {
+        return;
+    }
+    for rung in 0..8i16 {
+        let candidate = {
+            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+                return;
             };
-            let mut member = cell_objects(
-                &self.substrate.occupancy,
-                &self.terrain_objects,
-                candidate,
-                MovementLayer::Ground,
-            )
-            .next();
-            while let Some(current) = member {
-                if let CellObjectMember::Entity(id) = current {
-                    match self
-                        .substrate
-                        .entities
-                        .get(id)
-                        .map(|entity| entity.category())
-                    {
-                        Some(EntityCategory::Structure) => {
-                            self.freeze_building_in_fog(viewer, id, true, context.reborrow());
-                        }
-                        Some(
-                            EntityCategory::Infantry
-                            | EntityCategory::Unit
-                            | EntityCategory::Aircraft,
-                        ) => {
-                            self.deselect_fogged_object(viewer, id);
-                        }
-                        _ => {}
+            let cells = NativeCellQuery::canonical(terrain);
+            let identity = cells.lookup((
+                (cell.0 as i16).wrapping_add(rung),
+                (cell.1 as i16).wrapping_add(rung),
+            ));
+            let level = i16::from(cells.ground_fields(identity).0 as i8);
+            if level < 2 * rung - 1 || level > 2 * rung + 1 {
+                continue;
+            }
+            let coord = cells.coord(identity);
+            let candidate = (coord.0 as u16, coord.1 as u16);
+            if fog.is_cell_object_fogged(viewer, candidate, Some(&cells)) {
+                continue;
+            }
+            fog.set_cell_object_fogged(viewer, candidate, Some(&cells), true);
+            candidate
+        };
+        let mut member =
+            cell_objects(occupancy, terrain_objects, candidate, MovementLayer::Ground).next();
+        while let Some(current) = member {
+            if let CellObjectMember::Entity(id) = current {
+                match entities.get(id).map(|entity| entity.category()) {
+                    Some(EntityCategory::Structure) => {
+                        freeze_building_in_fog(
+                            entities,
+                            anims,
+                            interner,
+                            type_tech_levels,
+                            session,
+                            fog,
+                            lifecycle_outputs,
+                            resolved_terrain,
+                            viewer,
+                            id,
+                            true,
+                            context.reborrow(),
+                        );
+                    }
+                    Some(
+                        EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft,
+                    ) => {
+                        deselect_fogged_object(entities, session, lifecycle_outputs, viewer, id);
+                    }
+                    _ => {}
+                }
+            }
+            // FogCell486BA4 reads NextObject after the virtual call.
+            member = next_cell_object(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                &*entities,
+                terrain_objects,
+                resolved_terrain,
+                current,
+            );
+        }
+    }
+}
+
+/// `BuildingClass::FreezeInFog @ 0x00457AA0`, with IsAllFogged457A10's
+/// admission. All foundation vectors share one record; no RNG or object
+/// ID allocation occurs in FoggedObject4D0EF0.
+pub(super) fn freeze_building_in_fog(
+    entities: &mut EntityStore,
+    anims: &AnimStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    viewer: InternedId,
+    id: u64,
+    visible: bool,
+    context: UninitContext<'_>,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let footprint = entity_occupancy_cells(entity);
+    let Some(terrain) = context.terrain().or(resolved_terrain) else {
+        return;
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    if !footprint
+        .iter()
+        .all(|&cell| fog.is_cell_object_fogged(viewer, cell, Some(&cells)))
+    {
+        return;
+    }
+    let rules = context.rules();
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let location = position_world_coord(&entity.position);
+    let origin = cells.lookup_world(location.x, location.y);
+    let slots = *entity.building_art.anim_slots();
+    let mut records = vec![FoggedDrawRecord {
+        kind: FoggedDrawKind::Building,
+        type_ref: entity.type_ref(),
+        frame: crate::sim::building_art::current_body_frame(
+            entity,
+            object,
+            rules,
+            type_tech_levels.get(object),
+        ),
+        no_zshape: object.firestorm_wall
+            || (object.laser_fence && matches!(entity.building_body_state(), Some(8 | 12))),
+        z_adjust: 0,
+    }];
+    for anim in slots.into_iter().flatten().filter_map(|id| anims.get(id)) {
+        let start = rules
+            .art()
+            .anim_runtime_config(interner.resolve(anim.type_id()))
+            .map_or(0, |config| config.start);
+        records.push(FoggedDrawRecord {
+            kind: FoggedDrawKind::Animation,
+            type_ref: anim.type_id(),
+            frame: anim.runtime().current_frame.wrapping_add(start),
+            no_zshape: false,
+            z_adjust: anim.z_adjust(),
+        });
+    }
+    let drawing = FrozenBuilding {
+        owner: entity.owner(),
+        location,
+        level: i32::from(cells.ground_fields(origin).0 as i8),
+        // FogCell486B5A calls virtual80 (Is1x1WithUndeploy), then
+        // 486B68 hides a building faded out (+6ED == 15).
+        visible: visible && !object.is_1x1_with_undeploy() && entity.building_cloak_stage() != 15,
+        records,
+    };
+    deselect_fogged_object(entities, session, lifecycle_outputs, viewer, id);
+    fog.set_object_fogged(viewer, id, true);
+    for anim in slots.into_iter().flatten() {
+        fog.set_object_fogged(viewer, anim, true);
+    }
+    fog.insert_frozen_building(viewer, id, footprint, drawing);
+}
+
+/// `CellClass::CleanFog @ 0x00486BF0` visits seven diagonals (unlike
+/// FogCell's eight), clears their stamp and deletes shared snapshots in
+/// reverse cell-vector order through ClearFoggedObjects486C50.
+pub(crate) fn clean_fog(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    viewer: InternedId,
+    cell: (u16, u16),
+    context: UninitContext<'_>,
+) {
+    // Native reveal callers admit CleanFog only for Scenario FogOfWar.
+    if !session.game_options().fog_of_war {
+        return;
+    }
+    fog.note_shared_write();
+    for rung in 0..7i16 {
+        let candidate = {
+            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+                return;
+            };
+            let cells = NativeCellQuery::canonical(terrain);
+            let identity = cells.lookup((
+                (cell.0 as i16).wrapping_add(rung),
+                (cell.1 as i16).wrapping_add(rung),
+            ));
+            let level = i16::from(cells.ground_fields(identity).0 as i8);
+            if level < 2 * rung - 1 || level > 2 * rung + 1 {
+                continue;
+            }
+            let coord = cells.coord(identity);
+            let candidate = (coord.0 as u16, coord.1 as u16);
+            fog.set_cell_object_fogged(viewer, candidate, Some(&cells), false);
+            candidate
+        };
+        for record in fog.clear_fogged_objects_at(viewer, candidate.0, candidate.1) {
+            let Some(drawing) = record.drawing else {
+                continue;
+            };
+            // FoggedObject destructor4D17D2 looks up the CURRENT ground
+            // building at saved XYZ. It never follows the old source ID.
+            let current = {
+                let terrain = context.terrain().or(resolved_terrain).unwrap();
+                let cells = NativeCellQuery::canonical(terrain);
+                let identity = cells.lookup_world(drawing.location.x, drawing.location.y);
+                let coord = cells.coord(identity);
+                occupancy.first_building_on_layer(
+                    coord.0 as u16,
+                    coord.1 as u16,
+                    MovementLayer::Ground,
+                )
+            };
+            if let Some(id) = current {
+                fog.set_object_fogged(viewer, id, false);
+                if let Some(entity) = entities.get(id) {
+                    for anim in entity.building_art.anim_slots().iter().flatten() {
+                        fog.set_object_fogged(viewer, *anim, false);
                     }
                 }
-                // FogCell486BA4 reads NextObject after the virtual call.
-                member = next_cell_object(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                    current,
-                );
             }
         }
     }
+}
 
-    /// `BuildingClass::FreezeInFog @ 0x00457AA0`, with IsAllFogged457A10's
-    /// admission. All foundation vectors share one record; no RNG or object
-    /// ID allocation occurs in FoggedObject4D0EF0.
-    pub(super) fn freeze_building_in_fog(
-        &mut self,
-        viewer: InternedId,
-        id: u64,
-        visible: bool,
-        context: UninitContext<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let footprint = entity_occupancy_cells(entity);
-        let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref()) else {
-            return;
-        };
-        let cells = NativeCellQuery::canonical(terrain);
-        if !footprint
-            .iter()
-            .all(|&cell| self.fog.is_cell_object_fogged(viewer, cell, Some(&cells)))
-        {
-            return;
-        }
-        let rules = context.rules();
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let location = position_world_coord(&entity.position);
-        let origin = cells.lookup_world(location.x, location.y);
-        let slots = *entity.building_art.anim_slots();
-        let mut records = vec![FoggedDrawRecord {
-            kind: FoggedDrawKind::Building,
-            type_ref: entity.type_ref(),
-            frame: crate::sim::building_art::current_body_frame(
-                entity,
-                object,
-                rules,
-                self.object_tech_level(object),
-            ),
-            no_zshape: object.firestorm_wall
-                || (object.laser_fence && matches!(entity.building_body_state(), Some(8 | 12))),
-            z_adjust: 0,
-        }];
-        for anim in slots.into_iter().flatten().filter_map(|id| self.anim(id)) {
-            let start = rules
-                .art()
-                .anim_runtime_config(self.interner.resolve(anim.type_id()))
-                .map_or(0, |config| config.start);
-            records.push(FoggedDrawRecord {
-                kind: FoggedDrawKind::Animation,
-                type_ref: anim.type_id(),
-                frame: anim.runtime().current_frame.wrapping_add(start),
-                no_zshape: false,
-                z_adjust: anim.z_adjust(),
-            });
-        }
-        let drawing = FrozenBuilding {
-            owner: entity.owner(),
-            location,
-            level: i32::from(cells.ground_fields(origin).0 as i8),
-            // FogCell486B5A calls virtual80 (Is1x1WithUndeploy), then
-            // 486B68 hides a building faded out (+6ED == 15).
-            visible: visible
-                && !object.is_1x1_with_undeploy()
-                && entity.building_cloak_stage() != 15,
-            records,
-        };
-        self.deselect_fogged_object(viewer, id);
-        self.fog.set_object_fogged(viewer, id, true);
-        for anim in slots.into_iter().flatten() {
-            self.fog.set_object_fogged(viewer, anim, true);
-        }
-        self.fog
-            .insert_frozen_building(viewer, id, footprint, drawing);
+/// ObjectClass::Deselect5F44A0, called by FogCell486B9E and
+/// FreezeInFog457AC4. The app's selection ledger consumes the retained
+/// selection bit; FollowReleased carries Deselect5F4503's camera release.
+/// The original Building, Unit, Infantry and Aircraft vtable+150 entries
+/// all hold5F44A0 (7E400C,7F5DC0,7EB1A8,7E23F4).
+fn deselect_fogged_object(
+    entities: &mut EntityStore,
+    session: &ScenarioSession,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    viewer: InternedId,
+    id: u64,
+) {
+    if session.current_house() != Some(viewer) {
+        return;
     }
-
-    /// `CellClass::CleanFog @ 0x00486BF0` visits seven diagonals (unlike
-    /// FogCell's eight), clears their stamp and deletes shared snapshots in
-    /// reverse cell-vector order through ClearFoggedObjects486C50.
-    pub(crate) fn clean_fog(
-        &mut self,
-        viewer: InternedId,
-        cell: (u16, u16),
-        context: UninitContext<'_>,
-    ) {
-        // Native reveal callers admit CleanFog only for Scenario FogOfWar.
-        if !self.session.game_options().fog_of_war {
-            return;
-        }
-        self.fog.note_shared_write();
-        for rung in 0..7i16 {
-            let candidate = {
-                let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref()) else {
-                    return;
-                };
-                let cells = NativeCellQuery::canonical(terrain);
-                let identity = cells.lookup((
-                    (cell.0 as i16).wrapping_add(rung),
-                    (cell.1 as i16).wrapping_add(rung),
-                ));
-                let level = i16::from(cells.ground_fields(identity).0 as i8);
-                if level < 2 * rung - 1 || level > 2 * rung + 1 {
-                    continue;
-                }
-                let coord = cells.coord(identity);
-                let candidate = (coord.0 as u16, coord.1 as u16);
-                self.fog
-                    .set_cell_object_fogged(viewer, candidate, Some(&cells), false);
-                candidate
-            };
-            for record in self
-                .fog
-                .clear_fogged_objects_at(viewer, candidate.0, candidate.1)
-            {
-                let Some(drawing) = record.drawing else {
-                    continue;
-                };
-                // FoggedObject destructor4D17D2 looks up the CURRENT ground
-                // building at saved XYZ. It never follows the old source ID.
-                let current = {
-                    let terrain = context
-                        .terrain()
-                        .or(self.resolved_terrain.as_ref())
-                        .unwrap();
-                    let cells = NativeCellQuery::canonical(terrain);
-                    let identity = cells.lookup_world(drawing.location.x, drawing.location.y);
-                    let coord = cells.coord(identity);
-                    self.substrate.occupancy.first_building_on_layer(
-                        coord.0 as u16,
-                        coord.1 as u16,
-                        MovementLayer::Ground,
-                    )
-                };
-                if let Some(id) = current {
-                    self.fog.set_object_fogged(viewer, id, false);
-                    if let Some(entity) = self.substrate.entities.get(id) {
-                        for anim in entity.building_art.anim_slots().iter().flatten() {
-                            self.fog.set_object_fogged(viewer, *anim, false);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// ObjectClass::Deselect5F44A0, called by FogCell486B9E and
-    /// FreezeInFog457AC4. The app's selection ledger consumes the retained
-    /// selection bit; FollowReleased carries Deselect5F4503's camera release.
-    /// The original Building, Unit, Infantry and Aircraft vtable+150 entries
-    /// all hold5F44A0 (7E400C,7F5DC0,7EB1A8,7E23F4).
-    fn deselect_fogged_object(&mut self, viewer: InternedId, id: u64) {
-        if self.session.current_house() != Some(viewer) {
-            return;
-        }
-        self.object_deselect(id);
-    }
+    object_deselect(entities, lifecycle_outputs, id);
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -269,8 +295,12 @@ mod tests {
         )
         .unwrap();
         let mut sim = Simulation::with_seed(31);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        crate::sim::world::sim_construction::intern_rule_type_ids(&mut sim.interner, &rules);
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut sim.interner,
+            &mut sim.rule_handles,
+            &rules,
+        );
         let viewer = sim.interner.intern("Player");
         sim.houses
             .register(crate::sim::house_state::HouseState::new(
@@ -292,7 +322,15 @@ mod tests {
                 })
             })
             .collect();
-        sim.install_resolved_terrain_for_new_map(
+        crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
             crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(32, 32, cells),
         );
         (sim, rules, viewer)
@@ -389,10 +427,42 @@ mod tests {
         let id = place(&mut sim, &rules);
         let mut context = UninitContext::new(&rules);
         for cell in [(12, 12), (13, 12), (12, 13)] {
-            sim.fog_cell(viewer, cell, context.reborrow());
+            fog_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.fog,
+                &mut sim.lifecycle_outputs,
+                sim.resolved_terrain.as_ref(),
+                viewer,
+                cell,
+                context.reborrow(),
+            );
             assert!(sim.fog.fogged_objects().is_empty());
         }
-        sim.fog_cell(viewer, (13, 13), context.reborrow());
+        fog_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            viewer,
+            (13, 13),
+            context.reborrow(),
+        );
         let record = sim.fog.fogged_objects().values().next().unwrap().clone();
         assert_eq!(sim.fog.fogged_objects().len(), 1);
         assert_eq!(record.occupied_cells.len(), 4);
@@ -425,13 +495,36 @@ mod tests {
         let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
         let bytes = GameSnapshot::save(&sim, 0, 0, "frozen_building", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.install_resolved_terrain_for_new_map(terrain);
-        restored.resolve_type_handles(&rules);
+        crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
+            &mut restored.terrain_objects,
+            &mut restored.houses,
+            &mut restored.movement_pass_cache,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            &mut restored.real_cell_bridge_flags_0x1180,
+            &mut restored.dynamic_terrain_cells,
+            &mut restored.ice_cracks,
+            terrain,
+        );
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut restored.interner,
+            &mut restored.rule_handles,
+            &rules,
+        );
         assert_eq!(restored.fog.fogged_objects().values().next(), Some(&record));
         let replacement = place(&mut restored, &rules);
         assert_eq!(restored.fog.fogged_objects().values().next(), Some(&record));
         assert!(restored.fog.is_object_fogged(viewer, replacement));
-        restored.clean_fog(viewer, (12, 12), context);
+        clean_fog(
+            &restored.substrate.occupancy,
+            &restored.substrate.entities,
+            &restored.session,
+            &mut restored.fog,
+            restored.resolved_terrain.as_ref(),
+            viewer,
+            (12, 12),
+            context,
+        );
         assert!(restored.fog.fogged_objects().is_empty());
         assert!(!restored.fog.is_object_fogged(viewer, replacement));
         for cell in &record.occupied_cells {
@@ -449,7 +542,23 @@ mod tests {
         let (mut sim, rules, viewer) = world();
         let mut context = UninitContext::new(&rules);
         for cell in [(12, 12), (13, 12), (12, 13), (13, 13)] {
-            sim.fog_cell(viewer, cell, context.reborrow());
+            fog_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.fog,
+                &mut sim.lifecycle_outputs,
+                sim.resolved_terrain.as_ref(),
+                viewer,
+                cell,
+                context.reborrow(),
+            );
         }
         assert!(sim.fog.fogged_objects().is_empty());
         let building = place(&mut sim, &rules);
@@ -457,7 +566,16 @@ mod tests {
         let record = sim.fog.fogged_objects().values().next().unwrap();
         assert!(!record.drawing.as_ref().unwrap().visible);
         assert_eq!(record.occupied_cells.len(), 4);
-        sim.clean_fog(viewer, (12, 12), context);
+        clean_fog(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.session,
+            &mut sim.fog,
+            sim.resolved_terrain.as_ref(),
+            viewer,
+            (12, 12),
+            context,
+        );
         assert!(!sim.fog.is_object_fogged(viewer, building));
         assert!(sim.fog.fogged_objects().is_empty());
     }

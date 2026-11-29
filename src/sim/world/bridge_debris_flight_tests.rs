@@ -5,6 +5,11 @@
 use super::*;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::sim::bounce::BounceState;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::overlay_cell_mut_for_test;
 
 fn flight_rules(producer: &Value, inputs: &Value) -> Option<RuleSet> {
     let mut rules = retail_rules(producer)?;
@@ -319,9 +324,20 @@ fn flight_fixture(rules: &RuleSet, input: &Value) -> (Simulation, BTreeSet<(u16,
             rules.bridge_rules.strength,
         ),
     );
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     if bridge {
-        let anchor = sim.overlay_cell_mut_for_test(0, 0);
+        let anchor =
+            overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 0, 0);
         anchor.overlay_id = Some(0x18);
         anchor.overlay_data = 255;
     }
@@ -587,7 +603,7 @@ fn native_bridge_producer_primary_flight_landing_and_rng_continuation() {
             row["drain"]["scalar_deletions"].as_array().unwrap().len(),
             1
         );
-        sim.clear_lifecycle_test_events_for_test();
+        clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
         sim.process_pending_delete();
         assert!(sim.anim(id).is_none(), "{input}: physical removal");
         assert!(sim.substrate.pending_delete.is_empty(), "{input}: drain");

@@ -29,32 +29,44 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::shp_vehicle_sequence::UnitShpReadState;
 
 use super::{FrameEffects, Simulation, UninitContext};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+
+fn unit_death_art(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<UnitShpReadState> {
+    let entity = entities.get(id)?;
+    if entity.category() != EntityCategory::Unit {
+        return None;
+    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    rules.unit_shp_read_state(&object.id).copied()
+}
+
+/// `0x00737DA7..0x00737DDD`: `None` when the Unit's death is not deferred.
+/// Otherwise the count starts (`Some(true)`, which announces the loss) or
+/// keeps running (`Some(false)`), and the Unit takes Health 1 and IsAlive
+/// back.
+pub(crate) fn defer_unit_death(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<bool> {
+    if unit_death_art(&*entities, interner, id, rules)?.death_frames() <= 0 {
+        return None;
+    }
+    let entity = entities.get_mut(id)?;
+    let started = entity.unit_death_counter.start();
+    entity.health.set(1);
+    entity.lifecycle.restore_alive();
+    Some(started)
+}
 
 impl Simulation {
-    fn unit_death_art(&self, id: u64, rules: &RuleSet) -> Option<UnitShpReadState> {
-        let entity = self.substrate.entities.get(id)?;
-        if entity.category() != EntityCategory::Unit {
-            return None;
-        }
-        let object = self.object_type(entity.type_ref(), rules)?;
-        rules.unit_shp_read_state(&object.id).copied()
-    }
-
-    /// `0x00737DA7..0x00737DDD`: `None` when the Unit's death is not deferred.
-    /// Otherwise the count starts (`Some(true)`, which announces the loss) or
-    /// keeps running (`Some(false)`), and the Unit takes Health 1 and IsAlive
-    /// back.
-    pub(crate) fn defer_unit_death(&mut self, id: u64, rules: &RuleSet) -> Option<bool> {
-        if self.unit_death_art(id, rules)?.death_frames() <= 0 {
-            return None;
-        }
-        let entity = self.substrate.entities.get_mut(id)?;
-        let started = entity.unit_death_counter.start();
-        entity.health.set(1);
-        entity.lifecycle.restore_alive();
-        Some(started)
-    }
-
     /// `0x0073635B..0x007363A3`. Returns true when the count ended the Unit,
     /// which returns from its AI.
     pub(crate) fn unit_death_count(
@@ -72,8 +84,7 @@ impl Simulation {
         {
             return false;
         }
-        let max = self
-            .unit_death_art(id, rules)
+        let max = unit_death_art(&self.substrate.entities, &self.interner, id, rules)
             .unwrap_or_default()
             .max_death_counter();
         let ended = self

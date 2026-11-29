@@ -25,6 +25,9 @@ use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
+#[cfg(all(test, tests_sim_movement))]
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::world::update_techno_discovery_from_shroud;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO};
 use crate::util::native_x87::{NativeF64Bits, X87Chop53, distance_3d_leptons};
@@ -602,7 +605,13 @@ impl Simulation {
             .is_some_and(|entity| entity.active_tube().is_none());
         // Infantry51BACD/Unit7363BB call the same virtual+4A0(0) after the
         // tube leaf; this early-return path bypasses common Techno AI.
-        self.update_techno_discovery_from_shroud(id);
+        update_techno_discovery_from_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            self.resolved_terrain.as_ref(),
+            id,
+        );
         Ok(turn)
     }
 
@@ -1334,8 +1343,8 @@ mod tests {
     }
 
     /// The raw vehicle bit of cell `(rx, 0)`'s ground plane.
-    fn vehicle_bits(sim: &Simulation, rx: u16) -> u8 {
-        sim.substrate.raw_cell_occupation.bits_at(
+    fn vehicle_bits(raw_occupation: &RawCellOccupationGrid, rx: u16) -> u8 {
+        raw_occupation.bits_at(
             crate::sim::occupancy::RawCellKey::Real(rx, 0),
             MovementLayer::Ground,
         ) & VEHICLE_OCCUPATION_BIT
@@ -1390,7 +1399,7 @@ mod tests {
                 .lifecycle
                 .cell_marked()
         );
-        assert_ne!(vehicle_bits(&sim, rx), 0);
+        assert_ne!(vehicle_bits(&sim.substrate.raw_cell_occupation, rx), 0);
         (sim, rules)
     }
 
@@ -1450,7 +1459,7 @@ mod tests {
         );
         assert!(!vehicle.lifecycle.cell_marked());
         assert!(!sim.substrate.occupancy.contains_entity(0, 0, 1));
-        assert_eq!(vehicle_bits(&sim, 0), 0);
+        assert_eq!(vehicle_bits(&sim.substrate.raw_cell_occupation, 0), 0);
         assert!(vehicle.foot_occupation_enabled.get());
         assert_eq!(vehicle.navigation.path_replay().remaining_directions(), [2]);
         assert_eq!(
@@ -1501,7 +1510,7 @@ mod tests {
         );
         assert_eq!(unit.navigation.path_replay().reference_cell(), Some((2, 0)));
         assert_eq!(unit.navigation.path_replay().remaining_directions(), [2]);
-        assert_eq!(vehicle_bits(&sim, 0), 0);
+        assert_eq!(vehicle_bits(&sim.substrate.raw_cell_occupation, 0), 0);
     }
 
     /// Drive masks every authored step to its compass direction at 4B1396
@@ -1588,7 +1597,7 @@ mod tests {
             target: DriveCoord::cell(2, 0, 0),
         });
         assert!(!vehicle.lifecycle.cell_marked());
-        assert_eq!(vehicle_bits(&sim, 2), 0);
+        assert_eq!(vehicle_bits(&sim.substrate.raw_cell_occupation, 2), 0);
         (sim, rules)
     }
 
@@ -1618,7 +1627,7 @@ mod tests {
         );
         assert!(vehicle.lifecycle.cell_marked());
         assert!(sim.substrate.occupancy.contains_entity(2, 0, 1));
-        assert_ne!(vehicle_bits(&sim, 2), 0);
+        assert_ne!(vehicle_bits(&sim.substrate.raw_cell_occupation, 2), 0);
         assert!(vehicle.seldom.runtime_bridge_transition.pending_mismatch());
         assert!(vehicle.in_playfield());
         assert_eq!(vehicle.foot_speed.applied_fraction(), SIM_ONE);

@@ -8,6 +8,7 @@ use crate::sim::movement::foot_path_zone_precheck;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use serde_json::{Value, json};
 
 impl Simulation {
@@ -102,7 +103,12 @@ impl Simulation {
 
 fn zone_snapshot(sim: &Simulation, name: &str) -> Value {
     super::bridge_test_evidence::navigation_snapshot(
-        sim,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        sim.session.tick(),
         name,
         [(68, 74), (69, 74), (64, 69), (66, 69)],
     )
@@ -225,7 +231,9 @@ fn retail_hills_engineer_cliff_start_is_rejected() {
         )
         .unwrap()
     });
-    assert!(!runtime.simulation.object_placement_scope_active());
+    assert!(!object_placement_scope_active(
+        *runtime.simulation.object_placement_scope_depth
+    ));
     let bytes = GameSnapshot::save_validated(
         &runtime.simulation,
         scenario.map.ini.content_hash(),

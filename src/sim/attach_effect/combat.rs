@@ -10,6 +10,11 @@ use super::{
     AttachEffectList, AttachEffectParams, AttachEffectWeaponShot, AttachPolicy, AttachSource,
     affects_house, can_attach_effect, paired, scale_i32,
 };
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 
 #[cfg(feature = "phobos")]
 impl Simulation {
@@ -242,49 +247,47 @@ impl Simulation {
 }
 
 #[cfg(feature = "phobos")]
-impl Simulation {
-    /// `WeaponTypeExt::HasRequiredAttachedEffects` (`src/Ext/WeaponType/Body.cpp:11`):
-    /// a weapon carrying no AE list always allows the shot. Otherwise the
-    /// effects of the target (or, with `AttachEffect.CheckOnFirer`, of the
-    /// firer) must satisfy the disallowed and required lists in native order,
-    /// skipping effects attached by the same invoker and warhead when
-    /// `AttachEffect.IgnoreFromSameSource` is set.
-    pub(crate) fn weapon_attach_effects_allow(
-        &self,
-        weapon: &crate::rules::weapon_type::WeaponType,
-        target: Option<&crate::sim::game_entity::GameEntity>,
-        firer: Option<&crate::sim::game_entity::GameEntity>,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        if !weapon.has_attach_effect_gates() {
-            return true;
-        }
-        let techno = if weapon.attach_effect_check_on_firer {
-            firer
-        } else {
-            target
-        };
-        let Some(techno) = techno else {
-            return true;
-        };
-        let catalog = rules.attach_effect_types();
-        let effects = catalog.types();
-        let warhead = weapon.warhead.as_deref();
-        let invoker = firer.map(|entity| entity.stable_id());
-        let ignore = weapon.attach_effect_ignore_from_same_source;
-        let list = techno.phobos_attach_effects();
+/// `WeaponTypeExt::HasRequiredAttachedEffects` (`src/Ext/WeaponType/Body.cpp:11`):
+/// a weapon carrying no AE list always allows the shot. Otherwise the
+/// effects of the target (or, with `AttachEffect.CheckOnFirer`, of the
+/// firer) must satisfy the disallowed and required lists in native order,
+/// skipping effects attached by the same invoker and warhead when
+/// `AttachEffect.IgnoreFromSameSource` is set.
+pub(crate) fn weapon_attach_effects_allow(
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses_owner: &Houses,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    target: Option<&crate::sim::game_entity::GameEntity>,
+    firer: Option<&crate::sim::game_entity::GameEntity>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    if !weapon.has_attach_effect_gates() {
+        return true;
+    }
+    let techno = if weapon.attach_effect_check_on_firer {
+        firer
+    } else {
+        target
+    };
+    let Some(techno) = techno else {
+        return true;
+    };
+    let catalog = rules.attach_effect_types();
+    let effects = catalog.types();
+    let warhead = weapon.warhead.as_deref();
+    let invoker = firer.map(|entity| entity.stable_id());
+    let ignore = weapon.attach_effect_ignore_from_same_source;
+    let list = techno.phobos_attach_effects();
 
-        let resolve = |names: &[String]| -> Vec<usize> {
-            names
-                .iter()
-                .filter_map(|name| catalog.index_of(name))
-                .collect()
-        };
-        let refused = |types: &[usize],
-                       require_all: bool,
-                       min: &[i32],
-                       max: &[i32],
-                       houses: AffectedHouse| {
+    let resolve = |names: &[String]| -> Vec<usize> {
+        names
+            .iter()
+            .filter_map(|name| catalog.index_of(name))
+            .collect()
+    };
+    let refused =
+        |types: &[usize], require_all: bool, min: &[i32], max: &[i32], houses: AffectedHouse| {
             // Native checks the matched instance's invoker house only when a
             // firer is known and the list narrows houses.
             let firer_owner = firer.map(|entity| entity.owner());
@@ -298,7 +301,7 @@ impl Simulation {
                 invoker,
                 warhead,
                 effects,
-                &self.interner,
+                interner,
                 min,
                 max,
                 |self_owned, instance_house| {
@@ -316,156 +319,158 @@ impl Simulation {
                             houses,
                             source,
                             target,
-                            &self.houses,
-                            &self.house_alliances,
-                            &self.interner,
+                            houses_owner,
+                            alliances,
+                            interner,
                         ),
                         _ => false,
                     }
                 },
             )
         };
-        let disallowed = resolve(&weapon.attach_effect_disallowed_types);
-        if !disallowed.is_empty()
-            && refused(
-                &disallowed,
-                !weapon.attach_effect_disallowed_any,
-                &weapon.attach_effect_disallowed_min_counts,
-                &weapon.attach_effect_disallowed_max_counts,
-                weapon.attach_effect_disallowed_houses,
-            )
-        {
-            return false;
-        }
-        let disallowed_groups = AttachEffectList::types_with_groups(
-            effects.len(),
-            &weapon.attach_effect_disallowed_groups,
-            effects,
-        );
-        if !disallowed_groups.is_empty()
-            && refused(
-                &disallowed_groups,
-                !weapon.attach_effect_disallowed_any,
-                &weapon.attach_effect_disallowed_min_counts,
-                &weapon.attach_effect_disallowed_max_counts,
-                weapon.attach_effect_disallowed_houses,
-            )
-        {
-            return false;
-        }
-        let required = resolve(&weapon.attach_effect_required_types);
-        if !required.is_empty()
-            && !refused(
-                &required,
-                !weapon.attach_effect_required_any,
-                &weapon.attach_effect_required_min_counts,
-                &weapon.attach_effect_required_max_counts,
-                weapon.attach_effect_required_houses,
-            )
-        {
-            return false;
-        }
-        let required_groups = AttachEffectList::types_with_groups(
-            effects.len(),
-            &weapon.attach_effect_required_groups,
-            effects,
-        );
-        if !required_groups.is_empty()
-            && !refused(
-                &required_groups,
-                !weapon.attach_effect_required_any,
-                &weapon.attach_effect_required_min_counts,
-                &weapon.attach_effect_required_max_counts,
-                weapon.attach_effect_required_houses,
-            )
-        {
-            return false;
-        }
-        true
+    let disallowed = resolve(&weapon.attach_effect_disallowed_types);
+    if !disallowed.is_empty()
+        && refused(
+            &disallowed,
+            !weapon.attach_effect_disallowed_any,
+            &weapon.attach_effect_disallowed_min_counts,
+            &weapon.attach_effect_disallowed_max_counts,
+            weapon.attach_effect_disallowed_houses,
+        )
+    {
+        return false;
     }
+    let disallowed_groups = AttachEffectList::types_with_groups(
+        effects.len(),
+        &weapon.attach_effect_disallowed_groups,
+        effects,
+    );
+    if !disallowed_groups.is_empty()
+        && refused(
+            &disallowed_groups,
+            !weapon.attach_effect_disallowed_any,
+            &weapon.attach_effect_disallowed_min_counts,
+            &weapon.attach_effect_disallowed_max_counts,
+            weapon.attach_effect_disallowed_houses,
+        )
+    {
+        return false;
+    }
+    let required = resolve(&weapon.attach_effect_required_types);
+    if !required.is_empty()
+        && !refused(
+            &required,
+            !weapon.attach_effect_required_any,
+            &weapon.attach_effect_required_min_counts,
+            &weapon.attach_effect_required_max_counts,
+            weapon.attach_effect_required_houses,
+        )
+    {
+        return false;
+    }
+    let required_groups = AttachEffectList::types_with_groups(
+        effects.len(),
+        &weapon.attach_effect_required_groups,
+        effects,
+    );
+    if !required_groups.is_empty()
+        && !refused(
+            &required_groups,
+            !weapon.attach_effect_required_any,
+            &weapon.attach_effect_required_min_counts,
+            &weapon.attach_effect_required_max_counts,
+            weapon.attach_effect_required_houses,
+        )
+    {
+        return false;
+    }
+    true
+}
 
-    /// One `WeaponTypeExt::DetonateAt`-style shot carried by an effect: a
-    /// bullet of the weapon, created at the target and detonated there.
-    pub(super) fn attach_effect_weapon_detonation(
-        &mut self,
-        shot: &AttachEffectWeaponShot,
-        target_id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<crate::sim::projectile::ProjectileDetonation> {
-        let weapon = rules.weapon(&shot.weapon)?;
-        let warhead_name = weapon.warhead.as_deref()?;
-        let impact = {
-            let target = self.substrate.entities.get(target_id)?;
-            crate::sim::movement::ground_pose::object_get_coords(
-                target,
-                self.resolved_terrain.as_ref(),
-            )
-        };
-        let warhead_ref = self.interner.intern(warhead_name);
-        let weapon_ref = self.interner.intern(&weapon.id);
-        let projectile = weapon
-            .projectile
-            .as_deref()
-            .map(|name| self.interner.intern(name));
-        Some(crate::sim::projectile::ProjectileDetonation {
+#[cfg(feature = "phobos")]
+/// One `WeaponTypeExt::DetonateAt`-style shot carried by an effect: a
+/// bullet of the weapon, created at the target and detonated there.
+pub(super) fn attach_effect_weapon_detonation(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shot: &AttachEffectWeaponShot,
+    target_id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<crate::sim::projectile::ProjectileDetonation> {
+    let weapon = rules.weapon(&shot.weapon)?;
+    let warhead_name = weapon.warhead.as_deref()?;
+    let impact = {
+        let target = entities.get(target_id)?;
+        crate::sim::movement::ground_pose::object_get_coords(target, terrain)
+    };
+    let warhead_ref = interner.intern(warhead_name);
+    let weapon_ref = interner.intern(&weapon.id);
+    let projectile = weapon
+        .projectile
+        .as_deref()
+        .map(|name| interner.intern(name));
+    Some(crate::sim::projectile::ProjectileDetonation {
+        projectile_id: target_id,
+        source_id: shot.invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+        target: crate::sim::projectile::ProjectileTarget::Entity(target_id),
+        impact: crate::sim::projectile::ProjectileCoord::new(impact.x, impact.y, impact.z),
+        payload: crate::sim::projectile::ProjectilePayload::new(
+            weapon.damage,
+            warhead_ref,
+            projectile,
+            weapon.bright,
+        )
+        .with_installed_weapon(Some(weapon_ref))
+        .with_source_house(shot.house),
+        reason: crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot,
+    })
+}
+
+#[cfg(feature = "phobos")]
+/// `WarheadTypeExt::DetonateAt` (`src/Ext/WarheadType/Body.cpp:107`): a
+/// bullet with no weapon type, carrying `warhead` and `damage`.
+fn attach_effect_warhead_detonation(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    warhead_name: &str,
+    damage: i32,
+    target_id: u64,
+    invoker: Option<u64>,
+    house: Option<crate::sim::intern::InternedId>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<(
+    crate::sim::projectile::ProjectileDetonation,
+    crate::sim::intern::InternedId,
+)> {
+    let warhead = rules.warhead(warhead_name)?;
+    let impact = {
+        let target = entities.get(target_id)?;
+        crate::sim::movement::ground_pose::object_get_coords(target, terrain)
+    };
+    let warhead_ref = interner.intern(warhead_name);
+    Some((
+        crate::sim::projectile::ProjectileDetonation {
             projectile_id: target_id,
-            source_id: shot.invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            source_id: invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
             target: crate::sim::projectile::ProjectileTarget::Entity(target_id),
             impact: crate::sim::projectile::ProjectileCoord::new(impact.x, impact.y, impact.z),
             payload: crate::sim::projectile::ProjectilePayload::new(
-                weapon.damage,
+                damage,
                 warhead_ref,
-                projectile,
-                weapon.bright,
+                None,
+                warhead.bright,
             )
-            .with_installed_weapon(Some(weapon_ref))
-            .with_source_house(shot.house),
+            .with_source_house(house),
             reason: crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot,
-        })
-    }
+        },
+        warhead_ref,
+    ))
+}
 
-    /// `WarheadTypeExt::DetonateAt` (`src/Ext/WarheadType/Body.cpp:107`): a
-    /// bullet with no weapon type, carrying `warhead` and `damage`.
-    fn attach_effect_warhead_detonation(
-        &mut self,
-        warhead_name: &str,
-        damage: i32,
-        target_id: u64,
-        invoker: Option<u64>,
-        house: Option<crate::sim::intern::InternedId>,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<(
-        crate::sim::projectile::ProjectileDetonation,
-        crate::sim::intern::InternedId,
-    )> {
-        let warhead = rules.warhead(warhead_name)?;
-        let impact = {
-            let target = self.substrate.entities.get(target_id)?;
-            crate::sim::movement::ground_pose::object_get_coords(
-                target,
-                self.resolved_terrain.as_ref(),
-            )
-        };
-        let warhead_ref = self.interner.intern(warhead_name);
-        Some((
-            crate::sim::projectile::ProjectileDetonation {
-                projectile_id: target_id,
-                source_id: invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-                target: crate::sim::projectile::ProjectileTarget::Entity(target_id),
-                impact: crate::sim::projectile::ProjectileCoord::new(impact.x, impact.y, impact.z),
-                payload: crate::sim::projectile::ProjectilePayload::new(
-                    damage,
-                    warhead_ref,
-                    None,
-                    warhead.bright,
-                )
-                .with_source_house(house),
-                reason: crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot,
-            },
-            warhead_ref,
-        ))
-    }
-
+#[cfg(feature = "phobos")]
+impl Simulation {
     /// Detonate the given shots through the ordinary bullet receiver chain.
     pub(crate) fn commit_attach_effect_detonations(
         &mut self,
@@ -676,7 +681,10 @@ impl Simulation {
                 .reflected_warhead
                 .replace(self.interner.intern(warhead_name));
             if detonate {
-                if let Some((detonation, _)) = self.attach_effect_warhead_detonation(
+                if let Some((detonation, _)) = attach_effect_warhead_detonation(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    self.resolved_terrain.as_ref(),
                     warhead_name,
                     reflected,
                     attacker_id,
@@ -769,7 +777,16 @@ impl Simulation {
         }
         let detonations: Vec<_> = shots
             .iter()
-            .filter_map(|shot| self.attach_effect_weapon_detonation(shot, attacker_id, rules))
+            .filter_map(|shot| {
+                attach_effect_weapon_detonation(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    self.resolved_terrain.as_ref(),
+                    shot,
+                    attacker_id,
+                    rules,
+                )
+            })
             .collect();
         self.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
     }
@@ -823,7 +840,16 @@ impl Simulation {
         }
         let detonations: Vec<_> = shots
             .iter()
-            .filter_map(|shot| self.attach_effect_weapon_detonation(shot, dead_id, rules))
+            .filter_map(|shot| {
+                attach_effect_weapon_detonation(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    self.resolved_terrain.as_ref(),
+                    shot,
+                    dead_id,
+                    rules,
+                )
+            })
             .collect();
         self.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
     }
@@ -1016,7 +1042,16 @@ impl Simulation {
         }
         let detonations: Vec<_> = shots
             .iter()
-            .filter_map(|shot| self.attach_effect_weapon_detonation(shot, target_id, rules))
+            .filter_map(|shot| {
+                attach_effect_weapon_detonation(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    self.resolved_terrain.as_ref(),
+                    shot,
+                    target_id,
+                    rules,
+                )
+            })
             .collect();
         self.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
     }

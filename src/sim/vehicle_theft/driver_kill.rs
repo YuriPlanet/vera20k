@@ -2,13 +2,18 @@
 //! The transaction uses Cargo, control, team, spawning and House owners.
 
 use super::*;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ares_warhead::HouseSelector;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::world::entity_object_type;
+use crate::sim::world::house_kind;
 use crate::sim::world::{FrameEffects, UninitContext};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X, MaskedX87Ordering as Ordering, NativeF32Bits, NativeF64Bits,
@@ -201,7 +206,12 @@ impl Simulation {
             same_owner,
             allied,
             warhead.affects_allies,
-        ) || !self.ares_can_kill_driver(
+        ) || !ares_can_kill_driver(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             event.target_id,
             settings.kill_driver().kill_below_percent(),
             rules,
@@ -218,19 +228,30 @@ impl Simulation {
         if X::compare(scaled, X::load_f64(settings.kill_driver().chance())) == Ordering::Greater {
             return;
         }
-        let owner = self
-            .house_kind(
-                settings.kill_driver().owner(),
+        let owner = house_kind(
+            &self.interner,
+            &self.houses,
+            settings.kill_driver().owner(),
+            None,
+            source_owner,
+            source_owner,
+            target_owner,
+            rules,
+            None,
+        )
+        .or_else(|| {
+            house_kind(
+                &self.interner,
+                &self.houses,
+                HouseSelector::Special,
                 None,
-                source_owner,
-                source_owner,
-                target_owner,
+                None,
+                None,
+                None,
                 rules,
                 None,
             )
-            .or_else(|| {
-                self.house_kind(HouseSelector::Special, None, None, None, None, rules, None)
-            });
+        });
         if let Some(owner) = owner {
             self.ares_replace_driver(
                 event.target_id,
@@ -243,95 +264,95 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// CanKillDriver100434C0: live class/radio/type/XP/health facts. Cell
-    /// lookup is canonical here (runtime), unlike cursor-only admission.
-    pub(crate) fn ares_can_kill_driver(
-        &self,
-        id: u64,
-        threshold: NativeF64Bits,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let Some(kind) = entity_object_type(&self.interner, actor, rules) else {
-            return false;
-        };
-        //100434D8..100434F7 tests WhatAmI==2 (Aircraft41C180), not
-        // Unit746E20==1. AircraftType+E0D is AirportBound41CC61..41CC8A;
-        // UnitType's unrelated CrateGoodie happens to share that offset.
-        if !matches!(
-            actor.category(),
-            EntityCategory::Unit | EntityCategory::Aircraft
-        ) || actor.category() == EntityCategory::Aircraft
-            && (kind.airport_bound || !kind.dock.is_empty())
-            || actor.is_warped_out()
-            || crate::sim::superweapon::invulnerability::is_invulnerable(
-                actor.invulnerability.as_ref(),
-                self.session.binary_frame(),
-            )
+/// CanKillDriver100434C0: live class/radio/type/XP/health facts. Cell
+/// lookup is canonical here (runtime), unlike cursor-only admission.
+pub(crate) fn ares_can_kill_driver(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    threshold: NativeF64Bits,
+    rules: &RuleSet,
+) -> bool {
+    let Some(actor) = entities.get(id) else {
+        return false;
+    };
+    let Some(kind) = entity_object_type(interner, actor, rules) else {
+        return false;
+    };
+    //100434D8..100434F7 tests WhatAmI==2 (Aircraft41C180), not
+    // Unit746E20==1. AircraftType+E0D is AirportBound41CC61..41CC8A;
+    // UnitType's unrelated CrateGoodie happens to share that offset.
+    if !matches!(
+        actor.category(),
+        EntityCategory::Unit | EntityCategory::Aircraft
+    ) || actor.category() == EntityCategory::Aircraft
+        && (kind.airport_bound || !kind.dock.is_empty())
+        || actor.is_warped_out()
+        || crate::sim::superweapon::invulnerability::is_invulnerable(
+            actor.invulnerability.as_ref(),
+            binary_frame,
+        )
+    {
+        return false;
+    }
+    if actor.category() == EntityCategory::Unit {
+        //1004352A..1004355F compares the cell's building with RADIO
+        //slot0 (+E4 items[0]), not the head of its object list.
+        let building = resolved_terrain.and_then(|terrain| {
+            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+            let cell = ground_pose::query_object_cell(
+                &cells,
+                ground_pose::object_location(actor, Some(terrain)),
+            );
+            let (rx, ry) = cells.coord(cell);
+            u16::try_from(rx)
+                .ok()
+                .zip(u16::try_from(ry).ok())
+                .and_then(|(rx, ry)| {
+                    occupancy.first_building_on_layer(rx, ry, MovementLayer::Ground)
+                })
+        });
+        if let Some(building) =
+            building.filter(|building| actor.seldom.radio_contacts.slot(0) == Some(*building))
+            && entities
+                .get(building)
+                .and_then(|building| entity_object_type(interner, building, rules))
+                .is_some_and(|kind| kind.weapons_factory && !kind.naval)
         {
             return false;
         }
-        if actor.category() == EntityCategory::Unit {
-            //1004352A..1004355F compares the cell's building with RADIO
-            //slot0 (+E4 items[0]), not the head of its object list.
-            let building = self.resolved_terrain.as_ref().and_then(|terrain| {
-                let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                let cell = ground_pose::query_object_cell(
-                    &cells,
-                    ground_pose::object_location(actor, Some(terrain)),
-                );
-                let (rx, ry) = cells.coord(cell);
-                u16::try_from(rx)
-                    .ok()
-                    .zip(u16::try_from(ry).ok())
-                    .and_then(|(rx, ry)| {
-                        self.substrate.occupancy.first_building_on_layer(
-                            rx,
-                            ry,
-                            MovementLayer::Ground,
-                        )
-                    })
-            });
-            if let Some(building) =
-                building.filter(|building| actor.seldom.radio_contacts.slot(0) == Some(*building))
-                && self
-                    .substrate
-                    .entities
-                    .get(building)
-                    .and_then(|building| entity_object_type(&self.interner, building, rules))
-                    .is_some_and(|kind| kind.weapons_factory && !kind.naval)
-            {
-                return false;
-            }
-        }
-        if kind.natural
-            || kind.organic
-            || kind
-                .promotion_abilities()
-                .is_some_and(|abilities| abilities.driver_protected(actor.veterancy.raw()))
-        {
-            return false;
-        }
-        let protected = kind.driver_rules().protected_min_health().unwrap_or(
-            if kind.driver_rules().protected() {
+    }
+    if kind.natural
+        || kind.organic
+        || kind
+            .promotion_abilities()
+            .is_some_and(|abilities| abilities.driver_protected(actor.veterancy.raw()))
+    {
+        return false;
+    }
+    let protected =
+        kind.driver_rules()
+            .protected_min_health()
+            .unwrap_or(if kind.driver_rules().protected() {
                 NativeF64Bits::POSITIVE_ZERO
             } else {
                 NativeF64Bits::ONE
-            },
-        );
-        let limit =
-            if X::compare(X::load_f64(protected), X::load_f64(threshold)) == Ordering::Greater {
-                threshold
-            } else {
-                protected
-            };
-        //10044C60 is the existing Object5F5C60 ratio, including masked NaN.
-        X::compare(actor.health.ratio(kind.strength), X::load_f64(limit)) != Ordering::Greater
-    }
+            });
+    let limit = if X::compare(X::load_f64(protected), X::load_f64(threshold)) == Ordering::Greater {
+        threshold
+    } else {
+        protected
+    };
+    //10044C60 is the existing Object5F5C60 ratio, including masked NaN.
+    X::compare(actor.health.ratio(kind.strength), X::load_f64(limit)) != Ordering::Greater
+}
 
+impl Simulation {
     /// TechnoExt::KillDriver100456D0: the admitted vehicle changes driver,
     /// preserving the distinct operator-death, ejection and cleanup order.
     /// `invoker` is the killer (none for trigger action 147). Answers whether
@@ -589,7 +610,14 @@ mod tests {
             .spawn_object_at_height("CONTROLLER", "French", 14, 16, 0, 0, &rules)
             .unwrap();
         assert!(sim.can_capture(controller, host, &rules));
-        assert!(sim.can_be_perma_mind_controlled(host, &rules));
+        assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            host,
+            &rules
+        ));
         sim.assign_target_represented(
             host,
             Some(crate::sim::combat::TargetKind::Entity(invoker)),
@@ -659,7 +687,14 @@ mod tests {
             "{operator_rule} ejects the other matching passenger alive"
         );
         assert!(!sim.can_capture(controller, host, &rules));
-        assert!(!sim.can_be_perma_mind_controlled(host, &rules));
+        assert!(!crate::sim::capture_manager::can_be_perma_mind_controlled(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            host,
+            &rules
+        ));
         sim.update_ares_operator_operability(host, &rules, &mut Default::default());
         assert!(sim.entities().get(host).unwrap().deactivated.is_offline());
         // A subsequent order cannot reactivate a driverless hull.
@@ -681,7 +716,15 @@ mod tests {
             crate::sim::mission::MissionId::NONE
         );
         assert_eq!(
-            crate::sim::radio::receive::unit_can_enter_radio(&sim, host, Some(driver), &rules),
+            crate::sim::radio::receive::unit_can_enter_radio(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                host,
+                Some(driver),
+                &rules
+            ),
             crate::sim::radio::RadioResponse::None
         );
         let captured = sim
@@ -700,7 +743,14 @@ mod tests {
         assert_eq!(vehicle.passenger_role().passenger_count(), 1);
         assert!(sim.entities().get(driver).unwrap().lifecycle.in_limbo());
         assert!(sim.can_capture(controller, host, &rules));
-        assert!(sim.can_be_perma_mind_controlled(host, &rules));
+        assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            host,
+            &rules
+        ));
 
         // A generic driver satisfies _ANY_; a named operator requirement
         // still needs its matching passenger before either recovery caller
@@ -769,7 +819,16 @@ mod tests {
                 .spawn_object_at_height("HORNET", "Americans", 20, 15, 0, 0, &rules)
                 .unwrap();
             assert_eq!(
-                sim.ares_can_kill_driver(plane, NativeF64Bits::ONE, &rules),
+                ares_can_kill_driver(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    plane,
+                    NativeF64Bits::ONE,
+                    &rules
+                ),
                 expected,
                 "AirportBound={airport_bound}, Dock={dock}"
             );
@@ -800,9 +859,11 @@ mod tests {
         let invoker = sim
             .spawn_object_at_height("OP", "Americans", 15, 15, 0, 0, &rules)
             .unwrap();
-        let house = sim
-            .base_reservation_house_index(sim.entities().get(invoker).unwrap().owner())
-            .unwrap();
+        let house = crate::sim::world::base_reservation_house_index(
+            &sim.houses,
+            sim.entities().get(invoker).unwrap().owner(),
+        )
+        .unwrap();
         let map = crate::map::map_file::MapFile::from_bytes(
             format!(
                 "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
@@ -821,8 +882,22 @@ mod tests {
             .as_bytes(),
         )
         .unwrap();
-        sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
-        sim.attach_object_trigger_tag(host, Some("TAG"));
+        crate::sim::trigger_runtime::initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &Default::default(),
+            None,
+            None,
+            None,
+        );
+        crate::sim::trigger_runtime::attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            host,
+            Some("TAG"),
+        );
 
         let mut context = UninitContext::new(&rules);
         for (kind, source) in [
@@ -834,12 +909,21 @@ mod tests {
             sim.dispatch_object_tag_event(host, kind, Some(host), source, context.reborrow());
         }
 
-        assert!(sim.trigger_local_is_set_for_test(0), "67");
         assert!(
-            sim.trigger_local_is_set_for_test(1),
+            crate::sim::trigger_runtime::trigger_local_is_set_for_test(&sim.trigger_runtime, 0),
+            "67"
+        );
+        assert!(
+            crate::sim::trigger_runtime::trigger_local_is_set_for_test(&sim.trigger_runtime, 1),
             "68 by the event's house"
         );
-        assert!(sim.trigger_local_is_set_for_test(2), "69");
-        assert!(!sim.trigger_local_is_set_for_test(3), "70 by another house");
+        assert!(
+            crate::sim::trigger_runtime::trigger_local_is_set_for_test(&sim.trigger_runtime, 2),
+            "69"
+        );
+        assert!(
+            !crate::sim::trigger_runtime::trigger_local_is_set_for_test(&sim.trigger_runtime, 3),
+            "70 by another house"
+        );
     }
 }

@@ -15,10 +15,16 @@ use crate::sim::mission::MissionType;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::slave_manager::{ManagerState, SlaveState};
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::rally_cell_input::factory_rally_cell_input;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::world_commands::can_issue_local_command;
+use crate::sim::world::world_commands::takes_rally_point;
 
 fn frame(s: &mut SlaveScene) {
-    let grid = s.scene.sim.path_grid_snapshot();
-    let commands = s.scene.sim.take_due_commands();
+    let grid = path_grid_snapshot(&s.scene.sim.path_grid);
+    let commands = take_due_commands(&s.scene.sim.session, &mut s.scene.sim.pending_commands);
     s.scene.sim.advance_tick(
         &commands,
         Some(&s.scene.rules),
@@ -292,18 +298,34 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         target_rx: 18,
         target_ry: 17,
     };
-    assert!(
-        !s.scene
-            .sim
-            .can_issue_local_command(&move_order, &s.scene.rules)
-    );
+    assert!(!can_issue_local_command(
+        s.scene.sim.playfield_bounds(),
+        s.scene.sim.playfield_size_height(),
+        &s.scene.sim.substrate.occupancy,
+        &s.scene.sim.substrate.entities,
+        &s.scene.sim.interner,
+        &s.scene.sim.session,
+        &s.scene.sim.houses,
+        s.scene.sim.resolved_terrain.as_ref(),
+        s.scene.sim.overlay_grid.as_ref(),
+        &move_order,
+        &s.scene.rules
+    ));
     let master = s.master;
     kill(&mut s, master, Some(killer));
-    assert!(
-        s.scene
-            .sim
-            .can_issue_local_command(&move_order, &s.scene.rules)
-    );
+    assert!(can_issue_local_command(
+        s.scene.sim.playfield_bounds(),
+        s.scene.sim.playfield_size_height(),
+        &s.scene.sim.substrate.occupancy,
+        &s.scene.sim.substrate.entities,
+        &s.scene.sim.interner,
+        &s.scene.sim.session,
+        &s.scene.sim.houses,
+        s.scene.sim.resolved_terrain.as_ref(),
+        s.scene.sim.overlay_grid.as_ref(),
+        &move_order,
+        &s.scene.rules
+    ));
 
     let sim = &s.scene.sim;
     assert!(
@@ -344,9 +366,15 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
     // default arm, forces Ready on a standing slave or Walk on a moving one;
     // the queued Move then commences.
     let tick = s.scene.sim.session.tick();
-    s.scene
-        .sim
-        .queue_command(CommandEnvelope::new(russians, tick + 1, move_order));
+    queue_command(
+        &s.scene.sim.session,
+        &mut s.scene.sim.pending_commands,
+        &s.scene.sim.local_commands,
+        &s.scene.sim.dispatch_reserved_slots,
+        &mut s.scene.sim.frame_command_admissions,
+        *s.scene.sim.replaying_recorded_commands,
+        CommandEnvelope::new(russians, tick + 1, move_order),
+    );
     let doing = |s: &SlaveScene, id: u64| {
         s.scene
             .sim
@@ -843,17 +871,34 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
         let old = s.master;
         let slave = s.slaves[&0];
         let owner = s.scene.sim.entities().get(old).unwrap().owner();
-        assert!(
-            s.scene
-                .sim
-                .takes_rally_point(old, "Americans", &s.scene.rules)
-        );
-        let goal = s
-            .scene
-            .sim
-            .factory_rally_cell_input(old, (24, 13), &s.scene.rules)
-            .unwrap()
-            .unwrap();
+        assert!(takes_rally_point(
+            &s.scene.sim.substrate.entities,
+            &s.scene.sim.interner,
+            &s.scene.sim.session,
+            &s.scene.sim.houses,
+            old,
+            "Americans",
+            &s.scene.rules
+        ));
+        let goal = factory_rally_cell_input(
+            s.scene.sim.playfield_bounds(),
+            s.scene.sim.playfield_size_height(),
+            &s.scene.sim.substrate.raw_cell_occupation,
+            &s.scene.sim.substrate.entities,
+            &s.scene.sim.substrate.voxel_anims,
+            &s.scene.sim.interner,
+            &s.scene.sim.terrain_objects,
+            &s.scene.sim.session,
+            &s.scene.sim.houses,
+            s.scene.sim.zone_grid.as_ref(),
+            s.scene.sim.resolved_terrain.as_ref(),
+            s.scene.sim.overlay_grid.as_ref(),
+            old,
+            (24, 13),
+            &s.scene.rules,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(goal, (24, 13));
         let execute = s.scene.sim.session.tick() + 1;
         for command in [
@@ -864,9 +909,15 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             },
             Command::SellBuilding { entity_id: old },
         ] {
-            s.scene
-                .sim
-                .queue_command(CommandEnvelope::new(owner, execute, command));
+            queue_command(
+                &s.scene.sim.session,
+                &mut s.scene.sim.pending_commands,
+                &s.scene.sim.local_commands,
+                &s.scene.sim.dispatch_reserved_slots,
+                &mut s.scene.sim.frame_command_admissions,
+                *s.scene.sim.replaying_recorded_commands,
+                CommandEnvelope::new(owner, execute, command),
+            );
         }
         frame(&mut s);
         let actor = s.scene.sim.entities().get(old).unwrap();

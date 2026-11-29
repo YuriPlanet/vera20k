@@ -3,15 +3,22 @@
 
 use super::Simulation;
 use crate::rules::ruleset::RuleSet;
+#[cfg(all(test, tests_sim_world_a_b))]
+use crate::sim::entity_store::EntityStore;
+#[cfg(all(test, tests_sim_world_a_b))]
+use crate::sim::intern::StringInterner;
 
 /// Drop the test observation packets after their synchronous producers have
 /// run. PLACE radio C owns the yard's Production8 animation at43CC4C;
 /// replaying it here would allocate another animation, IDs and RNG at the
 /// frame tail.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn finalize(sim: &mut Simulation) {
-    sim.bale_events.clear();
-    sim.bunker_wall_events.clear();
+pub(crate) fn finalize(
+    bale_events: &mut crate::sim::world::gated::BaleEvents,
+    bunker_wall_events: &mut crate::sim::world::gated::BunkerWallEvents,
+) {
+    bale_events.clear();
+    bunker_wall_events.clear();
 }
 
 fn at_or_below_condition_yellow(current: i32, strength: i32, yellow: f64) -> bool {
@@ -261,7 +268,14 @@ mod tests {
         }
         assert_eq!(represented, 140);
     }
-    fn insert_building(sim: &mut Simulation, id: u64, name: &str, rx: u16, ry: u16) {
+    fn insert_building(
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
+        id: u64,
+        name: &str,
+        rx: u16,
+        ry: u16,
+    ) {
         let mut entity = GameEntity::test_default_of_category(
             id,
             name,
@@ -270,14 +284,21 @@ mod tests {
             ry,
             crate::map::entities::EntityCategory::Structure,
         );
-        entity.set_type_ref_for_test(sim.interner.intern(name));
-        entity.set_owner_for_test(sim.interner.intern("Americans"));
+        entity.set_type_ref_for_test(interner.intern(name));
+        entity.set_owner_for_test(interner.intern("Americans"));
         entity.health.set_for_test(100);
-        sim.substrate.entities.insert(entity);
+        entities.insert(entity);
     }
     fn refinery_sim_with_bale() -> Simulation {
         let mut sim = Simulation::new();
-        insert_building(&mut sim, 41, "GAREFN", 7, 9);
+        insert_building(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            41,
+            "GAREFN",
+            7,
+            9,
+        );
         sim.bale_events.push(BaleDepositEvent {
             building_id: 41,
             tick: 12,
@@ -365,17 +386,41 @@ mod tests {
         );
 
         assert_eq!(
-            sim.successful_non_wall_placement_owner(&refinery_command, false, &rules),
+            crate::sim::world::command_schedule::successful_non_wall_placement_owner(
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &refinery_command,
+                false,
+                &rules
+            ),
             None,
             "a rejected placement cannot borrow an unrelated spawn signal"
         );
         assert_eq!(
-            sim.successful_non_wall_placement_owner(&wall_command, true, &rules),
+            crate::sim::world::command_schedule::successful_non_wall_placement_owner(
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &wall_command,
+                true,
+                &rules
+            ),
             None,
             "wall overlays do not arm a producer crane"
         );
         assert_eq!(
-            sim.successful_non_wall_placement_owner(&refinery_command, true, &rules),
+            crate::sim::world::command_schedule::successful_non_wall_placement_owner(
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &refinery_command,
+                true,
+                &rules
+            ),
             Some(owner)
         );
     }
@@ -385,8 +430,14 @@ mod tests {
         let rules = refinery_rules_and_art();
         let mut app_sim = refinery_sim_with_bale();
         let mut headless_sim = refinery_sim_with_bale();
-        app_sim.hash_state_every(std::num::NonZeroU64::MIN);
-        headless_sim.hash_state_every(std::num::NonZeroU64::MIN);
+        crate::sim::world::sim_frame_upkeep::hash_state_every(
+            &mut app_sim.state_hash_interval,
+            std::num::NonZeroU64::MIN,
+        );
+        crate::sim::world::sim_frame_upkeep::hash_state_every(
+            &mut headless_sim.state_hash_interval,
+            std::num::NonZeroU64::MIN,
+        );
         begin_refinery_unload_gate(&mut app_sim, &rules, 41);
         begin_refinery_unload_gate(&mut headless_sim, &rules, 41);
 
@@ -432,7 +483,7 @@ mod tests {
                 .health
                 .set_for_test(row.input.current);
             begin_refinery_unload_gate(&mut sim, &rules, 41);
-            finalize(&mut sim);
+            finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
             let id = sim.entities().get(41).unwrap().building_art.anim_slots()[10].unwrap();
             assert_eq!(
                 sim.interner.resolve(sim.anim(id).unwrap().type_id()),
@@ -468,7 +519,7 @@ mod tests {
             .health
             .set_for_test(50);
         begin_refinery_unload_gate(&mut sim, &rules, 41);
-        finalize(&mut sim);
+        finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
         assert!(sim.bale_events.is_empty());
         assert_eq!(sim.particle_systems().len(), 1);
         let building = sim.entities().get(41).unwrap();
@@ -486,7 +537,7 @@ mod tests {
         sim.bale_events[0].empty = true;
         begin_refinery_unload_gate(&mut sim, &rules, 41);
         end_refinery_unload_empty(&mut sim, &rules, 41);
-        finalize(&mut sim);
+        finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
         assert!(sim.bale_events.is_empty());
         assert_eq!(sim.particle_systems().len(), 1);
         assert_eq!(
@@ -495,7 +546,7 @@ mod tests {
         );
         assert_eq!(sim.anims().count(), 0);
         let hash = sim.state_hash();
-        finalize(&mut sim);
+        finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
         assert_eq!(hash, sim.state_hash());
     }
 }

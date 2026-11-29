@@ -51,11 +51,16 @@
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimId;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::anim_class::anim_stage_and_frames;
+use crate::sim::capture_manager::can_be_perma_mind_controlled;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::superweapon::targeting::ares_house_relation;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -165,11 +170,10 @@ pub(crate) fn active(sim: &Simulation) -> bool {
 
 /// UpdateLighting's Dominator test (`0x0053C313..0x0053C31F`): a status
 /// neither 0 nor 5 tints the scenario.
-pub(crate) fn tints_scenario(sim: &Simulation) -> bool {
-    !matches!(
-        sim.psychic_dominator.status,
-        Status::Idle | Status::FadingBack
-    )
+pub(crate) fn tints_scenario(
+    psychic_dominator: &crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
+) -> bool {
+    !matches!(psychic_dominator.status, Status::Idle | Status::FadingBack)
 }
 
 /// Launch case 7 for `owner`'s Super of `sw_type` at `cell`: a charged Super
@@ -187,7 +191,7 @@ pub(super) fn launch(
     sw_type: InternedId,
     (rx, ry): (u16, u16),
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
     sim.sound_events.emit(SimSoundEvent::RadarEvent {
@@ -258,20 +262,35 @@ pub(super) fn process(
         Status::Idle => {}
         Status::Started => sim.psychic_dominator.status = Status::Rising,
         Status::Rising => {
-            let (stage, frames) = anim_progress(sim, rules);
+            let (stage, frames) = anim_progress(
+                &sim.substrate.anims,
+                &sim.interner,
+                &sim.psychic_dominator,
+                rules,
+            );
             if fires(stage, frames, rules.general.dominator_fire_at_percentage) {
                 sim.psychic_dominator.status = Status::Struck;
                 return mind_control_area(sim, rules, overlay_registry, frame_effects);
             }
         }
         Status::Struck => {
-            let (stage, frames) = anim_progress(sim, rules);
+            let (stage, frames) = anim_progress(
+                &sim.substrate.anims,
+                &sim.interner,
+                &sim.psychic_dominator,
+                rules,
+            );
             if frames.wrapping_sub(stage) <= ENDING_FRAMES {
                 sim.psychic_dominator.status = Status::Ending;
             }
         }
         Status::Ending => {
-            let (stage, frames) = anim_progress(sim, rules);
+            let (stage, frames) = anim_progress(
+                &sim.substrate.anims,
+                &sim.interner,
+                &sim.psychic_dominator,
+                rules,
+            );
             if frames.wrapping_sub(stage) <= LAST_FRAMES {
                 let state = &mut sim.psychic_dominator;
                 state.status = Status::FadingBack;
@@ -312,10 +331,15 @@ fn fires(stage: i32, frames: i32, percent: i32) -> bool {
 /// The followed anim's stage and its image's frame count
 /// ([`Simulation::anim_stage_and_frames`]). A missing anim reads as finished
 /// (module residual).
-fn anim_progress(sim: &Simulation, rules: &RuleSet) -> (i32, i32) {
-    sim.psychic_dominator
+fn anim_progress(
+    anims: &AnimStore,
+    interner: &StringInterner,
+    psychic_dominator: &crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
+    rules: &RuleSet,
+) -> (i32, i32) {
+    psychic_dominator
         .anim
-        .and_then(|anim| sim.anim_stage_and_frames(anim, rules))
+        .and_then(|anim| anim_stage_and_frames(anims, interner, anim, rules))
         .unwrap_or((0, 0))
 }
 
@@ -397,7 +421,12 @@ fn mind_control_area(
         let y = centre.1.wrapping_add(dy);
         // `MapClass::operator[]`'s cell; Find_Nearest_Object's alt argument 0
         // reads its ground list whatever the bridge flag.
-        let Some((cell, _)) = super::cell_grid::selected_cell_list(sim, x, y) else {
+        let Some((cell, _)) = super::cell_grid::selected_cell_list(
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            x,
+            y,
+        ) else {
             continue;
         };
         let mut current = nearest_cell_object(
@@ -408,7 +437,14 @@ fn mind_control_area(
             None,
         );
         while let Some(id) = current {
-            if sim.can_be_perma_mind_controlled(id, rules) {
+            if can_be_perma_mind_controlled(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+            ) {
                 sim.perma_capture(id, owner, rules, overlay_registry, frame_effects);
                 captured.push(id);
             }
@@ -511,7 +547,7 @@ pub(super) fn ares_launch(
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     (rx, ry): (u16, u16),
 ) {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return;
     }
     let launch = rules
@@ -645,7 +681,12 @@ fn ares_process(
         }
         Status::Rising => {
             if sim.psychic_dominator.anim.is_some() {
-                let (stage, frames) = anim_progress(sim, rules);
+                let (stage, frames) = anim_progress(
+                    &sim.substrate.anims,
+                    &sim.interner,
+                    &sim.psychic_dominator,
+                    rules,
+                );
                 let percent = dominator
                     .fire_at_percentage
                     .unwrap_or(general.dominator_fire_at_percentage);
@@ -658,13 +699,23 @@ fn ares_process(
             return changed;
         }
         Status::Struck => {
-            let (stage, frames) = anim_progress(sim, rules);
+            let (stage, frames) = anim_progress(
+                &sim.substrate.anims,
+                &sim.interner,
+                &sim.psychic_dominator,
+                rules,
+            );
             if sim.psychic_dominator.anim.is_none() || frames.wrapping_sub(stage) <= ENDING_FRAMES {
                 sim.psychic_dominator.status = Status::Ending;
             }
         }
         Status::Ending => {
-            let (stage, frames) = anim_progress(sim, rules);
+            let (stage, frames) = anim_progress(
+                &sim.substrate.anims,
+                &sim.interner,
+                &sim.psychic_dominator,
+                rules,
+            );
             if sim.psychic_dominator.anim.is_none() || frames.wrapping_sub(stage) <= LAST_FRAMES {
                 let state = &mut sim.psychic_dominator;
                 state.status = Status::FadingBack;
@@ -793,8 +844,14 @@ fn ares_fire(
     };
     let frame = sim.session.binary_frame();
     let mut minions = Vec::new();
-    for id in super::protect::area_technos_in_spread(sim, range, (centre.0 as u16, centre.1 as u16))
-    {
+    for id in super::protect::area_technos_in_spread(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        range,
+        (centre.0 as u16, centre.1 as u16),
+    ) {
         let Some(entity) = sim.substrate.entities.get(id) else {
             continue;
         };
@@ -819,10 +876,17 @@ fn ares_fire(
                 Some((rules, &sim.interner)),
             )
             || entity.driver_killed()
-            || !targeting
-                .affects_house()
-                .intersects(sim.ares_house_relation(owner, entity.owner()))
-            || !super::protect::techno_affected(sim, entity, targeting.affects_target())
+            || !targeting.affects_house().intersects(ares_house_relation(
+                &sim.interner,
+                &sim.house_alliances,
+                owner,
+                entity.owner(),
+            ))
+            || !super::protect::techno_affected(
+                sim.resolved_terrain.as_ref(),
+                entity,
+                targeting.affects_target(),
+            )
             || controlled && !dominator.capture_mind_controlled
             || entity.seldom.mind_control.permanent()
                 && !controlled

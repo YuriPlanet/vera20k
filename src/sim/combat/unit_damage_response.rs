@@ -18,14 +18,22 @@
 //! calls keep their own.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::capture_manager::capture_effective_count;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::vision::FogState;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::{MaskedX87Ordering, sqrt_approx_length};
@@ -219,9 +227,26 @@ impl Simulation {
             return;
         }
         let now = self.session.binary_frame();
-        if self.unit_should_crush(id, source, rules) {
+        if unit_should_crush(
+            &self.substrate.entities,
+            &self.interner,
+            &self.fog,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            source,
+            rules,
+        ) {
             self.set_unit_destination(id, NavTargetRef::object(source), rules, true, effects);
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 id,
                 MissionId::from_known(MissionType::Move),
                 0,
@@ -237,8 +262,11 @@ impl Simulation {
             return;
         };
         if !(object.harvester || object.weeder)
-            || unit.techno_pip_fill_level(object, rules, self.capture_effective_count(id, rules))
-                <= 0
+            || unit.techno_pip_fill_level(
+                object,
+                rules,
+                capture_effective_count(&self.substrate.entities, &self.interner, id, rules),
+            ) <= 0
             || unit
                 .health
                 .compare_ratio(object.strength, rules.general.condition_yellow)
@@ -268,7 +296,13 @@ impl Simulation {
                 effects,
             ) == RadioResponse::Roger
         {
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 id,
                 MissionId::from_known(MissionType::Enter),
                 0,
@@ -277,54 +311,57 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// `UnitClass::Should_Crush_It @ 0x007438F0` from its only caller, the
-    /// response above, for an owner no human controls ([`CrushCharge`]).
-    fn unit_should_crush(&self, id: u64, source: u64, rules: &RuleSet) -> bool {
-        let (Some(unit), Some(victim)) = (
-            self.substrate.entities.get(id),
-            self.substrate.entities.get(source),
-        ) else {
-            return false;
-        };
-        let Some(object) = self.interner.object_type(unit.type_ref(), rules) else {
-            return false;
-        };
-        let Some(house) = self.houses.get(&unit.owner()) else {
-            return false;
-        };
-        let terrain = self.resolved_terrain.as_ref();
-        let coords = |entity: &GameEntity| {
-            let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
-            [coord.x, coord.y, coord.z]
-        };
-        CrushCharge {
-            crusher: crate::sim::combat::veterancy::is_crusher(unit.veterancy.rank_kind(), object),
-            // `0x00743927`: Is_Crushable_By, its ally test included.
-            crushable: object_is_crushable_by(
-                object.omni_crusher,
-                CrushTarget::from_entity(victim, self.session.binary_frame()),
-                |owner| {
-                    crate::sim::combat::combat_weapon::is_ally_by_object(
-                        Some(&self.house_alliances),
-                        &self.interner,
-                        unit.owner(),
-                        owner,
-                    )
-                },
-            ),
-            distance: crush_distance(coords(unit), coords(victim)),
-            reach: rules.combat_damage.crush,
-            easy: house.difficulty() == crate::sim::house_state::HouseDifficulty::Easy,
-            iq: house.current_iq(),
-            iq_auto_crush: rules.general.iq_auto_crush,
-            disguised: victim.is_disguised_to(
-                unit.owner(),
-                Some(&self.fog),
-                Some(&self.house_alliances),
-                &self.interner,
-            ),
-        }
-        .admits()
+/// `UnitClass::Should_Crush_It @ 0x007438F0` from its only caller, the
+/// response above, for an owner no human controls ([`CrushCharge`]).
+fn unit_should_crush(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    source: u64,
+    rules: &RuleSet,
+) -> bool {
+    let (Some(unit), Some(victim)) = (entities.get(id), entities.get(source)) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(unit.type_ref(), rules) else {
+        return false;
+    };
+    let Some(house) = houses.get(&unit.owner()) else {
+        return false;
+    };
+    let terrain = resolved_terrain;
+    let coords = |entity: &GameEntity| {
+        let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+        [coord.x, coord.y, coord.z]
+    };
+    CrushCharge {
+        crusher: crate::sim::combat::veterancy::is_crusher(unit.veterancy.rank_kind(), object),
+        // `0x00743927`: Is_Crushable_By, its ally test included.
+        crushable: object_is_crushable_by(
+            object.omni_crusher,
+            CrushTarget::from_entity(victim, binary_frame),
+            |owner| {
+                crate::sim::combat::combat_weapon::is_ally_by_object(
+                    Some(alliances),
+                    interner,
+                    unit.owner(),
+                    owner,
+                )
+            },
+        ),
+        distance: crush_distance(coords(unit), coords(victim)),
+        reach: rules.combat_damage.crush,
+        easy: house.difficulty() == crate::sim::house_state::HouseDifficulty::Easy,
+        iq: house.current_iq(),
+        iq_auto_crush: rules.general.iq_auto_crush,
+        disguised: victim.is_disguised_to(unit.owner(), Some(fog), Some(alliances), interner),
     }
+    .admits()
 }

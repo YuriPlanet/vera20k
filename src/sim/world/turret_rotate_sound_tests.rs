@@ -27,6 +27,12 @@ use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::SoundBoundary;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_frame_upkeep::prepare_unit_voice_visits;
+use crate::sim::world::sim_map_services::looping_sound_owner_coord;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::turret_rotate_sound::sample_building_turret_rotation;
 
 const TICK_MS: u32 = 67;
 /// The stock cue's name, as `[GTGCAN]` authors it.
@@ -94,8 +100,8 @@ fn retail_turning_cannon_updates_its_loop_before_fatal_limbo_releases_it() {
             0,
             10,
         ));
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let cannon = sim
         .spawn_object("GTGCAN", "French", 8, 10, 0, &rules)
         .unwrap();
@@ -236,7 +242,17 @@ fn rules() -> RuleSet {
 fn scene(type_name: &str) -> (Simulation, RuleSet, u64) {
     let rules = rules();
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(16),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let id = sim
         .spawn_object(type_name, "Americans", 10, 10, 0, &rules)
@@ -439,7 +455,7 @@ impl SoundBoundary for TurretBoundary {
 fn voice_precedes_turret_controls_and_each_control_reaches_its_native_boundary() {
     let (mut sim, rules, id) = scene("GTGCAN");
     begin_rotation(&mut sim, &rules, id);
-    sim.prepare_unit_voice_visits([id].into());
+    prepare_unit_voice_visits(&mut sim.unit_voice_visit_interest, [id].into());
     sim.sound_events.clear_for_test();
     let mut boundary = TurretBoundary {
         delivered: Cell::new(0),
@@ -500,7 +516,13 @@ fn turret_rotate_sound_matches_native_control_corpus() {
         sim.session
             .set_binary_frame_for_test(row["frame"].as_u64().unwrap() as u32);
         assert_eq!(
-            sim.sample_building_turret_rotation(id, &rules),
+            sample_building_turret_rotation(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.session.binary_frame(),
+                id,
+                &rules
+            ),
             row["sample"].as_u64().unwrap() != 0,
             "{row}"
         );
@@ -581,9 +603,13 @@ fn turret_rotate_sound_matches_native_control_corpus() {
             for call in visit["calls"].as_array().unwrap() {
                 assert_eq!(call["handle_offset"], 0x488);
                 if call["call"] == "coordinate" || call["call"] == "play" {
-                    let world = sim
-                        .looping_sound_owner_coord(turret_rotate_sound_owner(id))
-                        .unwrap();
+                    let world = looping_sound_owner_coord(
+                        &sim.substrate.entities,
+                        &sim.substrate.anims,
+                        sim.resolved_terrain.as_ref(),
+                        turret_rotate_sound_owner(id),
+                    )
+                    .unwrap();
                     assert_eq!(
                         call["coord"],
                         serde_json::json!([world.x, world.y, world.z])
@@ -654,7 +680,17 @@ fn retail_grand_cannon_starts_and_releases_its_retail_cue() {
         return;
     };
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(32));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(32),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let id = sim
         .spawn_object("GTGCAN", "French", 10, 10, 0, &rules)
@@ -696,7 +732,17 @@ fn a_retail_grand_cannons_mission_aim_starts_and_releases_the_retail_cue() {
         return;
     };
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(32));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(32),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let id = sim
         .spawn_object("GTGCAN", "French", 8, 10, 0, &rules)

@@ -4,6 +4,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
 
 /// NPatch (NPExt bug-fix changelog item 95, issue #2971): a tech building's
 /// active animations start once a non-passive house owns it. Native fills
@@ -152,7 +153,7 @@ fn npatch_capture_drops_attackers_that_still_target_the_building() {
     .unwrap();
     rules.set_npatch_for_test(true);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 41);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let building = sim
         .spawn_object("GAPILE", "Russians", 10, 10, 0, &rules)

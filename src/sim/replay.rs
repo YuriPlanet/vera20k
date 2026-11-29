@@ -822,6 +822,16 @@ pub const REPLAY_VERSION: u32 = 6;
 const REPLAY_STARTUP_VERSION: u32 = 6;
 
 mod blueprint;
+use crate::sim::anim_class::effect_anims_presented;
+use crate::sim::anim_class::present_effect_anims;
+use crate::sim::campaign_carry_over::restore_campaign_carry_over;
+use crate::sim::movement::path_batch::batch_path_searches;
+use crate::sim::movement::path_batch::path_batch_stats;
+use crate::sim::native_identity::native_identity_prefix_checkpoint;
+use crate::sim::world::batch_target_scans;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::restore_replay_startup;
 pub use blueprint::{MatchStartBlueprint, ReplayLaunch, ReplayLaunchInput};
 
 /// Accepted inputs needed in addition to the authored setup and frame-zero world.
@@ -882,7 +892,9 @@ impl ReplayStartup {
         self.session().control_grants()
     }
 
-    pub fn authored_campaign(&self) -> Option<&crate::sim::scenario_bootstrap::AuthoredCampaignStart> {
+    pub fn authored_campaign(
+        &self,
+    ) -> Option<&crate::sim::scenario_bootstrap::AuthoredCampaignStart> {
         self.blueprint.map_houses()
     }
 
@@ -930,9 +942,9 @@ impl ReplayStartup {
             "standalone replay requires a started frame-zero world"
         );
         anyhow::ensure!(
-            sim.path_batch_stats().is_some()
+            path_batch_stats(sim.path_batch.as_ref()).is_some()
                 && sim.target_scans_batched()
-                && sim.effect_anims_presented()
+                && effect_anims_presented(&sim.effect_anims)
                 && sim.turn_streams_separate(),
             "standalone replay requires the normal App's batched paths, target scans, \
              presentation effect anims and turn streams"
@@ -971,7 +983,7 @@ impl ReplayStartup {
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
             native_id_prefix: Some(
-                sim.native_identity_prefix_checkpoint()
+                native_identity_prefix_checkpoint(sim.native_unique_ids.as_ref())
                     .context("replay native-ID prefix")?,
             ),
             tick_ms,
@@ -1290,7 +1302,15 @@ impl ReplayPlayback {
         // Restore the incoming single record after Start_Scenario (0x004C6210),
         // as stock Cooperative does. Its globals also reset Tag timers.
         if let Some(record) = startup.blueprint().campaign_carry_over() {
-            sim.restore_campaign_carry_over(record, &runtime.resources.rules);
+            restore_campaign_carry_over(
+                &sim.interner,
+                &mut sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.houses,
+                &mut sim.trigger_runtime,
+                record,
+                &runtime.resources.rules,
+            );
         }
         let admitted = startup.session().clone();
         let admitted = if startup.authored_campaign().is_some() {
@@ -1298,7 +1318,12 @@ impl ReplayPlayback {
         } else {
             admitted
         };
-        sim.restore_replay_startup(
+        restore_replay_startup(
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.main_rng,
+            &mut sim.mapgen_rng,
+            &sim.houses,
             admitted,
             startup.scenario_rng.clone(),
             startup.main_rng.clone(),
@@ -1456,8 +1481,9 @@ impl ReplayPlayback {
                 self.index + 1 == self.replay.ticks.len(),
                 "diagnostic log continues after a fatal FRAMEINFO mismatch"
             );
-            output = runtime
-                .resume_after_network_failure(&mut effects.reborrow().with_network_commands(&mut self.network))?;
+            output = runtime.resume_after_network_failure(
+                &mut effects.reborrow().with_network_commands(&mut self.network),
+            )?;
         }
         anyhow::ensure!(
             !output.network_waiting && !output.outcome_waiting,
@@ -1530,9 +1556,9 @@ impl ReplayPlayback {
 }
 
 fn prepare_authored_replay_world(sim: &mut Simulation) {
-    sim.batch_path_searches();
-    sim.batch_target_scans();
-    sim.present_effect_anims();
+    batch_path_searches(&mut sim.path_batch);
+    batch_target_scans(&mut sim.scan_batch);
+    present_effect_anims(&mut sim.effect_anims);
     sim.separate_turn_streams(true);
     sim.sleep_idle_objects_in_match();
 }
@@ -1726,7 +1752,7 @@ impl ReplayRunner {
                 );
             }
         }
-        sim.install_fixture_path_grid(path_grid);
+        install_fixture_path_grid(&mut sim.path_grid, path_grid);
         // Playback returns every frame's hash, so a test world hashes each one;
         // a recording compared with it must ask for the same.
         sim.hash_state_every(std::num::NonZeroU64::MIN);
@@ -1747,7 +1773,8 @@ impl ReplayRunner {
                     tick_ms,
                     TickLane::Ordinary,
                     poll_triggers,
-                    &mut crate::sim::world::FrameEffects::default().with_network_commands(&mut network),
+                    &mut crate::sim::world::FrameEffects::default()
+                        .with_network_commands(&mut network),
                 )
                 .expect("fixture frame must complete")
                 .into_tick();
@@ -1761,7 +1788,8 @@ impl ReplayRunner {
                     .resume_after_network_failure_for_test(
                         rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
                         overlay_registry,
-                        &mut crate::sim::world::FrameEffects::default().with_network_commands(&mut network),
+                        &mut crate::sim::world::FrameEffects::default()
+                            .with_network_commands(&mut network),
                     )
                     .expect("recorded checksum modal tail must complete")
                     .tick;
@@ -1800,7 +1828,13 @@ mod tests {
             .stock_rule_policy(class)
             .with_bootstrap(BootstrapRuleProfile::Campaign);
         let mut sim = Simulation::with_seed(73);
-        sim.install_session_admission(mode, class, policy);
+        crate::sim::world::install_session_admission(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            mode,
+            class,
+            policy,
+        );
         let mut launch = crate::headless_scenario::battle_session("C1A01MD.MAP", &[]);
         launch.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(3).unwrap();
         let carry_over = CampaignCarryOver::CLEARED;
@@ -1973,11 +2007,15 @@ mod tests {
         );
         let allocated_cursor = scene.sim().native_identity_cursor();
         assert!(
-            scene
-                .runtime
-                .simulation
-                .install_accepted_native_id_prefix(cold_prefix)
-                .is_err(),
+            crate::sim::native_identity::install_accepted_native_id_prefix(
+                &scene.runtime.simulation.substrate.entities,
+                &mut scene.runtime.simulation.native_unique_ids,
+                &scene.runtime.simulation.houses,
+                scene.runtime.simulation.session.binary_frame(),
+                scene.runtime.simulation.session.tick(),
+                cold_prefix
+            )
+            .is_err(),
             "a loaded world cannot remap its existing native identities"
         );
         assert_eq!(scene.sim().native_identity_cursor(), allocated_cursor);
@@ -1999,9 +2037,9 @@ mod tests {
         let sim = &mut scene.runtime.simulation;
         // Model the ordinary App handoff, including its authoritative path
         // and scan policy; the headless reconstruction must install the same.
-        sim.batch_path_searches();
-        sim.batch_target_scans();
-        sim.present_effect_anims();
+        crate::sim::movement::path_batch::batch_path_searches(&mut sim.path_batch);
+        crate::sim::world::batch_target_scans(&mut sim.scan_batch);
+        crate::sim::anim_class::present_effect_anims(&mut sim.effect_anims);
         sim.separate_turn_streams(true);
         assert_eq!(
             sim.houses()[&sim.session().current_house().unwrap()].native_scenario_name(),
@@ -2633,7 +2671,7 @@ mod tests {
             sim.session
                 .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
             // WOL admission includes MaxAhead before the frame-256 House gate.
-            sim.install_network_timing(10);
+            crate::sim::world::install_network_timing(&mut sim.session, 10);
             sim.session.set_binary_frame_for_test(frame);
             sim.session.set_tick_for_test(u64::from(frame));
             sim.hash_state_every(std::num::NonZeroU64::MIN);

@@ -27,6 +27,7 @@ use crate::headless_scenario::HeadlessScenario;
 use crate::sim::combat::{
     EntityDamageEvent, KillCallback, KillSource, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind,
 };
+use crate::sim::ext_modules::held::ext_module_image;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, UninitContext};
 
@@ -607,7 +608,7 @@ fn image_override_takes_a_type_of_the_objects_category() {
     assert_eq!(host.set(gi as i64, prop, kind("E2")), Ok(Status::Ok));
     assert_eq!(host.get(gi as i64, prop), Ok((kind("E2"), Status::Ok)));
     assert_eq!(host.set(gi as i64, prop, kind("MTNK")), Ok(Status::Refused));
-    assert_eq!(host.sim.ext_module_image(gi), Some("E2"));
+    assert_eq!(ext_module_image(&host.sim.ext_modules, gi), Some("E2"));
     assert_eq!(host.set(gi as i64, prop, 0), Ok(Status::Ok));
     assert_eq!(host.get(gi as i64, prop), Ok((0, Status::Ok)));
 }

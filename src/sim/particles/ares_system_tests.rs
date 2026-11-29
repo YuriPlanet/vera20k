@@ -7,6 +7,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::rng::SimRng;
 use crate::sim::world::UninitContext;
+use crate::sim::world::clone_scenario_rng;
 
 fn rules(ini: &str) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(ini)).expect("particle rules parse")
@@ -70,7 +71,7 @@ fn spark_burst_takes_ares_draws_and_retires_after_its_records() {
         IVec3::ZERO,
     );
     assert_eq!(ext(&sim, id).mode(), AresSystemMode::Spark);
-    let mut expected = sim.clone_scenario_rng();
+    let mut expected = clone_scenario_rng(&sim.scenario_rng);
 
     tick(&mut sim, &rules, id);
 
@@ -133,7 +134,7 @@ fn railgun_lays_ares_records_with_their_draws() {
     );
     let mut sim = Simulation::with_seed(43);
     let id = spawn(&mut sim, &rules, "Rail", IVec3::new(640, 0, 0), IVec3::ZERO);
-    let mut expected = sim.clone_scenario_rng();
+    let mut expected = clone_scenario_rng(&sim.scenario_rng);
 
     tick(&mut sim, &rules, id);
 
@@ -180,7 +181,7 @@ fn smoke_spawns_and_drifts_with_ares_draws() {
     let id = spawn(&mut sim, &rules, "Smokes", at, IVec3::ZERO);
     assert_eq!(ext(&sim, id).mode(), AresSystemMode::Smoke);
     let unique_id = sim.particle_systems().get(id).unwrap().native_unique_id();
-    let mut expected = sim.clone_scenario_rng();
+    let mut expected = clone_scenario_rng(&sim.scenario_rng);
 
     sim.session.set_binary_frame_for_test(2);
     tick(&mut sim, &rules, id);

@@ -10,6 +10,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
 use crate::sim::house_state::HouseState;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 fn rules() -> RuleSet {
     // `Foundation=` is an ART read; the synthetic rules carry the fixed art
@@ -40,8 +42,7 @@ fn terrain() -> ResolvedTerrainGrid {
     let blocked = &mut cells[usize::from(11 * WIDTH + 11)];
     blocked.land_type = LandType::Water.as_index();
     blocked.speed_costs = SpeedCostProfile::ZERO;
-    blocked.speed_costs.track =
-        Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
+    blocked.speed_costs.track = Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
     ResolvedTerrainGrid::from_cells_with_tubes(WIDTH, HEIGHT, cells, Vec::new())
 }
 
@@ -64,8 +65,8 @@ fn scene() -> (RuleSet, Simulation, InternedId, u64, i32) {
         .register(HouseState::new(owner, 0, Some(country), true, 0, 10));
     sim.session.set_current_house_for_test(Some(owner));
     *sim.resolved_terrain = Some(terrain());
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // The conversion runs through the Selling mission, which needs the
     // pack-up control a real yard carries.
     rules.set_buildup_control_for_test("YARD", [0, 2, 2]);
@@ -73,21 +74,22 @@ fn scene() -> (RuleSet, Simulation, InternedId, u64, i32) {
         .spawn_object_at_height("YARD", "house0", 10, 10, 0, 0, &rules)
         .expect("the PlaceAnywhere yard stands on its clear origin");
     assert!(sim.entities().get(yard).unwrap().lifecycle.cell_marked());
-    let refund =
-        production::techno_refund(&sim, &rules, yard).expect("the conversion caches a refund");
+    let refund = production::techno_refund(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &rules,
+        yard,
+    )
+    .expect("the conversion caches a refund");
     (rules, sim, owner, yard, refund)
 }
 
 /// Drive the player's repack order through the Selling mission until the
 /// conversion retires the yard.
 fn run_repack(sim: &mut Simulation, rules: &RuleSet, yard: u64) {
-    assert!(sim.undeploy_building(
-        yard,
-        false,
-        rules,
-        None,
-        &mut FrameEffects::default()
-    ));
+    assert!(sim.undeploy_building(yard, false, rules, None, &mut FrameEffects::default()));
     let [_, frames, rate] = rules.buildup_control("YARD");
     for _ in 0..(frames * rate * 4 + 240) {
         sim.advance_tick(&[], Some(rules), None, None, 67);

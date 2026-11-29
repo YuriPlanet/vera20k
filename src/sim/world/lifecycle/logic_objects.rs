@@ -13,113 +13,155 @@ use crate::sim::world::{FrameEffects, ObjectSubstrate, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::UninitContext;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::anim_class::submit_anim_display;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::particles::ParticleSystemStore;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::LogicVector;
+use crate::sim::world::alpha_shape::AlphaShapes;
+use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
+use crate::sim::world::gated::LifecycleTestEvents;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
+use crate::sim::world::object_sound::detach_custom_sound;
+use crate::sim::world::object_sound::object_sound_conceal;
+use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
+use crate::sim::world::sim_navigation_rebuild::publish_recalculated_cells;
+use crate::sim::world::spotlight::SpotlightStore;
+
+/// The kind of the object `stable_id` names, or `None` when no store
+/// holds it. Object IDs are unique across stores, so the probe order is
+/// only a cost: entities and anims first, as most Logic slots are; then
+/// the store the Logic list noted at the id's registration (a bullet's
+/// every visit, and its retirement until it leaves Logic, ask here);
+/// then the other stores in [`ObjectKind::ALL`]'s order, with particles
+/// last, as finding one walks the systems. VERA-only: gamemd's objects
+/// carry their class in their vtable.
+pub(crate) fn classify_object(
+    logic: &LogicVector,
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> Option<ObjectKind> {
+    const COMMON: [ObjectKind; 2] = [ObjectKind::Entity, ObjectKind::Anim];
+    let holds = |kind| {
+        object_store_holds(
+            entities,
+            anims,
+            voxel_anims,
+            spotlights,
+            particle_systems,
+            terrain_objects,
+            projectiles,
+            waves,
+            smudge_grid,
+            kind,
+            stable_id,
+        )
+    };
+    if let Some(kind) = COMMON.into_iter().find(|&kind| holds(kind)) {
+        return Some(kind);
+    }
+    if let Some(kind) = logic.kind_of(stable_id)
+        && holds(kind)
+    {
+        return Some(kind);
+    }
+    ObjectKind::ALL
+        .into_iter()
+        .filter(|kind| !COMMON.contains(kind))
+        .find(|&kind| holds(kind))
+}
+
+/// Whether `kind`'s store holds `stable_id`.
+pub(in crate::sim::world) fn object_store_holds(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    kind: ObjectKind,
+    stable_id: u64,
+) -> bool {
+    match kind {
+        ObjectKind::Entity => entities.contains(stable_id),
+        ObjectKind::Anim => anims.contains_key(stable_id),
+        ObjectKind::VoxelAnim => voxel_anims.contains_key(stable_id),
+        ObjectKind::Spotlight => spotlights.contains_key(stable_id),
+        ObjectKind::ParticleSystem => particle_systems.contains_key(stable_id),
+        ObjectKind::Terrain => terrain_objects.objects().contains_key(&stable_id),
+        ObjectKind::Projectile => projectiles.get(stable_id).is_some(),
+        ObjectKind::Wave => waves.get(stable_id).is_some(),
+        ObjectKind::Smudge => smudge_grid
+            .and_then(|grid| grid.object(stable_id))
+            .is_some(),
+        ObjectKind::Particle => particle_systems.particle(stable_id).is_some(),
+    }
+}
+
+/// Read the per-object `in_logic_vector` membership flag for a classified
+/// object. The flag lives on the object in its own store; this is the
+/// single dispatch the registration/removal contract reads through.
+/// For a Techno, `Object+0x98`: RegisterObject sets it (`0x0055BAC6`).
+pub(in crate::sim::world) fn logic_membership_flag(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    stable_id: u64,
+    kind: ObjectKind,
+) -> bool {
+    match kind {
+        ObjectKind::Spotlight => spotlights
+            .get(stable_id)
+            .is_some_and(|l| l.in_logic_vector()),
+        ObjectKind::Smudge | ObjectKind::Particle => false,
+        ObjectKind::Anim => anims
+            .get(stable_id)
+            .is_some_and(|anim| anim.in_logic_vector()),
+        ObjectKind::VoxelAnim => voxel_anims
+            .get(stable_id)
+            .is_some_and(|debris| debris.in_logic_vector()),
+        ObjectKind::ParticleSystem => particle_systems
+            .get(stable_id)
+            .is_some_and(|system| system.in_logic_vector()),
+        ObjectKind::Terrain => terrain_objects
+            .objects()
+            .get(&stable_id)
+            .is_some_and(|terrain| terrain.in_logic_vector()),
+        ObjectKind::Projectile => projectiles
+            .get(stable_id)
+            .is_some_and(|projectile| projectile.in_logic_vector()),
+        ObjectKind::Wave => waves
+            .get(stable_id)
+            .is_some_and(|wave| wave.in_logic_vector()),
+        ObjectKind::Entity => entities
+            .get(stable_id)
+            .is_some_and(|entity| entity.seldom.in_logic_vector.is_member()),
+    }
+}
 
 impl Simulation {
-    /// The kind of the object `stable_id` names, or `None` when no store
-    /// holds it. Object IDs are unique across stores, so the probe order is
-    /// only a cost: entities and anims first, as most Logic slots are; then
-    /// the store the Logic list noted at the id's registration (a bullet's
-    /// every visit, and its retirement until it leaves Logic, ask here);
-    /// then the other stores in [`ObjectKind::ALL`]'s order, with particles
-    /// last, as finding one walks the systems. VERA-only: gamemd's objects
-    /// carry their class in their vtable.
-    pub(crate) fn classify_object(&self, stable_id: u64) -> Option<ObjectKind> {
-        const COMMON: [ObjectKind; 2] = [ObjectKind::Entity, ObjectKind::Anim];
-        let holds = |kind| self.object_store_holds(kind, stable_id);
-        if let Some(kind) = COMMON.into_iter().find(|&kind| holds(kind)) {
-            return Some(kind);
-        }
-        if let Some(kind) = self.substrate.logic.kind_of(stable_id)
-            && holds(kind)
-        {
-            return Some(kind);
-        }
-        ObjectKind::ALL
-            .into_iter()
-            .filter(|kind| !COMMON.contains(kind))
-            .find(|&kind| holds(kind))
-    }
-
-    /// Whether `kind`'s store holds `stable_id`.
-    pub(in crate::sim::world) fn object_store_holds(
-        &self,
-        kind: ObjectKind,
-        stable_id: u64,
-    ) -> bool {
-        match kind {
-            ObjectKind::Entity => self.substrate.entities.contains(stable_id),
-            ObjectKind::Anim => self.substrate.anims.contains_key(stable_id),
-            ObjectKind::VoxelAnim => self.substrate.voxel_anims.contains_key(stable_id),
-            ObjectKind::Spotlight => self.substrate.spotlights.contains_key(stable_id),
-            ObjectKind::ParticleSystem => self.substrate.particle_systems.contains_key(stable_id),
-            ObjectKind::Terrain => self.terrain_objects.objects().contains_key(&stable_id),
-            ObjectKind::Projectile => self.projectiles.get(stable_id).is_some(),
-            ObjectKind::Wave => self.waves.get(stable_id).is_some(),
-            ObjectKind::Smudge => self
-                .smudge_grid
-                .as_ref()
-                .and_then(|grid| grid.object(stable_id))
-                .is_some(),
-            ObjectKind::Particle => self
-                .substrate
-                .particle_systems
-                .particle(stable_id)
-                .is_some(),
-        }
-    }
-
-    /// Read the per-object `in_logic_vector` membership flag for a classified
-    /// object. The flag lives on the object in its own store; this is the
-    /// single dispatch the registration/removal contract reads through.
-    /// For a Techno, `Object+0x98`: RegisterObject sets it (`0x0055BAC6`).
-    pub(in crate::sim::world) fn logic_membership_flag(
-        &self,
-        stable_id: u64,
-        kind: ObjectKind,
-    ) -> bool {
-        match kind {
-            ObjectKind::Spotlight => self
-                .substrate
-                .spotlights
-                .get(stable_id)
-                .is_some_and(|l| l.in_logic_vector()),
-            ObjectKind::Smudge | ObjectKind::Particle => false,
-            ObjectKind::Anim => self
-                .substrate
-                .anims
-                .get(stable_id)
-                .is_some_and(|anim| anim.in_logic_vector()),
-            ObjectKind::VoxelAnim => self
-                .substrate
-                .voxel_anims
-                .get(stable_id)
-                .is_some_and(|debris| debris.in_logic_vector()),
-            ObjectKind::ParticleSystem => self
-                .substrate
-                .particle_systems
-                .get(stable_id)
-                .is_some_and(|system| system.in_logic_vector()),
-            ObjectKind::Terrain => self
-                .terrain_objects
-                .objects()
-                .get(&stable_id)
-                .is_some_and(|terrain| terrain.in_logic_vector()),
-            ObjectKind::Projectile => self
-                .projectiles
-                .get(stable_id)
-                .is_some_and(|projectile| projectile.in_logic_vector()),
-            ObjectKind::Wave => self
-                .waves
-                .get(stable_id)
-                .is_some_and(|wave| wave.in_logic_vector()),
-            ObjectKind::Entity => self
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|entity| entity.seldom.in_logic_vector.is_member()),
-        }
-    }
-
     /// Write the per-object `in_logic_vector` membership flag for a classified
     /// object. The single dispatch the registration/removal contract repairs
     /// the flag through. For a Techno it is RegisterObject's set (`0x0055BAC6`)
@@ -177,161 +219,453 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// gamemd-derived: active YR `LogicClass__RegisterObject @ 0x0055BAA0`
-    /// gates on the object's membership flag, appends at the live tail, then
-    /// sets the flag only after insertion succeeds.
-    pub(super) fn register_logic_object(&mut self, stable_id: u64) -> bool {
-        let kind = self.classify_object(stable_id);
-        if let Some(kind) = kind
-            && self.logic_membership_flag(stable_id, kind)
-        {
-            return true;
-        }
-        let Some(kind) = kind else {
-            return false;
-        };
-        if !kind.joins_logic() {
-            return false;
-        }
-        if self.substrate.logic.try_push(stable_id, kind).is_err() {
-            return false;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::LogicAppended);
-        Self::set_logic_membership_flag(
-            &mut self.terrain_objects,
-            &mut self.substrate,
-            &mut self.projectiles,
-            &mut self.waves,
+/// gamemd-derived: active YR `LogicClass__RegisterObject @ 0x0055BAA0`
+/// gates on the object's membership flag, appends at the live tail, then
+/// sets the flag only after insertion succeeds.
+pub(super) fn register_logic_object(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    let kind = classify_object(
+        &substrate.logic,
+        &substrate.entities,
+        &substrate.anims,
+        &substrate.voxel_anims,
+        &substrate.spotlights,
+        &substrate.particle_systems,
+        &*terrain_objects,
+        &*projectiles,
+        &*waves,
+        smudge_grid,
+        stable_id,
+    );
+    if let Some(kind) = kind
+        && logic_membership_flag(
+            &substrate.entities,
+            &substrate.anims,
+            &substrate.voxel_anims,
+            &substrate.spotlights,
+            &substrate.particle_systems,
+            &*terrain_objects,
+            &*projectiles,
+            &*waves,
             stable_id,
             kind,
-            true,
-        );
-        #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::LogicMembershipSet);
-        true
+        )
+    {
+        return true;
     }
-
-    /// gamemd-derived: active YR `LogicClass__UnregisterObject @ 0x0055BAE0`
-    /// gates removal on the object's membership flag, performs the first-match
-    /// stable erase, then repairs that flag.
-    pub(super) fn unregister_logic_object(&mut self, stable_id: u64) -> bool {
-        let Some(kind) = self.classify_object(stable_id) else {
-            return false;
-        };
-        if !self.logic_membership_flag(stable_id, kind) {
-            return false;
-        }
-        let _ = self.substrate.logic.remove_first(stable_id);
-        Self::set_logic_membership_flag(
-            &mut self.terrain_objects,
-            &mut self.substrate,
-            &mut self.projectiles,
-            &mut self.waves,
-            stable_id,
-            kind,
-            false,
-        );
-        true
+    let Some(kind) = kind else {
+        return false;
+    };
+    if !kind.joins_logic() {
+        return false;
     }
+    if substrate.logic.try_push(stable_id, kind).is_err() {
+        return false;
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(lifecycle_test_events, LifecycleTestEvent::LogicAppended);
+    Simulation::set_logic_membership_flag(
+        &mut *terrain_objects,
+        &mut *substrate,
+        &mut *projectiles,
+        &mut *waves,
+        stable_id,
+        kind,
+        true,
+    );
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        lifecycle_test_events,
+        LifecycleTestEvent::LogicMembershipSet,
+    );
+    true
+}
 
+/// gamemd-derived: active YR `LogicClass__UnregisterObject @ 0x0055BAE0`
+/// gates removal on the object's membership flag, performs the first-match
+/// stable erase, then repairs that flag.
+pub(super) fn unregister_logic_object(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    let Some(kind) = classify_object(
+        &substrate.logic,
+        &substrate.entities,
+        &substrate.anims,
+        &substrate.voxel_anims,
+        &substrate.spotlights,
+        &substrate.particle_systems,
+        &*terrain_objects,
+        &*projectiles,
+        &*waves,
+        smudge_grid,
+        stable_id,
+    ) else {
+        return false;
+    };
+    if !logic_membership_flag(
+        &substrate.entities,
+        &substrate.anims,
+        &substrate.voxel_anims,
+        &substrate.spotlights,
+        &substrate.particle_systems,
+        &*terrain_objects,
+        &*projectiles,
+        &*waves,
+        stable_id,
+        kind,
+    ) {
+        return false;
+    }
+    let _ = substrate.logic.remove_first(stable_id);
+    Simulation::set_logic_membership_flag(
+        &mut *terrain_objects,
+        &mut *substrate,
+        &mut *projectiles,
+        &mut *waves,
+        stable_id,
+        kind,
+        false,
+    );
+    true
+}
+
+impl Simulation {
     /// Test-only access to the exact LogicVector helper ordering. Returns the
     /// dispatch outcome so order/gate tests can assert it directly.
     #[cfg(any(test, feature = "test-support"))]
     pub fn register_live_object(&mut self, stable_id: u64) -> bool {
-        self.register_logic_object(stable_id)
+        register_live_object(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+        )
     }
+}
 
-    /// Test-only access to the exact LogicVector helper ordering. Returns the
-    /// dispatch outcome so order/gate tests can assert it directly.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn unregister_live_object(&mut self, stable_id: u64) -> bool {
-        self.unregister_logic_object(stable_id)
-    }
+/// Test-only access to the exact LogicVector helper ordering. Returns the
+/// dispatch outcome so order/gate tests can assert it directly.
+#[cfg(any(test, feature = "test-support"))]
+pub fn register_live_object(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    register_logic_object(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
+}
 
+/// Test-only access to the exact LogicVector helper ordering. Returns the
+/// dispatch outcome so order/gate tests can assert it directly.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn unregister_live_object(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    unregister_logic_object(
+        substrate,
+        terrain_objects,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
+}
+
+impl Simulation {
     /// Reveal, leaving out the Display submit when `submit` is false: the
     /// constructor's attach submits the Anim before anything reads Display
     /// (`spawn_anim_at_world_with_constructor`).
     pub(crate) fn reveal_anim(&mut self, stable_id: u64, rules: &RuleSet, submit: bool) -> bool {
-        // A physically retained Destroy/UnInit object has already left Logic
-        // and Display. Its independent19B byte can still be zero, so it cannot
-        // be resurrected through Reveal before the common deferred drain.
-        if self.substrate.pending_delete.contains_object(&stable_id)
-            || self.substrate.anims.local_delete_queued(stable_id)
-            || !self
-                .substrate
-                .anims
-                .get(stable_id)
-                .is_some_and(|anim| !anim.runtime().inactive)
-        {
-            return false;
-        }
-        self.substrate.mark_anim_display(stable_id, true);
-        if submit {
-            self.submit_anim_display(stable_id, rules);
-        }
-        // `ObjectClass::Unlimbo @ 0x005F4EC0` leaves an object with id -2 out
-        // of Logic in LAN and online games: the local list runs it instead
-        // (`FrameStep::LocalAnims`).
-        let registered = !crate::sim::anim_class::is_local_anim_id(stable_id)
-            && self.register_logic_object(stable_id);
-        // The glow block (`0x005F5045`) follows either way.
-        self.unlimbo_alpha_shape(stable_id, ObjectKind::Anim, rules);
-        registered
+        reveal_anim(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.resolved_terrain.as_ref(),
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            stable_id,
+            rules,
+            submit,
+        )
     }
+}
 
-    pub(crate) fn conceal_anim(&mut self, stable_id: u64) -> bool {
-        self.substrate.display.remove(stable_id);
-        self.substrate.anims.conceal_presentation(stable_id);
-        self.substrate.mark_anim_display(stable_id, false);
-        self.unregister_logic_object(stable_id)
+/// Reveal, leaving out the Display submit when `submit` is false: the
+/// constructor's attach submits the Anim before anything reads Display
+/// (`spawn_anim_at_world_with_constructor`).
+pub(crate) fn reveal_anim(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    stable_id: u64,
+    rules: &RuleSet,
+    submit: bool,
+) -> bool {
+    // A physically retained Destroy/UnInit object has already left Logic
+    // and Display. Its independent19B byte can still be zero, so it cannot
+    // be resurrected through Reveal before the common deferred drain.
+    if substrate.pending_delete.contains_object(&stable_id)
+        || substrate.anims.local_delete_queued(stable_id)
+        || !substrate
+            .anims
+            .get(stable_id)
+            .is_some_and(|anim| !anim.runtime().inactive)
+    {
+        return false;
     }
+    substrate.mark_anim_display(stable_id, true);
+    if submit {
+        submit_anim_display(substrate, interner, stable_id, rules);
+    }
+    // `ObjectClass::Unlimbo @ 0x005F4EC0` leaves an object with id -2 out
+    // of Logic in LAN and online games: the local list runs it instead
+    // (`FrameStep::LocalAnims`).
+    let registered = !crate::sim::anim_class::is_local_anim_id(stable_id)
+        && register_logic_object(
+            substrate,
+            terrain_objects,
+            lifecycle_test_events,
+            projectiles,
+            waves,
+            smudge_grid,
+            stable_id,
+        );
+    // The glow block (`0x005F5045`) follows either way.
+    unlimbo_alpha_shape(
+        &substrate.entities,
+        &substrate.anims,
+        &substrate.voxel_anims,
+        &substrate.particle_systems,
+        interner,
+        &*terrain_objects,
+        &*projectiles,
+        terrain,
+        alpha_shapes,
+        stable_id,
+        ObjectKind::Anim,
+        rules,
+    );
+    registered
+}
 
-    /// The BuildingLight constructor435820 explicitly joins the shared Logic owner.
-    pub(in crate::sim::world) fn register_spotlight_logic(&mut self, id: u64) {
-        self.register_logic_object(id);
-    }
-    pub(in crate::sim::world) fn conceal_spotlight_logic(&mut self, id: u64) {
-        self.substrate.display.remove(id);
-        self.unregister_logic_object(id);
-    }
+pub(crate) fn conceal_anim(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    substrate.display.remove(stable_id);
+    substrate.anims.conceal_presentation(stable_id);
+    substrate.mark_anim_display(stable_id, false);
+    unregister_logic_object(
+        substrate,
+        terrain_objects,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
+}
 
+/// The BuildingLight constructor435820 explicitly joins the shared Logic owner.
+pub(in crate::sim::world) fn register_spotlight_logic(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    id: u64,
+) {
+    register_logic_object(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        id,
+    );
+}
+
+pub(in crate::sim::world) fn conceal_spotlight_logic(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    id: u64,
+) {
+    substrate.display.remove(id);
+    unregister_logic_object(
+        substrate,
+        terrain_objects,
+        projectiles,
+        waves,
+        smudge_grid,
+        id,
+    );
+}
+
+impl Simulation {
     /// `ObjectClass::Unlimbo` inside `VoxelAnimClass::Constructor @ 0x007493B0`
     /// reveals the piece, which is what puts it in the LogicClass vector.
+    #[cfg(test)]
     pub(crate) fn reveal_voxel_anim(&mut self, stable_id: u64) -> bool {
-        let Some(piece) = self.substrate.voxel_anims.get_mut(stable_id) else {
-            return false;
-        };
-        if !piece.lifecycle().object_alive() {
-            return false;
-        }
-        // ObjectUnlimbo5F4F4E / Mark5F58F7 update the base bytes even
-        // though Voxel OccupyList74AB40 returns null: no Cell insertion.
-        piece.lifecycle_mut().in_limbo = false;
-        piece.lifecycle_mut().admit_mark_down();
-        // VoxelAnim VT7F6318+78 ->74A960: always Air.
-        Self::submit_object_display(&mut self.substrate, stable_id, DisplayLayer::AIR);
-        self.register_logic_object(stable_id)
+        reveal_voxel_anim(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+        )
     }
+}
 
+/// `ObjectClass::Unlimbo` inside `VoxelAnimClass::Constructor @ 0x007493B0`
+/// reveals the piece, which is what puts it in the LogicClass vector.
+pub(crate) fn reveal_voxel_anim(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    let Some(piece) = substrate.voxel_anims.get_mut(stable_id) else {
+        return false;
+    };
+    if !piece.lifecycle().object_alive() {
+        return false;
+    }
+    // ObjectUnlimbo5F4F4E / Mark5F58F7 update the base bytes even
+    // though Voxel OccupyList74AB40 returns null: no Cell insertion.
+    piece.lifecycle_mut().in_limbo = false;
+    piece.lifecycle_mut().admit_mark_down();
+    // VoxelAnim VT7F6318+78 ->74A960: always Air.
+    Simulation::submit_object_display(&mut *substrate, stable_id, DisplayLayer::AIR);
+    register_logic_object(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
+}
+
+impl Simulation {
     pub(crate) fn reveal_particle_system(&mut self, stable_id: u64) -> bool {
-        if !self.substrate.particle_systems.contains_key(stable_id) {
-            return false;
-        }
-        // ParticleSystem VT7EFB9C+78 ->62FE80: always Ground.
-        // RESIDUAL: ObjectUnlimbo refuses the empty coordinate
-        // (`0x005F4ECD..0x005F4EEF`), so gamemd leaves a system built at
-        // 0,0,0 in Limbo; VERA reveals it. No producer builds one there.
-        Self::submit_object_display(&mut self.substrate, stable_id, DisplayLayer::GROUND);
-        self.register_logic_object(stable_id)
+        reveal_particle_system(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+        )
     }
+}
 
-    pub(crate) fn conceal_particle_system(&mut self, stable_id: u64) -> bool {
-        self.substrate.display.remove(stable_id);
-        self.unregister_logic_object(stable_id)
+pub(crate) fn reveal_particle_system(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    if !substrate.particle_systems.contains_key(stable_id) {
+        return false;
     }
+    // ParticleSystem VT7EFB9C+78 ->62FE80: always Ground.
+    // RESIDUAL: ObjectUnlimbo refuses the empty coordinate
+    // (`0x005F4ECD..0x005F4EEF`), so gamemd leaves a system built at
+    // 0,0,0 in Limbo; VERA reveals it. No producer builds one there.
+    Simulation::submit_object_display(&mut *substrate, stable_id, DisplayLayer::GROUND);
+    register_logic_object(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
+}
 
+pub(crate) fn conceal_particle_system(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    substrate.display.remove(stable_id);
+    unregister_logic_object(
+        substrate,
+        terrain_objects,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
+}
+
+impl Simulation {
     /// Particle62BB0E calls ObjectUnlimbo5F4EC0; GetLayer62D770 returns
     /// AIR (3), so Display4A9720 reaches the existing append owner5519B0.
     /// A particle is owned by its system and never joins global Logic. A
@@ -367,82 +701,196 @@ impl Simulation {
     }
 
     pub(crate) fn register_terrain_object(&mut self, stable_id: u64, rules: &RuleSet) -> bool {
-        let Some(terrain) = self
-            .terrain_objects
-            .get(stable_id)
-            .filter(|terrain| terrain.is_live())
-        else {
-            return false;
-        };
-        let joins_logic = rules
-            .terrain_object_type_case_insensitive(self.interner.resolve(terrain.type_ref()))
-            .is_some_and(|terrain_type| {
-                terrain.joins_logic_on_unlimbo(
-                    terrain_type,
-                    self.session.rule_policy(),
-                    rules.ares_form(),
-                )
-            });
-        // Terrain ctor71BC76 reveals at the retained type-adjusted coordinate;
-        // Object5F4260 selects Ground even on elevated cells.
-        Self::submit_object_display(&mut self.substrate, stable_id, DisplayLayer::GROUND);
-        // ObjectUnlimbo5F4FE2 submits Display before the independent Logic
-        // admission5F4FEF..5F5040; ordinary trees still complete Unlimbo.
-        if joins_logic {
-            self.register_logic_object(stable_id);
-        }
-        self.unlimbo_alpha_shape(stable_id, ObjectKind::Terrain, rules);
-        true
+        register_terrain_object(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &self.session,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.resolved_terrain.as_ref(),
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            stable_id,
+            rules,
+        )
     }
+}
 
-    /// Pickup reads the current Type cache, not construction-time instance
-    /// state: TerrainTypeLoad71E22D can bind a formerly null Occupy_List.
-    /// Resource-free synthetic callers retain their explicit legacy policy.
-    fn terrain_occupied_offsets(&self, stable_id: u64, rules: &RuleSet) -> Vec<(i16, i16)> {
-        self.terrain_objects
-            .get(stable_id)
-            .and_then(|terrain| {
-                rules
-                    .terrain_object_type_case_insensitive(self.interner.resolve(terrain.type_ref()))
-            })
-            .map_or_else(
-                || vec![(0, 0)],
-                |terrain_type| {
-                    terrain_type
-                        .occupied_cell_offsets()
-                        .expect("Terrain footprint admitted at construction or saved load")
-                },
-            )
+pub(crate) fn register_terrain_object(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    stable_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(terrain) = terrain_objects
+        .get(stable_id)
+        .filter(|terrain| terrain.is_live())
+    else {
+        return false;
+    };
+    let joins_logic = rules
+        .terrain_object_type_case_insensitive(interner.resolve(terrain.type_ref()))
+        .is_some_and(|terrain_type| {
+            terrain.joins_logic_on_unlimbo(terrain_type, session.rule_policy(), rules.ares_form())
+        });
+    // Terrain ctor71BC76 reveals at the retained type-adjusted coordinate;
+    // Object5F4260 selects Ground even on elevated cells.
+    Simulation::submit_object_display(&mut *substrate, stable_id, DisplayLayer::GROUND);
+    // ObjectUnlimbo5F4FE2 submits Display before the independent Logic
+    // admission5F4FEF..5F5040; ordinary trees still complete Unlimbo.
+    if joins_logic {
+        register_logic_object(
+            substrate,
+            terrain_objects,
+            lifecycle_test_events,
+            projectiles,
+            waves,
+            smudge_grid,
+            stable_id,
+        );
     }
+    unlimbo_alpha_shape(
+        &substrate.entities,
+        &substrate.anims,
+        &substrate.voxel_anims,
+        &substrate.particle_systems,
+        interner,
+        &*terrain_objects,
+        &*projectiles,
+        resolved_terrain,
+        alpha_shapes,
+        stable_id,
+        ObjectKind::Terrain,
+        rules,
+    );
+    true
+}
 
+/// Pickup reads the current Type cache, not construction-time instance
+/// state: TerrainTypeLoad71E22D can bind a formerly null Occupy_List.
+/// Resource-free synthetic callers retain their explicit legacy policy.
+fn terrain_occupied_offsets(
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    stable_id: u64,
+    rules: &RuleSet,
+) -> Vec<(i16, i16)> {
+    terrain_objects
+        .get(stable_id)
+        .and_then(|terrain| {
+            rules.terrain_object_type_case_insensitive(interner.resolve(terrain.type_ref()))
+        })
+        .map_or_else(
+            || vec![(0, 0)],
+            |terrain_type| {
+                terrain_type
+                    .occupied_cell_offsets()
+                    .expect("Terrain footprint admitted at construction or saved load")
+            },
+        )
+}
+
+impl Simulation {
     pub fn register_projectile(&mut self, stable_id: u64, flat: bool) -> bool {
-        if self.projectiles.get(stable_id).is_none() {
-            return false;
-        }
-        // Bullet Fire468B6D ->Submit; GetLayer468B90 reads type+2F7.
-        let layer = if flat {
-            DisplayLayer::SURFACE
-        } else {
-            DisplayLayer::AIR
-        };
-        Self::submit_object_display(&mut self.substrate, stable_id, layer);
-        self.register_logic_object(stable_id)
+        register_projectile(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+            flat,
+        )
     }
+}
 
-    pub(crate) fn register_wave(&mut self, stable_id: u64) -> bool {
-        if self.waves.get(stable_id).is_none() {
-            return false;
-        }
-        // Wave VT7F6BF4+78 ->75F890: always Air; Submit at75F952.
-        Self::submit_object_display(&mut self.substrate, stable_id, DisplayLayer::AIR);
-        self.register_logic_object(stable_id)
+pub fn register_projectile(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+    flat: bool,
+) -> bool {
+    if projectiles.get(stable_id).is_none() {
+        return false;
     }
+    // Bullet Fire468B6D ->Submit; GetLayer468B90 reads type+2F7.
+    let layer = if flat {
+        DisplayLayer::SURFACE
+    } else {
+        DisplayLayer::AIR
+    };
+    Simulation::submit_object_display(&mut *substrate, stable_id, layer);
+    register_logic_object(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
+}
 
-    pub(crate) fn unregister_non_entity_object(&mut self, stable_id: u64) -> bool {
-        self.substrate.display.remove(stable_id);
-        self.unregister_logic_object(stable_id)
+pub(crate) fn register_wave(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    if waves.get(stable_id).is_none() {
+        return false;
     }
+    // Wave VT7F6BF4+78 ->75F890: always Air; Submit at75F952.
+    Simulation::submit_object_display(&mut *substrate, stable_id, DisplayLayer::AIR);
+    register_logic_object(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
+}
 
+pub(crate) fn unregister_non_entity_object(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    substrate.display.remove(stable_id);
+    unregister_logic_object(
+        substrate,
+        terrain_objects,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
+}
+
+impl Simulation {
     /// TerrainLimbo71C930 -> ObjectLimbo5F4D30: Mark(UP), Display removal,
     /// ambient hard-stop5F4D81, custom detach5F4D89, Logic removal5F4DD3,
     /// then Limbo flags. The Terrain-specific navigation suffix follows.
@@ -462,7 +910,12 @@ impl Simulation {
                 self.resolved_terrain.as_ref(),
             );
             self.notify_pointer_expired(stable_id, context.reborrow());
-            let occupied_offsets = self.terrain_occupied_offsets(stable_id, context.rules());
+            let occupied_offsets = terrain_occupied_offsets(
+                &self.interner,
+                &self.terrain_objects,
+                stable_id,
+                context.rules(),
+            );
             let recalculated = self
                 .terrain_objects
                 .begin_limbo(
@@ -475,15 +928,56 @@ impl Simulation {
             // MapPickUp5688EB/568911 Recalc each visited recipient. The
             // TerrainLimbo71CA23..65 source-only zone/radar suffix is below,
             // once after ObjectLimbo, never replayed for footprint cells.
-            self.publish_recalculated_cells(context.rules(), &recalculated);
+            publish_recalculated_cells(
+                self.playfield_bounds(),
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                self.resolved_terrain.as_ref(),
+                self.bridge_state.as_ref(),
+                self.overlay_grid.as_ref(),
+                context.rules(),
+                &recalculated,
+            );
             self.substrate.display.remove(stable_id);
-            self.object_sound_conceal(stable_id, context.rules());
+            object_sound_conceal(
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &mut self.sound_events,
+                &self.object_custom_sounds,
+                stable_id,
+                context.rules(),
+            );
             let rules = context.rules();
             context.effects().flush_sound(self, rules);
-            self.unregister_logic_object(stable_id);
+            unregister_logic_object(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.smudge_grid.as_ref(),
+                stable_id,
+            );
             self.terrain_objects.finish_limbo(stable_id);
         }
-        self.finish_terrain_navigation_changes(context.rules(), &[cell]);
+        finish_terrain_navigation_changes(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            *self.object_placement_scope_depth,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            self.resolved_terrain.as_ref(),
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.dirty_cells,
+            context.rules(),
+            &[cell],
+        );
         was_live
     }
 
@@ -498,7 +992,19 @@ impl Simulation {
         mut context: UninitContext<'_>,
     ) -> bool {
         let represented = matches!(
-            self.classify_object(stable_id),
+            classify_object(
+                &self.substrate.logic,
+                &self.substrate.entities,
+                &self.substrate.anims,
+                &self.substrate.voxel_anims,
+                &self.substrate.spotlights,
+                &self.substrate.particle_systems,
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.smudge_grid.as_ref(),
+                stable_id
+            ),
             Some(ObjectKind::Terrain | ObjectKind::Projectile | ObjectKind::Wave)
         );
         if !represented {
@@ -516,7 +1022,20 @@ impl Simulation {
             self.limbo_terrain_with_context(stable_id, context.reborrow());
             self.terrain_objects.finish_uninit(stable_id);
         }
-        if self.classify_object(stable_id) == Some(ObjectKind::Projectile) {
+        if classify_object(
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.terrain_objects,
+            &self.projectiles,
+            &self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+        ) == Some(ObjectKind::Projectile)
+        {
             // `ObjectClass::UnInit @ 0x005F65F0` broadcasts the bullet's
             // expiry before it leaves Logic; an anim riding it ends
             // (`AnimClass::PointerExpired @ 0x00425150`, `+0x17C`).
@@ -525,13 +1044,40 @@ impl Simulation {
             // Bullet's membership. The later scalar destructor repeats once.
             self.notify_pointer_expired(stable_id, context);
         }
-        if self.classify_object(stable_id) != Some(ObjectKind::Terrain) {
-            self.detach_custom_sound(stable_id);
+        if classify_object(
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.terrain_objects,
+            &self.projectiles,
+            &self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+        ) != Some(ObjectKind::Terrain)
+        {
+            detach_custom_sound(
+                &mut self.sound_events,
+                &self.object_custom_sounds,
+                stable_id,
+            );
         }
-        let _ = self.unregister_non_entity_object(stable_id);
+        let _ = unregister_non_entity_object(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+        );
         self.substrate.pending_delete.queue_object(stable_id);
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::PendingDeleteQueued { stable_id });
+        trace_lifecycle_for_test(
+            &mut self.lifecycle_test_events,
+            LifecycleTestEvent::PendingDeleteQueued { stable_id },
+        );
         true
     }
 
@@ -588,9 +1134,40 @@ impl Simulation {
     /// its active membership. This is deliberately not Reveal: the passenger
     /// remains limbo/unmarked while its AI stays in the live object order.
     pub(crate) fn register_open_topped_passenger(&mut self, stable_id: u64) -> bool {
-        if !self.substrate.entities.contains(stable_id) {
-            return false;
-        }
-        self.register_logic_object(stable_id)
+        register_open_topped_passenger(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+        )
     }
+}
+
+/// Open-topped cargo entry hides the passenger but then directly restores
+/// its active membership. This is deliberately not Reveal: the passenger
+/// remains limbo/unmarked while its AI stays in the live object order.
+pub(crate) fn register_open_topped_passenger(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> bool {
+    if !substrate.entities.contains(stable_id) {
+        return false;
+    }
+    register_logic_object(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    )
 }

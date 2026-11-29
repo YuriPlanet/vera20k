@@ -3,6 +3,7 @@
 use super::*;
 use crate::sim::movement::infantry_action::{DO_GUARD, DO_IDLE1, DO_IDLE2, DO_READY};
 use crate::sim::team_script_vm::packed_cell_tests::{frame, reload, scene};
+use crate::sim::world::rng_state;
 
 fn doing(sim: &Simulation, member: u64) -> i32 {
     sim.entities()
@@ -93,7 +94,7 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
     );
     let actor = sim.entities().get(member).unwrap();
     let prior = (actor.mission_leaf, *actor.native_stage(), actor.infantry);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.team_run_action(
         team,
         TeamScriptAction {
@@ -110,18 +111,24 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
         (actor.mission_leaf, *actor.native_stage(), actor.infantry),
         prior
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     assert!(sim.team_script_vm.team(team).unwrap().advance_pending());
     let owner = sim.interner.resolve(actor.owner()).to_owned();
     for (kind, x) in [("HTNK", 40), ("ORCA", 45)] {
         let id = sim.spawn_object(kind, &owner, x, 85, 0, rules).unwrap();
         let actor = sim.entities().get(id).unwrap();
         let prior = (actor.mission_leaf, *actor.native_stage());
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         sim.foot_play_idle_animation(id, 1, rules, &mut FrameEffects::default());
         let actor = sim.entities().get(id).unwrap();
         assert_eq!((actor.mission_leaf, *actor.native_stage()), prior);
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
     }
 }
 

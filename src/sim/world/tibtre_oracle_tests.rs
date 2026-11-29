@@ -10,6 +10,8 @@ use crate::sim::terrain_spawn::{
 // Direct stock-context spreads remain stock in a Phobos build; only an
 // active terrain-spawner context selects the replacement scan.
 use crate::sim::tiberium::spread_tiberium;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::util::native_x87::NativeF32Bits;
 use serde_json::{Value, json};
 
@@ -474,7 +476,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     let (mut s, _) = fixture(&json!({"seed":4}), stock);
     *s.sim.ore_growth_config = OreGrowthConfig::disabled();
     let frame = |s: &mut Scene| {
-        let path = s.sim.path_grid_snapshot();
+        let path = path_grid_snapshot(&s.sim.path_grid);
         assert!(
             s.sim
                 .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67)
@@ -545,18 +547,21 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
         .unwrap()
         .cell(at.0, at.1)
         .overlay_data;
-    assert!((s.sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::clicked_mission(
-            s.miner,
-            crate::sim::mission::MissionType::Harvest,
-            crate::sim::combat::TargetKind::Cell(at.0, at.1)
-        ),
-        &s.rules,
-        Some(registry()),
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (s.sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::clicked_mission(
+                s.miner,
+                crate::sim::mission::MissionType::Harvest,
+                crate::sim::combat::TargetKind::Cell(at.0, at.1)
+            ),
+            &s.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     for _ in 0..1600 {
         frame(&mut s);
         if !s
@@ -598,18 +603,21 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     );
     let owner = s.sim.interner.get("Americans").unwrap();
     let balance = s.sim.houses[&owner].economy().credits();
-    assert!((s.sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::clicked_mission(
-            s.miner,
-            crate::sim::mission::MissionType::Enter,
-            crate::sim::combat::TargetKind::Entity(s.refinery)
-        ),
-        &s.rules,
-        Some(registry()),
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (s.sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::clicked_mission(
+                s.miner,
+                crate::sim::mission::MissionType::Enter,
+                crate::sim::combat::TargetKind::Entity(s.refinery)
+            ),
+            &s.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     for _ in 0..1800 {
         frame(&mut s);
         if s.sim.houses[&owner].economy().credits() > balance {
@@ -632,7 +640,7 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
     *s.sim.ore_growth_config = OreGrowthConfig::disabled();
     let at = coords[0];
     for _ in 0..2000 {
-        let path = s.sim.path_grid_snapshot();
+        let path = path_grid_snapshot(&s.sim.path_grid);
         s.sim
             .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
         let a = &s.sim.terrain_objects.animations()[&s.sim.terrain_objects.cell_index()[&at]];
@@ -650,16 +658,23 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
     let bytes = GameSnapshot::save(&s.sim, 0, 0, "TIBTRE continuation", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         base_terrain,
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &s.rules,
     );
     for _ in 0..40 {
-        let path = s.sim.path_grid_snapshot();
+        let path = path_grid_snapshot(&s.sim.path_grid);
         s.sim
             .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
-        let path = restored.path_grid_snapshot();
+        let path = path_grid_snapshot(&restored.path_grid);
         restored.advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
         assert_eq!(
             s.sim.terrain_objects.animations(),
@@ -710,7 +725,7 @@ fn forced_terrain_enqueue_rebuild_uses_live_scenario_flags_through_advance_tick(
     saved["native_tiberium"]["classes"][0]["growth"]["heap"]["slots"] = json!([]);
     saved["native_tiberium"]["classes"][0]["growth_bitmap"] = json!([[10, 10]]);
     *s.sim.ore_growth_state = serde_json::from_value(saved).unwrap();
-    let path = s.sim.path_grid_snapshot();
+    let path = path_grid_snapshot(&s.sim.path_grid);
     s.sim
         .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
     let saved = serde_json::to_value(&s.sim.ore_growth_state).unwrap();

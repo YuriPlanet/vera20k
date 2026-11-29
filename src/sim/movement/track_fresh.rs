@@ -375,7 +375,12 @@ impl Simulation {
         }
         //4B33B3..4B33FA: an allied gate that is not open yet holds the Foot.
         if !crate::sim::gate_runtime::request_gate_open_for_cell(
-            self,
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             (cell.0 as u16, cell.1 as u16),
             id,
             rules,
@@ -485,7 +490,12 @@ impl Simulation {
             FreshDispatch::Gate { .. } => {
                 //4B35EC..4B3602: the gate question, answer discarded.
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (cell.0 as u16, cell.1 as u16),
                     id,
                     rules,
@@ -907,7 +917,12 @@ impl Simulation {
             FreshDispatch::Gate { .. } => {
                 //4B419B..4B41AE: the gate question, answer discarded.
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (second_cell.0 as u16, second_cell.1 as u16),
                     id,
                     rules,
@@ -1775,7 +1790,7 @@ mod tests {
             return;
         };
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let tank = sim
             .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)

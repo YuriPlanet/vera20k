@@ -23,6 +23,7 @@
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::intern::InternedId;
+use crate::sim::superweapon::targeting::ares_house_relation;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// SW_SonarPulse::Activate `0x100753A0` for `owner`'s Super at `cell`.
@@ -45,16 +46,28 @@ pub(super) fn launch(
             .filter_map(|index| entities.techno_registry_at(index))
             .collect()
     } else {
-        super::protect::area_technos(sim, range, cell)
+        super::protect::area_technos(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            range,
+            cell,
+        )
     };
     let frame = sim.session.binary_frame() as i32;
     for id in technos {
         let Some(entity) = sim.substrate.entities.get(id) else {
             continue;
         };
-        let relation = sim.ares_house_relation(owner, entity.owner());
+        let relation =
+            ares_house_relation(&sim.interner, &sim.house_alliances, owner, entity.owner());
         if !targeting.affects_house().intersects(relation)
-            || !super::protect::techno_affected(sim, entity, targeting.affects_target())
+            || !super::protect::techno_affected(
+                sim.resolved_terrain.as_ref(),
+                entity,
+                targeting.affects_target(),
+            )
         {
             continue;
         }

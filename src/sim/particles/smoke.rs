@@ -14,8 +14,10 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::particle_system_type::ParticleSystemType;
 use crate::rules::particle_type::{ParticleBehavesLike, ParticleType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
+use crate::sim::world::particle_rng;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits};
 use glam::IVec3;
 
@@ -103,19 +105,29 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         let pt = rules.particle_type(p.type_id);
         if let Some(next) = pt.next_particle {
             let radius = pt.radius >> 3;
-            let dx = symmetric_offset(radius, sim.particle_rng());
-            let dy = symmetric_offset(radius, sim.particle_rng());
+            let dx = symmetric_offset(
+                radius,
+                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+            );
+            let dy = symmetric_offset(
+                radius,
+                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+            );
             for sign in [1i32, -1] {
                 let coords =
                     offset_coords(p.coords, dx.wrapping_mul(sign), dy.wrapping_mul(sign), 0);
                 let mut child = Particle::new(next, coords, IVec3::ZERO, rules, sim);
                 //62EF3B/62EFA0..62F003: constructor draw then one fade draw.
                 child.velocity = p.velocity;
-                child.translucency = if sim.particle_rng().next_raw_modulo_signed(6) != 0 {
-                    p.translucency.wrapping_add(25)
-                } else {
-                    p.translucency
-                };
+                child.translucency =
+                    if particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+                        .next_raw_modulo_signed(6)
+                        != 0
+                    {
+                        p.translucency.wrapping_add(25)
+                    } else {
+                        p.translucency
+                    };
                 if let Some(sys) = sim.substrate.particle_systems.get_mut(id) {
                     sys.particles.push(child);
                 }
@@ -162,12 +174,14 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     //62F080..62F098: the tube test skips emission BEFORE its
     //offset/constructor RNG draws. Existing particles, spawn
     //accumulator and system lifetime still advance.
-    if !owner_in_tube(sim, owner) {
+    if !owner_in_tube(&sim.substrate.entities, owner) {
         // gamemd traps on `SpawnRadius=-1`; the helper's zero modulus
         // makes VERA spawn at the system's own X and Y, with no draw.
         let radius = pst.spawn_radius.wrapping_add(1);
-        let dx = sim.particle_rng().next_raw_modulo_signed(radius as u32);
-        let dy = sim.particle_rng().next_raw_modulo_signed(radius as u32);
+        let dx = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+            .next_raw_modulo_signed(radius as u32);
+        let dy = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+            .next_raw_modulo_signed(radius as u32);
         if let Some(holds) = pst.holds_what {
             let coords = offset_coords(coords, dx, dy, 10);
             let mut p = Particle::new(holds, coords, target_coords, rules, sim);
@@ -218,9 +232,9 @@ fn advance_spawn_timer(
 /// The smoke spawn's tube test (`0x0062F080..0x0062F098`, and Ares' UpdateSmoke
 /// `10027DAA..10027E02`): the owner is a Foot (flag 4) whose signed tube byte
 /// `+0x684` is not negative.
-pub(super) fn owner_in_tube(sim: &Simulation, owner: Option<u64>) -> bool {
+pub(super) fn owner_in_tube(entities: &EntityStore, owner: Option<u64>) -> bool {
     owner
-        .and_then(|id| sim.substrate.entities.get(id))
+        .and_then(|id| entities.get(id))
         .is_some_and(|owner| owner.category().is_foot() && owner.active_tube().is_some())
 }
 

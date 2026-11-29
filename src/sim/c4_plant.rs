@@ -80,15 +80,18 @@
 //! building route takes over.
 
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::NameNote;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::foot_current_coordinate;
@@ -96,7 +99,9 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation, UninitContext};
 
@@ -559,7 +564,13 @@ impl Simulation {
             )
             .map_err(|cause| frame_error(self, cause))?;
         let now = self.session.binary_frame();
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Move),
             0,
@@ -573,7 +584,13 @@ impl Simulation {
             .and_then(|infantry| infantry.navigation.nav_com());
         let marks = match nav_com {
             None => true,
-            Some(nav_com) => self.nav_com_cell_is_water(nav_com),
+            Some(nav_com) => nav_com_cell_is_water(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                nav_com,
+            ),
         };
         if marks {
             self.foot_mark_put(id, rules, registry, effects);
@@ -630,31 +647,39 @@ impl Simulation {
         )
         .bridge_state_changed
     }
+}
 
-    /// `0x0051A738..0x0051A75E`: the land of the NavCom's cell
-    /// (`Map[NavCom->GetCoords()]`, `+0xEC`) is Water.
-    fn nav_com_cell_is_water(&self, nav_com: NavTargetRef) -> bool {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return false;
-        };
-        let cells = NativeCellQuery::canonical(terrain);
-        let target = match nav_com {
-            NavTargetRef::Cell { rx, ry } => TargetKind::Cell(rx, ry),
-            NavTargetRef::Object { id } => TargetKind::Entity(id),
-        };
-        crate::sim::movement::ground_pose::target_get_coords(
-            target,
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            Some(&cells),
-        )
-        .is_some_and(|coord| {
-            cells.land_type(cells.lookup_world(coord.x, coord.y))
-                == i32::from(LandType::Water.as_index())
-        })
-    }
+/// `0x0051A738..0x0051A75E`: the land of the NavCom's cell
+/// (`Map[NavCom->GetCoords()]`, `+0xEC`) is Water.
+fn nav_com_cell_is_water(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    nav_com: NavTargetRef,
+) -> bool {
+    let Some(terrain) = resolved_terrain else {
+        return false;
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let target = match nav_com {
+        NavTargetRef::Cell { rx, ry } => TargetKind::Cell(rx, ry),
+        NavTargetRef::Object { id } => TargetKind::Entity(id),
+    };
+    crate::sim::movement::ground_pose::target_get_coords(
+        target,
+        entities,
+        voxel_anims,
+        terrain_objects,
+        Some(&cells),
+    )
+    .is_some_and(|coord| {
+        cells.land_type(cells.lookup_world(coord.x, coord.y))
+            == i32::from(LandType::Water.as_index())
+    })
+}
 
+impl Simulation {
     /// The planter's `RearmTimer.Start(GetROF(1))` (vt+0x318;
     /// `0x0051A55E..0x0051A587`, `0x0051A61E..0x0051A647`): its slot-1
     /// weapon at its own burst index (`+0x3B8`). Outside FireAt that index is

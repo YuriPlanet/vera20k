@@ -1,8 +1,25 @@
 use super::*;
+use crate::map::resolved_terrain::DynamicTerrainCells;
+use crate::map::resolved_terrain::RealCellBridgeFlags0x1180;
 use crate::map::resolved_terrain::ResolvedTerrainCell;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::light_building;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::movement_tick::MovementPassCache;
 use crate::sim::rng::SimRng;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ice::CrackedIce;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::planning::reset_planning_after_player_load;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::world_spawn::construction::construct_runtime_techno;
 
 const CONSTRUCTOR_RULES: &str = "[InfantryTypes]\n0=E1\n1=SLAV\n\n\
      [VehicleTypes]\n0=MTNK\n1=CARRIER\n2=SMIN\n\n\
@@ -57,9 +74,35 @@ fn infantry_unlimbo_placement_matches_original_coordinate_and_rng_controls() {
             crate::util::fixed_math::SimFixed::from_num(y % 256),
         );
         let result = if input["priority"].as_u64() == Some(0) {
-            sim.infantry_unlimbo_position(requested, &rules)
+            infantry_unlimbo_position(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                *sim.object_placement_scope_depth,
+                &mut sim.scenario_rng,
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                requested,
+                &rules,
+            )
         } else {
-            sim.with_object_placement_scope(|sim| sim.infantry_unlimbo_position(requested, &rules))
+            sim.with_object_placement_scope(|sim| {
+                infantry_unlimbo_position(
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    *sim.object_placement_scope_depth,
+                    &mut sim.scenario_rng,
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    requested,
+                    &rules,
+                )
+            })
         };
         let foot = row["events"]
             .as_array()
@@ -87,7 +130,7 @@ fn infantry_unlimbo_placement_matches_original_coordinate_and_rng_controls() {
             "{input}"
         );
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(*sim.object_placement_scope_depth),
             "{input}: priority restored"
         );
     }
@@ -146,7 +189,17 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
         let selected_cell = terrain.cell_mut_for_test(cx, cy).unwrap();
         selected_cell.level = cell["level_slope"][0].as_u64().unwrap() as u8;
         selected_cell.slope_type = cell["level_slope"][1].as_u64().unwrap() as u8;
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
         let fields = row["map_fields"].as_array().unwrap();
         *sim.playfield_bounds = Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
@@ -231,9 +284,35 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
             xyz[1].as_i64().unwrap() as i32,
         ]);
         let positioned = if input["priority"] == 0 {
-            sim.infantry_unlimbo_position(requested, &rules)
+            infantry_unlimbo_position(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                *sim.object_placement_scope_depth,
+                &mut sim.scenario_rng,
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                requested,
+                &rules,
+            )
         } else {
-            sim.with_object_placement_scope(|sim| sim.infantry_unlimbo_position(requested, &rules))
+            sim.with_object_placement_scope(|sim| {
+                infantry_unlimbo_position(
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    *sim.object_placement_scope_depth,
+                    &mut sim.scenario_rng,
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    requested,
+                    &rules,
+                )
+            })
         };
         assert_eq!(positioned.is_some(), row["result"] == 1, "{name}");
         if let Some(position) = positioned {
@@ -256,7 +335,7 @@ fn infantry_unlimbo_matches_native_gate_incoming_membership_and_signed_xy() {
             );
         }
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(*sim.object_placement_scope_depth),
             "{name}: scope restored"
         );
         compared += 1;
@@ -288,7 +367,7 @@ fn constructed_infantry_commits_raw_z_and_facing_before_idle() {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        sim.clear_lifecycle_test_events_for_test();
+        clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
         let request = RevealRequest {
             position: RevealPosition::new(
                 15,
@@ -343,7 +422,7 @@ fn constructed_infantry_commits_raw_z_and_facing_before_idle() {
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        sim.clear_lifecycle_test_events_for_test();
+        clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
         let mut refused = request;
         refused.placement = PlacementEvidence::MarkFailed;
         assert!(matches!(
@@ -399,12 +478,11 @@ fn map_entity(type_id: &str, category: EntityCategory, cell: (u16, u16)) -> MapE
     }
 }
 
-fn install_american_house(sim: &mut Simulation) {
-    let owner = sim.interner.intern("Americans");
-    sim.houses
-        .register(crate::sim::house_state::HouseState::new(
-            owner, 0, None, true, 0, 10,
-        ));
+fn install_american_house(interner: &mut StringInterner, houses: &mut Houses) {
+    let owner = interner.intern("Americans");
+    houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 0, 10,
+    ));
 }
 
 /// Original Unit743495, Infantry51FD54 and Aircraft41B308 execute the
@@ -460,7 +538,7 @@ fn map_veterancy_seed_matches_native_percent_and_rank() {
             .map(|value| i32::try_from(value).unwrap());
         assert_eq!(placements[0].veterancy, native_percent, "{id}: {token:?}");
         let mut sim = Simulation::with_seed(0x0075_00E0);
-        install_american_house(&mut sim);
+        install_american_house(&mut sim.interner, &mut sim.houses);
         assert_eq!(
             sim.spawn_from_map(&placements, Some(&retail.rules)),
             1,
@@ -507,8 +585,8 @@ fn a_map_placed_chrono_miner_takes_its_authored_mission() {
     let rules = &retail.rules;
     let place = |mission: &str| {
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-        sim.intern_rule_type_ids(rules);
-        sim.resolve_type_handles(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
         let ini = IniFile::from_str(&format!(
             "[Units]\n0=Russians,CMIN,256,16,16,64,{mission},None\n"
         ));
@@ -566,8 +644,17 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
         };
         let mut sim = Simulation::with_seed(row["input"]["seed"].as_u64().unwrap());
         install_constructor_test_playfield(&mut sim);
-        install_constructor_flat_terrain(&mut sim);
-        install_american_house(&mut sim);
+        install_constructor_flat_terrain(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+        );
+        install_american_house(&mut sim.interner, &mut sim.houses);
         let owner = sim.interner.get("Americans").unwrap();
         let type_id = sim.interner.intern("BASE");
         let mut entity = GameEntity::new_at_frame_zero_for_test(
@@ -622,8 +709,17 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
         check(sim.substrate.entities.get(held).unwrap());
         let mut authored = Simulation::with_seed(1);
         install_constructor_test_playfield(&mut authored);
-        install_constructor_flat_terrain(&mut authored);
-        install_american_house(&mut authored);
+        install_constructor_flat_terrain(
+            &mut authored.terrain_objects,
+            &mut authored.houses,
+            &mut authored.movement_pass_cache,
+            &mut authored.resolved_terrain,
+            &mut authored.shared_cell_dummy,
+            &mut authored.real_cell_bridge_flags_0x1180,
+            &mut authored.dynamic_terrain_cells,
+            &mut authored.ice_cracks,
+        );
+        install_american_house(&mut authored.interner, &mut authored.houses);
         assert_eq!(
             authored.spawn_from_map(
                 &[map_entity("BASE", EntityCategory::Structure, (6, 5))],
@@ -713,8 +809,17 @@ fn signed_rot_reaches_spawn_combat_turn_and_snapshot_restore() {
         .unwrap();
         let mut sim = Simulation::with_seed(0);
         install_constructor_test_playfield(&mut sim);
-        install_constructor_flat_terrain(&mut sim);
-        install_american_house(&mut sim);
+        install_constructor_flat_terrain(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+        );
+        install_american_house(&mut sim.interner, &mut sim.houses);
         let id = sim
             .spawn_object_at_height("MTNK", "Americans", 6, 5, 64, 0, &rules)
             .unwrap();
@@ -769,7 +874,7 @@ fn signed_rot_reaches_spawn_combat_turn_and_snapshot_restore() {
         // Match native load-time resets of Scenario RNG and the unsaved
         // active planner before comparing whole state and continuing both.
         *sim.scenario_rng = SimRng::new(0);
-        sim.reset_planning_after_player_load();
+        reset_planning_after_player_load(&mut sim.planning);
         let hash = sim.state_hash();
         let saved = GameSnapshot::save(&sim, 0, 0, "signed facing ROT", 0);
         let mut restored = GameSnapshot::load(&saved).unwrap().sim;
@@ -812,8 +917,17 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
         .unwrap();
         let mut sim = Simulation::with_seed(17);
         install_constructor_test_playfield(&mut sim);
-        install_constructor_flat_terrain(&mut sim);
-        install_american_house(&mut sim);
+        install_constructor_flat_terrain(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+        );
+        install_american_house(&mut sim.interner, &mut sim.houses);
         let owner = sim.interner.get("Americans").unwrap();
         let other = sim.interner.intern("Other");
         sim.houses
@@ -825,19 +939,25 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
-        let entity = sim
-            .construct_runtime_techno(
-                "E1",
-                "Americans",
-                6,
-                5,
-                0,
-                0,
-                &rules,
-                TechnoConstructorInit::FreshScenario,
-            )
-            .unwrap()
-            .unwrap();
+        let entity = construct_runtime_techno(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            *sim.object_placement_scope_depth,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.houses,
+            "E1",
+            "Americans",
+            6,
+            5,
+            0,
+            0,
+            &rules,
+            TechnoConstructorInit::FreshScenario,
+        )
+        .unwrap()
+        .unwrap();
         let row = if sight == 0 { &native[2] } else { &native[1] };
         assert_eq!(
             serde_json::json!(bytes(entity.seldom.discovery)),
@@ -891,7 +1011,7 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
         // Match the admitted Scenario Seed0 and lost active-planner state
         // before comparing this discovery-state roundtrip's whole hash.
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-        sim.reset_planning_after_player_load();
+        reset_planning_after_player_load(&mut sim.planning);
         let hash = sim.state_hash();
         let saved = GameSnapshot::save(&sim, 0, 0, "discovery", 0);
         let mut restored = GameSnapshot::load(&saved).unwrap().sim;
@@ -968,8 +1088,17 @@ fn outside_reentry_clears_current_discovery_only_after_successful_alive_mark() {
         .unwrap();
         let mut sim = Simulation::with_seed(0);
         install_constructor_test_playfield(&mut sim);
-        install_constructor_flat_terrain(&mut sim);
-        install_american_house(&mut sim);
+        install_constructor_flat_terrain(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+        );
+        install_american_house(&mut sim.interner, &mut sim.houses);
         let owner = sim.interner.get("Americans").unwrap();
         let other = sim.interner.intern("OtherHuman");
         sim.houses
@@ -1058,8 +1187,17 @@ fn first_nonhuman_owner_entry_queues_hunt_from_ambush_but_repeat_does_not() {
     .unwrap();
     let mut sim = Simulation::with_seed(0);
     install_constructor_test_playfield(&mut sim);
-    install_constructor_flat_terrain(&mut sim);
-    install_american_house(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
+    install_american_house(&mut sim.interner, &mut sim.houses);
     let current = sim.interner.get("Americans").unwrap();
     let other = sim.interner.intern("Computer1");
     sim.houses
@@ -1154,27 +1292,42 @@ fn exact_sight_zero_survives_save_and_rules_less_reentry() {
         .unwrap();
         let mut sim = Simulation::with_seed(19);
         install_constructor_test_playfield(&mut sim);
-        install_constructor_flat_terrain(&mut sim);
-        install_american_house(&mut sim);
+        install_constructor_flat_terrain(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+        );
+        install_american_house(&mut sim.interner, &mut sim.houses);
         let owner = sim.interner.get("Americans").unwrap();
         sim.houses.reorder_for_test(&[owner]);
         sim.session.set_current_house_for_test(Some(owner));
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
-        let entity = sim
-            .construct_runtime_techno(
-                "E1",
-                "Americans",
-                6,
-                5,
-                0,
-                0,
-                &rules,
-                TechnoConstructorInit::FreshScenario,
-            )
-            .unwrap()
-            .unwrap();
+        let entity = construct_runtime_techno(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            *sim.object_placement_scope_depth,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.houses,
+            "E1",
+            "Americans",
+            6,
+            5,
+            0,
+            0,
+            &rules,
+            TechnoConstructorInit::FreshScenario,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(
             entity.seldom.sight.range(),
             sight,
@@ -1252,8 +1405,17 @@ fn infantry_owner_discovery_leaves_building_power_radar_and_spysat_inputs_unchan
     .unwrap();
     let mut sim = Simulation::with_seed(18);
     install_constructor_test_playfield(&mut sim);
-    install_constructor_flat_terrain(&mut sim);
-    install_american_house(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
+    install_american_house(&mut sim.interner, &mut sim.houses);
     let owner = sim.interner.get("Americans").unwrap();
     sim.houses.reorder_for_test(&[owner]);
     sim.session.set_current_house_for_test(Some(owner));
@@ -1330,7 +1492,13 @@ fn building_light_allocates_only_after_authored_or_held_placement_succeeds() {
     authored
         .lighting_sources
         .set_building_light_active(authored_id, false);
-    authored.light_building(authored_id, &rules);
+    light_building(
+        &authored.substrate.entities,
+        &authored.interner,
+        &mut authored.lighting_sources,
+        authored_id,
+        &rules,
+    );
     assert!(
         authored.lighting_sources.buildings()[&authored_id].active,
         "the light block Enables an existing614 (0x00554A60)"
@@ -1389,7 +1557,16 @@ fn building_light_allocates_only_after_authored_or_held_placement_succeeds() {
     // Is_Clear_To_Build (`0x0047C620`) refuses (1,1), outside the playfield.
     let mut failed_new = Simulation::with_seed(0x1a43);
     install_constructor_test_playfield(&mut failed_new);
-    install_constructor_flat_terrain(&mut failed_new);
+    install_constructor_flat_terrain(
+        &mut failed_new.terrain_objects,
+        &mut failed_new.houses,
+        &mut failed_new.movement_pass_cache,
+        &mut failed_new.resolved_terrain,
+        &mut failed_new.shared_cell_dummy,
+        &mut failed_new.real_cell_bridge_flags_0x1180,
+        &mut failed_new.dynamic_terrain_cells,
+        &mut failed_new.ice_cracks,
+    );
     assert!(
         failed_new
             .spawn_object_at_height("GALITE", "Americans", 1, 1, 0, 0, &rules)
@@ -1413,8 +1590,17 @@ fn campaign_unlimbo_discovers_a_building_on_open_ground_instead_of_lighting_it()
     .unwrap();
     let mut sim = Simulation::with_seed(0x1a44);
     install_constructor_test_playfield(&mut sim);
-    install_constructor_flat_terrain(&mut sim);
-    install_american_house(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
+    install_american_house(&mut sim.interner, &mut sim.houses);
     let player = sim.interner.get("Americans").unwrap();
     sim.session.set_current_house_for_test(Some(player));
     *sim.fog = crate::sim::vision::FogState::new(10, 10);
@@ -1449,16 +1635,31 @@ fn install_constructor_test_playfield(sim: &mut Simulation) {
     });
 }
 
-fn install_constructor_flat_terrain(sim: &mut Simulation) {
-    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_grid(
-        10,
-        10,
-        |rx, ry| ResolvedTerrainCell {
+fn install_constructor_flat_terrain(
+    terrain_objects: &mut TerrainObjectStore,
+    houses: &mut Houses,
+    movement_pass_cache: &mut MovementPassCache,
+    resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &mut SharedCellDummy,
+    real_cell_bridge_flags_0x1180: &mut RealCellBridgeFlags0x1180,
+    dynamic_terrain_cells: &mut DynamicTerrainCells,
+    ice_cracks: &mut Vec<CrackedIce>,
+) {
+    install_resolved_terrain_for_new_map(
+        terrain_objects,
+        houses,
+        movement_pass_cache,
+        resolved_terrain,
+        shared_cell_dummy,
+        real_cell_bridge_flags_0x1180,
+        dynamic_terrain_cells,
+        ice_cracks,
+        crate::map::resolved_terrain::test_grid(10, 10, |rx, ry| ResolvedTerrainCell {
             speed_costs: crate::map::resolved_terrain::TEST_OPEN_SPEED_COSTS,
             base_speed_costs: crate::map::resolved_terrain::TEST_OPEN_SPEED_COSTS,
             ..crate::map::resolved_terrain::test_clear_cell(rx, ry)
-        },
-    ));
+        }),
+    );
 }
 
 /// Object's Unlimbo (`0x005F4F3C`) asks an Aircraft's own +1AC,
@@ -1471,8 +1672,17 @@ fn an_aircraft_unlimbo_asks_the_aircraft_entry_query() {
     let reveal = |game_mode_nonzero: bool, mapped: bool| {
         let mut sim = Simulation::with_seed(0x1a44);
         install_constructor_test_playfield(&mut sim);
-        install_constructor_flat_terrain(&mut sim);
-        install_american_house(&mut sim);
+        install_constructor_flat_terrain(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+        );
+        install_american_house(&mut sim.interner, &mut sim.houses);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(game_mode_nonzero),
         );
@@ -1529,8 +1739,17 @@ fn an_admitted_aircraft_takes_no_playfield_gate() {
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(0x1a45);
     install_constructor_test_playfield(&mut sim);
-    install_constructor_flat_terrain(&mut sim);
-    install_american_house(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
+    install_american_house(&mut sim.interner, &mut sim.houses);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     let (rx, ry) = (0..10u16)
@@ -1592,8 +1811,17 @@ fn a_place_anywhere_building_is_placed_just_outside_the_playfield() {
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(0x2393);
     install_constructor_test_playfield(&mut sim);
-    install_constructor_flat_terrain(&mut sim);
-    install_american_house(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
+    install_american_house(&mut sim.interner, &mut sim.houses);
     let held = sim
         .construct_object_limbo_at_height(
             "ANYWHERE",
@@ -1629,7 +1857,7 @@ fn assert_generated_projection_rejects_before_mutation(
 ) {
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(seed);
-    install_american_house(&mut sim);
+    install_american_house(&mut sim.interner, &mut sim.houses);
     let scenario_before = sim.scenario_rng.logical_state();
     let stable_id_before = sim.next_stable_object_id();
     let enter_order_before = sim.substrate.next_air_tracker_order.current();
@@ -1703,7 +1931,16 @@ fn techno_constructor_live_overlay_context_admits_ore_and_structural_bridge() {
         off_104: 200,
         off_108: 200,
     });
-    install_constructor_flat_terrain(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
 
     let ore_authored = (6, 5);
     let ore_runtime = (7, 5);
@@ -1800,7 +2037,16 @@ fn techno_constructor_wall_rejection_precedes_mutation_and_keeps_graph_draws_spe
     let registry = rules.overlay_registry();
     let mut sim = Simulation::with_seed(seed);
     install_constructor_test_playfield(&mut sim);
-    install_constructor_flat_terrain(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
     let wall_cell = (6, 5);
     let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(10, 10);
     overlays.place_overlay(wall_cell.0, wall_cell.1, 1, 0);
@@ -1935,7 +2181,10 @@ fn techno_constructor_diagnostic_path_is_simulation_owned_and_draws_once() {
     let owner = sim.interner.intern("Americans");
     let type_ref = sim.interner.intern("GACNST");
 
-    let stable_id = sim.insert_synthetic_techno_for_diagnostics(
+    let stable_id = insert_synthetic_techno_for_diagnostics(
+        &mut sim.substrate,
+        &mut sim.scenario_rng,
+        sim.session.binary_frame(),
         10,
         12,
         0,
@@ -1969,7 +2218,16 @@ fn techno_constructor_runtime_fresh_paths_draw_once_after_type_resolution() {
     install_constructor_test_playfield(&mut sim);
     // BASE fails at (1,1), outside the playfield: Is_Clear_To_Build
     // (`0x0047C620`) refuses it.
-    install_constructor_flat_terrain(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
     let mut expected = SimRng::new(seed);
 
     let before_invalid = sim.scenario_rng.logical_state();
@@ -2015,7 +2273,7 @@ fn techno_constructor_manager_pools_draw_parent_then_children_and_cancel_as_one_
         let seed = 0xC701_0010;
         let rules = constructor_rules();
         let mut sim = Simulation::with_seed(seed);
-        install_american_house(&mut sim);
+        install_american_house(&mut sim.interner, &mut sim.houses);
         let mut expected = SimRng::new(seed);
         let words = (0..4)
             .map(|_| (expected.next_u32() & 0xFFFF) as u16)
@@ -2069,7 +2327,7 @@ fn techno_constructor_manager_pools_draw_parent_then_children_and_cancel_as_one_
         let seed = 0xC701_0011;
         let rules = constructor_rules();
         let mut sim = Simulation::with_seed(seed);
-        install_american_house(&mut sim);
+        install_american_house(&mut sim.interner, &mut sim.houses);
         let mut expected = SimRng::new(seed);
         let words = (0..3)
             .map(|_| (expected.next_u32() & 0xFFFF) as u16)
@@ -2220,7 +2478,16 @@ fn techno_constructor_failed_parent_placement_discards_both_manager_pool_kinds_w
     ] {
         let mut sim = Simulation::with_seed(seed);
         install_constructor_test_playfield(&mut sim);
-        install_constructor_flat_terrain(&mut sim);
+        install_constructor_flat_terrain(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+        );
         let mut expected = SimRng::new(seed);
         // UnitClass::Can_Enter_Cell refuses the parent on the authored
         // blocker's cell; the blocker took one draw first.
@@ -2250,7 +2517,16 @@ fn techno_constructor_unit_can_enter_rejection_discards_eager_pool_without_refun
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(seed);
     install_constructor_test_playfield(&mut sim);
-    install_constructor_flat_terrain(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
     let mut expected = SimRng::new(seed);
 
     let blocker_word = (expected.next_u32() & 0xFFFF) as u16;
@@ -2265,7 +2541,9 @@ fn techno_constructor_unit_can_enter_rejection_discards_eager_pool_without_refun
     // class gate (saved unit_unlimbo.json authored_rows). Runtime placement
     // outside that scope still asks UnitClass::Can_Enter_Cell. Its parent and
     // three SpawnManager children are constructed before that refusal.
-    assert!(!sim.object_placement_scope_active());
+    assert!(!object_placement_scope_active(
+        *sim.object_placement_scope_depth
+    ));
     for _ in 0..4 {
         let _ = expected.next_u32();
     }
@@ -2301,7 +2579,7 @@ fn techno_constructor_fixed_map_uses_native_category_order_after_prior_mark_draw
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(seed);
     install_constructor_test_playfield(&mut sim);
-    install_american_house(&mut sim);
+    install_american_house(&mut sim.interner, &mut sim.houses);
     let mut expected = SimRng::new(seed);
     assert_eq!(sim.scenario_rng.next_u32(), expected.next_u32());
     let mut invalid_owner = map_entity("MTNK", EntityCategory::Unit, (3, 3));
@@ -2351,7 +2629,7 @@ fn techno_constructor_generated_projection_installs_without_a_second_draw() {
     }])
     .unwrap();
     let mut sim = Simulation::with_seed(0xC701_0003);
-    install_american_house(&mut sim);
+    install_american_house(&mut sim.interner, &mut sim.houses);
     let before = sim.scenario_rng.logical_state();
     let native_before = sim.native_unique_ids.as_ref().unwrap().current_raw();
 
@@ -2525,8 +2803,8 @@ fn authored_retail_upgrade_scene(
     let target = sim
         .spawn_object(target_type, "Russians", 14, 12, 0, &rules)
         .unwrap();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     Some((sim, rules, target))
 }
 
@@ -2655,7 +2933,11 @@ fn authored_retail_upgrade_lends_its_weapon_and_fire_offset() {
     // GetFLH6F3B28 reads the selected record's coordinates, not the host ART.
     let source = crate::sim::combat::fire_coord::FireSource::of_entity(host);
     let fire = crate::sim::combat::fire_coord::fire_coordinate(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         &rules,
         &source,
         object,
@@ -2887,7 +3169,16 @@ fn authored_upgrade_turret_waits_for_the_host_to_aim_before_firing() {
     ));
     let target = TargetKind::Entity(target);
     let initial = host.body_facing_current(sim.session.binary_frame());
-    let desired = fire_coord::building_direction_to(&sim, &rules, host, target).unwrap();
+    let desired = fire_coord::building_direction_to(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &rules,
+        host,
+        target,
+    )
+    .unwrap();
     assert!(i32::from(initial.wrapping_sub(desired) as i16).abs() > 0x0800);
     assert_eq!(
         sim.selected_weapon_fire_error(&rules, 1, target, true),
@@ -2906,10 +3197,23 @@ fn authored_upgrade_turret_waits_for_the_host_to_aim_before_firing() {
             .body_facing_current(frame);
         turned |= current != initial;
         let host = sim.substrate.entities.get(1).unwrap();
-        let desired = fire_coord::building_direction_to(&sim, &rules, host, target).unwrap();
+        let desired = fire_coord::building_direction_to(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &rules,
+            host,
+            target,
+        )
+        .unwrap();
         if host.attack_target.target() == Some(target) {
             let fire = fire_coord::fire_coordinate(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
                 &rules,
                 &fire_coord::FireSource::of_entity(host),
                 object,
@@ -3104,19 +3408,25 @@ fn signed_constructor_and_authored_health_consume_original_corpus() {
         let strength = input["strength"].as_i64().unwrap() as i32;
         let rules = signed_health_rules(strength);
         let mut sim = Simulation::with_seed(7);
-        let entity = sim
-            .construct_runtime_techno(
-                name,
-                "Americans",
-                6,
-                5,
-                0,
-                0,
-                &rules,
-                TechnoConstructorInit::FreshScenario,
-            )
-            .unwrap()
-            .unwrap();
+        let entity = construct_runtime_techno(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            *sim.object_placement_scope_depth,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.houses,
+            name,
+            "Americans",
+            6,
+            5,
+            0,
+            0,
+            &rules,
+            TechnoConstructorInit::FreshScenario,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(entity.category(), category);
         assert_eq!(
             entity.health.current(),
@@ -3166,19 +3476,25 @@ fn aircraft_spawn_initializes_both_facings_without_a_turret_flag() {
         for direction in [0, 64, 255] {
             let mut sim = Simulation::with_seed(7);
             sim.session.set_binary_frame_for_test(100);
-            let runtime = sim
-                .construct_runtime_techno(
-                    "AIR",
-                    "Americans",
-                    6,
-                    5,
-                    direction,
-                    0,
-                    &rules,
-                    TechnoConstructorInit::FreshScenario,
-                )
-                .unwrap()
-                .unwrap();
+            let runtime = construct_runtime_techno(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.session,
+                *sim.object_placement_scope_depth,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &sim.houses,
+                "AIR",
+                "Americans",
+                6,
+                5,
+                direction,
+                0,
+                &rules,
+                TechnoConstructorInit::FreshScenario,
+            )
+            .unwrap()
+            .unwrap();
             let mut placement = map_entity("AIR", EntityCategory::Aircraft, (6, 5));
             placement.facing = direction;
             assert_eq!(sim.spawn_from_map(&[placement], Some(&rules)), 1);
@@ -3216,19 +3532,25 @@ fn aircraft_ammo_initialization_matches_native_for_authored_and_runtime_objects(
         )))
         .unwrap();
         let mut sim = Simulation::with_seed(7);
-        let runtime = sim
-            .construct_runtime_techno(
-                "AIR",
-                "Americans",
-                6,
-                5,
-                0,
-                0,
-                &rules,
-                TechnoConstructorInit::FreshScenario,
-            )
-            .unwrap()
-            .unwrap();
+        let runtime = construct_runtime_techno(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            *sim.object_placement_scope_depth,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.houses,
+            "AIR",
+            "Americans",
+            6,
+            5,
+            0,
+            0,
+            &rules,
+            TechnoConstructorInit::FreshScenario,
+        )
+        .unwrap()
+        .unwrap();
         let placement = map_entity("AIR", EntityCategory::Aircraft, (6, 5));
         assert_eq!(sim.spawn_from_map(&[placement], Some(&rules)), 1);
         let authored = sim.substrate.entities.values().next().unwrap();
@@ -3417,7 +3739,7 @@ fn map_spawn_attaches_the_type_attach_effect_list() {
     assert_eq!(placements.len(), 1, "the map reader keeps the Unit line");
 
     let mut sim = Simulation::with_seed(0xAE6);
-    install_american_house(&mut sim);
+    install_american_house(&mut sim.interner, &mut sim.houses);
     assert_eq!(sim.spawn_from_map(&placements, Some(&rules)), 1);
     let entity = sim
         .substrate
@@ -3501,7 +3823,7 @@ fn structures_field_11_sets_the_building_lights_behaviour() {
     );
     let mut sim = Simulation::with_seed(0xC701_0008);
     install_constructor_test_playfield(&mut sim);
-    install_american_house(&mut sim);
+    install_american_house(&mut sim.interner, &mut sim.houses);
 
     assert_eq!(sim.spawn_from_map(&entities, Some(&rules)), 2);
     let drawn: Vec<bool> = [(4, 4), (7, 4)]
@@ -3531,8 +3853,17 @@ fn ares_turret_rot_sets_the_secondary_rate() {
     .unwrap();
     let mut sim = Simulation::with_seed(0);
     install_constructor_test_playfield(&mut sim);
-    install_constructor_flat_terrain(&mut sim);
-    install_american_house(&mut sim);
+    install_constructor_flat_terrain(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+    );
+    install_american_house(&mut sim.interner, &mut sim.houses);
     let id = sim
         .spawn_object_at_height("MTNK", "Americans", 6, 5, 64, 0, &rules)
         .unwrap();

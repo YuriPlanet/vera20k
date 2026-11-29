@@ -40,13 +40,25 @@ use crate::sim::movement::fly_height::{ARRIVAL_STOP, ARRIVAL_THREE_QUARTERS};
 // The cell of a coordinate as `0x0041BEA0` (vt+0x1B8) and the Fly's cell
 // tests form it.
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::aircraft::aircraft_may_leave_map;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::hunter_seeker::ares_hunter_seeker_height;
+use crate::sim::hunter_seeker::ares_hunter_seeker_update_target;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::movement::coord_cell;
 use crate::sim::movement::ground_pose;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
+use crate::sim::world::fly_landing::fly_building_at;
+use crate::sim::world::sim_map_services::map_rect;
 use crate::sim::world::sim_map_services::map_size_diamond;
+use crate::sim::world::world_spawn::is_evacuation_civilian;
 use crate::util::native_x87::NativeF64Bits;
 
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -135,14 +147,19 @@ pub(crate) fn fly_map_edge(
     (scattered, in_bounds(scattered))
 }
 
-impl Simulation {
-    /// The type's FlightLevel of live object `id`
-    /// ([`air_movement::type_flight_level`]).
-    fn fly_type_flight_level(&self, id: u64, rules: &RuleSet) -> i32 {
-        let entity = self.substrate.entities.get(id).expect("Fly owner");
-        air_movement::type_flight_level(entity, Some((rules, &self.interner)))
-    }
+/// The type's FlightLevel of live object `id`
+/// ([`air_movement::type_flight_level`]).
+fn fly_type_flight_level(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let entity = entities.get(id).expect("Fly owner");
+    air_movement::type_flight_level(entity, Some((rules, interner)))
+}
 
+impl Simulation {
     /// One Process visit of a Fly object on the map:
     /// - the type's FlightLevel restored (`0x004CCB47..0x004CCB81`,
     ///   `FlyRuntime::restore_flight_level`);
@@ -168,7 +185,8 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> AirMovementTickStats {
         let mut stats = AirMovementTickStats::default();
-        let flight_level = self.fly_type_flight_level(id, rules);
+        let flight_level =
+            fly_type_flight_level(&self.substrate.entities, &self.interner, id, rules);
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return stats;
         };
@@ -197,12 +215,28 @@ impl Simulation {
         } else {
             in_phase
         };
-        if living && !in_phase && self.mission_ready_to_commence(id, rules) {
+        if living
+            && !in_phase
+            && mission_ready_to_commence(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                rules,
+            )
+        {
             let _ = self
                 .substrate
                 .mission_commence_exact(id, self.session.binary_frame());
         }
-        self.fly_spin_step(id);
+        fly_spin_step(
+            &mut self.substrate.entities,
+            self.session.binary_frame(),
+            id,
+        );
         if self.fly_update_flight_motion(id, rules, registry, frame_effects) {
             stats.impact = true;
             return stats;
@@ -240,38 +274,38 @@ impl Simulation {
         self.fly_playfield_latch(id, rules, frame_effects);
         stats
     }
+}
 
-    /// The spin step (`0x004CE5A0`): a spinning Fly whose owner's Health is
-    /// above 0 turns, while unpowered (Is_Powered `0x004CFD90`, the base
-    /// flag), the owner's PrimaryFacing by SpinRate (FacingClass Current
-    /// `0x004C93D0`, Set_Current `0x004C9300`), or stops spinning once power
-    /// is back ([`FlyRuntime::spin_step`]). The ActivateVeins that ends the
-    /// spin (`0x00486920` on the owner's cell) acts only on the veins overlay
-    /// (index 0x7E) that retail maps never place: dormant, not run.
-    ///
-    /// [`FlyRuntime::spin_step`]: crate::sim::movement::fly_height::FlyRuntime::spin_step
-    fn fly_spin_step(&mut self, id: u64) {
-        let frame = self.session.binary_frame();
-        let Some(entity) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .filter(|entity| entity.health.current() > 0)
-        else {
-            return;
-        };
-        let Some(turn) = entity.locomotor.as_mut().and_then(|locomotor| {
-            let powered = locomotor.is_powered();
-            locomotor
-                .fly_runtime_mut()
-                .and_then(|state| state.spin_step(powered))
-        }) else {
-            return;
-        };
-        let current = entity.body_facing.current(frame);
-        entity.body_facing.snap(current.wrapping_add(turn), frame);
-    }
+/// The spin step (`0x004CE5A0`): a spinning Fly whose owner's Health is
+/// above 0 turns, while unpowered (Is_Powered `0x004CFD90`, the base
+/// flag), the owner's PrimaryFacing by SpinRate (FacingClass Current
+/// `0x004C93D0`, Set_Current `0x004C9300`), or stops spinning once power
+/// is back ([`FlyRuntime::spin_step`]). The ActivateVeins that ends the
+/// spin (`0x00486920` on the owner's cell) acts only on the veins overlay
+/// (index 0x7E) that retail maps never place: dormant, not run.
+///
+/// [`FlyRuntime::spin_step`]: crate::sim::movement::fly_height::FlyRuntime::spin_step
+fn fly_spin_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
+    let frame = binary_frame;
+    let Some(entity) = entities
+        .get_mut(id)
+        .filter(|entity| entity.health.current() > 0)
+    else {
+        return;
+    };
+    let Some(turn) = entity.locomotor.as_mut().and_then(|locomotor| {
+        let powered = locomotor.is_powered();
+        locomotor
+            .fly_runtime_mut()
+            .and_then(|state| state.spin_step(powered))
+    }) else {
+        return;
+    };
+    let current = entity.body_facing.current(frame);
+    entity.body_facing.snap(current.wrapping_add(turn), frame);
+}
 
+impl Simulation {
     /// `0x004CD600`, the flight itself:
     /// - the AircraftTracker follows a cell change while the current speed is
     ///   not zero (`0x004CD60E..0x004CD65F`: vt+0x1B8 against `+0x560`,
@@ -320,7 +354,17 @@ impl Simulation {
         // Ares 3.0 FlyLocomotionClass_sub_4CD600_HunterSeeker_UpdateTarget
         // (1004DA90, hook 0x4CD9C8).
         if rules.ares() {
-            self.ares_hunter_seeker_update_target(id, rules);
+            ares_hunter_seeker_update_target(
+                &mut self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                self.session.binary_frame(),
+                id,
+                rules,
+            );
         }
         self.substrate.fly_guard_to_move(id);
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -385,7 +429,19 @@ impl Simulation {
             );
             candidate = DriveCoord { x, y, ..location };
         }
-        if let Some(coord) = self.fly_map_edge_admission(id, candidate, object) {
+        if let Some(coord) = fly_map_edge_admission(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.entities,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.scenario_rng,
+            &self.team_script_vm,
+            self.resolved_terrain.as_ref(),
+            id,
+            candidate,
+            object,
+        ) {
             ground_pose::foot_set_location(
                 &mut self.substrate.entities,
                 id,
@@ -440,7 +496,7 @@ impl Simulation {
                 .flight_attitude
                 .approach(distance, object.slowdown_distance, object.pitch_angle);
         }
-        if self.fly_landing_trigger(id) {
+        if fly_landing_trigger(&self.substrate.entities, self.resolved_terrain.as_ref(), id) {
             self.begin_fly_landing(id, rules, frame_effects);
         }
         if let Some(entity) = self.substrate.entities.get_mut(id)
@@ -462,50 +518,66 @@ impl Simulation {
             self.foot_mark_put(id, rules, registry, frame_effects);
         }
     }
+}
 
-    /// [`fly_map_edge`] for the owner: its map (`MapClass+0x12C` is
-    /// [`Self::map_rect`]'s width), vt+0x4DC ([`Self::aircraft_may_leave_map`]),
-    /// its FlyBy type and the Scenario RNG; the coordinate SetLocation takes.
-    /// Without MapClass authority (headless fixtures) the candidate is placed
-    /// as it is.
-    ///
-    /// RESIDUAL: a Fly owner that is not an Aircraft asks its own vt+0x4DC;
-    /// VERA reads it as false (no retail type has one).
-    fn fly_map_edge_admission(
-        &mut self,
-        id: u64,
-        candidate: DriveCoord,
-        object: Option<&ObjectType>,
-    ) -> Option<DriveCoord> {
-        let (Some((width, height)), Some(bounds), Some([_, _, span, _])) = (
-            map_size_diamond(self.playfield_bounds(), self.playfield_size_height()),
-            *self.playfield_bounds,
-            self.map_rect(),
-        ) else {
-            return Some(candidate);
-        };
-        let aircraft = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
-        let edge = FlyMapEdge {
-            width,
-            height,
-            bounds,
-            span,
-        };
-        let may_leave = aircraft && self.aircraft_may_leave_map(id);
-        let (coord, placed) = fly_map_edge(
-            candidate,
-            &edge,
-            may_leave,
-            aircraft && object.is_some_and(|object| object.fly_by),
-            &mut self.scenario_rng,
+/// [`fly_map_edge`] for the owner: its map (`MapClass+0x12C` is
+/// [`Self::map_rect`]'s width), vt+0x4DC ([`Self::aircraft_may_leave_map`]),
+/// its FlyBy type and the Scenario RNG; the coordinate SetLocation takes.
+/// Without MapClass authority (headless fixtures) the candidate is placed
+/// as it is.
+///
+/// RESIDUAL: a Fly owner that is not an Aircraft asks its own vt+0x4DC;
+/// VERA reads it as false (no retail type has one).
+fn fly_map_edge_admission(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    teams: &TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    candidate: DriveCoord,
+    object: Option<&ObjectType>,
+) -> Option<DriveCoord> {
+    let (Some((width, height)), Some(bounds), Some([_, _, span, _])) = (
+        map_size_diamond(playfield_bounds, playfield_size_height),
+        playfield_bounds,
+        map_rect(playfield_bounds, playfield_size_height),
+    ) else {
+        return Some(candidate);
+    };
+    let aircraft = entities
+        .get(id)
+        .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
+    let edge = FlyMapEdge {
+        width,
+        height,
+        bounds,
+        span,
+    };
+    let may_leave = aircraft
+        && aircraft_may_leave_map(
+            playfield_bounds,
+            entities,
+            terrain_objects,
+            session,
+            teams,
+            terrain,
+            id,
         );
-        placed.then_some(coord)
-    }
+    let (coord, placed) = fly_map_edge(
+        candidate,
+        &edge,
+        may_leave,
+        aircraft && object.is_some_and(|object| object.fly_by),
+        &mut *rng,
+    );
+    placed.then_some(coord)
+}
 
+impl Simulation {
     /// The landing drift (`0x004CDFBC..0x004CE13D`), after a descent's
     /// SetHeight: a living Fly holding a destination steps 5 leptons from its
     /// Location toward the centre of the destination's cell (facing
@@ -565,31 +637,37 @@ impl Simulation {
             interner,
         );
     }
+}
 
-    /// The landing trigger (`0x004CE3C0..0x004CE43C`): Begin_Landing for a
-    /// living Fly out of cruise mode, neither landing nor taking off, over its
-    /// destination's cell with a zero target speed and no Target or no Ammo.
-    fn fly_landing_trigger(&self, id: u64) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let Some(state) = entity
-            .locomotor
-            .as_ref()
-            .and_then(|locomotor| locomotor.fly_runtime())
-        else {
-            return false;
-        };
-        let location = ground_pose::object_location(entity, self.resolved_terrain.as_ref());
-        !state.cruise_mode()
-            && entity.health.current() > 0
-            && !state.has_phase_callback()
-            && coord_cell(state.destination()) == coord_cell(location)
-            && state.target_speed_is_zero()
-            && (entity.attack_target.target().is_none()
-                || entity.ammo().map_or(-1, |ammo| ammo.current()) == 0)
-    }
+/// The landing trigger (`0x004CE3C0..0x004CE43C`): Begin_Landing for a
+/// living Fly out of cruise mode, neither landing nor taking off, over its
+/// destination's cell with a zero target speed and no Target or no Ammo.
+fn fly_landing_trigger(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let Some(state) = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.fly_runtime())
+    else {
+        return false;
+    };
+    let location = ground_pose::object_location(entity, terrain);
+    !state.cruise_mode()
+        && entity.health.current() > 0
+        && !state.has_phase_callback()
+        && coord_cell(state.destination()) == coord_cell(location)
+        && state.target_speed_is_zero()
+        && (entity.attack_target.target().is_none()
+            || entity.ammo().map_or(-1, |ammo| ammo.current()) == 0)
+}
 
+impl Simulation {
     /// `FlyLocomotionClass::Horizontal_Step @ 0x004CEFB0` toward `coord` (the
     /// destination, from Process): the heading, the Secondary facing, the
     /// height target and the arrival. Answers the distance it measured.
@@ -659,7 +737,13 @@ impl Simulation {
             && !(aircraft && object.is_some_and(|object| object.fly_by));
 
         let mut aim = coord;
-        if !hunter_seeker && let Some(building) = self.fly_building_at(coord) {
+        if !hunter_seeker
+            && let Some(building) = fly_building_at(
+                &self.substrate.occupancy,
+                self.resolved_terrain.as_ref(),
+                coord,
+            )
+        {
             if entity.seldom.radio_contacts.contains(building) {
                 if let Some(dock) = crate::sim::movement::building_dock_coordinate(
                     &self.substrate.entities,
@@ -672,22 +756,39 @@ impl Simulation {
                     aim = dock;
                 }
             } else if aircraft {
-                aim = self
-                    .aircraft_find_attack_cell(id, Some(NavTargetRef::object(building)), rules)
-                    .and_then(|cell| {
-                        let cells = self
-                            .resolved_terrain
-                            .as_ref()
-                            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                        ground_pose::target_get_coords(
-                            TargetKind::from(cell),
-                            &self.substrate.entities,
-                            &self.substrate.voxel_anims,
-                            &self.terrain_objects,
-                            cells.as_ref(),
-                        )
-                    })
-                    .unwrap_or(NULL_COORD);
+                aim = aircraft_find_attack_cell(
+                    self.playfield_bounds(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    *self.object_placement_scope_depth,
+                    &mut self.scenario_rng,
+                    &self.team_script_vm,
+                    self.zone_grid.as_ref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    id,
+                    Some(NavTargetRef::object(building)),
+                    rules,
+                )
+                .and_then(|cell| {
+                    let cells = self
+                        .resolved_terrain
+                        .as_ref()
+                        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+                    ground_pose::target_get_coords(
+                        TargetKind::from(cell),
+                        &self.substrate.entities,
+                        &self.substrate.voxel_anims,
+                        &self.terrain_objects,
+                        cells.as_ref(),
+                    )
+                })
+                .unwrap_or(NULL_COORD);
             }
         }
         let entity = self.substrate.entities.get(id).unwrap();
@@ -752,7 +853,19 @@ impl Simulation {
         // Its detonation leaves the step (0x4CF5F2) with the facings the
         // two blocks above have already set.
         let ares_level = if rules.ares() {
-            match self.ares_hunter_seeker_height(id, rules) {
+            match ares_hunter_seeker_height(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                self.session.binary_frame(),
+                id,
+                rules,
+            ) {
                 crate::sim::hunter_seeker::HunterSeekerHeight::Stock => None,
                 crate::sim::hunter_seeker::HunterSeekerHeight::Level(level) => Some(level),
                 crate::sim::hunter_seeker::HunterSeekerHeight::Detonate => {
@@ -773,7 +886,8 @@ impl Simulation {
         } else {
             None
         };
-        let flight_level = self.fly_type_flight_level(id, rules);
+        let flight_level =
+            fly_type_flight_level(&self.substrate.entities, &self.interner, id, rules);
         let entity = self.substrate.entities.get(id).unwrap();
         let state = entity
             .locomotor
@@ -898,7 +1012,7 @@ impl Simulation {
             .and_then(|owner| owner.passenger_role_mut().cargo_mut())
             .and_then(|cargo| cargo.unload_first())
         {
-            if self.is_evacuation_civilian(passenger, rules) {
+            if is_evacuation_civilian(&self.substrate.entities, &self.interner, passenger, rules) {
                 let owner = self.substrate.entities.get(passenger).unwrap().owner();
                 if let Some(house) = self.houses.get_mut(&owner) {
                     house.mark_civilians_evacuated();

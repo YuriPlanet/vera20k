@@ -29,6 +29,7 @@ use crate::sim::combat::veterancy::has_weapon_ability;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::timer::MissionTimer;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::owner_is_human;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 
@@ -828,7 +829,9 @@ impl crate::sim::world::Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return;
         };
-        if actor.seldom.selection.is_selected() || !self.house_is_human_player(actor.owner()) {
+        if actor.seldom.selection.is_selected()
+            || !house_is_human_player(&self.session, &self.houses, actor.owner())
+        {
             return;
         }
         let Some(comment) = self
@@ -1182,11 +1185,17 @@ mod tests {
         (sim, rules)
     }
 
-    fn assert_native_fear_state(sim: &crate::sim::world::Simulation, row: &serde_json::Value) {
+    fn assert_native_fear_state(
+        entities: &crate::sim::entity_store::EntityStore,
+        scenario_rng: &crate::sim::rng::SimRng,
+        main_rng: &crate::sim::rng::SimRng,
+        mapgen_rng: &crate::sim::rng::SimRng,
+        row: &serde_json::Value,
+    ) {
         use serde_json::json;
         let expected = &row["after"];
         let name = row["input"]["name"].as_str().unwrap();
-        let actor = sim.substrate.entities.get(1).unwrap();
+        let actor = entities.get(1).unwrap();
         let infantry = actor.infantry.as_ref().unwrap();
         assert_eq!(
             infantry.fear_level,
@@ -1214,9 +1223,9 @@ mod tests {
             "{name}: actual motion"
         );
         for (stream, rng) in [
-            ("scenario", sim.scenario_rng.native_state_hex()),
-            ("main", sim.main_rng.native_state_hex()),
-            ("mapgen", sim.mapgen_rng.native_state_hex()),
+            ("scenario", scenario_rng.native_state_hex()),
+            ("main", main_rng.native_state_hex()),
+            ("mapgen", mapgen_rng.native_state_hex()),
         ] {
             assert_eq!(
                 rng,
@@ -1247,7 +1256,13 @@ mod tests {
             )
             .unwrap()
         );
-        assert_native_fear_state(&sim, row);
+        assert_native_fear_state(
+            &sim.substrate.entities,
+            &sim.scenario_rng,
+            &sim.main_rng,
+            &sim.mapgen_rng,
+            row,
+        );
     }
 
     /// Original5200B0 -> actual House50B730/Walk75AB30 ->51D6F0.42 full
@@ -1290,7 +1305,13 @@ mod tests {
                 "{}: receiver draws no RNG",
                 row["input"]["name"]
             );
-            assert_native_fear_state(&sim, row);
+            assert_native_fear_state(
+                &sim.substrate.entities,
+                &sim.scenario_rng,
+                &sim.main_rng,
+                &sim.mapgen_rng,
+                row,
+            );
             compared += 1;
         }
         assert_eq!(compared, 42);
@@ -1345,7 +1366,13 @@ mod tests {
             )
             .unwrap()
         );
-        assert_native_fear_state(&sim, row);
+        assert_native_fear_state(
+            &sim.substrate.entities,
+            &sim.scenario_rng,
+            &sim.main_rng,
+            &sim.mapgen_rng,
+            row,
+        );
     }
 
     /// WEEDGUY is the retail infantry without an ARTMD image section, so it
@@ -1428,7 +1455,13 @@ mod tests {
                 )
                 .unwrap()
             );
-            assert_native_fear_state(&sim, row);
+            assert_native_fear_state(
+                &sim.substrate.entities,
+                &sim.scenario_rng,
+                &sim.main_rng,
+                &sim.mapgen_rng,
+                row,
+            );
         }
     }
 

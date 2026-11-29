@@ -15,11 +15,17 @@ use super::{Particle, ParticleSystem};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::particle_system_type::{ParticleSystemBehavesLike, ParticleSystemTypeId};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::effect_anims_presented;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::display_layers::DisplayLayers;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::particle_rng;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{
@@ -336,7 +342,8 @@ impl Simulation {
         // registration. The native numeric identity is not the Rust handle.
         // Executed constructor/CRC: procedural_drawing_oracle/electric_bolt.
         // A presentation system takes its own ([`Self::present_particles`]).
-        let (native_unique_id, stable_id) = self.next_particle_identity();
+        let (native_unique_id, stable_id) =
+            next_particle_identity(&mut self.substrate, &mut self.native_unique_ids);
         // 62DD90..62DE14: a supplied target provides GetCoords; a Cell on
         // a structural bridge additionally receives the native bridge height.
         // The existing target-coordinate owner supplies that same Cell result.
@@ -413,7 +420,7 @@ impl Simulation {
                 .then(|| super::ares_system::AresParticleSystemExt::for_system(pst, rules))
                 .flatten()
                 .map(Box::new),
-            presentation_order: self.presentation_order_of(stable_id),
+            presentation_order: presentation_order_of(&self.substrate.display, stable_id),
         };
         debug_assert!(
             !self.substrate.entities.contains(stable_id)
@@ -472,7 +479,9 @@ impl Simulation {
                 rules,
             );
         };
-        if self.effect_anims_presented() && rules.particle_system_presentation_only(type_id) {
+        if effect_anims_presented(&self.effect_anims)
+            && rules.particle_system_presentation_only(type_id)
+        {
             self.present_particles(spawn);
         } else {
             spawn(self);
@@ -486,38 +495,44 @@ impl Simulation {
     /// of the shared dummy cell only it sees (`SharedCellDummy::detached`).
     /// Nothing it does reaches the simulation; it only reads it.
     pub(crate) fn present_particles<R>(&mut self, work: impl FnOnce(&mut Self) -> R) -> R {
-        let dummy = self.effective_shared_cell_dummy();
+        let dummy =
+            effective_shared_cell_dummy(self.resolved_terrain.as_ref(), &self.shared_cell_dummy);
         let outer = self.substrate.particle_systems.set_presenting(true);
         let result = dummy.detached(|| work(self));
         self.substrate.particle_systems.set_presenting(outer);
         result
     }
+}
 
-    /// A new particle's or system's unique id (Abstract410230 ->
-    /// Scenario68BCB0) and stable id, or while presentation particles are
-    /// made ([`Self::present_particles`]) a presentation pair, which leaves the
-    /// shared counters as they were.
-    pub(crate) fn next_particle_identity(&mut self) -> (i32, u64) {
-        if self.substrate.particle_systems.presenting() {
-            return self.substrate.particle_systems.next_presented_identity();
-        }
-        (
-            self.next_native_runtime_id(),
-            self.substrate.allocate_stable_id(),
-        )
+/// A new particle's or system's unique id (Abstract410230 ->
+/// Scenario68BCB0) and stable id, or while presentation particles are
+/// made ([`Self::present_particles`]) a presentation pair, which leaves the
+/// shared counters as they were.
+pub(crate) fn next_particle_identity(
+    substrate: &mut ObjectSubstrate,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+) -> (i32, u64) {
+    if substrate.particle_systems.presenting() {
+        return substrate.particle_systems.next_presented_identity();
     }
+    (
+        next_native_runtime_id(native_unique_ids_slot),
+        substrate.allocate_stable_id(),
+    )
+}
 
-    /// Where presentation object `id`, made now, draws in submission order
-    /// (`DisplayLayers::unshared_order`), as an ordinary member submitted now
-    /// would; zero for a shared object, which Display places.
-    pub(crate) fn presentation_order_of(&self, id: u64) -> u64 {
-        if super::is_presented_particle_id(id) {
-            self.substrate.display.unshared_order()
-        } else {
-            0
-        }
+/// Where presentation object `id`, made now, draws in submission order
+/// (`DisplayLayers::unshared_order`), as an ordinary member submitted now
+/// would; zero for a shared object, which Display places.
+pub(crate) fn presentation_order_of(display: &DisplayLayers, id: u64) -> u64 {
+    if super::is_presented_particle_id(id) {
+        display.unshared_order()
+    } else {
+        0
     }
+}
 
+impl Simulation {
     /// The presentation systems' AI, run after the Logic vector, as a
     /// shared system's is in it: the same `ParticleSystemClass::AI @
     /// 0x0062FD60` ([`super::system_ai::tick_particle_system`]). The expiry
@@ -702,16 +717,16 @@ impl Simulation {
         // object has none until a hit makes it red, or yellow again after a
         // repair. Frequency: each load; an object already red stays without
         // smoke until repaired. Nothing in the simulation reads it.
-        if self.effect_anims_presented()
+        if effect_anims_presented(&self.effect_anims)
             && system_types
                 .iter()
                 .all(|&kind| rules.particle_system_presentation_only(kind))
         {
             self.present_particles(|sim| {
-                let selected = sim
-                    .particle_rng()
-                    .next_range_u32_inclusive(0, system_types.len().saturating_sub(1) as u32)
-                    as usize;
+                let selected =
+                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+                        .next_range_u32_inclusive(0, system_types.len().saturating_sub(1) as u32)
+                        as usize;
                 if let Some(system) = sim.spawn_particle_system(
                     system_types[selected],
                     coords,
@@ -1529,7 +1544,10 @@ mod tests {
                 &rules,
             )
             .unwrap();
-        *sim.particle_rng() = SimRng::new(1);
+        *crate::sim::world::particle_rng(
+            &mut sim.substrate.particle_systems,
+            &mut sim.scenario_rng,
+        ) = SimRng::new(1);
         let mut sys = sim
             .substrate
             .particle_systems
@@ -1541,7 +1559,14 @@ mod tests {
         // Exactly one raw draw consumed by the lifetime roll.
         let mut reference = SimRng::new(1);
         reference.next_u32();
-        assert_eq!(sim.particle_rng().state(), reference.state());
+        assert_eq!(
+            crate::sim::world::particle_rng(
+                &mut sim.substrate.particle_systems,
+                &mut sim.scenario_rng
+            )
+            .state(),
+            reference.state()
+        );
     }
 
     // A Smoke system holding a Smoke (or behaviour-less) type is simulated by
@@ -1568,7 +1593,10 @@ mod tests {
                 &rules,
             )
             .unwrap();
-        *sim.particle_rng() = SimRng::new(1);
+        *crate::sim::world::particle_rng(
+            &mut sim.substrate.particle_systems,
+            &mut sim.scenario_rng,
+        ) = SimRng::new(1);
         let mut sys = sim
             .substrate
             .particle_systems

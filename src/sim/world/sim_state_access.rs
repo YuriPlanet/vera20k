@@ -46,181 +46,349 @@ use super::SimulationRngViews;
 use super::SnapshotProcessState;
 #[cfg(any(test, feature = "test-support"))]
 use super::display_layers;
+use crate::rules::sound_ini::SoundReference;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::movement::movement_tick::MovementPassCache;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::snapshot::retains_snapshot_continuation;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ice::CrackedIce;
 
 impl Simulation {
     /// Observe all three logical RNG objects without exposing mutation.
     pub fn rng_views(&self) -> SimulationRngViews<'_> {
-        SimulationRngViews {
-            scenario: self.scenario_rng.logical_view(),
-            main: self.main_rng.logical_state(),
-            mapgen: self.mapgen_rng.logical_view(),
-        }
+        rng_views(&self.scenario_rng, &self.main_rng, &self.mapgen_rng)
     }
+}
 
+/// Observe all three logical RNG objects without exposing mutation.
+pub fn rng_views<'w>(
+    rng: &'w SimRng,
+    main_rng: &'w SimRng,
+    mapgen_rng: &'w SimRng,
+) -> SimulationRngViews<'w> {
+    SimulationRngViews {
+        scenario: rng.logical_view(),
+        main: main_rng.logical_state(),
+        mapgen: mapgen_rng.logical_view(),
+    }
+}
+
+impl Simulation {
     /// Summarise this tick for cross-engine parity comparison.
     ///
     /// Read-only and side-effect free: the caller decides whether to record it, so
     /// enabling capture cannot perturb the run being measured. The RNG cursor comes from
     /// the main stream, which is the one the original engine exposes globally.
     pub fn parity_digest(&self) -> crate::sim::parity_digest::ParityDigest {
-        let views = self.rng_views();
-        crate::sim::parity_digest::ParityDigest::capture(
-            self.session.tick(),
-            self.entities(),
+        parity_digest(
+            &self.substrate.entities,
+            &self.scenario_rng,
+            &self.main_rng,
+            &self.mapgen_rng,
             &self.houses,
-            views.main.index_a,
-            views.main.index_b,
-            views.scenario.index_a,
-            views.scenario.index_b,
+            self.session.tick(),
         )
     }
+}
 
+/// Summarise this tick for cross-engine parity comparison.
+///
+/// Read-only and side-effect free: the caller decides whether to record it, so
+/// enabling capture cannot perturb the run being measured. The RNG cursor comes from
+/// the main stream, which is the one the original engine exposes globally.
+pub fn parity_digest(
+    entities: &EntityStore,
+    rng: &SimRng,
+    main_rng: &SimRng,
+    mapgen_rng: &SimRng,
+    houses: &crate::sim::houses::Houses,
+    tick: u64,
+) -> crate::sim::parity_digest::ParityDigest {
+    let views = rng_views(rng, main_rng, mapgen_rng);
+    crate::sim::parity_digest::ParityDigest::capture(
+        tick,
+        &*entities,
+        houses,
+        views.main.index_a,
+        views.main.index_b,
+        views.scenario.index_a,
+        views.scenario.index_b,
+    )
+}
+
+impl Simulation {
     /// Capture all three complete logical RNG objects as immutable evidence.
     pub fn rng_state(&self) -> SimulationRngState {
-        SimulationRngState {
-            scenario: self.scenario_rng.logical_state(),
-            main: self.main_rng.logical_state(),
-            mapgen: self.mapgen_rng.logical_state(),
-        }
+        rng_state(&self.scenario_rng, &self.main_rng, &self.mapgen_rng)
     }
+}
 
-    /// LoadContent67E730 does not restore process Main/MapGen. ScenarioLoad
-    /// For stock saves, 689470 -> post-read683560 has already reset Scenario to Seed(0).
-    /// The candidate stages the one process Main cursor: draws made while the
-    /// load is prepared advance it, and the commit moves it into that cell
-    /// (`install_fresh_process_main`). Stock loading keeps the live seed and
-    /// MapGen or initializes them to zero in a cold shell. Custom sessions
-    /// resume the saved seed and MapGen.
-    pub(crate) fn retain_process_state_for_load(&mut self, process: SnapshotProcessState<'_>) {
-        let retain_continuation = self.retains_snapshot_continuation();
-        match process {
-            SnapshotProcessState::Live(live) => {
-                if !retain_continuation {
-                    self.session.record_random_seed(live.session.seed());
-                    *self.mapgen_rng = (*live.mapgen_rng).clone();
-                    self.substrate
-                        .raw_cell_occupation
-                        .retain_process_dummy_from(&live.substrate.raw_cell_occupation);
-                }
-                *self.main_rng = (*live.main_rng).clone();
-                self.bind_shared_cell_dummy(live.effective_shared_cell_dummy());
-            }
-            SnapshotProcessState::Cold(main) => {
-                if !retain_continuation {
-                    self.session.record_random_seed(0);
-                    *self.mapgen_rng = SimRng::new(0);
-                }
-                *self.main_rng = main.checkpoint();
-            }
-        }
+/// Capture all three complete logical RNG objects as immutable evidence.
+pub fn rng_state(rng: &SimRng, main_rng: &SimRng, mapgen_rng: &SimRng) -> SimulationRngState {
+    SimulationRngState {
+        scenario: rng.logical_state(),
+        main: main_rng.logical_state(),
+        mapgen: mapgen_rng.logical_state(),
     }
+}
 
-    /// Replay reconstructs a fresh launch, then restores its captured startup
-    /// clocks/cursors. This is deliberately separate from native player Load,
-    /// whose Scenario RNG reset and retained process cursors remain unchanged.
-    pub fn restore_replay_startup(
-        &mut self,
-        session: crate::sim::scenario_session::ScenarioSession,
-        scenario: SimRng,
-        main: SimRng,
-        mapgen: SimRng,
-    ) -> Result<(), String> {
-        if self.session.tick() != 0
-            || self.session.binary_frame() != 0
-            || session.tick() != 0
-            || session.binary_frame() != 0
-        {
-            return Err("replay startup must precede the first ordinary frame".into());
-        }
-        if !self.session.started() {
-            return Err(
-                "replay startup requires the completed loader's started publication".into(),
+/// LoadContent67E730 does not restore process Main/MapGen. ScenarioLoad
+/// For stock saves, 689470 -> post-read683560 has already reset Scenario to Seed(0).
+/// The candidate stages the one process Main cursor: draws made while the
+/// load is prepared advance it, and the commit moves it into that cell
+/// (`install_fresh_process_main`). Stock loading keeps the live seed and
+/// MapGen or initializes them to zero in a cold shell. Custom sessions
+/// resume the saved seed and MapGen.
+pub(crate) fn retain_process_state_for_load(
+    raw_occupation: &mut RawCellOccupationGrid,
+    session: &mut ScenarioSession,
+    main_rng: &mut SimRng,
+    mapgen_rng: &mut SimRng,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &mut SharedCellDummy,
+    process: SnapshotProcessState<'_>,
+) {
+    let retain_continuation = retains_snapshot_continuation(&*session);
+    match process {
+        SnapshotProcessState::Live(live) => {
+            if !retain_continuation {
+                session.record_random_seed(live.session.seed());
+                *mapgen_rng = (*live.mapgen_rng).clone();
+                raw_occupation.retain_process_dummy_from(&live.substrate.raw_cell_occupation);
+            }
+            *main_rng = (*live.main_rng).clone();
+            bind_shared_cell_dummy(
+                resolved_terrain,
+                shared_cell_dummy,
+                live.effective_shared_cell_dummy(),
             );
         }
-        if session.seed() != self.session.seed() || session.map_name() != self.session.map_name() {
-            return Err("replay startup seed/map differs from its constructed world".into());
+        SnapshotProcessState::Cold(main) => {
+            if !retain_continuation {
+                session.record_random_seed(0);
+                *mapgen_rng = SimRng::new(0);
+            }
+            *main_rng = main.checkpoint();
         }
-        if !scenario.valid_checkpoint() || !main.valid_checkpoint() || !mapgen.valid_checkpoint() {
-            return Err("invalid replay RNG checkpoint".into());
-        }
-        if session
-            .current_house()
-            .is_some_and(|owner| !self.houses.contains_key(&owner))
-        {
-            return Err("replay startup House is absent from the constructed world".into());
-        }
-        *self.session = session;
-        // ScenarioSession.started is process state, deliberately serde-skipped.
-        // Retain the fresh loader's StartScenario683E75 publication: Tag6E4F60
-        // consumes it when adjusting the active trigger traversal cursors.
-        self.session.publish_started();
-        *self.scenario_rng = scenario;
-        *self.main_rng = main;
-        *self.mapgen_rng = mapgen;
-        Ok(())
     }
+}
 
+/// Replay reconstructs a fresh launch, then restores its captured startup
+/// clocks/cursors. This is deliberately separate from native player Load,
+/// whose Scenario RNG reset and retained process cursors remain unchanged.
+pub fn restore_replay_startup(
+    session_owner: &mut ScenarioSession,
+    rng: &mut SimRng,
+    main_rng: &mut SimRng,
+    mapgen_rng: &mut SimRng,
+    houses: &crate::sim::houses::Houses,
+    session: crate::sim::scenario_session::ScenarioSession,
+    scenario: SimRng,
+    main: SimRng,
+    mapgen: SimRng,
+) -> Result<(), String> {
+    if session_owner.tick() != 0
+        || session_owner.binary_frame() != 0
+        || session.tick() != 0
+        || session.binary_frame() != 0
+    {
+        return Err("replay startup must precede the first ordinary frame".into());
+    }
+    if !session_owner.started() {
+        return Err("replay startup requires the completed loader's started publication".into());
+    }
+    if session.seed() != session_owner.seed() || session.map_name() != session_owner.map_name() {
+        return Err("replay startup seed/map differs from its constructed world".into());
+    }
+    if !scenario.valid_checkpoint() || !main.valid_checkpoint() || !mapgen.valid_checkpoint() {
+        return Err("invalid replay RNG checkpoint".into());
+    }
+    if session
+        .current_house()
+        .is_some_and(|owner| !houses.contains_key(&owner))
+    {
+        return Err("replay startup House is absent from the constructed world".into());
+    }
+    *session_owner = session;
+    // ScenarioSession.started is process state, deliberately serde-skipped.
+    // Retain the fresh loader's StartScenario683E75 publication: Tag6E4F60
+    // consumes it when adjusting the active trigger traversal cursors.
+    session_owner.publish_started();
+    *rng = scenario;
+    *main_rng = main;
+    *mapgen_rng = mapgen;
+    Ok(())
+}
+
+impl Simulation {
     /// Init_Random_Number_System52FC20. The caller supplies the resolved
     /// clock/override seed. Both Scenario and this simulation's Main are
     /// reseeded; MapGen is untouched.
     /// Executed full-state controls:
     /// tools/rmg_oracle/vectors/rng.json::menu_rng_cases.
     pub fn initialize_random_number_system(&mut self, seed: u32) {
-        self.session.record_random_seed(u64::from(seed));
-        *self.scenario_rng = SimRng::new(u64::from(seed));
-        *self.main_rng = SimRng::new(u64::from(seed));
+        initialize_random_number_system(
+            &mut self.session,
+            &mut self.scenario_rng,
+            &mut self.main_rng,
+            seed,
+        )
     }
+}
 
-    /// Apply the successful load's native MapClass Resize reconstruction to
-    /// every modeled field of the fixed fallback CellClass.
-    ///
-    /// `MouseClass::Load` dispatch at `0x005BE150` routes restored dimensions through
-    /// `MapClass::Resize @ 0x00565C10`, whose unconditional call to
-    /// `CellClass::Constructor @ 0x0047BBF0` reconstructs the fixed dummy in
-    /// place. Player loads reset a detached candidate before fallible restoration,
-    /// so a rejected transactional load cannot mutate the running world.
-    pub(crate) fn reconstruct_cellclass_dummy_for_map_resize(&mut self) {
-        self.effective_shared_cell_dummy()
-            .reconstruct_for_map_resize();
-        self.trigger_runtime.reconstruct_dummy_for_map_resize();
-        self.substrate
-            .base_reservations
-            .reconstruct_dummy_for_map_resize();
-        self.substrate
-            .raw_cell_occupation
-            .reconstruct_dummy_for_map_resize();
-    }
+/// Init_Random_Number_System52FC20. The caller supplies the resolved
+/// clock/override seed. Both Scenario and this simulation's Main are
+/// reseeded; MapGen is untouched.
+/// Executed full-state controls:
+/// tools/rmg_oracle/vectors/rng.json::menu_rng_cases.
+pub fn initialize_random_number_system(
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    main_rng: &mut SimRng,
+    seed: u32,
+) {
+    session.record_random_seed(u64::from(seed));
+    *rng = SimRng::new(u64::from(seed));
+    *main_rng = SimRng::new(u64::from(seed));
+}
 
+/// Apply the successful load's native MapClass Resize reconstruction to
+/// every modeled field of the fixed fallback CellClass.
+///
+/// `MouseClass::Load` dispatch at `0x005BE150` routes restored dimensions through
+/// `MapClass::Resize @ 0x00565C10`, whose unconditional call to
+/// `CellClass::Constructor @ 0x0047BBF0` reconstructs the fixed dummy in
+/// place. Player loads reset a detached candidate before fallible restoration,
+/// so a rejected transactional load cannot mutate the running world.
+pub(crate) fn reconstruct_cellclass_dummy_for_map_resize(
+    raw_occupation: &mut RawCellOccupationGrid,
+    base_reservations: &mut crate::sim::cell_rect::CellReservationGrid,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    triggers: &mut TriggerRuntime,
+) {
+    effective_shared_cell_dummy(terrain, shared_cell_dummy).reconstruct_for_map_resize();
+    triggers.reconstruct_dummy_for_map_resize();
+    base_reservations.reconstruct_dummy_for_map_resize();
+    raw_occupation.reconstruct_dummy_for_map_resize();
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn retain_player_load_process_for_test(&mut self, process: SnapshotProcessState<'_>) {
-        self.retain_process_state_for_load(process);
+        retain_player_load_process_for_test(
+            &mut self.substrate.raw_cell_occupation,
+            &mut self.session,
+            &mut self.main_rng,
+            &mut self.mapgen_rng,
+            &mut self.resolved_terrain,
+            &mut self.shared_cell_dummy,
+            process,
+        )
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn retain_player_load_process_for_test(
+    raw_occupation: &mut RawCellOccupationGrid,
+    session: &mut ScenarioSession,
+    main_rng: &mut SimRng,
+    mapgen_rng: &mut SimRng,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &mut SharedCellDummy,
+    process: SnapshotProcessState<'_>,
+) {
+    retain_process_state_for_load(
+        raw_occupation,
+        session,
+        main_rng,
+        mapgen_rng,
+        resolved_terrain,
+        shared_cell_dummy,
+        process,
+    );
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn reconstruct_map_dummy_for_test(&mut self) {
-        self.reconstruct_cellclass_dummy_for_map_resize();
+        reconstruct_map_dummy_for_test(
+            &mut self.substrate.raw_cell_occupation,
+            &mut self.substrate.base_reservations,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            &mut self.trigger_runtime,
+        )
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn reconstruct_map_dummy_for_test(
+    raw_occupation: &mut RawCellOccupationGrid,
+    base_reservations: &mut crate::sim::cell_rect::CellReservationGrid,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    triggers: &mut TriggerRuntime,
+) {
+    reconstruct_cellclass_dummy_for_map_resize(
+        raw_occupation,
+        base_reservations,
+        terrain,
+        shared_cell_dummy,
+        triggers,
+    );
+}
+
+impl Simulation {
     /// Adopt the process-global CellClass identity already bound to a load's
     /// resolved grid, before that grid is cloned into Simulation.
     pub fn bind_shared_cell_dummy(&mut self, shared_cell_dummy: SharedCellDummy) {
-        *self.shared_cell_dummy = shared_cell_dummy.clone();
-        if let Some(terrain) = self.resolved_terrain.as_mut() {
-            terrain.bind_shared_cell_dummy(shared_cell_dummy);
-        }
+        bind_shared_cell_dummy(
+            &mut self.resolved_terrain,
+            &mut self.shared_cell_dummy,
+            shared_cell_dummy,
+        )
     }
+}
 
+/// Adopt the process-global CellClass identity already bound to a load's
+/// resolved grid, before that grid is cloned into Simulation.
+pub fn bind_shared_cell_dummy(
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy_owner: &mut SharedCellDummy,
+    shared_cell_dummy: SharedCellDummy,
+) {
+    *shared_cell_dummy_owner = shared_cell_dummy.clone();
+    if let Some(terrain) = resolved_terrain.as_mut() {
+        terrain.bind_shared_cell_dummy(shared_cell_dummy);
+    }
+}
+
+impl Simulation {
     /// Rebind a successfully prepared map to the retained process selector.
     /// The map owner keeps its catalogs on the same lazy table identity.
     pub fn bind_tile_variant_selector(
         &mut self,
         selector: crate::map::tile_variant_selector::TileVariantSelector,
     ) {
-        if let Some(terrain) = self.resolved_terrain.as_mut() {
-            terrain.bind_tile_variant_selector(selector);
-        }
+        bind_tile_variant_selector(&mut self.resolved_terrain, selector)
     }
+}
 
+/// Rebind a successfully prepared map to the retained process selector.
+/// The map owner keeps its catalogs on the same lazy table identity.
+pub fn bind_tile_variant_selector(
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    selector: crate::map::tile_variant_selector::TileVariantSelector,
+) {
+    if let Some(terrain) = resolved_terrain.as_mut() {
+        terrain.bind_tile_variant_selector(selector);
+    }
+}
+
+impl Simulation {
     // Read access for the client crate. In-crate code changes these slots only
     // through each sub-owner's operations.
     pub fn interner(&self) -> &crate::sim::intern::StringInterner {
@@ -319,23 +487,46 @@ impl Simulation {
     }
 
     pub(crate) fn crate_slot_updates(&mut self) -> crate::sim::crates::CrateSlotUpdates<'_> {
-        crate::sim::crates::CrateSlotUpdates::new(&mut self.crate_authority, &mut self.scenario_rng)
+        crate_slot_updates(&mut self.scenario_rng, &mut self.crate_authority)
     }
+}
 
+pub(crate) fn crate_slot_updates<'w>(
+    rng: &'w mut SimRng,
+    crate_authority: &'w mut crate::sim::crates::CrateAuthority,
+) -> crate::sim::crates::CrateSlotUpdates<'w> {
+    crate::sim::crates::CrateSlotUpdates::new(&mut *crate_authority, &mut *rng)
+}
+
+impl Simulation {
     pub(in crate::sim) fn reset_crates_after_user_load(
         &mut self,
         saved_land: &SavedCellLandValues,
     ) -> Result<(), crate::sim::snapshot::SnapshotRestoreError> {
-        let overlays = self.overlay_grid.as_mut().ok_or(
-            crate::sim::snapshot::SnapshotRestoreError::MissingMapAuthorityComponent {
-                component: "OverlayGrid",
-            },
-        )?;
-        self.crate_authority.reset_coordinates_after_user_load();
-        overlays.reset_crate_fields_after_user_load(saved_land.allocated_cells());
-        Ok(())
+        reset_crates_after_user_load(
+            &mut self.overlay_grid,
+            &mut self.crate_authority,
+            saved_land,
+        )
     }
+}
 
+pub(in crate::sim) fn reset_crates_after_user_load(
+    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    crate_authority: &mut crate::sim::crates::CrateAuthority,
+    saved_land: &SavedCellLandValues,
+) -> Result<(), crate::sim::snapshot::SnapshotRestoreError> {
+    let overlays = overlay_grid.as_mut().ok_or(
+        crate::sim::snapshot::SnapshotRestoreError::MissingMapAuthorityComponent {
+            component: "OverlayGrid",
+        },
+    )?;
+    crate_authority.reset_coordinates_after_user_load();
+    overlays.reset_crate_fields_after_user_load(saved_land.allocated_cells());
+    Ok(())
+}
+
+impl Simulation {
     pub fn smudge_grid(&self) -> Option<&crate::sim::smudge_grid::SmudgeGrid> {
         self.smudge_grid.as_ref()
     }
@@ -364,9 +555,17 @@ impl Simulation {
     /// Mark a write that a presentation cache keyed on [`Self::revision`]
     /// must see.
     pub(crate) fn note_revision(&mut self) {
-        *self.revision = self.revision.wrapping_add(1);
+        note_revision(&mut self.revision)
     }
+}
 
+/// Mark a write that a presentation cache keyed on [`Self::revision`]
+/// must see.
+pub(crate) fn note_revision(revision: &mut u64) {
+    *revision = revision.wrapping_add(1);
+}
+
+impl Simulation {
     pub fn playfield_revision(&self) -> u64 {
         *self.playfield_revision
     }
@@ -418,20 +617,42 @@ impl Simulation {
         &mut self,
         general: &crate::rules::ruleset::GeneralRules,
     ) {
-        *self.terrain_speed_config = terrain_speed::TerrainSpeedConfig::from_general(
-            general.tracked_uphill,
-            general.tracked_downhill,
-            general.wheeled_uphill,
-            general.wheeled_downhill,
-        );
+        install_terrain_speed_rules(&mut self.terrain_speed_config, general)
     }
+}
 
+/// Wire the cliff/slope coefficients from `[General]` into the live
+/// config; it otherwise holds the compiled vanilla defaults.
+pub(crate) fn install_terrain_speed_rules(
+    terrain_speed_config: &mut crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+    general: &crate::rules::ruleset::GeneralRules,
+) {
+    *terrain_speed_config = terrain_speed::TerrainSpeedConfig::from_general(
+        general.tracked_uphill,
+        general.tracked_downhill,
+        general.wheeled_uphill,
+        general.wheeled_downhill,
+    );
+}
+
+impl Simulation {
     /// The authored `Full_Init`'s `InitCellAttributes(0)` value-only total,
     /// recorded once by the authored map install.
     pub(crate) fn record_authored_tiberium_value_total(&mut self, total: i32) {
-        *self.authored_tiberium_value_total = Some(total);
+        record_authored_tiberium_value_total(&mut self.authored_tiberium_value_total, total)
     }
+}
 
+/// The authored `Full_Init`'s `InitCellAttributes(0)` value-only total,
+/// recorded once by the authored map install.
+pub(crate) fn record_authored_tiberium_value_total(
+    authored_tiberium_value_total_slot: &mut Option<i32>,
+    total: i32,
+) {
+    *authored_tiberium_value_total_slot = Some(total);
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn authored_tiberium_value_total(&self) -> Option<i32> {
         *self.authored_tiberium_value_total
@@ -440,21 +661,47 @@ impl Simulation {
     /// A mission or production step placed new objects this frame; the frame
     /// tail folds it into the tick's `spawned_entities`.
     pub(crate) fn note_mission_spawned_entities(&mut self) {
-        *self.mission_spawned_entities = true;
+        note_mission_spawned_entities(&mut self.mission_spawned_entities)
     }
+}
 
+/// A mission or production step placed new objects this frame; the frame
+/// tail folds it into the tick's `spawned_entities`.
+pub(crate) fn note_mission_spawned_entities(mission_spawned_entities: &mut bool) {
+    *mission_spawned_entities = true;
+}
+
+impl Simulation {
     /// Every Techno+324 Wave link, by owner.
     pub(crate) fn active_wave_links(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
-        self.active_wave_links
-            .iter()
-            .map(|(&owner, &wave)| (owner, wave))
+        active_wave_links(&self.active_wave_links)
     }
+}
 
+/// Every Techno+324 Wave link, by owner.
+pub(crate) fn active_wave_links(
+    active_wave_links: &std::collections::BTreeMap<u64, u64>,
+) -> impl Iterator<Item = (u64, u64)> + '_ {
+    active_wave_links
+        .iter()
+        .map(|(&owner, &wave)| (owner, wave))
+}
+
+impl Simulation {
     /// Objects holding a custom sound loop.
     pub(crate) fn custom_sound_objects(&self) -> impl Iterator<Item = u64> + '_ {
-        self.object_custom_sounds.keys().copied()
+        custom_sound_objects(&self.object_custom_sounds)
     }
+}
 
+/// Objects holding a custom sound loop.
+pub(crate) fn custom_sound_objects(
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+) -> impl Iterator<Item = u64> + '_ {
+    object_custom_sounds.keys().copied()
+}
+
+impl Simulation {
     pub fn input_delay_ticks(&self) -> u64 {
         *self.input_delay_ticks
     }
@@ -485,10 +732,27 @@ impl Simulation {
 
     /// Stock mode install for synthetic and diagnostic scenarios.
     pub fn install_session_mode(&mut self, mode: crate::sim::scenario_session::ScenarioGameMode) {
-        let class = self.session.multiplayer_mode_class();
-        self.install_session_admission(mode, class, mode.stock_rule_policy(class));
+        install_session_mode(&mut self.session, &mut self.mapgen_rng, mode)
     }
+}
 
+/// Stock mode install for synthetic and diagnostic scenarios.
+pub fn install_session_mode(
+    session: &mut ScenarioSession,
+    mapgen_rng: &mut SimRng,
+    mode: crate::sim::scenario_session::ScenarioGameMode,
+) {
+    let class = session.multiplayer_mode_class();
+    install_session_admission(
+        session,
+        mapgen_rng,
+        mode,
+        class,
+        mode.stock_rule_policy(class),
+    );
+}
+
+impl Simulation {
     /// Install the live choices from startup admission before map and House
     /// initialization. This keeps construction rules separate for native replays.
     pub fn install_session_admission(
@@ -497,37 +761,75 @@ impl Simulation {
         class: Option<crate::skirmish_modes::MpModeClass>,
         rule_policy: crate::rules::rule_policy::RulePolicy,
     ) {
-        if mode.is_network() && !self.session.execution_topology().is_lockstep() {
-            // VERA network adaptation: Init_Random_Number_System52FC20 seeds
-            // Scenario/Main, leaving process MapGen alone. MapGen598030 also
-            // supplies bridge repair's overlay variants, so a shared match
-            // must not inherit each client's unrelated RMG/repair history.
-            // Rejoin/watch use this same fresh start before replaying history.
-            // On a generated map this also replaces the post-RMG cursor the
-            // bootstrap installed (Generate598960 leaves MapGen advanced, and
-            // gamemd's repairs continue from it), so a generated network map's
-            // repair variants differ from gamemd's for the same map seed. The
-            // match seed is the one value every peer, rejoiner and watcher
-            // already holds. Truncated to 32 bits as for Scenario/Main, it gives
-            // MapGen their seeded state, from which it advances on its own.
-            *self.mapgen_rng = SimRng::new(self.session.seed());
-        }
-        self.session.install_admission(mode, class, rule_policy);
+        install_session_admission(
+            &mut self.session,
+            &mut self.mapgen_rng,
+            mode,
+            class,
+            rule_policy,
+        )
     }
+}
 
+/// Install the live choices from startup admission before map and House
+/// initialization. This keeps construction rules separate for native replays.
+pub fn install_session_admission(
+    session: &mut ScenarioSession,
+    mapgen_rng: &mut SimRng,
+    mode: crate::sim::scenario_session::ScenarioGameMode,
+    class: Option<crate::skirmish_modes::MpModeClass>,
+    rule_policy: crate::rules::rule_policy::RulePolicy,
+) {
+    if mode.is_network() && !session.execution_topology().is_lockstep() {
+        // VERA network adaptation: Init_Random_Number_System52FC20 seeds
+        // Scenario/Main, leaving process MapGen alone. MapGen598030 also
+        // supplies bridge repair's overlay variants, so a shared match
+        // must not inherit each client's unrelated RMG/repair history.
+        // Rejoin/watch use this same fresh start before replaying history.
+        // On a generated map this also replaces the post-RMG cursor the
+        // bootstrap installed (Generate598960 leaves MapGen advanced, and
+        // gamemd's repairs continue from it), so a generated network map's
+        // repair variants differ from gamemd's for the same map seed. The
+        // match seed is the one value every peer, rejoiner and watcher
+        // already holds. Truncated to 32 bits as for Scenario/Main, it gives
+        // MapGen their seeded state, from which it advances on its own.
+        *mapgen_rng = SimRng::new(session.seed());
+    }
+    session.install_admission(mode, class, rule_policy);
+}
+
+impl Simulation {
     /// The accepted network setup's MaxAhead ([`ScenarioSession::install_network_timing`]).
     pub fn install_network_timing(&mut self, max_ahead_frames: i32) {
-        self.session.install_network_timing(max_ahead_frames);
+        install_network_timing(&mut self.session, max_ahead_frames)
     }
+}
 
+/// The accepted network setup's MaxAhead ([`ScenarioSession::install_network_timing`]).
+pub fn install_network_timing(session: &mut ScenarioSession, max_ahead_frames: i32) {
+    session.install_network_timing(max_ahead_frames);
+}
+
+impl Simulation {
     /// Admit explicit grants after House construction and before publication.
     pub fn install_control_grants(
         &mut self,
         grants: Vec<crate::sim::control_authority::ControlGrant>,
     ) -> Result<(), crate::sim::control_authority::ControlGrantError> {
-        self.session.install_control_grants(&self.houses, grants)
+        install_control_grants(&mut self.session, &self.houses, grants)
     }
+}
 
+/// Admit explicit grants after House construction and before publication.
+pub fn install_control_grants(
+    session: &mut ScenarioSession,
+    houses: &crate::sim::houses::Houses,
+    grants: Vec<crate::sim::control_authority::ControlGrant>,
+) -> Result<(), crate::sim::control_authority::ControlGrantError> {
+    session.install_control_grants(houses, grants)
+}
+
+impl Simulation {
     /// Lookup for a source in the launch roster and a registered House.
     /// Execution and input validate live sender eligibility before querying.
     pub fn control_scope_for_source(
@@ -535,69 +837,161 @@ impl Simulation {
         source: i8,
         house: InternedId,
     ) -> crate::sim::control_authority::ControlScope {
-        self.session
-            .control_scope_for_source(&self.houses, source, house)
+        control_scope_for_source(&self.session, &self.houses, source, house)
     }
+}
 
+/// Lookup for a source in the launch roster and a registered House.
+/// Execution and input validate live sender eligibility before querying.
+pub fn control_scope_for_source(
+    session: &ScenarioSession,
+    houses: &crate::sim::houses::Houses,
+    source: i8,
+    house: InternedId,
+) -> crate::sim::control_authority::ControlScope {
+    session.control_scope_for_source(houses, source, house)
+}
+
+impl Simulation {
     /// The WOL start's tournament value and clan lists
     /// ([`ScenarioSession::install_wol_start`]).
     pub fn install_wol_start(&mut self, tournament: i32, squad_lists: [Vec<String>; 2]) {
-        self.session.install_wol_start(tournament, squad_lists);
+        install_wol_start(&mut self.session, tournament, squad_lists)
     }
+}
 
+/// The WOL start's tournament value and clan lists
+/// ([`ScenarioSession::install_wol_start`]).
+pub fn install_wol_start(
+    session: &mut ScenarioSession,
+    tournament: i32,
+    squad_lists: [Vec<String>; 2],
+) {
+    session.install_wol_start(tournament, squad_lists);
+}
+
+impl Simulation {
     /// The map's waypoints ([`ScenarioSession::install_waypoints`]).
     pub fn install_waypoints(
         &mut self,
         waypoints: &std::collections::HashMap<u32, crate::map::waypoints::Waypoint>,
     ) {
-        self.session.install_waypoints(waypoints);
+        install_waypoints(&mut self.session, waypoints)
     }
+}
 
+/// The map's waypoints ([`ScenarioSession::install_waypoints`]).
+pub fn install_waypoints(
+    session: &mut ScenarioSession,
+    waypoints: &std::collections::HashMap<u32, crate::map::waypoints::Waypoint>,
+) {
+    session.install_waypoints(waypoints);
+}
+
+impl Simulation {
     /// StartScenario683E75 and a committed LoadGame67E6C4 publish A8ED5C=1
     /// ([`ScenarioSession::publish_started`]).
     pub fn publish_scenario_started(&mut self) {
-        self.session.publish_started();
+        publish_scenario_started(&mut self.session)
     }
+}
 
+/// StartScenario683E75 and a committed LoadGame67E6C4 publish A8ED5C=1
+/// ([`ScenarioSession::publish_started`]).
+pub fn publish_scenario_started(session: &mut ScenarioSession) {
+    session.publish_started();
+}
+
+impl Simulation {
     /// MainGame48CEBF and the restart clear A8ED5C ([`ScenarioSession::retire_started`]).
     pub fn retire_scenario_started(&mut self) {
-        self.session.retire_started();
+        retire_scenario_started(&mut self.session)
     }
+}
 
+/// MainGame48CEBF and the restart clear A8ED5C ([`ScenarioSession::retire_started`]).
+pub fn retire_scenario_started(session: &mut ScenarioSession) {
+    session.retire_started();
+}
+
+impl Simulation {
     /// BattleControlTerminated686570 on shell return
     /// ([`ScenarioSession::reset_campaign_mission_counter_on_shell_exit`]).
     pub fn reset_campaign_mission_counter_on_shell_exit(&mut self) {
-        self.session.reset_campaign_mission_counter_on_shell_exit();
+        reset_campaign_mission_counter_on_shell_exit(&mut self.session)
     }
+}
 
+/// BattleControlTerminated686570 on shell return
+/// ([`ScenarioSession::reset_campaign_mission_counter_on_shell_exit`]).
+pub fn reset_campaign_mission_counter_on_shell_exit(session: &mut ScenarioSession) {
+    session.reset_campaign_mission_counter_on_shell_exit();
+}
+
+impl Simulation {
     /// MapSelect5AE1FA/5AE0B8 publishes the selected stage before EvadeSave4C6180.
     pub fn set_campaign_map_stage(&mut self, stage: u16) {
-        self.session.set_campaign_map_stage(stage);
+        set_campaign_map_stage(&mut self.session, stage)
     }
+}
 
+/// MapSelect5AE1FA/5AE0B8 publishes the selected stage before EvadeSave4C6180.
+pub fn set_campaign_map_stage(session: &mut ScenarioSession, stage: u16) {
+    session.set_campaign_map_stage(stage);
+}
+
+impl Simulation {
     /// The outgoing scene's live ambient Rules writes, returned once it stops
     /// ([`ScenarioLightingState::retire_ambient_change_inputs`]).
     pub fn retire_ambient_change_inputs(
         &mut self,
     ) -> [Option<crate::util::native_x87::NativeF64Bits>; 2] {
-        self.session.lighting_mut().retire_ambient_change_inputs()
+        retire_ambient_change_inputs(&mut self.session)
     }
+}
 
+/// The outgoing scene's live ambient Rules writes, returned once it stops
+/// ([`ScenarioLightingState::retire_ambient_change_inputs`]).
+pub fn retire_ambient_change_inputs(
+    session: &mut ScenarioSession,
+) -> [Option<crate::util::native_x87::NativeF64Bits>; 2] {
+    session.lighting_mut().retire_ambient_change_inputs()
+}
+
+impl Simulation {
     /// Harness registration of a house in array order ([`Houses::register`]).
     pub fn register_house(&mut self, house: HouseState) {
-        self.houses.register(house);
+        register_house(&mut self.houses, house)
     }
+}
 
+/// Harness registration of a house in array order ([`Houses::register`]).
+pub fn register_house(houses: &mut crate::sim::houses::Houses, house: HouseState) {
+    houses.register(house);
+}
+
+impl Simulation {
     /// Harness exemption of `house` from the defeat scan
     /// ([`HouseState::make_multiplay_passive`]); false when it is unknown.
     pub fn make_house_multiplay_passive(&mut self, house: InternedId) -> bool {
-        let Some(state) = self.houses.get_mut(&house) else {
-            return false;
-        };
-        state.make_multiplay_passive();
-        true
+        make_house_multiplay_passive(&mut self.houses, house)
     }
+}
 
+/// Harness exemption of `house` from the defeat scan
+/// ([`HouseState::make_multiplay_passive`]); false when it is unknown.
+pub fn make_house_multiplay_passive(
+    houses: &mut crate::sim::houses::Houses,
+    house: InternedId,
+) -> bool {
+    let Some(state) = houses.get_mut(&house) else {
+        return false;
+    };
+    state.make_multiplay_passive();
+    true
+}
+
+impl Simulation {
     /// The authored loader runs the final InitCellAttributes sweep on the live
     /// map grid outside the simulation, then installs it again through
     /// [`Self::install_resolved_terrain_for_new_map`].
@@ -608,75 +1002,215 @@ impl Simulation {
     /// Install the bridge record vector a load builds from the map grid's
     /// CellClass state, or its rebuild after a crate `OverlayClass::Mark` batch.
     pub(crate) fn install_bridge_runtime(&mut self, bridges: BridgeRuntimeState) {
-        *self.bridge_state = Some(bridges);
+        install_bridge_runtime(&mut self.bridge_state, bridges)
     }
+}
 
+/// Install the bridge record vector a load builds from the map grid's
+/// CellClass state, or its rebuild after a crate `OverlayClass::Mark` batch.
+pub(crate) fn install_bridge_runtime(
+    bridge_state_slot: &mut Option<BridgeRuntimeState>,
+    bridges: BridgeRuntimeState,
+) {
+    *bridge_state_slot = Some(bridges);
+}
+
+impl Simulation {
     /// Install the map's `[Smudge]` grid and mark the cells it seeded dirty.
     pub(crate) fn install_smudge_grid(&mut self, smudges: SmudgeGrid) {
-        *self.smudge_grid = Some(smudges);
-        Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
+        install_smudge_grid(&mut self.smudge_grid, &mut self.dirty_cells, smudges)
     }
+}
 
+/// Install the map's `[Smudge]` grid and mark the cells it seeded dirty.
+pub(crate) fn install_smudge_grid(
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    smudges: SmudgeGrid,
+) {
+    *smudge_grid_slot = Some(smudges);
+    crate::sim::world::Simulation::flush_smudge_dirty(&mut *smudge_grid_slot, &mut *dirty_cells);
+}
+
+impl Simulation {
     /// Install the native unique-id cursor a scenario prefix plan staged,
     /// before terrain Fill constructs the first map object.
+    #[cfg(test)]
     pub(crate) fn install_native_unique_id_cursor(&mut self, cursor: NativeUniqueIdCursor) {
-        *self.native_unique_ids = Some(cursor);
+        install_native_unique_id_cursor(&mut self.native_unique_ids, cursor)
     }
+}
 
+/// Install the native unique-id cursor a scenario prefix plan staged,
+/// before terrain Fill constructs the first map object.
+pub(crate) fn install_native_unique_id_cursor(
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    cursor: NativeUniqueIdCursor,
+) {
+    *native_unique_ids_slot = Some(cursor);
+}
+
+impl Simulation {
     // Client-crate fixtures for operations that take their owners.
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn bomb_defuse_for_test(&mut self, carrier: u64) {
-        Self::bomb_defuse(
+        bomb_defuse_for_test(
             &mut self.substrate,
-            &mut self.bombs,
             &mut self.sound_events,
+            &mut self.bombs,
             carrier,
-        );
+        )
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn bomb_defuse_for_test(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
+    bombs: &mut crate::sim::bomb::BombList,
+    carrier: u64,
+) {
+    crate::sim::world::Simulation::bomb_defuse(&mut *substrate, &mut *bombs, &mut *sounds, carrier);
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn bomb_list_update_for_test(&mut self, rules: &RuleSet) {
-        Self::bomb_list_update(
-            &self.interner,
+        bomb_list_update_for_test(
             &mut self.substrate,
+            &self.interner,
+            &mut self.sound_events,
             &self.houses,
             &self.resolved_terrain,
             &mut self.bombs,
-            &mut self.sound_events,
             rules,
-        );
+        )
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn bomb_list_update_for_test(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &crate::sim::houses::Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    bombs: &mut crate::sim::bomb::BombList,
+    rules: &RuleSet,
+) {
+    crate::sim::world::Simulation::bomb_list_update(
+        interner,
+        &mut *substrate,
+        houses,
+        resolved_terrain,
+        &mut *bombs,
+        &mut *sounds,
+        rules,
+    );
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn light_building_for_test(&mut self, id: u64, rules: &RuleSet) {
-        self.light_building(id, rules);
+        light_building_for_test(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.lighting_sources,
+            id,
+            rules,
+        )
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn light_building_for_test(
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    id: u64,
+    rules: &RuleSet,
+) {
+    crate::sim::light_sources::light_building(entities, interner, lighting_sources, id, rules);
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn initialize_campaign_current_house_for_test(
         &mut self,
         ini: &crate::rules::ini_parser::IniFile,
     ) {
-        crate::sim::scenario_bootstrap::initialize_campaign_current_house(
-            &mut self.session,
-            &mut self.houses,
-            ini,
-        );
+        initialize_campaign_current_house_for_test(&mut self.session, &mut self.houses, ini)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn initialize_campaign_current_house_for_test(
+    session: &mut ScenarioSession,
+    houses: &mut crate::sim::houses::Houses,
+    ini: &crate::rules::ini_parser::IniFile,
+) {
+    crate::sim::scenario_bootstrap::initialize_campaign_current_house(
+        &mut *session,
+        &mut *houses,
+        ini,
+    );
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn bomb_attach_for_test(&mut self, planter: u64, target: Option<u64>, rules: &RuleSet) {
-        self.bomb_attach(planter, target, None, rules);
+        bomb_attach_for_test(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &mut self.sound_events,
+            self.resolved_terrain.as_ref(),
+            &mut self.bombs,
+            self.session.binary_frame(),
+            planter,
+            target,
+            rules,
+        )
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn bomb_attach_for_test(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    alliances: &HouseAlliances,
+    sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    bombs: &mut crate::sim::bomb::BombList,
+    binary_frame: u32,
+    planter: u64,
+    target: Option<u64>,
+    rules: &RuleSet,
+) {
+    crate::sim::bomb::bomb_attach(
+        substrate,
+        interner,
+        alliances,
+        sounds,
+        terrain,
+        bombs,
+        binary_frame,
+        planter,
+        target,
+        None,
+        rules,
+    );
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn suspend_production_for_test(
         &mut self,
         owner: &str,
         category: crate::sim::production::ProductionCategory,
     ) -> bool {
-        crate::sim::production::suspend_production(
+        suspend_production_for_test(
             &self.interner,
             &mut self.production,
             &self.session,
@@ -684,10 +1218,29 @@ impl Simulation {
             category,
         )
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn suspend_production_for_test(
+    interner: &crate::sim::intern::StringInterner,
+    production_state: &mut ProductionState,
+    session: &ScenarioSession,
+    owner: &str,
+    category: crate::sim::production::ProductionCategory,
+) -> bool {
+    crate::sim::production::suspend_production(
+        interner,
+        &mut *production_state,
+        session,
+        owner,
+        category,
+    )
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_trigger_variable_for_test(&mut self, global: bool, index: i32, set: bool) -> bool {
-        Self::set_trigger_variable(
+        set_trigger_variable_for_test(
             &self.session,
             &mut self.scenario_rng,
             &mut self.trigger_runtime,
@@ -696,26 +1249,75 @@ impl Simulation {
             set,
         )
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_trigger_variable_for_test(
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    triggers: &mut TriggerRuntime,
+    global: bool,
+    index: i32,
+    set: bool,
+) -> bool {
+    crate::sim::world::Simulation::set_trigger_variable(
+        session,
+        &mut *rng,
+        &mut *triggers,
+        global,
+        index,
+        set,
+    )
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn submit_object_display_for_test(&mut self, id: u64, layer: display_layers::DisplayLayer) {
-        Self::submit_object_display(&mut self.substrate, id, layer);
+        submit_object_display_for_test(&mut self.substrate, id, layer)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn submit_object_display_for_test(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    id: u64,
+    layer: display_layers::DisplayLayer,
+) {
+    crate::sim::world::Simulation::submit_object_display(&mut *substrate, id, layer);
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn apply_runtime_bridge_mark_stamp_for_test(
         &mut self,
         stamp: crate::map::bridge_facts::BridgeFlagStamp,
         family: crate::map::bridge_facts::BridgeStampFamily,
     ) {
-        Self::apply_runtime_bridge_mark_stamp(
+        apply_runtime_bridge_mark_stamp_for_test(
             &mut self.resolved_terrain,
             &mut self.real_cell_bridge_flags_0x1180,
             stamp,
             family,
-        );
+        )
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn apply_runtime_bridge_mark_stamp_for_test(
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    real_cell_bridge_flags_0x1180: &mut RealCellBridgeFlags0x1180,
+    stamp: crate::map::bridge_facts::BridgeFlagStamp,
+    family: crate::map::bridge_facts::BridgeStampFamily,
+) {
+    crate::sim::world::Simulation::apply_runtime_bridge_mark_stamp(
+        &mut *resolved_terrain,
+        &mut *real_cell_bridge_flags_0x1180,
+        stamp,
+        family,
+    );
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn pause_scenario_for_test(&mut self, duration: i32) -> ScenarioPauseChange {
         self.session.pause_scenario(duration)
@@ -740,9 +1342,18 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn substrate_mut_for_test(&mut self) -> &mut ObjectSubstrate {
-        &mut self.substrate
+        substrate_mut_for_test(&mut self.substrate)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn substrate_mut_for_test(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+) -> &mut ObjectSubstrate {
+    &mut *substrate
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn overlay_grid_mut_for_test(
         &mut self,
@@ -758,16 +1369,32 @@ impl Simulation {
         rx: u16,
         ry: u16,
     ) -> &mut crate::sim::overlay_grid::OverlayCell {
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .expect("an overlay fixture needs terrain");
-        let (width, height) = (terrain.width(), terrain.height());
-        self.overlay_grid
-            .get_or_insert_with(|| OverlayGrid::new(width, height))
-            .cell_mut_for_test(rx, ry)
+        overlay_cell_mut_for_test(
+            self.resolved_terrain.as_ref(),
+            &mut self.overlay_grid,
+            rx,
+            ry,
+        )
     }
+}
 
+/// One live overlay cell for a fixture, over an empty grid sized to the
+/// terrain when none is installed yet.
+#[cfg(any(test, feature = "test-support"))]
+pub fn overlay_cell_mut_for_test<'w>(
+    resolved_terrain: Option<&'w ResolvedTerrainGrid>,
+    overlay_grid: &'w mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    rx: u16,
+    ry: u16,
+) -> &'w mut crate::sim::overlay_grid::OverlayCell {
+    let terrain = resolved_terrain.expect("an overlay fixture needs terrain");
+    let (width, height) = (terrain.width(), terrain.height());
+    overlay_grid
+        .get_or_insert_with(|| OverlayGrid::new(width, height))
+        .cell_mut_for_test(rx, ry)
+}
+
+impl Simulation {
     /// One overlay placed for a fixture with the Land, blocking and Zone it
     /// projects onto the Cell ([`recalc_overlay_passability`]), over an empty
     /// grid sized to the terrain when none is installed yet.
@@ -779,17 +1406,39 @@ impl Simulation {
         data: u8,
         registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     ) {
-        let terrain = self
-            .resolved_terrain
-            .as_mut()
-            .expect("an overlay fixture needs terrain");
-        let grid = self
-            .overlay_grid
-            .get_or_insert_with(|| OverlayGrid::new(terrain.width(), terrain.height()));
-        grid.place_overlay(cell.0, cell.1, overlay_id, data);
-        recalc_overlay_passability(grid, terrain, registry, cell.0, cell.1);
+        place_overlay_for_test(
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            cell,
+            overlay_id,
+            data,
+            registry,
+        )
     }
+}
 
+/// One overlay placed for a fixture with the Land, blocking and Zone it
+/// projects onto the Cell ([`recalc_overlay_passability`]), over an empty
+/// grid sized to the terrain when none is installed yet.
+#[cfg(any(test, feature = "test-support"))]
+pub fn place_overlay_for_test(
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    cell: (u16, u16),
+    overlay_id: u8,
+    data: u8,
+    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+) {
+    let terrain = resolved_terrain
+        .as_mut()
+        .expect("an overlay fixture needs terrain");
+    let grid =
+        overlay_grid.get_or_insert_with(|| OverlayGrid::new(terrain.width(), terrain.height()));
+    grid.place_overlay(cell.0, cell.1, overlay_id, data);
+    recalc_overlay_passability(grid, terrain, registry, cell.0, cell.1);
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn houses_mut_for_test(&mut self) -> &mut crate::sim::houses::Houses {
         &mut self.houses
@@ -840,15 +1489,35 @@ impl Simulation {
     /// The power fixture's assessment of every House from the live buildings.
     #[cfg(any(test, feature = "test-support"))]
     pub fn assess_power_for_test(&mut self, rules: &RuleSet) {
-        crate::sim::power_system::tick_power_states(
-            &mut self.power_states,
+        assess_power_for_test(
             &mut self.substrate.entities,
-            rules,
             &self.interner,
+            &mut self.power_states,
             self.session.binary_frame(),
-        );
+            rules,
+        )
     }
+}
 
+/// The power fixture's assessment of every House from the live buildings.
+#[cfg(any(test, feature = "test-support"))]
+pub fn assess_power_for_test(
+    entities: &mut EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    power_states: &mut crate::sim::power_system::PowerStates,
+    binary_frame: u32,
+    rules: &RuleSet,
+) {
+    crate::sim::power_system::tick_power_states(
+        &mut *power_states,
+        &mut *entities,
+        rules,
+        interner,
+        binary_frame,
+    );
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn lighting_sources_mut_for_test(
         &mut self,
@@ -891,29 +1560,74 @@ impl Simulation {
         &mut self,
         handles: Option<crate::sim::type_handle_table::ResolvedRuleHandles>,
     ) {
-        *self.rule_handles = handles;
+        set_rule_handles_for_test(&mut self.rule_handles, handles)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_rule_handles_for_test(
+    rule_handles_slot: &mut Option<crate::sim::type_handle_table::ResolvedRuleHandles>,
+    handles: Option<crate::sim::type_handle_table::ResolvedRuleHandles>,
+) {
+    *rule_handles_slot = handles;
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_quit_requested_for_test(&mut self, requested: bool) {
-        *self.quit_requested = requested;
+        set_quit_requested_for_test(&mut self.quit_requested, requested)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_quit_requested_for_test(quit_requested: &mut bool, requested: bool) {
+    *quit_requested = requested;
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_connection_lost_for_test(&mut self, lost: bool) {
-        *self.connection_lost = lost;
+        set_connection_lost_for_test(&mut self.connection_lost, lost)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_connection_lost_for_test(connection_lost: &mut bool, lost: bool) {
+    *connection_lost = lost;
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_terrain_speed_config_for_test(&mut self, config: terrain_speed::TerrainSpeedConfig) {
-        *self.terrain_speed_config = config;
+        set_terrain_speed_config_for_test(&mut self.terrain_speed_config, config)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_terrain_speed_config_for_test(
+    terrain_speed_config: &mut crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+    config: terrain_speed::TerrainSpeedConfig,
+) {
+    *terrain_speed_config = config;
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn link_active_wave_for_test(&mut self, owner: u64, wave: u64) {
-        self.active_wave_links.insert(owner, wave);
+        link_active_wave_for_test(&mut self.active_wave_links, owner, wave)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn link_active_wave_for_test(
+    active_wave_links: &mut std::collections::BTreeMap<u64, u64>,
+    owner: u64,
+    wave: u64,
+) {
+    active_wave_links.insert(owner, wave);
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn waves_mut_for_test(&mut self) -> &mut crate::sim::wave::WaveStore {
         &mut self.waves
@@ -977,9 +1691,18 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn clear_fire_events_for_test(&mut self) {
-        self.fire_events.clear_for_test();
+        clear_fire_events_for_test(&mut self.fire_events)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn clear_fire_events_for_test(
+    fire_events: &mut crate::sim::world::FrameChannel<crate::sim::world::SimFireEvent>,
+) {
+    fire_events.clear_for_test();
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn bridge_explosions_mut_for_test(&mut self) -> &mut Vec<InternedId> {
         &mut self.bridge_explosions
@@ -994,9 +1717,19 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_next_stable_object_id_for_test(&mut self, next: u64) {
-        self.substrate.next_stable_object_id.set_for_test(next);
+        set_next_stable_object_id_for_test(&mut self.substrate.next_stable_object_id, next)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_next_stable_object_id_for_test(
+    next_stable_object_id: &mut crate::sim::world::StableIdCursor,
+    next: u64,
+) {
+    next_stable_object_id.set_for_test(next);
+}
+
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn anims_mut_for_test(&mut self) -> &mut crate::sim::anim_class::AnimStore {
         &mut self.substrate.anims
@@ -1017,19 +1750,50 @@ impl Simulation {
     /// Install a newly constructed map grid and capture the real CellClass
     /// `0x1180` value authority after row-major OverlayPack marking.
     pub fn install_resolved_terrain_for_new_map(&mut self, resolved_terrain: ResolvedTerrainGrid) {
-        let grid = resolved_terrain.cell_grid();
-        self.houses.configure_cell_grid(grid);
-        self.terrain_objects.configure_cell_grid(grid);
-        self.bind_shared_cell_dummy(resolved_terrain.shared_cell_dummy());
-        *self.real_cell_bridge_flags_0x1180 =
-            resolved_terrain.capture_real_cell_bridge_flags_0x1180();
-        self.dynamic_terrain_cells.clear();
-        self.ice_cracks.clear();
-        *self.resolved_terrain = Some(resolved_terrain);
-        // A fresh grid restarts its mutation epoch; drop any plane keyed on the old one.
-        *self.movement_pass_cache = Default::default();
+        install_resolved_terrain_for_new_map(
+            &mut self.terrain_objects,
+            &mut self.houses,
+            &mut self.movement_pass_cache,
+            &mut self.resolved_terrain,
+            &mut self.shared_cell_dummy,
+            &mut self.real_cell_bridge_flags_0x1180,
+            &mut self.dynamic_terrain_cells,
+            &mut self.ice_cracks,
+            resolved_terrain,
+        )
     }
+}
 
+/// Install a newly constructed map grid and capture the real CellClass
+/// `0x1180` value authority after row-major OverlayPack marking.
+pub fn install_resolved_terrain_for_new_map(
+    terrain_objects: &mut TerrainObjectStore,
+    houses: &mut crate::sim::houses::Houses,
+    movement_pass_cache: &mut MovementPassCache,
+    resolved_terrain_grid: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &mut SharedCellDummy,
+    real_cell_bridge_flags_0x1180: &mut RealCellBridgeFlags0x1180,
+    dynamic_terrain_cells: &mut crate::map::resolved_terrain::DynamicTerrainCells,
+    ice_cracks: &mut Vec<CrackedIce>,
+    resolved_terrain: ResolvedTerrainGrid,
+) {
+    let grid = resolved_terrain.cell_grid();
+    houses.configure_cell_grid(grid);
+    terrain_objects.configure_cell_grid(grid);
+    bind_shared_cell_dummy(
+        resolved_terrain_grid,
+        shared_cell_dummy,
+        resolved_terrain.shared_cell_dummy(),
+    );
+    *real_cell_bridge_flags_0x1180 = resolved_terrain.capture_real_cell_bridge_flags_0x1180();
+    dynamic_terrain_cells.clear();
+    ice_cracks.clear();
+    *resolved_terrain_grid = Some(resolved_terrain);
+    // A fresh grid restarts its mutation epoch; drop any plane keyed on the old one.
+    *movement_pass_cache = Default::default();
+}
+
+impl Simulation {
     /// Apply one live runtime setter and update only the allocated real-cell
     /// serialized values it changed. Missing slots remain owned solely by the
     /// process dummy and are intentionally absent from Scenario payload.
@@ -1038,23 +1802,39 @@ impl Simulation {
         &mut self,
         stamp: crate::map::bridge_facts::BridgeFlagStamp,
     ) {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return;
-        };
-        if !terrain.bridge_flag_authority_matches_shape(&self.real_cell_bridge_flags_0x1180) {
-            *self.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
-        }
-        let updates = self
-            .resolved_terrain
-            .as_mut()
-            .expect("terrain presence checked before runtime bridge setter")
-            .apply_runtime_bridge_flag_stamp(stamp);
-        for (index, flags) in updates {
-            self.real_cell_bridge_flags_0x1180
-                .set_allocated_cell(index, flags);
-        }
+        apply_runtime_bridge_flag_stamp(
+            &mut self.resolved_terrain,
+            &mut self.real_cell_bridge_flags_0x1180,
+            stamp,
+        )
     }
+}
 
+/// Apply one live runtime setter and update only the allocated real-cell
+/// serialized values it changed. Missing slots remain owned solely by the
+/// process dummy and are intentionally absent from Scenario payload.
+#[cfg(any(test, feature = "test-support"))]
+pub fn apply_runtime_bridge_flag_stamp(
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    real_cell_bridge_flags_0x1180: &mut RealCellBridgeFlags0x1180,
+    stamp: crate::map::bridge_facts::BridgeFlagStamp,
+) {
+    let Some(terrain) = resolved_terrain.as_ref() else {
+        return;
+    };
+    if !terrain.bridge_flag_authority_matches_shape(&*real_cell_bridge_flags_0x1180) {
+        *real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
+    }
+    let updates = resolved_terrain
+        .as_mut()
+        .expect("terrain presence checked before runtime bridge setter")
+        .apply_runtime_bridge_flag_stamp(stamp);
+    for (index, flags) in updates {
+        real_cell_bridge_flags_0x1180.set_allocated_cell(index, flags);
+    }
+}
+
+impl Simulation {
     /// High-bridge anchor construction uses the same literal setter as bridge
     /// damage/repair, but it additionally creates the family/anchor relations
     /// from which Rust derives live bridge topology.
@@ -1083,29 +1863,40 @@ impl Simulation {
     /// construction binds both owners, but gameplay must still read the live
     /// handle attached to the actual CellClass table it queried.
     pub fn effective_shared_cell_dummy(&self) -> SharedCellDummy {
-        self.resolved_terrain
-            .as_ref()
-            .map(ResolvedTerrainGrid::shared_cell_dummy)
-            .unwrap_or_else(|| (*self.shared_cell_dummy).clone())
+        effective_shared_cell_dummy(self.resolved_terrain.as_ref(), &self.shared_cell_dummy)
     }
+}
 
-    /// Install the Scenario cursor advanced by the pre-IsoMapPack Fill pass.
-    /// Called only by sim's opaque bootstrap owner; Main remains independently
-    /// owned by the terrain variant selector.
-    pub(in crate::sim) fn install_terrain_load_advanced_scenario_rng(
-        &mut self,
-        scenario_rng: SimRng,
-    ) {
-        *self.scenario_rng = scenario_rng;
-    }
+/// Synthetic fixtures may assign a detached grid directly. Production
+/// construction binds both owners, but gameplay must still read the live
+/// handle attached to the actual CellClass table it queried.
+pub fn effective_shared_cell_dummy(
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+) -> SharedCellDummy {
+    terrain
+        .map(ResolvedTerrainGrid::shared_cell_dummy)
+        .unwrap_or_else(|| (*shared_cell_dummy).clone())
+}
 
-    /// Install the Main cursor advanced by one-time terrain variant-table
-    /// generation. Called only by sim's opaque bootstrap owner; Scenario
-    /// remains independently owned by the Fill pass.
-    pub(in crate::sim) fn install_variant_advanced_main_rng(&mut self, main_rng: SimRng) {
-        *self.main_rng = main_rng;
-    }
+/// Install the Scenario cursor advanced by the pre-IsoMapPack Fill pass.
+/// Called only by sim's opaque bootstrap owner; Main remains independently
+/// owned by the terrain variant selector.
+pub(in crate::sim) fn install_terrain_load_advanced_scenario_rng(
+    rng: &mut SimRng,
+    scenario_rng: SimRng,
+) {
+    *rng = scenario_rng;
+}
 
+/// Install the Main cursor advanced by one-time terrain variant-table
+/// generation. Called only by sim's opaque bootstrap owner; Scenario
+/// remains independently owned by the Fill pass.
+pub(in crate::sim) fn install_variant_advanced_main_rng(sim_rng: &mut SimRng, main_rng: SimRng) {
+    *sim_rng = main_rng;
+}
+
+impl Simulation {
     /// Bind a successful fresh or saved scenario to the retained process Main
     /// cell: the process cell takes this simulation's staged cursor, and the
     /// simulation continues from that same cursor in its own generator.
@@ -1117,16 +1908,32 @@ impl Simulation {
     /// install on. Main is outside saves and the state hash, so only which
     /// random voice or variation plays can differ from gamemd.
     pub fn install_fresh_process_main(&mut self, process: &MainRng) {
-        // Two streams from one cursor is the intent: from here the app and
-        // the simulation each draw their own.
-        process.install((*self.main_rng).clone());
+        install_fresh_process_main(&self.main_rng, process)
     }
+}
 
-    /// Install the process MapGen cursor prepared by the bootstrap owner.
-    pub(in crate::sim) fn install_generated_mapgen_rng(&mut self, mapgen_rng: SimRng) {
-        *self.mapgen_rng = mapgen_rng;
-    }
+/// Bind a successful fresh or saved scenario to the retained process Main
+/// cell: the process cell takes this simulation's staged cursor, and the
+/// simulation continues from that same cursor in its own generator.
+/// App orchestration must first cancel the outgoing playback callbacks.
+///
+/// Residual (sim-scale deviation, docs/sim-thread.md): gamemd's one Main
+/// RNG serves the logic's sounds and the interface alike; here the
+/// simulation thread and the app each draw their own copy from the
+/// install on. Main is outside saves and the state hash, so only which
+/// random voice or variation plays can differ from gamemd.
+pub fn install_fresh_process_main(main_rng: &SimRng, process: &MainRng) {
+    // Two streams from one cursor is the intent: from here the app and
+    // the simulation each draw their own.
+    process.install((*main_rng).clone());
+}
 
+/// Install the process MapGen cursor prepared by the bootstrap owner.
+pub(in crate::sim) fn install_generated_mapgen_rng(sim_rng: &mut SimRng, mapgen_rng: SimRng) {
+    *sim_rng = mapgen_rng;
+}
+
+impl Simulation {
     /// Publish a completed RMG run into the resident process cursor. Original
     /// Generate598960 advances MapGen in place and returns without restoring
     /// it; preview OK/Cancel leave it unchanged (59664C,59951F..599527).
@@ -1134,9 +1941,21 @@ impl Simulation {
         &mut self,
         continuation: crate::rng_continuation::MapGenRngContinuation,
     ) {
-        self.install_generated_mapgen_rng(SimRng::from_mapgen_continuation(continuation));
+        install_mapgen_continuation(&mut self.mapgen_rng, continuation)
     }
+}
 
+/// Publish a completed RMG run into the resident process cursor. Original
+/// Generate598960 advances MapGen in place and returns without restoring
+/// it; preview OK/Cancel leave it unchanged (59664C,59951F..599527).
+pub fn install_mapgen_continuation(
+    mapgen_rng: &mut SimRng,
+    continuation: crate::rng_continuation::MapGenRngContinuation,
+) {
+    install_generated_mapgen_rng(mapgen_rng, SimRng::from_mapgen_continuation(continuation));
+}
+
+impl Simulation {
     /// Carry the resident process cursor through a fresh Scenario replacement.
     /// Original52FC20 reseeds Scenario/Main only. The outgoing world remains
     /// inactive throughout loading, so this opaque snapshot has no competing
@@ -1152,17 +1971,24 @@ impl Simulation {
     /// through map reads without creating a second mutable flags word.
     /// Original683610/686B20; cold Scenario ctor6833F3 word0x8088.
     pub fn retained_campaign_special_flags(&self) -> crate::map::basic::SpecialFlagsSection {
-        crate::map::basic::SpecialFlagsSection {
-            inert: Some(self.session.no_damage()),
-            tiberium_grows: Some(self.session.tiberium_grows_flag()),
-            tiberium_spreads: Some(self.session.tiberium_spreads_flag()),
-            destroyable_bridges: Some(
-                self.bridge_state
-                    .as_ref()
-                    .is_none_or(|state| state.is_destroyable()),
-            ),
-            harvester_immune: Some(self.session.harvester_immune()),
-            ..Default::default()
-        }
+        retained_campaign_special_flags(&self.session, self.bridge_state.as_ref())
+    }
+}
+
+/// Campaign ClearScene/SetDefaults retain these Scenario flag bits. The
+/// inactive loader can carry their existing owners' draw-free projection
+/// through map reads without creating a second mutable flags word.
+/// Original683610/686B20; cold Scenario ctor6833F3 word0x8088.
+pub fn retained_campaign_special_flags(
+    session: &ScenarioSession,
+    bridge_state: Option<&BridgeRuntimeState>,
+) -> crate::map::basic::SpecialFlagsSection {
+    crate::map::basic::SpecialFlagsSection {
+        inert: Some(session.no_damage()),
+        tiberium_grows: Some(session.tiberium_grows_flag()),
+        tiberium_spreads: Some(session.tiberium_spreads_flag()),
+        destroyable_bridges: Some(bridge_state.is_none_or(|state| state.is_destroyable())),
+        harvester_immune: Some(session.harvester_immune()),
+        ..Default::default()
     }
 }

@@ -8,6 +8,15 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::production::{ProductionCategory, enqueue_by_type};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{Simulation, TickLane};
 
 #[test]
@@ -34,19 +43,40 @@ fn native_bridge_record_geometry_changes_rebuild_and_restore_navigation() {
             MovementLayer::Ground,
         )
     };
-    sim.install_resolved_terrain_for_new_map(terrain.clone());
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain.clone(),
+    );
     *sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         &terrain,
         true,
         300,
         (8, 8),
     ));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     assert!(
         !reachable(&sim),
         "the outside-class strip separates two ground regions"
     );
-    let path = sim.path_grid_snapshot().unwrap();
+    let path = path_grid_snapshot(&sim.path_grid).unwrap();
     let record = BridgeEndpointRecord {
         endpoint_a: (5, 5),
         endpoint_b: (26, 0),
@@ -58,13 +88,21 @@ fn native_bridge_record_geometry_changes_rebuild_and_restore_navigation() {
         .as_mut()
         .unwrap()
         .test_set_endpoint_records(vec![record]);
-    sim.rebuild_zone_grid(&path);
+    rebuild_zone_grid(
+        sim.playfield_bounds(),
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &path,
+    );
     assert!(
         reachable(&sim),
         "a record-only change must join the regions"
     );
     assert!(
-        path.diff_cells(&sim.path_grid_snapshot().unwrap())
+        path.diff_cells(&path_grid_snapshot(&sim.path_grid).unwrap())
             .unwrap()
             .is_empty()
     );
@@ -75,7 +113,15 @@ fn native_bridge_record_geometry_changes_rebuild_and_restore_navigation() {
     replacement.test_set_endpoint_records(vec![record]);
     *sim.bridge_state = Some(replacement);
     assert_ne!(hash_before, sim.state_hash());
-    sim.rebuild_zone_grid(&path);
+    rebuild_zone_grid(
+        sim.playfield_bounds(),
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &path,
+    );
     // Side19 maps the identical endpoint to (7,1), on the source side.
     assert!(
         !reachable(&sim),
@@ -97,8 +143,29 @@ fn native_bridge_record_geometry_changes_rebuild_and_restore_navigation() {
         restored.bridge_state.as_ref().unwrap().endpoint_records(),
         &[record]
     );
-    restored.install_resolved_terrain_for_new_map(terrain.clone());
-    assert!(restored.rebuild_dynamic_navigation(&rules));
+    install_resolved_terrain_for_new_map(
+        &mut restored.terrain_objects,
+        &mut restored.houses,
+        &mut restored.movement_pass_cache,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        &mut restored.real_cell_bridge_flags_0x1180,
+        &mut restored.dynamic_terrain_cells,
+        &mut restored.ice_cracks,
+        terrain.clone(),
+    );
+    assert!(rebuild_dynamic_navigation(
+        restored.playfield_bounds(),
+        &restored.substrate.entities,
+        &restored.interner,
+        &mut restored.zone_grid,
+        &mut restored.path_grid,
+        &mut restored.structure_navigation_cells,
+        restored.resolved_terrain.as_ref(),
+        restored.bridge_state.as_ref(),
+        restored.overlay_grid.as_ref(),
+        &rules
+    ));
     assert!(
         !reachable(&restored),
         "restore must retain the native source geometry"
@@ -108,7 +175,15 @@ fn native_bridge_record_geometry_changes_rebuild_and_restore_navigation() {
         BridgeRuntimeState::from_resolved_terrain_with_map_size(&terrain, true, 300, (8, 8));
     replacement.test_set_endpoint_records(vec![record]);
     *restored.bridge_state = Some(replacement);
-    restored.rebuild_zone_grid(&path);
+    rebuild_zone_grid(
+        restored.playfield_bounds(),
+        &mut restored.zone_grid,
+        &mut restored.path_grid,
+        restored.resolved_terrain.as_ref(),
+        restored.bridge_state.as_ref(),
+        restored.overlay_grid.as_ref(),
+        &path,
+    );
     assert!(reachable(&restored));
     let mut inactive = record;
     inactive.active = false;
@@ -117,7 +192,15 @@ fn native_bridge_record_geometry_changes_rebuild_and_restore_navigation() {
         .as_mut()
         .unwrap()
         .test_set_endpoint_records(vec![inactive]);
-    restored.rebuild_zone_grid(&path);
+    rebuild_zone_grid(
+        restored.playfield_bounds(),
+        &mut restored.zone_grid,
+        &mut restored.path_grid,
+        restored.resolved_terrain.as_ref(),
+        restored.bridge_state.as_ref(),
+        restored.overlay_grid.as_ref(),
+        &path,
+    );
     assert!(
         !reachable(&restored),
         "activity-only change must remove the connection"
@@ -160,7 +243,17 @@ fn recalc_keeps_marked_structure_over_partial_terrain_occupation_and_bridge_deck
         ground.is_walkable_for_infantry(6, 6),
         "partial tree leaves infantry room"
     );
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     let mut structure =
         crate::sim::game_entity::GameEntity::test_default(47, "YARD", "Americans", 6, 6);
     structure.set_category_for_test(EntityCategory::Structure);
@@ -168,13 +261,24 @@ fn recalc_keeps_marked_structure_over_partial_terrain_occupation_and_bridge_deck
     structure.lifecycle.set_cell_marked_for_test(true);
     structure.death.set_dying_for_test(true); // Dying still owns its marked footprint.
     sim.substrate.entities.insert(structure);
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     assert!(!sim.path_grid().unwrap().is_walkable_for_infantry(6, 6));
     assert!(
         sim.path_grid().unwrap().is_walkable(7, 6),
         "bib remains open"
     );
-    let before = sim.path_grid_snapshot().unwrap();
+    let before = path_grid_snapshot(&sim.path_grid).unwrap();
     let terrain = sim.resolved_terrain.as_mut().unwrap();
     let cell = terrain.cell_mut_for_test(6, 6).unwrap();
     cell.level = 4;
@@ -210,7 +314,7 @@ fn recalc_keeps_marked_structure_over_partial_terrain_occupation_and_bridge_deck
 }
 
 fn assert_only_marked_foundation(sim: &Simulation) {
-    let path = sim.path_grid_snapshot().unwrap();
+    let path = path_grid_snapshot(&sim.path_grid).unwrap();
     for ry in 0..3 {
         for rx in 0..3 {
             assert!(
@@ -281,10 +385,20 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
     sim.ore_growth_config.set_grows_for_test(false);
     sim.ore_growth_config.set_spreads_for_test(false);
     let terrain = gsi_04_10_clear_terrain(16, 16);
-    sim.install_resolved_terrain_for_new_map(terrain.clone());
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain.clone(),
+    );
     let overlay_grid = OverlayGrid::from_overlay_entries(&[], 16, 16);
     *sim.overlay_grid = Some(overlay_grid);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(crate::sim::house_state::HouseState::new(
@@ -296,7 +410,7 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
     yard.structure_columns.upgrade_count = 1;
     yard.structure_columns.upgrade_tokens = [Some("UPGRADE".to_owned()), None, None];
     assert_eq!(sim.spawn_from_map(&[yard], Some(&rules)), 2);
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let parent_id = sim
         .substrate
         .entities
@@ -338,7 +452,18 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
     assert!(held.lifecycle.in_limbo() && !held.lifecycle.cell_marked());
     assert_eq!((held.position.rx(), held.position.ry()), (0, 0));
 
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     assert_only_marked_foundation(&sim);
     assert_retained_roles(&sim, parent_id, upgrade_id, held_id);
     // A real dirty-overlay frame publishes its Recalc cell through the
@@ -372,7 +497,18 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
     let bytes = GameSnapshot::save(&sim, 0, 0, "marked-navigation.map", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(terrain, Default::default(), &rules);
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
+        terrain,
+        Default::default(),
+        &rules,
+    );
     restored
         .restore_map_authority_after_snapshot_load(&rules, &overlays, None)
         .unwrap();
@@ -397,7 +533,18 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
         .unwrap()
         .death
         .set_dying_for_test(true);
-    assert!(restored.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        restored.playfield_bounds(),
+        &restored.substrate.entities,
+        &restored.interner,
+        &mut restored.zone_grid,
+        &mut restored.path_grid,
+        &mut restored.structure_navigation_cells,
+        restored.resolved_terrain.as_ref(),
+        restored.bridge_state.as_ref(),
+        restored.overlay_grid.as_ref(),
+        &rules
+    ));
     assert_only_marked_foundation(&restored);
     restored.uninit_with_rules(parent_id, &rules);
     assert!(
@@ -409,8 +556,23 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
             .lifecycle
             .cell_marked()
     );
-    assert!(restored.rebuild_dynamic_navigation(&rules));
-    assert!(restored.path_grid_snapshot().unwrap().is_walkable(6, 6));
+    assert!(rebuild_dynamic_navigation(
+        restored.playfield_bounds(),
+        &restored.substrate.entities,
+        &restored.interner,
+        &mut restored.zone_grid,
+        &mut restored.path_grid,
+        &mut restored.structure_navigation_cells,
+        restored.resolved_terrain.as_ref(),
+        restored.bridge_state.as_ref(),
+        restored.overlay_grid.as_ref(),
+        &rules
+    ));
+    assert!(
+        path_grid_snapshot(&restored.path_grid)
+            .unwrap()
+            .is_walkable(6, 6)
+    );
 }
 
 fn normal_zone_storage(sim: &Simulation) -> *const crate::sim::pathfinding::zone_map::ZoneId {
@@ -428,10 +590,31 @@ fn normal_zone_storage(sim: &Simulation) -> *const crate::sim::pathfinding::zone
 fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
     let (rules, overlays) = rules_and_overlays();
     let mut sim = Simulation::with_seed(0x442048);
-    sim.install_resolved_terrain_for_new_map(gsi_04_10_clear_terrain(16, 16));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        gsi_04_10_clear_terrain(16, 16),
+    );
     *sim.overlay_grid = Some(OverlayGrid::new(16, 16));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
-    let open = sim.path_grid_snapshot().unwrap();
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
+    let open = path_grid_snapshot(&sim.path_grid).unwrap();
     let zones_before = normal_zone_storage(&sim);
 
     let mut structure =
@@ -441,19 +624,45 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
     structure.lifecycle.set_cell_marked_for_test(true);
     sim.substrate.entities.insert(structure);
     assert!(
-        sim.finalize_frame_overlays_and_navigation(&rules, Some(&overlays), false, true)
-            .is_empty()
+        finalize_frame_overlays_and_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.frame_overlay_removals,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &rules,
+            Some(&overlays),
+            false,
+            true
+        )
+        .is_empty()
     );
-    let placed = sim.path_grid_snapshot().unwrap();
+    let placed = path_grid_snapshot(&sim.path_grid).unwrap();
     assert_only_marked_foundation(&sim);
     assert_eq!(
         normal_zone_storage(&sim),
         zones_before,
         "structures do not change the terrain-class zone map"
     );
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     assert_eq!(
-        *sim.path_grid_snapshot().unwrap(),
+        *path_grid_snapshot(&sim.path_grid).unwrap(),
         *placed,
         "the footprint publication equals a full rebuild"
     );
@@ -465,8 +674,23 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
         .lifecycle
         .set_cell_marked_for_test(false);
     let zones_before = normal_zone_storage(&sim);
-    sim.finalize_frame_overlays_and_navigation(&rules, Some(&overlays), false, true);
-    assert_eq!(*sim.path_grid_snapshot().unwrap(), *open);
+    finalize_frame_overlays_and_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.frame_overlay_removals,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &rules,
+        Some(&overlays),
+        false,
+        true,
+    );
+    assert_eq!(*path_grid_snapshot(&sim.path_grid).unwrap(), *open);
     assert_eq!(normal_zone_storage(&sim), zones_before);
 }
 
@@ -478,8 +702,29 @@ fn building_mark_skips_missing_cells_and_blocks_real_foundation_aliases() {
     let real_cells = [(511, 1), (1, 2), (511, 2)];
     terrain.test_set_native_allocated_cells(&real_cells);
     let mut sim = Simulation::with_seed(0x47d2b0);
-    sim.install_resolved_terrain_for_new_map(terrain);
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     let zones_before = normal_zone_storage(&sim);
 
     let mut building = crate::sim::game_entity::GameEntity::test_default_of_category(
@@ -513,9 +758,30 @@ fn structure_mark_publishes_presence_and_preserves_other_marked_blockers() {
     let (rules, _overlays) = rules_and_overlays();
     let mut context = super::UninitContext::new(&rules);
     let mut sim = Simulation::with_seed(0x43f180);
-    sim.install_resolved_terrain_for_new_map(gsi_04_10_clear_terrain(16, 16));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
-    let empty = sim.path_grid_snapshot().unwrap();
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        gsi_04_10_clear_terrain(16, 16),
+    );
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
+    let empty = path_grid_snapshot(&sim.path_grid).unwrap();
     for id in [9, 10] {
         let mut structure = crate::sim::game_entity::GameEntity::test_default_of_category(
             id,
@@ -534,7 +800,7 @@ fn structure_mark_publishes_presence_and_preserves_other_marked_blockers() {
         assert!(sim.mark_entity_put(id, context.reborrow()));
         assert_only_marked_foundation(&sim);
     }
-    let placed = sim.path_grid_snapshot().unwrap();
+    let placed = path_grid_snapshot(&sim.path_grid).unwrap();
     sim.substrate
         .entities
         .get_mut(10)
@@ -544,13 +810,13 @@ fn structure_mark_publishes_presence_and_preserves_other_marked_blockers() {
     assert!(sim.unmark_entity_remove(9, context.reborrow()));
     assert_only_marked_foundation(&sim);
     assert!(sim.unmark_entity_remove(10, context.reborrow()));
-    assert_eq!(*sim.path_grid_snapshot().unwrap(), *empty);
+    assert_eq!(*path_grid_snapshot(&sim.path_grid).unwrap(), *empty);
     assert!(
         !placed.is_walkable(6, 6),
         "previous borrowed view stays immutable"
     );
     assert!(!sim.unmark_entity_remove(10, context));
-    assert_eq!(*sim.path_grid_snapshot().unwrap(), *empty);
+    assert_eq!(*path_grid_snapshot(&sim.path_grid).unwrap(), *empty);
     assert_eq!(
         *sim.structure_navigation_cells,
         super::navigation::structure_movement_cells(

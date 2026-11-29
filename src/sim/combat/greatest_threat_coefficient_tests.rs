@@ -4,10 +4,11 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::threat_range::ScanMission;
+use crate::sim::world::intern_rule_type_ids;
 
 fn guard_pick(rules: &RuleSet) -> (Option<u64>, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let gi = sim
         .spawn_object("E1", "Americans", 10, 10, 64, rules)

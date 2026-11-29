@@ -3,6 +3,7 @@
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn retail_rules() -> Option<RuleSet> {
@@ -50,7 +51,7 @@ fn check_fatal_virus_shot(
             .filter(|p| p.type_id == gas)
             .count()
     };
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..400 {
         if count(&sim) != 0 {
             break;

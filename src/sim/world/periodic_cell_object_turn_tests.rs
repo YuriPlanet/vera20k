@@ -1,5 +1,13 @@
 //! Periodic59's position relative to the existing locomotor/Arrival owners.
 use super::*;
+use crate::sim::trigger_runtime::classify_map_triggers;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::clear_tag_dispatch_trace_for_test;
+use crate::sim::trigger_runtime::global_variables;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::tag_dispatch_trace_for_test;
 
 #[test]
 fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() {
@@ -29,15 +37,30 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
           [Tags]\nAIR_TAG=2,Air,AIR\n[CellTags]\n15015=AIR_TAG\n",
     )
     .unwrap();
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.install_authored_cell_trigger_tags(&map);
-    sim.classify_map_triggers(&rules);
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.resolved_terrain,
+        &mut sim.trigger_runtime,
+        &map,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     // Controlled prior at a real ascent: the production integration test
     // separately establishes natural construction, liftoff and hover.
     sim.advance_live_object_turn(actor, &rules, &mut techno_ai::ObjectAiCtx::default())
@@ -50,11 +73,11 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
         &mut super::super::FrameEffects::default(),
     );
     sim.session.set_binary_frame_for_test(16);
-    sim.clear_tag_dispatch_trace_for_test();
+    clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
     sim.advance_live_object_turn(actor, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
     assert!(
-        sim.tag_dispatch_trace_for_test().is_empty(),
+        tag_dispatch_trace_for_test(&sim.trigger_runtime).is_empty(),
         "this visit's pre-Process height is below208"
     );
     assert!(
@@ -68,13 +91,13 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
     sim.advance_live_object_turn(actor, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
     assert_eq!(
-        sim.tag_dispatch_trace_for_test()
+        tag_dispatch_trace_for_test(&sim.trigger_runtime)
             .iter()
             .map(|(_, kind)| *kind)
             .collect::<Vec<_>>(),
         vec![59]
     );
-    assert!(sim.global_variables()[7]);
+    assert!(global_variables(&sim.trigger_runtime)[7]);
     // A real PerCell Arrival is a separate caller even at the same frame.
     sim.per_cell_process(
         actor,
@@ -85,7 +108,7 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
     )
     .unwrap();
     assert_eq!(
-        sim.tag_dispatch_trace_for_test()
+        tag_dispatch_trace_for_test(&sim.trigger_runtime)
             .iter()
             .map(|(_, kind)| *kind)
             .collect::<Vec<_>>(),

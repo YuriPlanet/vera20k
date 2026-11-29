@@ -10,6 +10,10 @@ use crate::rules::native_processing::RulesLayerStack;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundRegistry;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_map_services::looping_sound_owner_coord;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 const TICK_MS: u32 = 67;
 
@@ -79,8 +83,8 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x43fc34);
     assert!(sim.session.apply_in_game_speed(4));
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.spawn_object("GAPOWR", "Americans", 4, 4, 0, &rules)
         .unwrap();
     sim.spawn_object("NAPOWR", "Russians", 24, 24, 0, &rules)
@@ -205,7 +209,17 @@ fn world(size: u16) -> Simulation {
     let mut sim = Simulation::new();
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(size));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(size),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -295,7 +309,15 @@ fn limbo_keeps_the_handle_and_the_destructor_releases_it() {
         sim.session.started(),
     );
     assert_eq!(working_events(&rules, &sim, id), ["release"]);
-    assert_eq!(sim.looping_sound_owner_coord(working_sound_owner(id)), None);
+    assert_eq!(
+        looping_sound_owner_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            working_sound_owner(id)
+        ),
+        None
+    );
 }
 
 /// Retail `[NASAM]` (Patriot) through the production rules owner, powered by

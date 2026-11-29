@@ -19,6 +19,7 @@ use crate::sim::movement::ground_pose::{ground_surface_z_at, position_world_coor
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::sim_combat_commit::dispatch_unit_lost_events;
 
 /// Native callers of a living, still-marked hull's sink transition.
 pub(crate) enum LivingSinkTrigger {
@@ -119,7 +120,13 @@ impl Simulation {
                 )
             });
             if let Some(event) = announcement {
-                self.dispatch_unit_lost_events(&[event]);
+                dispatch_unit_lost_events(
+                    &mut self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &self.houses,
+                    &[event],
+                );
             }
         }
         self.stun(id, UninitContext::new(rules).with_effects(frame_effects));

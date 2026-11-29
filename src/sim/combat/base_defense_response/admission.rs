@@ -14,13 +14,17 @@ use super::super::combat_weapon::is_armed;
 use super::super::fire_error::FireError;
 use super::super::fire_error_world::FireSubject;
 use super::ExistingTargetDisposition;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 
 /// Native70829C/7082DB and7084F4/708533 query virtual+4C with a null
 /// requester. The shared coordinate owner supplies the retained locomotor head
 /// or the protected Building's class-specific coordinate.
 pub(super) fn destination_cell(
     entity: &GameEntity,
-    sim: &Simulation,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     interner: &StringInterner,
@@ -28,9 +32,9 @@ pub(super) fn destination_cell(
     let coord = crate::sim::movement::nav_target_coordinate(
         crate::sim::components::NavTargetRef::object(entity.stable_id()),
         None,
-        &sim.substrate.entities,
-        &sim.substrate.voxel_anims,
-        &sim.terrain_objects,
+        entities,
+        voxel_anims,
+        terrain_objects,
         terrain,
         Some((rules, interner)),
     )?;

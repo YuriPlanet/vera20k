@@ -143,16 +143,21 @@ pub(crate) fn tiberium_reduction_cell_admitted(
 /// `0x00447AC0`, Cell `0x00486840`). Native's `IsAreaFire` and subsequent
 /// weapon read both use `GetDeployWeapon @ 0x0070E120`; this pure selection is
 /// resolved once here and consumes no RNG or mutable state.
+#[cfg(test)]
 pub fn techno_triggers_cell_inset(
-    world: &crate::sim::world::Simulation,
+    entities: &EntityStore,
+    voxel_anims: &crate::sim::voxel_anim::VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     techno_id: u64,
     target: super::TargetKind,
     rules: &RuleSet,
 ) -> bool {
-    let Some(techno) = world.substrate.entities.get(techno_id) else {
+    let Some(techno) = entities.get(techno_id) else {
         return false;
     };
-    let Some(object_type) = world.interner.object_type(techno.type_ref(), rules) else {
+    let Some(object_type) = interner.object_type(techno.type_ref(), rules) else {
         return false;
     };
     let (_, deployed) = super::combat_weapon::deploy_weapon(object_type, techno.veterancy.rank());
@@ -172,24 +177,21 @@ pub fn techno_triggers_cell_inset(
     // Keep the native GetCoords (+0x48) dispatch in ground_pose/target_get_coords
     // so Buildings, Cells and Terrain targets do not fall back to raw Location
     // fields or a fabricated point.
-    let cells = world
-        .resolved_terrain
-        .as_ref()
-        .map(NativeCellQuery::canonical);
+    let cells = terrain.map(NativeCellQuery::canonical);
     let Some(techno_coords) = crate::sim::movement::ground_pose::target_get_coords(
         super::TargetKind::Entity(techno_id),
-        &world.substrate.entities,
-        &world.substrate.voxel_anims,
-        &world.terrain_objects,
+        entities,
+        voxel_anims,
+        terrain_objects,
         cells.as_ref(),
     ) else {
         return false;
     };
     let Some(target_coords) = crate::sim::movement::ground_pose::target_get_coords(
         target,
-        &world.substrate.entities,
-        &world.substrate.voxel_anims,
-        &world.terrain_objects,
+        entities,
+        voxel_anims,
+        terrain_objects,
         cells.as_ref(),
     ) else {
         return false;

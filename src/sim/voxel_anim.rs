@@ -871,21 +871,28 @@ mod tests {
         assert!(deferred.is_empty());
         let id = *sim.voxel_anims().iter().next().unwrap().0;
         let original_id = sim.voxel_anims().get(id).unwrap().native_unique_id();
-        let cursor = sim.native_identity_cursor();
+        let cursor =
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref());
         let before = sim.state_hash();
         sim.substrate
             .voxel_anims
             .get_mut(id)
             .unwrap()
             .native_unique_id = 99;
-        assert_eq!(sim.native_identity_cursor(), cursor);
+        assert_eq!(
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref()),
+            cursor
+        );
         assert_ne!(sim.state_hash(), before);
         sim.substrate
             .voxel_anims
             .get_mut(id)
             .unwrap()
             .native_unique_id = original_id;
-        assert_eq!(sim.native_identity_cursor(), cursor);
+        assert_eq!(
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref()),
+            cursor
+        );
         assert_eq!(sim.state_hash(), before);
     }
 

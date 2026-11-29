@@ -17,6 +17,8 @@ use crate::sim::house_state::HouseState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
+use crate::sim::world::house_bunkers;
+use crate::sim::world::house_occupiables;
 use crate::sim::world::owner_is_human;
 
 const RULES: &str = "\
@@ -1873,7 +1875,16 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
     let far = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 22, 10);
     let near = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 16, 10);
     let civilian = spawn(&mut sim, &rules, "CAGAS01", "YuriCountry", 12, 14);
-    assert_eq!(sim.house_occupiables(owner, &rules), [far, near]);
+    assert_eq!(
+        house_occupiables(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            &rules
+        ),
+        [far, near]
+    );
     let _ = civilian;
     let infantry = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
     let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
@@ -2193,7 +2204,16 @@ fn a_retail_battle_bunker_admits_a_conscript() {
     let conscript = spawn(&mut sim, rules, "E2", "YuriCountry", 10, 10);
     let rhino = spawn(&mut sim, rules, "HTNK", "YuriCountry", 10, 13);
 
-    assert_eq!(sim.house_occupiables(owner, rules), [bunker]);
+    assert_eq!(
+        house_occupiables(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules
+        ),
+        [bunker]
+    );
     assert!(garrison_seek(&mut sim, rules, conscript));
     assert!(!garrison_seek(&mut sim, rules, rhino));
 }
@@ -2216,7 +2236,13 @@ fn the_nearest_free_own_tank_bunker_takes_the_tank() {
     let contacted = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 6, 13);
     let _enemy = spawn(&mut sim, &rules, "NATBNK", "Americans", 6, 7);
     assert_eq!(
-        sim.house_bunkers(owner, &rules),
+        house_bunkers(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            &rules
+        ),
         [far, free, occupied, claimed, contacted]
     );
     let occupant = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 2, 2);
@@ -2595,14 +2621,23 @@ fn a_retail_tank_bunker_admits_the_lasher_and_the_gattling_tank() {
     let (mut sim, _) = arena(rules);
     let owner = sim.interner.intern("YuriCountry");
     let bunker = spawn(&mut sim, rules, "NATBNK", "YuriCountry", 20, 10);
-    assert_eq!(sim.house_bunkers(owner, rules), [bunker]);
+    assert_eq!(
+        house_bunkers(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules
+        ),
+        [bunker]
+    );
     let members = [
         "LTNK", "YTNK", "MIND", "TELE", "CAOS", "INIT", "YURI", "VIRUS",
     ];
     let mut admitted = Vec::new();
     for (column, kind) in (4..).step_by(2).zip(members) {
         let id = spawn(&mut sim, rules, kind, "YuriCountry", column, 16);
-        if can_auto_deploy_here(&sim, id, rules) {
+        if can_auto_deploy_here(&sim.substrate.entities, &sim.interner, id, rules) {
             admitted.push((kind, id));
         }
     }
@@ -2757,7 +2792,16 @@ fn script64_enters_a_neutral_civilian_building_outside_the_own_house_list() {
     let civilian = spawn(&mut sim, &rules, "CAGAS01", "Neutral", 16, 10);
     let occupier = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
     let owner = entity(&sim, occupier).owner();
-    assert_eq!(sim.house_occupiables(owner, &rules), [own]);
+    assert_eq!(
+        house_occupiables(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            &rules
+        ),
+        [own]
+    );
     let team = seek_team(&mut sim, 64, vec![occupier]);
 
     sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());

@@ -8,10 +8,15 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::util::fixed_math::SimFixed;
 
 fn ordinary_frame(sim: &mut Simulation, rules: &RuleSet) -> Vec<super::SimFireEvent> {
-    let commands = sim.take_due_commands();
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
     let output = sim
         .advance_app_frame(
             &commands,
@@ -62,9 +67,14 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
     // The arena supplies terrain/navigation; establish this visibility
     // domain before Unlimbo can create source and border viewer planes.
     *sim.fog = crate::sim::vision::FogState::new(64, 64);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.resolve_rule_animation_lists(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    resolve_rule_animation_lists(
+        &mut sim.interner,
+        &mut sim.bridge_explosions,
+        &mut sim.metallic_debris,
+        &rules,
+    );
     let kirov = sim
         .spawn_object("ZEP", "Americans", 24, 24, 0, &rules)
         .expect("ordinary Kirov ground Unlimbo");
@@ -94,17 +104,20 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
     for id in [target, neighbor] {
         // Establish the AI's guard posture through the class receiver; this
         // fixture does not originate a player event for the computer House.
-        assert!((sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Russians",
-            &Command::Guard {
-                entity_id: id,
-                target: None,
-            },
-            &rules,
-            None,
-            &mut FrameEffects::default(),
-        )).is_ok());
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Russians",
+                &Command::Guard {
+                    entity_id: id,
+                    target: None,
+                },
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            ))
+            .is_ok()
+        );
     }
     let source = sim.substrate.entities.get(kirov).unwrap();
     assert_eq!(position_world_coord(&source.position).z, 0);
@@ -118,15 +131,23 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
         .height();
     // An idle grounded Jumpjet does not advance its Process. A real Move
     // supplies its takeoff request; every height write remains flight-owned.
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        1,
-        Command::Move {
-            entity_id: kirov,
-            target_rx: 24,
-            target_ry: 22,
-        },
-    ));
+    queue_command(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        CommandEnvelope::new(
+            owner,
+            1,
+            Command::Move {
+                entity_id: kirov,
+                target_rx: 24,
+                target_ry: 22,
+            },
+        ),
+    );
     let mut ascended = false;
     for _ in 0..600 {
         ordinary_frame(&mut sim, &rules);
@@ -142,19 +163,31 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
         "ground-admitted Kirov must naturally reach its retail hover height"
     );
     let tick = sim.session.tick() + 1;
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        tick,
-        Command::Stop { entity_id: kirov },
-    ));
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        tick,
-        Command::Attack {
-            attacker_id: kirov,
-            target_id: target,
-        },
-    ));
+    queue_command(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        CommandEnvelope::new(owner, tick, Command::Stop { entity_id: kirov }),
+    );
+    queue_command(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+        CommandEnvelope::new(
+            owner,
+            tick,
+            Command::Attack {
+                attacker_id: kirov,
+                target_id: target,
+            },
+        ),
+    );
 
     let mut actual_shot = false;
     let mut actual_bomb = false;
@@ -361,9 +394,14 @@ impl AreaScene {
         rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
         assert!(rules.object_has_loaded_voxel(rules.type_handle("MTNK").unwrap()));
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x489b49, 64);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        sim.resolve_rule_animation_lists(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        resolve_rule_animation_lists(
+            &mut sim.interner,
+            &mut sim.bridge_explosions,
+            &mut sim.metallic_debris,
+            &rules,
+        );
         let source = sim
             .spawn_object("DRON", "Americans", 20, 19, 0, &rules)
             .unwrap();
@@ -792,7 +830,8 @@ fn real_wall_routing_still_reaches_the_area_rocker_continuation() {
         .place_overlay(19, 20, wall, 0);
     let impact = crate::sim::projectile::ProjectileCoord::new(19 * 256 + 128, 20 * 256 + 128, 0);
     assert!(crate::sim::combat::world_receiver::area_routes_to_wall(
-        &scene.sim,
+        scene.sim.resolved_terrain.as_ref(),
+        scene.sim.overlay_grid.as_ref(),
         Some(&scene.overlays),
         (19, 20),
         scene.rules.warhead("BlimpHE").unwrap()
@@ -870,7 +909,8 @@ fn primary_wall_route_reads_the_fixed_stride_alias_before_the_real_wall_is_remov
     // rectangular out-of-bounds nor the shared Dummy. The primary route must
     // read that same Cell before the collector's real WAD removal mutates it.
     let route_before = crate::sim::combat::world_receiver::area_routes_to_wall(
-        &scene.sim,
+        scene.sim.resolved_terrain.as_ref(),
+        scene.sim.overlay_grid.as_ref(),
         Some(&scene.overlays),
         (517, 19),
         scene.rules.warhead("BlimpHE").unwrap(),
@@ -899,7 +939,8 @@ fn primary_wall_route_reads_the_fixed_stride_alias_before_the_real_wall_is_remov
     );
     assert!(
         !crate::sim::combat::world_receiver::area_routes_to_wall(
-            &scene.sim,
+            scene.sim.resolved_terrain.as_ref(),
+            scene.sim.overlay_grid.as_ref(),
             Some(&scene.overlays),
             (517, 19),
             scene.rules.warhead("BlimpHE").unwrap(),

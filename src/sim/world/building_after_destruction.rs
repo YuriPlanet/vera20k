@@ -50,6 +50,7 @@ use std::collections::BTreeSet;
 use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
+use crate::sim::world::sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 
 impl Simulation {
     /// `BuildingClass::AfterDestruction @ 0x00441F60` for a building of
@@ -135,7 +136,20 @@ impl Simulation {
             }
             grid.recalculate_runtime_cell(terrain, registry, cell);
             if navigation_installed {
-                self.publish_cell_and_assign_orphaned_zone(rules, cell, Some(&blocked));
+                publish_cell_and_assign_orphaned_zone(
+                    self.playfield_bounds(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &mut self.zone_grid,
+                    &mut self.path_grid,
+                    &mut self.structure_navigation_cells,
+                    self.resolved_terrain.as_ref(),
+                    self.bridge_state.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    rules,
+                    cell,
+                    Some(&blocked),
+                );
             }
             self.stop_all_targeting_cell(cell.0, cell.1, rules, effects);
         }

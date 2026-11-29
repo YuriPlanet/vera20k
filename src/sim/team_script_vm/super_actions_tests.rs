@@ -21,7 +21,11 @@ use crate::sim::house_state::HouseState;
 use crate::sim::power_system::PowerState;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent};
+use crate::sim::team_script_vm::actions::team_quarry_mission;
+use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
+use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -150,7 +154,7 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
     let rules = rules_for_with(row, extra);
     let mut sim = Simulation::with_seed(0x5C57);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern(OWNER);
     let enemy = sim.interner.intern(ENEMY);
@@ -320,7 +324,13 @@ fn the_superweapon_script_actions_match_native() {
         }
         if let Some(plant) = plant {
             assert_eq!(
-                sim.team_target_cell_of_coord(TeamTarget::Object(plant)),
+                team_target_cell_of_coord(
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    TeamTarget::Object(plant)
+                ),
                 Some(TeamTarget::Cell { x: 20, y: 21 }),
                 "the plant's GetCoords cell"
             );
@@ -392,7 +402,7 @@ fn the_chronoshift_scan_arguments_match_native() {
             continue;
         }
         let Replay { sim, team, .. } = replay(&row, false);
-        let mission = sim.team_quarry_mission(team, int(&row["argument"]));
+        let mission = team_quarry_mission(&sim.team_script_vm, team, int(&row["argument"]));
         for event in events {
             calls += 1;
             let native = ScanMission::Quarry {
@@ -455,9 +465,15 @@ fn retail_superweapon_scripts_run_ported_actions() {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let vm = &sim.team_script_vm;
     let scripts: Vec<_> = vm
         .scripts

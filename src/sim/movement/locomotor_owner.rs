@@ -13,9 +13,18 @@
 //! [`Simulation::try_end_piggyback`]: crate::sim::world::Simulation::try_end_piggyback
 //! [`Simulation::end_admitted_piggyback`]: crate::sim::world::Simulation::end_admitted_piggyback
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::movement::track_host::track_occupation_cleared;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::world::ObjectSubstrate;
 
 /// The Unit setter's Drive for a Teleporter (`0x007425E6..0x0074277E`): the
 /// Chrono Miner stays a Teleport unit while a Drive drives it. An active
@@ -165,59 +174,88 @@ fn end_piggyback(entity: &mut GameEntity) -> PiggybackEnd {
     }
 }
 
-impl crate::sim::world::Simulation {
-    /// The callers that QueryInterface the active locomotor for IPiggyback
-    /// and END it when its `Is_Ok_To_End` allows, whatever its class: Foot
-    /// AI's tail (`0x004DAE5F..0x004DAEC3`), Foot Enter_Idle_Mode
-    /// (`0x004D831A..0x004D8376`), the Foot setter's NavQueue arm
-    /// (`0x004D9309..0x004D937C`) and the Unit setter's pad arm
-    /// (`0x0074250E..0x0074258A`, which asks `Is_Piggybacking` first; the
-    /// gates include the stash).
-    pub(crate) fn try_end_piggyback(&mut self, id: u64, rules: &RuleSet) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .is_some_and(piggyback_end_admitted)
-            && self.end_admitted_piggyback(id, rules)
-    }
+/// The callers that QueryInterface the active locomotor for IPiggyback
+/// and END it when its `Is_Ok_To_End` allows, whatever its class: Foot
+/// AI's tail (`0x004DAE5F..0x004DAEC3`), Foot Enter_Idle_Mode
+/// (`0x004D831A..0x004D8376`), the Foot setter's NavQueue arm
+/// (`0x004D9309..0x004D937C`) and the Unit setter's pad arm
+/// (`0x0074250E..0x0074258A`, which asks `Is_Piggybacking` first; the
+/// gates include the stash).
+pub(crate) fn try_end_piggyback(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(piggyback_end_admitted)
+        && end_admitted_piggyback(
+            occupancy,
+            entities,
+            interner,
+            houses,
+            terrain,
+            binary_frame,
+            id,
+            rules,
+        )
+}
 
-    /// END of the active piggyback ([`end_piggyback`]) for a caller that has
-    /// evaluated its gate. Jumpjet's END that ends a lift also sends a
-    /// computer house's `ResourceGatherer=` back to Harvest (`0x0054DA92..
-    /// 0x0054DABB`, `Queue_Mission(Harvest, 0)`), before the transfer
-    /// natively; the two touch separate state. Returns whether the stash
-    /// became active.
-    pub(crate) fn end_admitted_piggyback(&mut self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        let ended = end_piggyback(entity);
-        if ended.lift_ended
-            && let Some(entity) = self.substrate.entities.get(id)
-        {
-            let computer = self
-                .houses
-                .get(&entity.owner())
-                .is_some_and(|house| !house.is_human());
-            let gatherer = self
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| object.resource_gatherer);
-            if computer && gatherer {
-                let now = self.session.binary_frame();
-                let _ = self.mission_queue_exact(
-                    id,
-                    crate::sim::mission::MissionId::from_known(
-                        crate::sim::mission::MissionType::Harvest,
-                    ),
-                    0,
-                    now,
-                    &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-                );
-            }
+/// END of the active piggyback ([`end_piggyback`]) for a caller that has
+/// evaluated its gate. Jumpjet's END that ends a lift also sends a
+/// computer house's `ResourceGatherer=` back to Harvest (`0x0054DA92..
+/// 0x0054DABB`, `Queue_Mission(Harvest, 0)`), before the transfer
+/// natively; the two touch separate state. Returns whether the stash
+/// became active.
+pub(crate) fn end_admitted_piggyback(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get_mut(id) else {
+        return false;
+    };
+    let ended = end_piggyback(entity);
+    if ended.lift_ended
+        && let Some(entity) = entities.get(id)
+    {
+        let computer = houses
+            .get(&entity.owner())
+            .is_some_and(|house| !house.is_human());
+        let gatherer = interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.resource_gatherer);
+        if computer && gatherer {
+            let now = binary_frame;
+            let _ = mission_queue_exact(
+                occupancy,
+                entities,
+                interner,
+                houses,
+                terrain,
+                binary_frame,
+                id,
+                crate::sim::mission::MissionId::from_known(
+                    crate::sim::mission::MissionType::Harvest,
+                ),
+                0,
+                now,
+                &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+            );
         }
-        ended.restored
     }
+    ended.restored
+}
 
+impl crate::sim::world::Simulation {
     /// The active locomotor's `Mark_All_Occupation_Bits(mode)` (ILocomotion
     /// `+0x9C`): Drive `0x004B48D0` / Ship `0x006A3F00` release their track
     /// occupation. Hover `0x005171C0`, Mech `0x005B1A50`, Walk `0x0075CA30`, Teleport `0x0071A090` and Jumpjet
@@ -306,34 +344,43 @@ impl crate::sim::world::Simulation {
             None => {}
         }
     }
+}
 
-    /// The raw (Cell, plane) pairs whose vehicle bit
-    /// [`Self::locomotor_mark_all_occupation_bits`]`(id, false)` clears, read
-    /// without clearing them. Drive and Ship answer their track's own cells;
-    /// other locomotors answer none.
-    ///
-    /// RESIDUAL: Hover, Walk, Teleport and Jumpjet clear the owner's bit at
-    /// their head, which this does not read. Its one caller lifts a
-    /// `DeploysInto=` unit, and every retail one (AMCV, SMCV, PCV, SMIN) is
-    /// `Locomotor=` Drive.
-    pub(crate) fn locomotor_occupation_cleared(
-        &self,
-        id: u64,
-    ) -> Vec<((u16, u16), super::locomotor::MovementLayer)> {
-        let kind = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.locomotor.as_ref().map(|loco| loco.active_kind()));
-        match kind {
-            Some(crate::rules::locomotor_type::LocomotorKind::Drive) => {
-                self.track_occupation_cleared(id, super::track_process::TrackFamily::Drive)
-            }
-            Some(crate::rules::locomotor_type::LocomotorKind::Ship) => {
-                self.track_occupation_cleared(id, super::track_process::TrackFamily::Ship)
-            }
-            _ => Vec::new(),
-        }
+/// The raw (Cell, plane) pairs whose vehicle bit
+/// [`Self::locomotor_mark_all_occupation_bits`]`(id, false)` clears, read
+/// without clearing them. Drive and Ship answer their track's own cells;
+/// other locomotors answer none.
+///
+/// RESIDUAL: Hover, Walk, Teleport and Jumpjet clear the owner's bit at
+/// their head, which this does not read. Its one caller lifts a
+/// `DeploysInto=` unit, and every retail one (AMCV, SMCV, PCV, SMIN) is
+/// `Locomotor=` Drive.
+pub(crate) fn locomotor_occupation_cleared(
+    substrate: &ObjectSubstrate,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> Vec<((u16, u16), super::locomotor::MovementLayer)> {
+    let kind = substrate
+        .entities
+        .get(id)
+        .and_then(|entity| entity.locomotor.as_ref().map(|loco| loco.active_kind()));
+    match kind {
+        Some(crate::rules::locomotor_type::LocomotorKind::Drive) => track_occupation_cleared(
+            substrate,
+            path_grid,
+            terrain,
+            id,
+            super::track_process::TrackFamily::Drive,
+        ),
+        Some(crate::rules::locomotor_type::LocomotorKind::Ship) => track_occupation_cleared(
+            substrate,
+            path_grid,
+            terrain,
+            id,
+            super::track_process::TrackFamily::Ship,
+        ),
+        _ => Vec::new(),
     }
 }
 

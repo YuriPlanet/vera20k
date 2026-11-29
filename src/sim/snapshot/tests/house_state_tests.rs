@@ -3,6 +3,7 @@
 //! difficulty and extra registered Houses.
 
 use super::*;
+use crate::sim::world::flag_house_to_die;
 
 #[test]
 fn house_ai_activation_all_combinations_roundtrip_v115() {
@@ -686,7 +687,11 @@ fn pending_flag_to_die_snapshot_preserves_latch_shared_timer_and_hash() {
         .houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
     let before = original.state_hash();
-    assert!(original.flag_house_to_die(owner));
+    assert!(flag_house_to_die(
+        &mut original.houses,
+        original.session.binary_frame(),
+        owner
+    ));
     assert_ne!(original.state_hash(), before);
     let saved_hash = original.state_hash();
     let bytes = GameSnapshot::save(&original, 11, 22, "", 33);

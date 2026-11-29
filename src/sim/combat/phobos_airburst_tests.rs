@@ -4,6 +4,7 @@ use super::*;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::native_x87::NativeF64Bits;
 
 const VERSES_ZERO: &str = "Verses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%";
@@ -86,7 +87,7 @@ fn build_scene(
     rules.set_weapon_speed_for_test("CHILD_GUN", 50);
     rules.set_weapon_speed_for_test("PARENT_GUN", 40);
     let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    world.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut world.interner, &rules);
     world.resolve_type_handles(&rules);
     world.session.set_binary_frame_for_test(100);
     let source = world

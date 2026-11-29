@@ -21,6 +21,15 @@ use super::SimSoundEvent;
 use super::Simulation;
 use super::WAKE_DRAW_FLAGS;
 use super::wake_anchor_for;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::gated::HouseAiActivationOrderTestTrace;
+use crate::sim::world::sim_house_ownership::building_services_require_discovery;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
 
 impl Simulation {
     pub(crate) fn default_vision_range_for_category(category: EntityCategory) -> u16 {
@@ -31,52 +40,67 @@ impl Simulation {
             EntityCategory::Structure => 7,
         }
     }
+}
 
-    /// Find whether this House has a native-eligible SpySat provider. This is
-    /// the House-rung edge detector; consumers read the persisted house latch.
-    /// `HouseClass::Update_SpySat @ 0x00508F60` walks the House's building
-    /// list (House+0x68, items `+0x6C`, count `+0x78`) in its order.
-    fn house_has_spy_sat_provider(&self, owner: InternedId, rules: &RuleSet) -> bool {
-        let selling =
-            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Selling);
-        let house = &self.houses[&owner];
-        let require_discovery = self.building_services_require_discovery(house);
-        for &stable_id in house.base_projection().buildings() {
-            let Some(entity) = self.substrate.entities.get(stable_id) else {
-                continue;
-            };
-            let coarse_candidate = !entity.lifecycle.in_limbo()
-                && entity.lifecycle.cell_marked()
-                && (!require_discovery || entity.seldom.discovery.discovered_by_current_house())
-                && entity.mission.current() != selling
-                && entity.mission.queued() != selling
-                && self
-                    .object_type(entity.type_ref(), rules)
-                    .is_some_and(|object| object.spy_sat);
-            if !coarse_candidate {
-                continue;
-            }
-            // Ares SpySat_Update_CheckEligible10024620 (hook508F91) skips a
-            // jammed or EMPed uplink to the next one.
-            if rules.ares()
-                && (entity.seldom.ares.radar_jam.is_jammed() || entity.emp_remaining() > 0)
-            {
-                continue;
-            }
-            // The first coarse candidate decides the house. Warp-out is a
-            // blocking result, not a reason to continue to a later uplink.
-            return !entity.is_warped_out();
+/// Find whether this House has a native-eligible SpySat provider. This is
+/// the House-rung edge detector; consumers read the persisted house latch.
+/// `HouseClass::Update_SpySat @ 0x00508F60` walks the House's building
+/// list (House+0x68, items `+0x6C`, count `+0x78`) in its order.
+fn house_has_spy_sat_provider(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    owner: InternedId,
+    rules: &RuleSet,
+) -> bool {
+    let selling =
+        crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Selling);
+    let house = &houses[&owner];
+    let require_discovery = building_services_require_discovery(session, house);
+    for &stable_id in house.base_projection().buildings() {
+        let Some(entity) = entities.get(stable_id) else {
+            continue;
+        };
+        let coarse_candidate = !entity.lifecycle.in_limbo()
+            && entity.lifecycle.cell_marked()
+            && (!require_discovery || entity.seldom.discovery.discovered_by_current_house())
+            && entity.mission.current() != selling
+            && entity.mission.queued() != selling
+            && interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| object.spy_sat);
+        if !coarse_candidate {
+            continue;
         }
-        false
+        // Ares SpySat_Update_CheckEligible10024620 (hook508F91) skips a
+        // jammed or EMPed uplink to the next one.
+        if rules.ares() && (entity.seldom.ares.radar_jam.is_jammed() || entity.emp_remaining() > 0)
+        {
+            continue;
+        }
+        // The first coarse candidate decides the house. Warp-out is a
+        // blocking result, not a reason to continue to a later uplink.
+        return !entity.is_warped_out();
     }
+    false
+}
 
+impl Simulation {
     /// HouseClass::Update_SpySat508F60, reached inside its own House's
     /// dirty-radar suffix (4F850A). The receiver clears +5779 at508F67,
     /// before the Map callback and its possible discovery/dirty writes.
     /// Source: original gamemd instructions; map/latch/cue owners are shared.
     pub(super) fn assess_house_spy_sat(&mut self, owner: InternedId, rules: &RuleSet) {
         self.power_states.house_mut(owner).skip_radar_recheck();
-        let active = self.house_has_spy_sat_provider(owner, rules);
+        let active = house_has_spy_sat_provider(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            owner,
+            rules,
+        );
         if self.houses[&owner].spy_sat_active() != active {
             //509064/509012 call Map while577A still has its OLD value.
             if active {
@@ -115,40 +139,52 @@ impl Simulation {
             self.assess_house_spy_sat(owner, rules);
         }
     }
+}
 
-    /// Early mechanisms inside one reached House update.
-    ///
-    /// gamemd-derived: `LogicClass__PerTickUpdate @ 0x0055AFB0`, House loop
-    /// `0x0055B68D..0x0055B6B1`, walks the House array forward, skips nulls,
-    /// and reloads the live count after every `HouseClass__Update @ 0x004F8440`
-    /// call. The bounded Rust mechanisms are anger decay before the verified
-    /// AI-activation block `0x004F8564..0x004F85B7`.
-    pub(super) fn update_house_anger_and_activation(&mut self, owner: InternedId, rules: &RuleSet) {
-        let current_frame = self.session.binary_frame() as i32;
-        let policy = self.session.rule_policy();
-        let iq_production = Some(rules.general.iq_production);
-        let represented = self.houses.contains_key(&owner);
-        if let Some((house, house_order)) = self.houses.get_mut_with_order(&owner) {
-            house.decay_anger_scores(house_order, current_frame);
-        }
-        if represented {
+/// Early mechanisms inside one reached House update.
+///
+/// gamemd-derived: `LogicClass__PerTickUpdate @ 0x0055AFB0`, House loop
+/// `0x0055B68D..0x0055B6B1`, walks the House array forward, skips nulls,
+/// and reloads the live count after every `HouseClass__Update @ 0x004F8440`
+/// call. The bounded Rust mechanisms are anger decay before the verified
+/// AI-activation block `0x004F8564..0x004F85B7`.
+pub(super) fn update_house_anger_and_activation(
+    session: &ScenarioSession,
+    house_ai_activation_order_test_trace: &mut HouseAiActivationOrderTestTrace,
+    houses: &mut Houses,
+    owner: InternedId,
+    rules: &RuleSet,
+) {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = house_ai_activation_order_test_trace;
+    let current_frame = session.binary_frame() as i32;
+    let policy = session.rule_policy();
+    let iq_production = Some(rules.general.iq_production);
+    let represented = houses.contains_key(&owner);
+    if let Some((house, house_order)) = houses.get_mut_with_order(&owner) {
+        house.decay_anger_scores(house_order, current_frame);
+    }
+    if represented {
+        #[cfg(any(test, feature = "test-support"))]
+        trace_house_ai_activation_order(
+            house_ai_activation_order_test_trace,
+            HouseAiActivationOrderTestEvent::HouseAngerDecay(owner),
+        );
+        if let Some(iq_production) = iq_production {
+            houses
+                .get_mut(&owner)
+                .expect("represented House remains registered during its update")
+                .update_ai_activation(policy, iq_production);
             #[cfg(any(test, feature = "test-support"))]
-            self.trace_house_ai_activation_order(HouseAiActivationOrderTestEvent::HouseAngerDecay(
-                owner,
-            ));
-            if let Some(iq_production) = iq_production {
-                self.houses
-                    .get_mut(&owner)
-                    .expect("represented House remains registered during its update")
-                    .update_ai_activation(policy, iq_production);
-                #[cfg(any(test, feature = "test-support"))]
-                self.trace_house_ai_activation_order(
-                    HouseAiActivationOrderTestEvent::HouseActivation(owner),
-                );
-            }
+            trace_house_ai_activation_order(
+                house_ai_activation_order_test_trace,
+                HouseAiActivationOrderTestEvent::HouseActivation(owner),
+            );
         }
     }
+}
 
+impl Simulation {
     /// The per-frame fog pass: ends last frame's sight and marks the retained
     /// footprints again ([`Self::refresh_sight_sources`]). It reveals and
     /// releases no source sight or Gap Generator deposits:
@@ -292,7 +328,16 @@ impl Simulation {
             visit
         };
         // Every visit stops a repair first (`ToggleRepair(0)`, `0x00449C41`).
-        production::toggle_repair(self, rules, sid, production::RepairControl::Stop);
+        production::toggle_repair(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            rules,
+            sid,
+            production::RepairControl::Stop,
+        );
         let spawned = match visit {
             PackUpFrame::StageZero => {
                 production::sell_stage_zero(self, rules, sid, effects);
@@ -390,45 +435,94 @@ impl Simulation {
     /// grid (and any republish of it) wins over the fixture's copy.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn install_fixture_path_grid(&mut self, path_grid: Option<&PathGrid>) {
-        if self.path_grid.is_none()
-            && let Some(grid) = path_grid
-        {
-            *self.path_grid = Some(Arc::new(grid.clone()));
-        }
+        install_fixture_path_grid(&mut self.path_grid, path_grid)
     }
+}
 
+/// A frame reads only the canonical `path_grid`. A fixture that builds its
+/// grid beside the simulation seeds it here once; after that the installed
+/// grid (and any republish of it) wins over the fixture's copy.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn install_fixture_path_grid(
+    path_grid_slot: &mut Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
+    path_grid: Option<&PathGrid>,
+) {
+    if path_grid_slot.as_deref().is_none()
+        && let Some(grid) = path_grid
+    {
+        *path_grid_slot = Some(Arc::new(grid.clone()));
+    }
+}
+
+impl Simulation {
     /// From the next frame on, hash the state for the TickResult only after
     /// frames whose tick is a multiple of `frames` (1: every frame), and after
     /// every frame that ends the match (an EXIT, a quit, the current house's
     /// win or loss, a lost connection), whose `frame_committed` is false. A
     /// fixed frame count, so the same commands always hash the same frames.
     pub fn hash_state_every(&mut self, frames: std::num::NonZeroU64) {
-        *self.state_hash_interval = Some(frames);
+        hash_state_every(&mut self.state_hash_interval, frames)
     }
+}
 
+/// From the next frame on, hash the state for the TickResult only after
+/// frames whose tick is a multiple of `frames` (1: every frame), and after
+/// every frame that ends the match (an EXIT, a quit, the current house's
+/// win or loss, a lost connection), whose `frame_committed` is false. A
+/// fixed frame count, so the same commands always hash the same frames.
+pub fn hash_state_every(
+    state_hash_interval_slot: &mut Option<std::num::NonZeroU64>,
+    frames: std::num::NonZeroU64,
+) {
+    *state_hash_interval_slot = Some(frames);
+}
+
+impl Simulation {
     /// Whether the next frame's tick falls on the interval
     /// [`Self::hash_state_every`] last set, so that frame hashes the state.
     /// A frame that ends the match hashes too, which is not known beforehand.
     pub fn next_frame_hashes_state(&self) -> bool {
-        self.state_hash_interval.is_some_and(|frames| {
-            self.session
-                .tick()
-                .saturating_add(1)
-                .is_multiple_of(frames.get())
-        })
+        next_frame_hashes_state(&self.state_hash_interval, self.session.tick())
     }
+}
 
+/// Whether the next frame's tick falls on the interval
+/// [`Self::hash_state_every`] last set, so that frame hashes the state.
+/// A frame that ends the match hashes too, which is not known beforehand.
+pub fn next_frame_hashes_state(
+    state_hash_interval_slot: &Option<std::num::NonZeroU64>,
+    tick: u64,
+) -> bool {
+    state_hash_interval_slot
+        .is_some_and(|frames| tick.saturating_add(1).is_multiple_of(frames.get()))
+}
+
+impl Simulation {
     /// Start or stop diagnostic wall-clock measurement. A transition starts a
     /// fresh sample window; repeated requests preserve the accumulated profile.
     /// New and deserialized simulations start disabled with an empty profile.
     /// The telemetry build and the in-game performance panel turn it on.
     pub fn set_frame_profiling(&mut self, enabled: bool) {
-        if *self.frame_profiling != enabled {
-            self.frame_profile.reset();
-            *self.frame_profiling = enabled;
-        }
+        set_frame_profiling(&mut self.frame_profiling, &mut self.frame_profile, enabled)
     }
+}
 
+/// Start or stop diagnostic wall-clock measurement. A transition starts a
+/// fresh sample window; repeated requests preserve the accumulated profile.
+/// New and deserialized simulations start disabled with an empty profile.
+/// The telemetry build and the in-game performance panel turn it on.
+pub fn set_frame_profiling(
+    frame_profiling: &mut bool,
+    frame_profile: &mut crate::sim::frame_profile::FrameProfile,
+    enabled: bool,
+) {
+    if *frame_profiling != enabled {
+        frame_profile.reset();
+        *frame_profiling = enabled;
+    }
+}
+
+impl Simulation {
     pub fn frame_profile(&self) -> &crate::sim::frame_profile::FrameProfile {
         &self.frame_profile
     }
@@ -438,32 +532,58 @@ impl Simulation {
     /// previous point instead of the whole elapsed match.
     #[cfg(feature = "telemetry")]
     pub fn reset_frame_profile(&mut self) {
-        self.frame_profile.reset();
+        reset_frame_profile(&mut self.frame_profile)
     }
+}
 
+/// Start a fresh sample window while measurement stays on. Report points
+/// close one window per capture, so each point covers the time since the
+/// previous point instead of the whole elapsed match.
+#[cfg(feature = "telemetry")]
+pub fn reset_frame_profile(frame_profile: &mut crate::sim::frame_profile::FrameProfile) {
+    frame_profile.reset();
+}
+
+impl Simulation {
     /// Install the sole audio owner's read-only pending-interest projection
     /// immediately before an admitted frame. No voice names/state live here.
     pub fn prepare_unit_voice_visits(&mut self, owners: std::collections::BTreeSet<u64>) {
-        *self.unit_voice_visit_interest = owners;
+        prepare_unit_voice_visits(&mut self.unit_voice_visit_interest, owners)
     }
+}
 
-    /// Emit only interested reached heads, in the existing ordered channel.
-    pub(super) fn record_unit_voice_visit(&mut self, owner: u64) {
-        if self.unit_voice_visit_interest.contains(&owner) {
-            self.sound_events
-                .emit(SimSoundEvent::UnitVoiceVisit { owner });
-        }
-    }
+/// Install the sole audio owner's read-only pending-interest projection
+/// immediately before an admitted frame. No voice names/state live here.
+pub fn prepare_unit_voice_visits(
+    unit_voice_visit_interest: &mut std::collections::BTreeSet<u64>,
+    owners: std::collections::BTreeSet<u64>,
+) {
+    *unit_voice_visit_interest = owners;
+}
 
-    /// A deploy conversion's voice hand-off (UnitClass::Deploy
-    /// `0x00739971..0x007399B2`, BuildingClass::Mission_Selling
-    /// `0x0044A0D4..0x0044A115`). The audio owner moves the handle and latch;
-    /// a pending line's visit interest follows it to the new object.
-    pub(crate) fn move_unit_voice(&mut self, from: u64, to: u64) {
-        if self.unit_voice_visit_interest.remove(&from) {
-            self.unit_voice_visit_interest.insert(to);
-        }
-        self.sound_events
-            .emit(SimSoundEvent::UnitVoiceMoved { from, to });
+/// Emit only interested reached heads, in the existing ordered channel.
+pub(super) fn record_unit_voice_visit(
+    unit_voice_visit_interest: &std::collections::BTreeSet<u64>,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    owner: u64,
+) {
+    if unit_voice_visit_interest.contains(&owner) {
+        sounds.emit(SimSoundEvent::UnitVoiceVisit { owner });
     }
+}
+
+/// A deploy conversion's voice hand-off (UnitClass::Deploy
+/// `0x00739971..0x007399B2`, BuildingClass::Mission_Selling
+/// `0x0044A0D4..0x0044A115`). The audio owner moves the handle and latch;
+/// a pending line's visit interest follows it to the new object.
+pub(crate) fn move_unit_voice(
+    unit_voice_visit_interest: &mut std::collections::BTreeSet<u64>,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    from: u64,
+    to: u64,
+) {
+    if unit_voice_visit_interest.remove(&from) {
+        unit_voice_visit_interest.insert(to);
+    }
+    sounds.emit(SimSoundEvent::UnitVoiceMoved { from, to });
 }

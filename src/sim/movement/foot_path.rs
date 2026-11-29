@@ -30,6 +30,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::path_batch::answered_recursion;
@@ -55,8 +56,10 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_objects;
+use crate::sim::world::house_return_cell;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::owner_is_human;
+use crate::sim::world::path_grid_snapshot;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::dir_from_facing16;
 #[cfg(test)]
@@ -201,7 +204,18 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
             .hierarchy_house_threat(padded_index)
     }
     fn code2_chain_jams(&self, cell: (u16, u16), layer: MovementLayer) -> Result<bool, String> {
-        let walk = || self.sim.astar_code2_chain(cell, layer, self.unlisted);
+        let walk = || {
+            astar_code2_chain(
+                &self.sim.substrate.occupancy,
+                &self.sim.substrate.entities,
+                &self.sim.terrain_objects,
+                self.sim.resolved_terrain.as_ref(),
+                self.sim.session.binary_frame(),
+                cell,
+                layer,
+                self.unlisted,
+            )
+        };
         // The kept answers go by real cell index, which on a regular terrain
         // belongs to the cell at `cell` alone.
         let index = self
@@ -277,118 +291,105 @@ impl Code2Chain {
     }
 }
 
-impl Simulation {
-    /// The urgency-0 code-2 chain of `AStar_compute_edge_cost @ 0x00429830`
-    /// (`0x00429886..0x00429984`): whether the traffic ahead of `cell`'s
-    /// `layer` list jams. It follows the first object of each list:
-    /// - none clears, and a non-Foot (`+0x14` bit 2 clear) jams;
-    /// - a Foot with a zero speed fraction (`+0x578`) heads for its path's
-    ///   head word (`+0x5E0`, masked to a direction at `0x004298F1`), and one
-    ///   without a head clears; any other Foot heads along its PrimaryFacing
-    ///   (`+0x388`, `FacingClass::Current`) rounded to eight ways;
-    /// - it moves to the AdjacentCell (`0x0089F688`) of the Foot's own cell
-    ///   (vt+0x1B8): that cell's bridge list when the cell has a bridge
-    ///   (`+0x140 & 0x100`) and the Foot is on a bridge (`+0x8C`) or its own
-    ///   cell's level (vt+0x1BC, `+0x11B`) is more than two above the cell's,
-    ///   else its ground list. The shared dummy of an off-map cell lists
-    ///   nothing.
-    ///
-    /// After [`CODE2_CHAIN_MAX_HOPS`] Foots it jams, without testing the list
-    /// the last one heads for. The lists skip `unlisted`, a mover Mark0 has
-    /// not lifted yet ([`MoverLift::Emulated`]).
-    pub(crate) fn astar_code2_chain(
-        &self,
-        cell: (u16, u16),
-        layer: MovementLayer,
-        unlisted: Option<u64>,
-    ) -> Result<Code2Chain, String> {
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("the code-2 chain requires map cells")?;
-        let frame = self.session.binary_frame();
-        let mut chain = Code2Chain {
-            jams: true,
-            named: 0,
-            shared: true,
-        };
-        let clears = |chain: Code2Chain| -> Result<Code2Chain, String> {
-            Ok(Code2Chain {
-                jams: false,
-                ..chain
+/// The urgency-0 code-2 chain of `AStar_compute_edge_cost @ 0x00429830`
+/// (`0x00429886..0x00429984`): whether the traffic ahead of `cell`'s
+/// `layer` list jams. It follows the first object of each list:
+/// - none clears, and a non-Foot (`+0x14` bit 2 clear) jams;
+/// - a Foot with a zero speed fraction (`+0x578`) heads for its path's
+///   head word (`+0x5E0`, masked to a direction at `0x004298F1`), and one
+///   without a head clears; any other Foot heads along its PrimaryFacing
+///   (`+0x388`, `FacingClass::Current`) rounded to eight ways;
+/// - it moves to the AdjacentCell (`0x0089F688`) of the Foot's own cell
+///   (vt+0x1B8): that cell's bridge list when the cell has a bridge
+///   (`+0x140 & 0x100`) and the Foot is on a bridge (`+0x8C`) or its own
+///   cell's level (vt+0x1BC, `+0x11B`) is more than two above the cell's,
+///   else its ground list. The shared dummy of an off-map cell lists
+///   nothing.
+///
+/// After [`CODE2_CHAIN_MAX_HOPS`] Foots it jams, without testing the list
+/// the last one heads for. The lists skip `unlisted`, a mover Mark0 has
+/// not lifted yet ([`MoverLift::Emulated`]).
+pub(crate) fn astar_code2_chain(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    cell: (u16, u16),
+    layer: MovementLayer,
+    unlisted: Option<u64>,
+) -> Result<Code2Chain, String> {
+    let terrain = resolved_terrain.ok_or("the code-2 chain requires map cells")?;
+    let frame = binary_frame;
+    let mut chain = Code2Chain {
+        jams: true,
+        named: 0,
+        shared: true,
+    };
+    let clears = |chain: Code2Chain| -> Result<Code2Chain, String> {
+        Ok(Code2Chain {
+            jams: false,
+            ..chain
+        })
+    };
+    let mut list = Some((cell, layer));
+    for _ in 0..CODE2_CHAIN_MAX_HOPS {
+        let Some(object) = list.and_then(|(cell, layer)| {
+            cell_objects(occupancy, terrain_objects, cell, layer).find(|object| {
+                let mover = matches!(*object, CellObjectMember::Entity(id) if Some(id) == unlisted);
+                chain.shared &= !mover;
+                !mover
             })
+        }) else {
+            return clears(chain);
         };
-        let mut list = Some((cell, layer));
-        for _ in 0..CODE2_CHAIN_MAX_HOPS {
-            let Some(object) = list.and_then(|(cell, layer)| {
-                cell_objects(
-                    &self.substrate.occupancy,
-                    &self.terrain_objects,
-                    cell,
-                    layer,
-                )
-                .find(|object| {
-                    let mover =
-                        matches!(*object, CellObjectMember::Entity(id) if Some(id) == unlisted);
-                    chain.shared &= !mover;
-                    !mover
-                })
-            }) else {
+        // A terrain object is no Foot.
+        let CellObjectMember::Entity(id) = object else {
+            return Ok(chain);
+        };
+        chain.named |= Code2Chain::name_bit(id);
+        let foot = entities
+            .get(id)
+            .ok_or("a cell list names a retired object")?;
+        if !foot.category().is_foot() {
+            return Ok(chain);
+        }
+        let direction = if !foot.foot_speed.speed_fraction_is_positive() {
+            let Some(&word) = foot.navigation.path_replay().remaining_directions().first() else {
                 return clears(chain);
             };
-            // A terrain object is no Foot.
-            let CellObjectMember::Entity(id) = object else {
-                return Ok(chain);
-            };
-            chain.named |= Code2Chain::name_bit(id);
-            let foot = self
-                .substrate
-                .entities
-                .get(id)
-                .ok_or("a cell list names a retired object")?;
-            if !foot.category().is_foot() {
-                return Ok(chain);
-            }
-            let direction = if !foot.foot_speed.speed_fraction_is_positive() {
-                let Some(&word) = foot.navigation.path_replay().remaining_directions().first()
-                else {
-                    return clears(chain);
+            word & 7
+        } else {
+            dir_from_facing16(foot.body_facing_current(frame))
+        };
+        let (dx, dy) = DIRECTION_DELTAS[usize::from(direction)];
+        let own = (foot.position.rx() as i16, foot.position.ry() as i16);
+        let next = terrain
+            .native_cell_identity((own.0.wrapping_add(dx as i16), own.1.wrapping_add(dy as i16)));
+        let level = |cell| i32::from(terrain.native_cell_ground_fields(cell).0 as i8);
+        let bridge = terrain.native_cell_flags(next) & 0x100 != 0
+            && (foot.on_bridge() || {
+                let own_cell = terrain.native_cell_identity(own);
+                chain.shared &= matches!(own_cell, NativeCellIdentity::Real(_));
+                level(own_cell) - level(next) > 2
+            });
+        list = match next {
+            NativeCellIdentity::Real(_) => {
+                let (x, y) = terrain.native_cell_coord(next);
+                let layer = if bridge {
+                    MovementLayer::Bridge
+                } else {
+                    MovementLayer::Ground
                 };
-                word & 7
-            } else {
-                dir_from_facing16(foot.body_facing_current(frame))
-            };
-            let (dx, dy) = DIRECTION_DELTAS[usize::from(direction)];
-            let own = (foot.position.rx() as i16, foot.position.ry() as i16);
-            let next = terrain.native_cell_identity((
-                own.0.wrapping_add(dx as i16),
-                own.1.wrapping_add(dy as i16),
-            ));
-            let level = |cell| i32::from(terrain.native_cell_ground_fields(cell).0 as i8);
-            let bridge = terrain.native_cell_flags(next) & 0x100 != 0
-                && (foot.on_bridge() || {
-                    let own_cell = terrain.native_cell_identity(own);
-                    chain.shared &= matches!(own_cell, NativeCellIdentity::Real(_));
-                    level(own_cell) - level(next) > 2
-                });
-            list = match next {
-                NativeCellIdentity::Real(_) => {
-                    let (x, y) = terrain.native_cell_coord(next);
-                    let layer = if bridge {
-                        MovementLayer::Bridge
-                    } else {
-                        MovementLayer::Ground
-                    };
-                    Some(((x as u16, y as u16), layer))
-                }
-                NativeCellIdentity::Dummy => {
-                    chain.shared = false;
-                    None
-                }
-            };
-        }
-        Ok(chain)
+                Some(((x as u16, y as u16), layer))
+            }
+            NativeCellIdentity::Dummy => {
+                chain.shared = false;
+                None
+            }
+        };
     }
+    Ok(chain)
 }
 
 /// Values retained by Foot4D3810 after its virtual+4C and+320 calls. Both
@@ -734,7 +735,7 @@ impl Simulation {
                 //The blocker plane must see Mark0, including the actor's
                 //removal: the kept plane follows it through the touch log
                 //instead of a whole-world rebuild per request.
-                let snapshot = self.path_grid_snapshot();
+                let snapshot = path_grid_snapshot(&self.path_grid);
                 let grid = snapshot.as_deref().expect("checked above");
                 self.movement_pass_cache.blocker_plane(
                     &mut self.substrate.entities,
@@ -1265,7 +1266,13 @@ impl Simulation {
         let now = self.session.binary_frame();
         // Queue's own guards decide; with commence 0 only a missing receiver
         // fails, and that receiver was just resolved.
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(mission),
             0,
@@ -1278,7 +1285,23 @@ impl Simulation {
         //SetDestination(cell, 1) through vt+0x480.
         if !human
             && self.session.game_mode_nonzero()
-            && let Some((rx, ry)) = self.house_return_cell(owner, id)
+            && let Some((rx, ry)) = house_return_cell(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                &mut self.scenario_rng,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                owner,
+                id,
+            )
         {
             self.assign_destination_represented(
                 id,
@@ -2370,9 +2393,24 @@ mod tests {
             };
             let (mut twin, _, _, twin_id) = world();
             let owner = twin.substrate.entities.get(twin_id).unwrap().owner();
-            let post = twin
-                .house_return_cell(owner, twin_id)
-                .expect("a post near the base");
+            let post = crate::sim::world::house_return_cell(
+                twin.playfield_bounds(),
+                twin.playfield_size_height(),
+                &twin.substrate.occupancy,
+                &twin.substrate.raw_cell_occupation,
+                &twin.substrate.entities,
+                &twin.terrain_objects,
+                &mut twin.scenario_rng,
+                &twin.houses,
+                twin.zone_grid.as_ref(),
+                twin.path_grid.as_deref(),
+                twin.resolved_terrain.as_ref(),
+                twin.overlay_grid.as_ref(),
+                twin.session.binary_frame(),
+                owner,
+                twin_id,
+            )
+            .expect("a post near the base");
             let (mut sim, rules, registry, id) = world();
             sim.finish_find_path_failure(
                 id,
@@ -2399,7 +2437,12 @@ mod tests {
                 "human {human}, skirmish {skirmish}"
             );
             assert_eq!(
-                sim.rng_state() == twin.rng_state(),
+                crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                    == crate::sim::world::rng_state(
+                        &twin.scenario_rng,
+                        &twin.main_rng,
+                        &twin.mapgen_rng
+                    ),
                 sent,
                 "only the post draws: human {human}, skirmish {skirmish}"
             );

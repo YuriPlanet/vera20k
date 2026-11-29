@@ -32,54 +32,81 @@ use super::UninitContext;
 use super::damage_consequences;
 #[cfg(any(test, feature = "test-support"))]
 use super::techno_ai;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::ares_tiberium::overlay_chain_reacts;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::light_sources::publish_cell_lighting_levels;
+use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::world::damage_consequences::commit_work_pending;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_object_admission::admit_wave;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 
 impl Simulation {
     /// The live CellClass level of a cell in the terrain the simulation owns,
     /// or `None` without terrain or off the map. Bridge-body and cliff writes
     /// update it, so readers never see a load-time copy.
+    #[cfg(test)]
     pub(crate) fn terrain_cell_level(&self, rx: u16, ry: u16) -> Option<u8> {
-        Some(self.resolved_terrain.as_ref()?.cell(rx, ry)?.level)
+        terrain_cell_level(self.resolved_terrain.as_ref(), rx, ry)
     }
+}
 
-    /// Resolve the CellClass identity returned by MapClass::Get_CellClass and
-    /// then dispatch its live GetTargetCoords virtual. Fixed-stride aliases
-    /// therefore use the returned real CellClass's canonical coordinate, while
-    /// misses retain and restamp the one process-global dummy identity.
-    pub(super) fn wave_cell_target_position(&self, rx: u16, ry: u16) -> ProjectileCoord {
-        self.wave_cell_target_position_in(self.resolved_terrain.as_ref(), rx, ry)
-    }
+/// The live CellClass level of a cell in the terrain the simulation owns,
+/// or `None` without terrain or off the map. Bridge-body and cliff writes
+/// update it, so readers never see a load-time copy.
+pub(crate) fn terrain_cell_level(
+    terrain: Option<&ResolvedTerrainGrid>,
+    rx: u16,
+    ry: u16,
+) -> Option<u8> {
+    Some(terrain?.cell(rx, ry)?.level)
+}
 
-    fn wave_cell_target_position_in(
-        &self,
-        terrain: Option<&ResolvedTerrainGrid>,
-        rx: u16,
-        ry: u16,
-    ) -> ProjectileCoord {
-        use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
+/// Resolve the CellClass identity returned by MapClass::Get_CellClass and
+/// then dispatch its live GetTargetCoords virtual. Fixed-stride aliases
+/// therefore use the returned real CellClass's canonical coordinate, while
+/// misses retain and restamp the one process-global dummy identity.
+pub(super) fn wave_cell_target_position(
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    rx: u16,
+    ry: u16,
+) -> ProjectileCoord {
+    wave_cell_target_position_in(terrain, shared_cell_dummy, terrain, rx, ry)
+}
 
-        match get_cellclass_fallback(terrain, i32::from(rx), i32::from(ry)) {
-            CellRef::Real(cell) => {
-                crate::sim::projectile::cell_target_coord(terrain, cell.rx, cell.ry)
-            }
-            CellRef::Dummy { cell } => {
-                let live_dummy = if terrain.is_some() {
-                    cell
-                } else {
-                    // A mapless lookup still addresses Simulation's retained
-                    // process dummy. The fallback supplies native i16 packing;
-                    // restamp only its coordinate so live level/slope/bridge
-                    // bytes remain authoritative.
-                    let coord = cell.snapshot().coord;
-                    let live_dummy = self.effective_shared_cell_dummy();
-                    live_dummy.stamp_coord(coord.0, coord.1);
-                    live_dummy
-                };
-                crate::sim::projectile::dummy_cell_target_coord(&live_dummy)
-            }
+fn wave_cell_target_position_in(
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rx: u16,
+    ry: u16,
+) -> ProjectileCoord {
+    use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
+
+    match get_cellclass_fallback(terrain, i32::from(rx), i32::from(ry)) {
+        CellRef::Real(cell) => crate::sim::projectile::cell_target_coord(terrain, cell.rx, cell.ry),
+        CellRef::Dummy { cell } => {
+            let live_dummy = if terrain.is_some() {
+                cell
+            } else {
+                // A mapless lookup still addresses Simulation's retained
+                // process dummy. The fallback supplies native i16 packing;
+                // restamp only its coordinate so live level/slope/bridge
+                // bytes remain authoritative.
+                let coord = cell.snapshot().coord;
+                let live_dummy = effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy);
+                live_dummy.stamp_coord(coord.0, coord.1);
+                live_dummy
+            };
+            crate::sim::projectile::dummy_cell_target_coord(&live_dummy)
         }
     }
+}
 
+impl Simulation {
     pub fn apply_fatal_lifecycle_stage(
         &mut self,
         rules: &RuleSet,
@@ -288,7 +315,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> damage_consequences::DamageCommitReceipt {
         // With neither pending, the commit writes nothing.
-        if !self.commit_work_pending() {
+        if !commit_work_pending(self.overlay_grid.as_ref(), self.smudge_grid.as_ref()) {
             return damage_consequences::DamageCommitReceipt::default();
         }
         damage_consequences::DamageConsequences::live_fire(
@@ -351,7 +378,16 @@ impl Simulation {
         wave_type: u8,
         weapon_index: i32,
     ) {
-        if let Some(wave) = self.prepare_fired_wave(rules, event, wave_type) {
+        if let Some(wave) = prepare_fired_wave(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            rules,
+            event,
+            wave_type,
+        ) {
             // Ares CreateWave (Ares.dll 10055160) stores the BYTE weapon index
             // in the owner's TechnoExt before the constructor runs.
             if rules.ares()
@@ -362,59 +398,71 @@ impl Simulation {
             self.admit_fired_wave(event.attacker_id, wave, rules);
         }
     }
+}
 
-    /// Read the firing transaction directly; construction never installs a second
-    /// entity, map, house or RNG authority into the world.
-    pub(super) fn prepare_fired_wave(
-        &self,
-        rules: &RuleSet,
-        event: &SimFireEvent,
-        wave_type: u8,
-    ) -> Option<crate::sim::wave::Wave> {
-        // Only Ares (TechnoClass_Fire_OtherWaves 10056E60) creates the TS
-        // laser types 1 and 2.
-        debug_assert!(matches!(wave_type, 0 | 3) || (rules.ares() && wave_type < 3));
-        let target = match event.target {
-            // FireAt aims at the target's vt+0xA4 (`0x006FE1EE`), including
-            // a Building's TargetCoordOffset. Wave AI later reads +58 instead.
-            crate::sim::combat::TargetKind::Entity(_) => {
-                crate::sim::combat::fire_coord::effect_target_coordinate(
-                    self,
-                    rules,
-                    event.target.projectile_target(self),
-                )?
-            }
-            crate::sim::combat::TargetKind::Cell(rx, ry) => self.wave_cell_target_position(rx, ry),
-        };
-        let wave = if rules.ares() {
-            // Ares TechnoClass_Fire_SonicWave/OtherWaves (Ares.dll 10056EF0/
-            // 10056E60, hooks 0x6FF449/0x6FF5F5) build both through CreateWave
-            // 10055160, which passes &[ESP+0x44] first and &[ESP+0x88] second,
-            // and registers the firing weapon in WaveExt.
-            crate::sim::wave::Wave::new_owned(
-                wave_type,
-                event.attacker_id,
-                event.target,
-                event.fire_coord,
-                target,
-            )
-            .with_ares_weapon(event.weapon_id)
-        } else {
-            // Sonic 0x006FF465 and Magnetic 0x006FF63C pass the constructor
-            // &[ESP+0x88], this target coordinate (0x006FE204), first and
-            // &[ESP+0x44], the launch source (`event.fire_coord`: GetFLH or a
-            // Dropping projectile's GetCoords), second.
-            crate::sim::wave::Wave::new_owned(
-                wave_type,
-                event.attacker_id,
-                event.target,
-                target,
-                event.fire_coord,
-            )
-        };
-        Some(wave)
-    }
+/// Read the firing transaction directly; construction never installs a second
+/// entity, map, house or RNG authority into the world.
+pub(super) fn prepare_fired_wave(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    rules: &RuleSet,
+    event: &SimFireEvent,
+    wave_type: u8,
+) -> Option<crate::sim::wave::Wave> {
+    // Only Ares (TechnoClass_Fire_OtherWaves 10056E60) creates the TS
+    // laser types 1 and 2.
+    debug_assert!(matches!(wave_type, 0 | 3) || (rules.ares() && wave_type < 3));
+    let target = match event.target {
+        // FireAt aims at the target's vt+0xA4 (`0x006FE1EE`), including
+        // a Building's TargetCoordOffset. Wave AI later reads +58 instead.
+        crate::sim::combat::TargetKind::Entity(_) => {
+            crate::sim::combat::fire_coord::effect_target_coordinate(
+                entities,
+                interner,
+                terrain_objects,
+                terrain,
+                shared_cell_dummy,
+                rules,
+                event.target.projectile_target(terrain_objects, terrain),
+            )?
+        }
+        crate::sim::combat::TargetKind::Cell(rx, ry) => {
+            wave_cell_target_position(terrain, shared_cell_dummy, rx, ry)
+        }
+    };
+    let wave = if rules.ares() {
+        // Ares TechnoClass_Fire_SonicWave/OtherWaves (Ares.dll 10056EF0/
+        // 10056E60, hooks 0x6FF449/0x6FF5F5) build both through CreateWave
+        // 10055160, which passes &[ESP+0x44] first and &[ESP+0x88] second,
+        // and registers the firing weapon in WaveExt.
+        crate::sim::wave::Wave::new_owned(
+            wave_type,
+            event.attacker_id,
+            event.target,
+            event.fire_coord,
+            target,
+        )
+        .with_ares_weapon(event.weapon_id)
+    } else {
+        // Sonic 0x006FF465 and Magnetic 0x006FF63C pass the constructor
+        // &[ESP+0x88], this target coordinate (0x006FE204), first and
+        // &[ESP+0x44], the launch source (`event.fire_coord`: GetFLH or a
+        // Dropping projectile's GetCoords), second.
+        crate::sim::wave::Wave::new_owned(
+            wave_type,
+            event.attacker_id,
+            event.target,
+            target,
+            event.fire_coord,
+        )
+    };
+    Some(wave)
+}
 
+impl Simulation {
     /// Commit identity, constructor cleanup and immediate Logic admission in their
     /// original order. The receiver keeps ownership of all combat/map state.
     pub(super) fn admit_fired_wave(
@@ -437,12 +485,21 @@ impl Simulation {
         // 75EAA4 calls Create_ID410230 only after the short-distance abort.
         // The Scenario-owned cursor is separate from Rust's stable handle;
         // this chain has no consumer of the Wave's numeric ID itself.
-        self.next_native_runtime_id();
+        next_native_runtime_id(&mut self.native_unique_ids);
         // Constructor75E950 runs an immediate Update_Wave762AF0, including
         // current target+58 and GetFLH(0), before the first Logic AI visit.
         let context = self.wave_update_context(&wave, rules);
         let terminal = wave.initialize(context, self.resolved_terrain.as_ref());
-        self.admit_wave(stable_id, wave);
+        admit_wave(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+            wave,
+        );
         self.active_wave_links.insert(attacker_id, stable_id);
         if terminal {
             let retired = self.retire_non_entity_object(stable_id, UninitContext::new(rules));
@@ -701,7 +758,9 @@ impl Simulation {
                 // RET; Ares 3.0 fills it with CellChainReact (10050DD0). Wall
                 // damage follows receivers and reloads raw AmbientDamage,
                 // ignoring the shared mutable occupant value.
-                if rules.ares() && self.overlay_chain_reacts((rx, ry), overlay_registry) {
+                if rules.ares()
+                    && overlay_chain_reacts(self.overlay_grid.as_ref(), (rx, ry), overlay_registry)
+                {
                     self.ares_cell_chain_react((rx, ry), rules, overlay_registry, run.effects());
                 }
                 if let (Some(grid), Some(registry)) = (self.overlay_grid.as_mut(), overlay_registry)
@@ -816,7 +875,9 @@ impl Simulation {
                 // Cliff stamps change Cell+11B without refreshing
                 // retained lighting; publish geometry before any later
                 // ordered source/owner callback samples these cells.
-                self.publish_cell_lighting_levels(
+                publish_cell_lighting_levels(
+                    &mut self.lighting_sources,
+                    self.resolved_terrain.as_ref(),
                     mutation
                         .original_footprint
                         .iter()
@@ -827,7 +888,18 @@ impl Simulation {
                 // two sparse stamps and before its three footprint
                 // passes. The Rust navigation owner rebuilds all
                 // movement zones as the corresponding single unit.
-                self.rebuild_dynamic_navigation(rules);
+                rebuild_dynamic_navigation(
+                    self.playfield_bounds(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &mut self.zone_grid,
+                    &mut self.path_grid,
+                    &mut self.structure_navigation_cells,
+                    self.resolved_terrain.as_ref(),
+                    self.bridge_state.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    rules,
+                );
 
                 // Pass three's externally represented effects remain
                 // strictly interleaved: detach this CellClass target,
@@ -1210,33 +1282,36 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// `TechnoClass::Death_Announcement @ 0x004D98C0` for damage kills
-    /// and the living-hull Squid cull: owner passes `HouseClass::IsHumanPlayer @ 0x0050B6F0`
-    /// (`0x004D98CA`; the local player natively, every human house here with
-    /// the app filtering), then `CreateRadarEvent(7, cell)` (`0x004D98FE`,
-    /// 8-cell dedupe, admitted client-side) gates `EVA_UnitLost`
-    /// (`0x004D9911`).
-    pub(crate) fn dispatch_unit_lost_events(
-        &mut self,
-        events: &[crate::sim::combat::UnitLostEvent],
-    ) {
-        for event in events {
-            if !owner_is_human(&self.session, &self.houses, event.owner) {
-                continue;
-            }
-            // Only the Ares event interns its line. A game without Ares must
-            // not intern one here: a new ID changes later hashes.
-            let ares = event.ares.as_ref().map(|ares| AresUnitLostLine {
-                eva: self.interner.intern(&ares.eva),
-                radar_event: ares.radar_event,
-            });
-            self.sound_events.emit(SimSoundEvent::UnitLost {
-                owner: event.owner,
-                radar: RadarEventRequest::new(RadarEventType::UnitLost, event.rx, event.ry),
-                type_id: event.type_id,
-                ares,
-            });
+/// `TechnoClass::Death_Announcement @ 0x004D98C0` for damage kills
+/// and the living-hull Squid cull: owner passes `HouseClass::IsHumanPlayer @ 0x0050B6F0`
+/// (`0x004D98CA`; the local player natively, every human house here with
+/// the app filtering), then `CreateRadarEvent(7, cell)` (`0x004D98FE`,
+/// 8-cell dedupe, admitted client-side) gates `EVA_UnitLost`
+/// (`0x004D9911`).
+pub(crate) fn dispatch_unit_lost_events(
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    events: &[crate::sim::combat::UnitLostEvent],
+) {
+    for event in events {
+        if !owner_is_human(session, houses, event.owner) {
+            continue;
         }
+        // Only the Ares event interns its line. A game without Ares must
+        // not intern one here: a new ID changes later hashes.
+        let ares = event.ares.as_ref().map(|ares| AresUnitLostLine {
+            eva: interner.intern(&ares.eva),
+            radar_event: ares.radar_event,
+        });
+        sounds.emit(SimSoundEvent::UnitLost {
+            owner: event.owner,
+            radar: RadarEventRequest::new(RadarEventType::UnitLost, event.rx, event.ry),
+            type_id: event.type_id,
+            ares,
+        });
     }
 }

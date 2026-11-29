@@ -19,9 +19,21 @@ use super::production_tech::{
 };
 use super::production_types::*;
 use super::wall_placement;
+use crate::sim::building_upgrades::can_install_building_upgrade;
+use crate::sim::cell_rect::PlayfieldBounds;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::debug_flags_for;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::production::ProductionState;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::building_upgrade_host_at;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::owner_is_human;
+use crate::sim::world::terrain_cell_level;
 
 pub fn placement_preview_for_owner_with_overlays(
     sim: &Simulation,
@@ -100,10 +112,23 @@ pub fn placement_preview_for_owner_with_overlays(
                 // valid frame; an absent/invalid host stays red even on
                 // clear ground. It bypasses proximity, never shroud.
                 owner_id.is_some_and(|owner| {
-                    sim.building_upgrade_host_at((cx, cy), true)
-                        .is_some_and(|host| {
-                            sim.can_install_building_upgrade(host, obj, owner, rules)
-                        })
+                    building_upgrade_host_at(
+                        &sim.substrate.occupancy,
+                        &sim.substrate.entities,
+                        &sim.terrain_objects,
+                        (cx, cy),
+                        true,
+                    )
+                    .is_some_and(|host| {
+                        can_install_building_upgrade(
+                            &sim.substrate.entities,
+                            &sim.interner,
+                            host,
+                            obj,
+                            owner,
+                            rules,
+                        )
+                    })
                 })
             } else {
                 (!obj.wall || wall_overlay_id.is_some())
@@ -210,19 +235,25 @@ pub fn placement_preview_for_owner_with_overlays(
     })
 }
 
-pub fn cycle_active_producer_for_owner_category<'k>(
-    sim: &mut Simulation,
+pub(crate) fn cycle_active_producer_for_owner_category<'k>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &mut Houses,
     rules: &RuleSet,
     owner: impl Into<InternKey<'k>>,
     category: ProductionCategory,
 ) -> bool {
     let candidates = producer_candidates_for_owner_category(
-        &sim.substrate.entities,
+        entities,
         rules,
-        sim.interner.key_name(owner.into()),
+        interner.key_name(owner.into()),
         category,
         true,
-        &sim.interner,
+        interner,
     );
     if candidates.is_empty() {
         return false;
@@ -230,15 +261,25 @@ pub fn cycle_active_producer_for_owner_category<'k>(
 
     let next_sid = match candidates
         .iter()
-        .position(|candidate| sim.production.is_primary_factory(candidate.0))
+        .position(|candidate| production.is_primary_factory(candidate.0))
     {
         Some(index) => candidates[(index + 1) % candidates.len()].0,
         None => candidates[0].0,
     };
     // Choosing the already-primary sole candidate keeps the VERA-only cycle
     // a no-op. Every actual change goes through the native manual owner.
-    sim.production.is_primary_factory(next_sid)
-        || super::can_build::toggle_factory_primary(sim, rules, next_sid)
+    production.is_primary_factory(next_sid)
+        || super::can_build::toggle_factory_primary(
+            playfield_bounds,
+            entities,
+            interner,
+            production,
+            session,
+            sounds,
+            houses,
+            rules,
+            next_sid,
+        )
 }
 
 /// One HouseClass::Place_Production4FB0E0 owner. A building PLACE uses
@@ -424,8 +465,13 @@ pub(crate) fn place_production_with_overlays<'k>(
 
     let type_interned = type_id;
     // Retain the selected Factory even if its held type's own category differs.
-    let Some(held) = super::factory_lifecycle::ready_object(sim, owner_id, category, type_interned)
-    else {
+    let Some(held) = super::factory_lifecycle::ready_object(
+        &sim.substrate.entities,
+        &sim.production,
+        owner_id,
+        category,
+        type_interned,
+    ) else {
         return Err(CommandRefusal::NotReady);
     };
     // Original PLACE4FB1DA keeps Object::FindFactory(0,0)'s yard through
@@ -494,7 +540,7 @@ pub(crate) fn place_production_with_overlays<'k>(
         held.entity_id()
     } else {
         let foundation = &obj.foundation;
-        let z: u8 = sim.terrain_cell_level(rx, ry).unwrap_or(0);
+        let z: u8 = terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         log::info!(
             "Placing building {} at ({},{}) z={} foundation={}",
             sim.interner.resolve(type_id),
@@ -705,9 +751,23 @@ fn evaluate_resolved_building_placement(
         .zip(sim.interner.get(owner))
         .is_some_and(|(obj, owner)| {
             obj.building_upgrade().host().is_some()
-                && sim
-                    .building_upgrade_host_at((rx, ry), true)
-                    .is_some_and(|host| sim.can_install_building_upgrade(host, obj, owner, rules))
+                && building_upgrade_host_at(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.terrain_objects,
+                    (rx, ry),
+                    true,
+                )
+                .is_some_and(|host| {
+                    can_install_building_upgrade(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        host,
+                        obj,
+                        owner,
+                        rules,
+                    )
+                })
         });
     let in_build_area =
         upgrade_host || obj.is_some_and(|obj| is_within_build_area(sim, rules, owner, obj, rx, ry));
@@ -723,7 +783,14 @@ fn evaluate_resolved_building_placement(
             .zip(sim.interner.get(&obj.id))
             .is_some_and(|(owner_id, type_id)| {
                 let category = production_category_for_object(obj);
-                super::factory_lifecycle::ready_object(sim, owner_id, category, type_id).is_some()
+                super::factory_lifecycle::ready_object(
+                    &sim.substrate.entities,
+                    &sim.production,
+                    owner_id,
+                    category,
+                    type_id,
+                )
+                .is_some()
             });
         if !ready {
             return Err(BuildingPlacementError::NotReady);
@@ -798,11 +865,9 @@ pub fn is_within_build_area(
     ry: u16,
 ) -> bool {
     #[cfg(feature = "debug-tools")]
-    if sim
-        .interner
-        .get(owner)
-        .is_some_and(|id| sim.debug_flags_for(id).build_anywhere)
-    {
+    if sim.interner.get(owner).is_some_and(|id| {
+        debug_flags_for(&sim.session, &sim.debug_tools, &sim.houses, id).build_anywhere
+    }) {
         return true;
     }
     let (width, height) = obj.foundation.dimensions();

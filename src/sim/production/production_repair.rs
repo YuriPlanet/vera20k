@@ -53,7 +53,16 @@ use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
 
 use super::production_sell::{SellOrder, sell_back, undeploys};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::object_has_trigger_tag;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::house_is_human_player;
 
 /// A building's repair byte, `BuildingClass+0x6E8`: the repair step pays for
 /// each `RepairStep=` of health while it is on. The constructor clears it;
@@ -189,19 +198,29 @@ pub enum RepairControl {
 /// 0x007509E0`) and only for the owner's player (`HouseClass::IsHumanPlayer
 /// @ 0x0050B6F0`; the app applies that gate). Returns whether the building
 /// took the control.
-pub fn toggle_repair(
-    sim: &mut Simulation,
+pub(crate) fn toggle_repair(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
     rules: &RuleSet,
     id: u64,
     control: RepairControl,
 ) -> bool {
-    let Some((strength, owner_is_player)) = sim.substrate.entities.get(id).and_then(|entity| {
-        sim.object_type(entity.type_ref(), rules)
-            .map(|object| (object.strength, sim.house_is_human_player(entity.owner())))
+    let Some((strength, owner_is_player)) = substrate.entities.get(id).and_then(|entity| {
+        interner
+            .object_type(entity.type_ref(), rules)
+            .map(|object| {
+                (
+                    object.strength,
+                    house_is_human_player(session, houses, entity.owner()),
+                )
+            })
     }) else {
         return false;
     };
-    let Some(entity) = sim.substrate.entities.get_mut(id) else {
+    let Some(entity) = substrate.entities.get_mut(id) else {
         return false;
     };
     if entity.category() != EntityCategory::Structure {
@@ -228,16 +247,14 @@ pub fn toggle_repair(
             // disguise/countdown owner, not a separate repair flash timer.
             // Original call arguments: building_repair.json toggle events.
             if owner_is_player {
-                sim.substrate
-                    .flash_building(id, 7, sim.session.binary_frame());
+                substrate.flash_building(id, 7, session.binary_frame());
             }
-            sim.sound_events
-                .emit(SimSoundEvent::Repairing { owner, type_id });
+            sounds.emit(SimSoundEvent::Repairing { owner, type_id });
         }
         rules.general.generic_click_sound.as_deref()
     };
     if let Some(sound) = sound {
-        sim.sound_events.emit(SimSoundEvent::voc_at_for(
+        sounds.emit(SimSoundEvent::voc_at_for(
             rules.sound_name(sound),
             Some([owner, owner]),
             &position,
@@ -273,7 +290,16 @@ pub(crate) fn engineer_repair(sim: &mut Simulation, rules: &RuleSet, id: u64) ->
     if entity.category() != EntityCategory::Structure {
         return true;
     }
-    toggle_repair(sim, rules, id, RepairControl::Stop);
+    toggle_repair(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &sim.houses,
+        rules,
+        id,
+        RepairControl::Stop,
+    );
     sim.refresh_building_damage_state(id, rules);
     if let Some(sound) = rules.general.building_repaired_sound.as_deref()
         && let Some(entity) = sim.substrate.entities.get(id)
@@ -294,14 +320,20 @@ pub(crate) fn engineer_repair(sim: &mut Simulation, rules: &RuleSet, id: u64) ->
 /// The wrench's type permission. `BuildingClass::Can_Repair @ 0x00452630`
 /// tests ClickRepairable (+0x157A) and the one-cell undeploy restriction
 /// (0x00465D40); its TechnoClass base (0x00701140) tests Repairable (+0xCCC).
-fn wrench_admits(sim: &Simulation, rules: &RuleSet, id: u64, require_damage: bool) -> bool {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+fn wrench_admits(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+    require_damage: bool,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
         return false;
     };
     if entity.category() != EntityCategory::Structure || entity.health.current() == 0 {
         return false;
     }
-    let Some(object) = entity_object_type(&sim.interner, entity, rules) else {
+    let Some(object) = entity_object_type(interner, entity, rules) else {
         return false;
     };
     object.click_repairable
@@ -312,14 +344,24 @@ fn wrench_admits(sim: &Simulation, rules: &RuleSet, id: u64, require_damage: boo
 
 /// VERA checks the wrench's static permission at the REPAIR receiver. The
 /// native receiver (0x004C6ED2) accepts an alive full-health building too.
-pub fn player_repair_type_admits(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    wrench_admits(sim, rules, id, false)
+pub fn player_repair_type_admits(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    wrench_admits(entities, interner, rules, id, false)
 }
 
 /// `BuildingClass::Can_Repair @ 0x00452630`: the wrench and the computer only
 /// offer to repair a permitted building whose health differs from Strength.
-pub fn can_repair_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    wrench_admits(sim, rules, id, true)
+pub fn can_repair_building(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    wrench_admits(entities, interner, rules, id, true)
 }
 
 /// VERA Auto Repair (`docs/auto-repair.md`): `owner`'s buildings a player
@@ -332,11 +374,17 @@ pub fn can_repair_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
 /// stops a repair it cannot pay for (`0x00450813`): more starts than that
 /// would stop again at once. Read only: the player's own game sends each the
 /// ordinary REPAIR event, and stock play never asks.
-pub fn buildings_wanting_repair(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Vec<u64> {
-    let entities = &sim.substrate.entities;
+pub fn buildings_wanting_repair(
+    entity_store: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> Vec<u64> {
+    let entities = entity_store;
     let step_cost = |id: u64| {
         let entity = entities.get(id)?;
-        let object = sim.object_type(entity.type_ref(), rules)?;
+        let object = interner.object_type(entity.type_ref(), rules)?;
         Some(i64::from(repair_step_cost(rules, object)))
     };
     let owned = entities.owned_ids(owner, EntityCategory::Structure);
@@ -349,7 +397,7 @@ pub fn buildings_wanting_repair(sim: &Simulation, rules: &RuleSet, owner: Intern
         })
         .filter_map(|&id| step_cost(id))
         .sum();
-    let mut money = i64::from(available_money(&sim.houses, owner)) - running;
+    let mut money = i64::from(available_money(houses, owner)) - running;
     owned
         .iter()
         .copied()
@@ -359,7 +407,7 @@ pub fn buildings_wanting_repair(sim: &Simulation, rules: &RuleSet, owner: Intern
             };
             if entity.building.repairing.on
                 || entity.constructing_or_selling()
-                || !can_repair_building(sim, rules, id)
+                || !can_repair_building(entity_store, interner, rules, id)
             {
                 return false;
             }
@@ -452,12 +500,21 @@ pub(crate) fn update_repair_and_power(
         .get(&owner)
         .is_some_and(|house| house.current_iq() >= rules.general.iq_repair_sell)
         && !entity.constructing_or_selling()
-        && can_repair_building(sim, rules, id);
+        && can_repair_building(&sim.substrate.entities, &sim.interner, rules, id);
     if admitted {
         if available_money(&sim.houses, owner) < rules.general.credit_reserve {
             low_credit_sale(sim, rules, id, registry, effects);
         } else {
-            auto_repair_start(sim, rules, id);
+            auto_repair_start(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                rules,
+                id,
+            );
         }
     }
     repair_step(sim, rules, id);
@@ -509,7 +566,11 @@ fn low_credit_sale(
     let roll = sim.scenario_rng.next_range_u32_inclusive(0, 0x32);
     // UpdateRepairAndPower4507D7..4507DC checks raw Object+34 after
     // the roll: even a disabled Trigger's attached Tag vetoes this order.
-    if roll >= tech_level as u32 || sim.object_has_trigger_tag(id) || yard || !below_red {
+    if roll >= tech_level as u32
+        || object_has_trigger_tag(&sim.trigger_runtime, id)
+        || yard
+        || !below_red
+    {
         return;
     }
     let _ = sell_back(sim, rules, id, SellOrder::Computer, registry, effects);
@@ -524,18 +585,27 @@ fn low_credit_sale(
 /// `RandomRanged(ftol(RepairDelay * 225), ftol(RepairDelay * 1800))` frames on
 /// the Scenario stream (`0x00450759`). Retail `RepairDelay=.02` as ReadDouble
 /// stores it draws from 4..35 frames; `.05` from 11..90.
-fn auto_repair_start(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+fn auto_repair_start(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    rules: &RuleSet,
+    id: u64,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
     let owner = entity.owner();
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = houses.get(&owner) else {
         return;
     };
     if house.repair_start_latch() || entity.building.repairing.on {
         return;
     }
-    let controlled = house.is_controlled_by_human(sim.session.rule_policy());
+    let controlled = house.is_controlled_by_human(session.rule_policy());
     if !(entity.building.has_been_captured.is_set()
         || entity.seldom.ai_sell_repair.ai_repairable()
         || controlled)
@@ -543,11 +613,20 @@ fn auto_repair_start(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         return;
     }
     let delay = house.repair_delay();
-    sim.houses
+    houses
         .get_mut(&owner)
         .expect("the owner was just read")
         .latch_repair_start();
-    toggle_repair(sim, rules, id, RepairControl::Start);
+    toggle_repair(
+        substrate,
+        interner,
+        session,
+        sounds,
+        &*houses,
+        rules,
+        id,
+        RepairControl::Start,
+    );
     if controlled {
         return;
     }
@@ -558,9 +637,9 @@ fn auto_repair_start(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         ))
     };
     let (longest, shortest) = (scaled(1800), scaled(225));
-    let time_left = sim.scenario_rng.next_range_i32_inclusive(shortest, longest);
-    let now = sim.session.binary_frame() as i32;
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    let time_left = rng.next_range_i32_inclusive(shortest, longest);
+    let now = session.binary_frame() as i32;
+    if let Some(house) = houses.get_mut(&owner) {
         house.arm_repair_latch(now, time_left);
     }
 }

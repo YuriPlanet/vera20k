@@ -113,7 +113,16 @@ pub(super) fn launch(
                 .mission_leaf
                 .set_building_firing_super_weapon(firing_type);
         }
-        crate::sim::world::queue_and_commence(sim, id, MissionType::Missile, rules);
+        crate::sim::world::queue_and_commence(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            id,
+            MissionType::Missile,
+            rules,
+        );
     }
     true
 }

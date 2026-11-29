@@ -38,6 +38,7 @@ use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::projectile::{ProjectileCoord, ProjectilePayload};
 use crate::sim::timer::{CdTimer, PAUSED_START_FRAME};
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 
 /// The oracle fixture's frame (`frame0`).
@@ -165,7 +166,17 @@ impl Fixture {
             input["tower_keys"].as_str().unwrap_or(""),
         );
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(48));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            test_flat_ground_grid(48),
+        );
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "prism flat ground 48");
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -579,7 +590,11 @@ fn prism_recruitment_matches_the_original() {
             );
             let master_entity = fixture.sim.substrate.entities.get(master).unwrap();
             let flh = fire_coord::fire_coordinate(
-                &fixture.sim,
+                &fixture.sim.substrate.entities,
+                &fixture.sim.interner,
+                &fixture.sim.terrain_objects,
+                fixture.sim.resolved_terrain.as_ref(),
+                fixture.sim.session.binary_frame(),
                 &fixture.rules,
                 &fire_coord::FireSource::of_entity(master_entity),
                 fixture.rules.object("TWR").unwrap(),
@@ -1475,7 +1490,6 @@ fn ares_prism_break_support_and_a_sale_break_up_the_network() {
     assert!(ares_beams(&fixture).is_empty());
 }
 
-
 /// NPatch (NPExt changelog item 18, issue #2978): a tower in body state 0
 /// (Building+534: under construction, or selling) supplies no support beam;
 /// native's supporter walk (`0x0044B357..0x0044B4BD`) never asks it. The
@@ -1498,7 +1512,15 @@ fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
             .interner
             .object_type(master_entity.type_ref(), &fixture.rules)
             .unwrap();
-        super::prism_supporter(&fixture.sim, master, &fixture.rules, obj)
+        super::prism_supporter(
+            &fixture.sim.substrate.entities,
+            &fixture.sim.interner,
+            &fixture.sim.houses,
+            fixture.sim.session.binary_frame(),
+            master,
+            &fixture.rules,
+            obj,
+        )
     };
     assert_eq!(supporter(&fixture), Some(tower));
     fixture
@@ -1523,7 +1545,9 @@ fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
 #[test]
 fn npatch_prism_modifier_stays_stable_across_keyless_general_passes() {
     let rules_layer = || {
-        IniFile::from_str("[General]\nNPatch=yes\nPrismSupportModifier=130%\nVehicleParachute=VEHCHUTE\n")
+        IniFile::from_str(
+            "[General]\nNPatch=yes\nPrismSupportModifier=130%\nVehicleParachute=VEHCHUTE\n",
+        )
     };
     let modifier = |layers: RulesLayerStack| {
         let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();

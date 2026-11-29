@@ -72,16 +72,38 @@ use super::super_actions::ChronoshiftTarget;
 mod idle_animation_tests;
 use super::team_ai::{member_awaits_join_up, member_is_live_joined};
 use super::{TeamScriptAction, TeamScriptRefusal, TeamScriptState, TeamTarget, script_action_at};
+use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::find_nearby_cell::nearby_shrouded_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+use crate::sim::game_entity::store_techno_type;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_threat::house_threat_at_cell;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::find_blocking_object;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::orders::team_member_commence;
+use crate::sim::team_script_vm::orders::team_member_queue_mission;
+use crate::sim::team_script_vm::orders::team_member_queue_mission_id;
+use crate::sim::team_script_vm::reinforcements::construct_team_unlimited;
+use crate::sim::team_script_vm::team_ai::team_member_distance;
+use crate::sim::team_script_vm::team_ai::team_member_initiated;
 use crate::sim::team_script_vm::team_ai::team_stray;
+use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
+use crate::sim::team_script_vm::team_ai::team_target_coord;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::house_base_coordinate;
+use crate::sim::world::house_by_country_index;
 
 #[path = "scout_houses.rs"]
 mod scout_houses;
@@ -296,10 +318,13 @@ impl Simulation {
             // this handler has no private RNG draw, timer or detach call.
             4 => {
                 if first {
-                    let target = self.canonical_team_cell((
-                        (action.argument % 128) as i16,
-                        (action.argument / 128) as i16,
-                    ));
+                    let target = canonical_team_cell(
+                        self.resolved_terrain.as_ref(),
+                        (
+                            (action.argument % 128) as i16,
+                            (action.argument / 128) as i16,
+                        ),
+                    );
                     self.team_assign_mission_target(team_id, Some(target), rules, frame_effects);
                 }
                 self.team_coordinate_move(team_id, rules, registry, frame_effects);
@@ -310,7 +335,7 @@ impl Simulation {
             // and detach/EOF cleanup; only the search can request RNG.
             22 => {
                 let Some(local_view) = self.session.local_team_scout_view() else {
-                    self.refuse_team_script_action(team_id, action.action_id);
+                    refuse_team_script_action(&mut self.team_script_vm, team_id, action.action_id);
                     return;
                 };
                 if first {
@@ -322,7 +347,20 @@ impl Simulation {
                         return;
                     };
                     let target = origin
-                        .and_then(|origin| self.nearby_shrouded_cell(origin.target_kind(), viewer))
+                        .and_then(|origin| {
+                            nearby_shrouded_cell(
+                                self.playfield_bounds(),
+                                self.playfield_size_height(),
+                                &self.substrate.entities,
+                                &self.substrate.voxel_anims,
+                                &self.terrain_objects,
+                                &mut self.scenario_rng,
+                                &self.fog,
+                                self.resolved_terrain.as_ref(),
+                                origin.target_kind(),
+                                viewer,
+                            )
+                        })
                         .map(|target| {
                             TeamTarget::from(crate::sim::combat::TargetKind::from(target))
                         });
@@ -450,7 +488,15 @@ impl Simulation {
                     .teams
                     .get(&team_id)
                     .and_then(|team| team.zone)
-                    .and_then(|zone| self.team_target_coord(zone));
+                    .and_then(|zone| {
+                        team_target_coord(
+                            &self.substrate.entities,
+                            &self.substrate.voxel_anims,
+                            &self.terrain_objects,
+                            self.resolved_terrain.as_ref(),
+                            zone,
+                        )
+                    });
                 if let (Some(coord), Some(terrain)) = (coord, self.resolved_terrain.as_ref()) {
                     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                     let ground =
@@ -608,7 +654,9 @@ impl Simulation {
                         .get(&team_id)
                         .and_then(|team| team.next_member_after(current));
                     let owner = u16::try_from(action.argument).ok().and_then(|country| {
-                        self.house_by_country_index(
+                        house_by_country_index(
+                            &self.interner,
+                            &self.houses,
                             crate::rules::ruleset::CountryIdx(country),
                             rules,
                         )
@@ -780,7 +828,7 @@ impl Simulation {
             // duration, LightningDeferment (Rules `+0x1794`), the zero cell
             // `[0x00B0E948]` and no house. Then Team+80=1 either way.
             32 => {
-                if !crate::sim::superweapon::lightning_storm::raging(self) {
+                if !crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
                     crate::sim::superweapon::lightning_storm::start(
                         self,
                         rules,
@@ -798,7 +846,7 @@ impl Simulation {
             // raging storm gets Stop `0x0053A090`'s end request. Then
             // Team+80=1 either way.
             33 => {
-                if crate::sim::superweapon::lightning_storm::raging(self) {
+                if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
                     crate::sim::superweapon::lightning_storm::request_end(
                         &mut self.lightning_storm,
                     );
@@ -1059,7 +1107,13 @@ impl Simulation {
                         && let Some(destination) =
                             rules.object_in_category(ObjectCategory::Vehicle, to)
                     {
-                        self.store_techno_type(member, destination, rules);
+                        store_techno_type(
+                            &mut self.substrate.entities,
+                            &mut self.interner,
+                            member,
+                            destination,
+                            rules,
+                        );
                     }
                 }
                 if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
@@ -1068,7 +1122,7 @@ impl Simulation {
             }
             action_id => {
                 debug_assert!(!action_is_ported(action_id, rules.ares()));
-                self.refuse_team_script_action(team_id, action_id);
+                refuse_team_script_action(&mut self.team_script_vm, team_id, action_id);
             }
         }
     }
@@ -1105,7 +1159,18 @@ impl Simulation {
             .ok()
             .and_then(|index| self.trigger_runtime.team_type_at(index))
             .and_then(|id| self.interner.get(id))
-            .and_then(|team_type| self.construct_team_unlimited(team_type, owner));
+            .and_then(|team_type| {
+                construct_team_unlimited(
+                    &self.interner,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.team_script_vm,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.trigger_runtime,
+                    team_type,
+                    owner,
+                )
+            });
         let Some(new_team) = new_team else {
             if let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
                 && team.refusal.is_none()
@@ -1169,7 +1234,12 @@ impl Simulation {
                     .map(|team| team.members().collect())
                     .unwrap_or_default();
                 for member in members {
-                    let Some(world) = self.anim_owner_coords(member) else {
+                    let Some(world) = anim_owner_coords(
+                        &self.substrate.entities,
+                        &self.terrain_objects,
+                        self.resolved_terrain.as_ref(),
+                        member,
+                    ) else {
                         continue;
                     };
                     let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
@@ -1222,15 +1292,15 @@ impl Simulation {
             team.advance_pending = true;
         }
     }
+}
 
-    /// Keep the existing first-refusal diagnostic for unported action paths.
-    fn refuse_team_script_action(&mut self, team_id: u64, action_id: i32) {
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
-            && team.refusal.is_none()
-        {
-            team.refusal = Some(TeamScriptRefusal::UnsupportedAction { action_id });
-            log::warn!("TeamClass::AI: team {team_id} stays on unported script action {action_id}");
-        }
+/// Keep the existing first-refusal diagnostic for unported action paths.
+fn refuse_team_script_action(teams: &mut TeamScriptVm, team_id: u64, action_id: i32) {
+    if let Some(team) = teams.teams.get_mut(&team_id)
+        && team.refusal.is_none()
+    {
+        team.refusal = Some(TeamScriptRefusal::UnsupportedAction { action_id });
+        log::warn!("TeamClass::AI: team {team_id} stays on unported script action {action_id}");
     }
 }
 
@@ -1289,7 +1359,7 @@ impl Simulation {
                 log::warn!("Team {team_id} script3 names invalid waypoint {waypoint}");
                 return;
             };
-            let target = self.canonical_team_cell(cell);
+            let target = canonical_team_cell(self.resolved_terrain.as_ref(), cell);
             self.team_assign_mission_target(team_id, Some(target), rules, effects);
             if !team_is_moving_outside_playfield(
                 self.playfield_bounds(),
@@ -1342,23 +1412,29 @@ impl Simulation {
                     .map_or((0, 0), |(x, y)| (x as i16, y as i16));
                 }
             }
-            let target = (cell != (0, 0)).then(|| self.canonical_team_cell(cell));
+            let target =
+                (cell != (0, 0)).then(|| canonical_team_cell(self.resolved_terrain.as_ref(), cell));
             self.team_assign_mission_target(team_id, target, rules, effects);
         }
         self.team_coordinate_move(team_id, rules, registry, effects);
     }
+}
 
-    /// Map5657A0 before a Team retains its Cell pointer. Real cells use the
-    /// selected allocation's coordinates; a miss retains its invalid request
-    /// as the Dummy token. Later virtual queries read that allocation's live
-    /// state through the shared target-coordinate owner.
-    pub(super) fn canonical_team_cell(&self, (x, y): (i16, i16)) -> TeamTarget {
-        let (x, y) = self.resolved_terrain.as_ref().map_or((x, y), |terrain| {
-            terrain.native_cell_coord(terrain.native_cell_identity((x, y)))
-        });
-        TeamTarget::Cell { x, y }
-    }
+/// Map5657A0 before a Team retains its Cell pointer. Real cells use the
+/// selected allocation's coordinates; a miss retains its invalid request
+/// as the Dummy token. Later virtual queries read that allocation's live
+/// state through the shared target-coordinate owner.
+pub(super) fn canonical_team_cell(
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    (x, y): (i16, i16),
+) -> TeamTarget {
+    let (x, y) = resolved_terrain.map_or((x, y), |terrain| {
+        terrain.native_cell_coord(terrain.native_cell_identity((x, y)))
+    });
+    TeamTarget::Cell { x, y }
+}
 
+impl Simulation {
     /// Script42 / Team6EDCA0, dispatched at6E9C15. Every member is read
     /// head first without alive/limbo/initiated filtering. A moving locomotor
     /// keeps the action pending; otherwise low16(argument<<13) is compared
@@ -1447,8 +1523,10 @@ impl Simulation {
     ) {
         // Scenario68BCE0 resolves even a missing/out-of-range waypoint to
         // CellStruct::Empty before asking the existing canonical Map owner.
-        let waypoint_target =
-            self.canonical_team_cell(self.session.waypoint_cell(waypoint).unwrap_or((0, 0)));
+        let waypoint_target = canonical_team_cell(
+            self.resolved_terrain.as_ref(),
+            self.session.waypoint_cell(waypoint).unwrap_or((0, 0)),
+        );
         if first {
             self.team_assign_mission_target(team_id, Some(waypoint_target), rules, effects);
         }
@@ -1588,7 +1666,7 @@ impl Simulation {
             };
             if !member_is_live_joined(
                 entity,
-                self.team_member_initiated(team_id, position, member),
+                team_member_initiated(&self.team_script_vm, team_id, position, member),
                 self.object_placement_scope_active(),
             ) || entity.attack_target.target().is_some()
             {
@@ -1596,13 +1674,48 @@ impl Simulation {
             }
             if entity.navigation.nav_com().is_none() {
                 let stray = team_stray(&self.team_script_vm, team_id, rules);
-                if self.team_member_distance(entity, zone) > stray.wrapping_mul(2)
+                if team_member_distance(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    entity,
+                    zone,
+                ) > stray.wrapping_mul(2)
                     && mission != MissionType::AreaGuard as i32
                 {
-                    self.team_member_queue_mission(member, MissionType::Move, rules);
+                    team_member_queue_mission(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        member,
+                        MissionType::Move,
+                        rules,
+                    );
                     self.team_member_set_destination(member, zone, rules, frame_effects);
-                    self.team_member_queue_mission(member, MissionType::Move, rules);
-                    let cell = zone.and_then(|zone| self.team_target_cell_of_coord(zone));
+                    team_member_queue_mission(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        member,
+                        MissionType::Move,
+                        rules,
+                    );
+                    let cell = zone.and_then(|zone| {
+                        team_target_cell_of_coord(
+                            &self.substrate.entities,
+                            &self.substrate.voxel_anims,
+                            &self.terrain_objects,
+                            self.resolved_terrain.as_ref(),
+                            zone,
+                        )
+                    });
                     self.team_member_set_destination(member, cell, rules, frame_effects);
                     continue;
                 }
@@ -1620,34 +1733,51 @@ impl Simulation {
                 continue;
             }
             self.substrate.team_member_clear_archive_target(member);
-            self.team_member_queue_mission_id(member, MissionId::from_raw(mission), rules);
+            team_member_queue_mission_id(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                member,
+                MissionId::from_raw(mission),
+                rules,
+            );
             self.team_member_clear_target(member, rules);
             self.team_member_set_destination(member, None, rules, frame_effects);
         }
         self.team_script_vm.restore_member_ids(members);
     }
+}
 
-    /// Whether team `team_id`'s TaskForce has an entry of an aircraft type
-    /// with `Passengers=` above 0 (6EF470), which makes actions 14 and 8 take only
-    /// aircraft as transports (`0x006ED203..0x006ED258`,
-    /// `0x006EF2BD..0x006EF323`); otherwise only vehicles. No retail
-    /// AircraftType has `Passengers=`. Reinforcement65DDAB uses this same
-    /// decision before separating its Full transport/member chains.
-    pub(super) fn team_air_transports(&self, team_id: u64, rules: &RuleSet) -> bool {
-        let vm = &self.team_script_vm;
-        vm.teams.get(&team_id).is_some_and(|team| {
-            vm.task_force_entries(team).iter().any(|entry| {
-                entry.member_type.category == ObjectCategory::Aircraft
-                    && rules
-                        .object_in_category(
-                            entry.member_type.category,
-                            self.interner.resolve(entry.member_type.id),
-                        )
-                        .is_some_and(|object| object.passengers > 0)
-            })
+/// Whether team `team_id`'s TaskForce has an entry of an aircraft type
+/// with `Passengers=` above 0 (6EF470), which makes actions 14 and 8 take only
+/// aircraft as transports (`0x006ED203..0x006ED258`,
+/// `0x006EF2BD..0x006EF323`); otherwise only vehicles. No retail
+/// AircraftType has `Passengers=`. Reinforcement65DDAB uses this same
+/// decision before separating its Full transport/member chains.
+pub(super) fn team_air_transports(
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    team_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let vm = teams;
+    vm.teams.get(&team_id).is_some_and(|team| {
+        vm.task_force_entries(team).iter().any(|entry| {
+            entry.member_type.category == ObjectCategory::Aircraft
+                && rules
+                    .object_in_category(
+                        entry.member_type.category,
+                        interner.resolve(entry.member_type.id),
+                    )
+                    .is_some_and(|object| object.passengers > 0)
         })
-    }
+    })
+}
 
+impl Simulation {
     /// Script action 14 (`0x006ED200`, `first` unread), load onto transport.
     /// The transport is the first member, in list order, whose type's
     /// `Passengers=` is above its passenger count (`+0x114`) and that is a
@@ -1673,11 +1803,12 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let transport_class = if self.team_air_transports(team_id, rules) {
-            EntityCategory::Aircraft
-        } else {
-            EntityCategory::Unit
-        };
+        let transport_class =
+            if team_air_transports(&self.interner, &self.team_script_vm, team_id, rules) {
+                EntityCategory::Aircraft
+            } else {
+                EntityCategory::Unit
+            };
         if !self.team_script_vm.teams.contains_key(&team_id) {
             return;
         }
@@ -1726,7 +1857,7 @@ impl Simulation {
                 if member == transport
                     || !member_is_live_joined(
                         entity,
-                        self.team_member_initiated(team_id, position, member),
+                        team_member_initiated(&self.team_script_vm, team_id, position, member),
                         self.object_placement_scope_active(),
                     )
                 {
@@ -1734,7 +1865,17 @@ impl Simulation {
                 }
                 waiting = true;
                 if entity.mission.effective() != MissionId::from_known(MissionType::Enter) {
-                    self.team_member_queue_mission(member, MissionType::Enter, rules);
+                    team_member_queue_mission(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        member,
+                        MissionType::Enter,
+                        rules,
+                    );
                     self.team_member_clear_target(member, rules);
                     self.team_member_set_destination(
                         member,
@@ -1849,7 +1990,7 @@ impl Simulation {
                 };
                 if !member_is_live_joined(
                     entity,
-                    self.team_member_initiated(team_id, position, member),
+                    team_member_initiated(&self.team_script_vm, team_id, position, member),
                     self.object_placement_scope_active(),
                 ) || entity.passenger_role().passenger_count() == 0
                 {
@@ -1873,14 +2014,24 @@ impl Simulation {
                 }
                 self.team_member_set_destination(member, None, rules, frame_effects);
                 self.team_member_clear_target(member, rules);
-                self.team_member_queue_mission(member, MissionType::Unload, rules);
+                team_member_queue_mission(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    member,
+                    MissionType::Unload,
+                    rules,
+                );
             }
             if !unloaded {
                 break 'walk;
             }
-            let transport_class = self
-                .team_air_transports(team_id, rules)
-                .then_some(EntityCategory::Aircraft);
+            let transport_class =
+                team_air_transports(&self.interner, &self.team_script_vm, team_id, rules)
+                    .then_some(EntityCategory::Aircraft);
             let vm = &self.team_script_vm;
             let returns = vm
                 .teams
@@ -1908,8 +2059,26 @@ impl Simulation {
                         .and_then(GameEntity::archive_target)
                         .map(TeamTarget::from);
                     self.team_member_set_destination(member, archive, rules, frame_effects);
-                    self.team_member_queue_mission(member, MissionType::Move, rules);
-                    self.team_member_commence(member, rules);
+                    team_member_queue_mission(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        member,
+                        MissionType::Move,
+                        rules,
+                    );
+                    team_member_commence(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        member,
+                        rules,
+                    );
                     self.substrate.team_member_clear_archive_target(member);
                 } else if (transport && matches!(argument, 2 | 3))
                     || (!transport && matches!(argument, 1 | 3))
@@ -1967,7 +2136,7 @@ impl Simulation {
             };
             if !member_is_live_joined(
                 entity,
-                self.team_member_initiated(team_id, position, member),
+                team_member_initiated(&self.team_script_vm, team_id, position, member),
                 self.object_placement_scope_active(),
             ) {
                 continue;
@@ -1977,7 +2146,7 @@ impl Simulation {
             };
             let unit = entity.category() == EntityCategory::Unit;
             let building = unit
-                .then(|| crate::sim::mcv_deploy::deploys_into(self, entity, rules))
+                .then(|| crate::sim::mcv_deploy::deploys_into(&self.interner, entity, rules))
                 .flatten();
             let deployer = (unit && object.is_simple_deployer)
                 || (entity.category() == EntityCategory::Infantry && object.deployer);
@@ -2009,10 +2178,30 @@ impl Simulation {
                 if placeable {
                     self.team_member_set_destination(member, None, rules, frame_effects);
                     self.team_member_clear_target(member, rules);
-                    self.team_member_queue_mission(member, MissionType::Unload, rules);
+                    team_member_queue_mission(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        member,
+                        MissionType::Unload,
+                        rules,
+                    );
                 }
             } else if deployer && !unloading {
-                self.team_member_queue_mission(member, MissionType::Unload, rules);
+                team_member_queue_mission(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    member,
+                    MissionType::Unload,
+                    rules,
+                );
             }
         }
         if deployed && let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
@@ -2082,10 +2271,10 @@ impl Simulation {
                 .as_ref()
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             // 6EFAAE/6EFAF7: preserve the shared Map/Dummy query order.
-            let [own_x, own_y, _] = self.house_base_coordinate(owner, cells.as_ref());
+            let [own_x, own_y, _] = house_base_coordinate(&self.houses, owner, cells.as_ref());
             let own = [own_x, own_y];
             let enemy = enemy.map(|enemy| {
-                let [x, y, _] = self.house_base_coordinate(enemy, cells.as_ref());
+                let [x, y, _] = house_base_coordinate(&self.houses, enemy, cells.as_ref());
                 [x, y]
             });
             let distance = if rules.ares_form() {
@@ -2138,11 +2327,11 @@ impl Simulation {
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             // 6EF7C0 precedes 6EF812; an empty enemy base returns before
             // querying the own base, including its Map/Dummy side effects.
-            let enemy = self.house_base_coordinate(enemy, cells.as_ref());
+            let enemy = house_base_coordinate(&self.houses, enemy, cells.as_ref());
             if enemy == [0, 0, 0] {
                 return None;
             }
-            let own = self.house_base_coordinate(owner, cells.as_ref());
+            let own = house_base_coordinate(&self.houses, owner, cells.as_ref());
             let distance = if rules.ares_form() {
                 argument.wrapping_add(rules.general.ai_safe_distance)
             } else {
@@ -2209,7 +2398,10 @@ impl Simulation {
             })
             .unwrap_or((0, 0));
         // Gather53/54: Map5657A0 at6EF99F/6EFC4F precedes the setter.
-        let target = self.canonical_team_cell((cell.0 as i16, cell.1 as i16));
+        let target = canonical_team_cell(
+            self.resolved_terrain.as_ref(),
+            (cell.0 as i16, cell.1 as i16),
+        );
         self.team_assign_mission_target(team_id, Some(target), rules, frame_effects);
     }
 
@@ -2236,11 +2428,36 @@ impl Simulation {
     ) {
         if first
             && let Some(leader) = self.team_leader(team_id, rules)
-            && let Some(building) = self.team_find_own_building(leader, argument)
-            && let Some(cell) = self.team_building_approach_cell(leader, building, rules)
+            && let Some(building) = team_find_own_building(
+                &self.substrate.entities,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                leader,
+                argument,
+            )
+            && let Some(cell) = team_building_approach_cell(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                leader,
+                building,
+                rules,
+            )
         {
             // TeamMoveToOwnBuilding6EE7B9 resolves the returned CellStruct.
-            let target = self.canonical_team_cell((cell.0 as i16, cell.1 as i16));
+            let target = canonical_team_cell(
+                self.resolved_terrain.as_ref(),
+                (cell.0 as i16, cell.1 as i16),
+            );
             self.team_assign_mission_target(team_id, Some(target), rules, frame_effects);
         }
         let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
@@ -2252,92 +2469,110 @@ impl Simulation {
             team.advance_pending = true;
         }
     }
+}
 
-    /// `FindOwnBuilding @ 0x006EEEA0` over the leader's house's buildings
-    /// (House `+0x68`, in order, with no liveness filter) of BuildingType
-    /// index `argument & 0xFFFF`, by mode `argument >> 16`
-    /// ([`own_building_pick`]).
-    fn team_find_own_building(&self, leader: u64, argument: i32) -> Option<u64> {
-        let index = argument & 0xFFFF;
-        let mode = (argument as u32) >> 16;
-        let leader = self.substrate.entities.get(leader)?;
-        let house =
-            crate::sim::house_state::house_state_for_owner_id(&self.houses, leader.owner())?;
-        let terrain = self.resolved_terrain.as_ref();
-        let buildings: Vec<(u64, [i32; 3])> = house
-            .base_projection()
-            .buildings()
-            .iter()
-            .filter_map(|&id| {
-                let building = self.substrate.entities.get(id)?;
-                (building.seldom.type_facts.base_plan_type_index() == index)
-                    .then(|| (id, location_xyz(building, terrain)))
-            })
-            .collect();
-        own_building_pick(
-            &buildings,
-            location_xyz(leader, terrain),
-            mode,
-            |building| self.building_threat(leader.owner(), building),
-        )
-    }
+/// `FindOwnBuilding @ 0x006EEEA0` over the leader's house's buildings
+/// (House `+0x68`, in order, with no liveness filter) of BuildingType
+/// index `argument & 0xFFFF`, by mode `argument >> 16`
+/// ([`own_building_pick`]).
+fn team_find_own_building(
+    entities: &EntityStore,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    leader: u64,
+    argument: i32,
+) -> Option<u64> {
+    let index = argument & 0xFFFF;
+    let mode = (argument as u32) >> 16;
+    let leader = entities.get(leader)?;
+    let house = crate::sim::house_state::house_state_for_owner_id(houses, leader.owner())?;
+    let terrain = resolved_terrain;
+    let buildings: Vec<(u64, [i32; 3])> = house
+        .base_projection()
+        .buildings()
+        .iter()
+        .filter_map(|&id| {
+            let building = entities.get(id)?;
+            (building.seldom.type_facts.base_plan_type_index() == index)
+                .then(|| (id, location_xyz(building, terrain)))
+        })
+        .collect();
+    own_building_pick(
+        &buildings,
+        location_xyz(leader, terrain),
+        mode,
+        |building| building_threat(entities, houses, resolved_terrain, leader.owner(), building),
+    )
+}
 
-    /// Action 58's destination (`0x006EE6A5..0x006EE7C8`): FNPC from the
-    /// building's top-left cell (Location `/256`, truncating) for the
-    /// leader's `SpeedType=` and `MovementZone=`, restricted to the leader's
-    /// zone (`GetZoneID @ 0x0056D230` at its cell and bridge), one cell wide.
-    fn team_building_approach_cell(
-        &self,
-        leader: u64,
-        building: u64,
-        rules: &RuleSet,
-    ) -> Option<(u16, u16)> {
-        let leader = self.substrate.entities.get(leader)?;
-        let object = self.object_type(leader.type_ref(), rules)?;
-        let building = self.substrate.entities.get(building)?;
-        let location = position_world_coord(&building.position);
-        let seed = (
-            i32::from((location.x / 256) as i16),
-            i32::from((location.y / 256) as i16),
-        );
-        let leader_location = position_world_coord(&leader.position);
-        let leader_cell = (
-            (leader_location.x / 256) as u16,
-            (leader_location.y / 256) as u16,
-        );
-        let terrain = self.resolved_terrain.as_ref()?;
-        let zone = self.zone_grid.as_ref()?.get_zone_id_native(
-            terrain,
-            leader_cell,
-            object.movement_zone,
-            leader.on_bridge(),
-        )?;
-        nearby_passable_cell(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            seed,
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type: object.speed_type,
-                    required_zone_id: Some(zone),
-                    movement_zone: object.movement_zone,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::SINGLE,
-            ),
-        )
-        .filter(|&cell| cell != (0, 0))
-    }
+/// Action 58's destination (`0x006EE6A5..0x006EE7C8`): FNPC from the
+/// building's top-left cell (Location `/256`, truncating) for the
+/// leader's `SpeedType=` and `MovementZone=`, restricted to the leader's
+/// zone (`GetZoneID @ 0x0056D230` at its cell and bridge), one cell wide.
+fn team_building_approach_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    leader: u64,
+    building: u64,
+    rules: &RuleSet,
+) -> Option<(u16, u16)> {
+    let leader = entities.get(leader)?;
+    let object = interner.object_type(leader.type_ref(), rules)?;
+    let building = entities.get(building)?;
+    let location = position_world_coord(&building.position);
+    let seed = (
+        i32::from((location.x / 256) as i16),
+        i32::from((location.y / 256) as i16),
+    );
+    let leader_location = position_world_coord(&leader.position);
+    let leader_cell = (
+        (leader_location.x / 256) as u16,
+        (leader_location.y / 256) as u16,
+    );
+    let terrain = resolved_terrain?;
+    let zone = zone_grid?.get_zone_id_native(
+        terrain,
+        leader_cell,
+        object.movement_zone,
+        leader.on_bridge(),
+    )?;
+    nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        seed,
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type: object.speed_type,
+                required_zone_id: Some(zone),
+                movement_zone: object.movement_zone,
+                bridge_aware_zone: false,
+            },
+            NearbyFootprint::SINGLE,
+        ),
+    )
+    .filter(|&cell| cell != (0, 0))
+}
 
+impl Simulation {
     /// `Assign_Mission_Target @ 0x006E9050`: a changed mission target
     /// releases the members that aimed or moved at the old one (Guard, then
     /// their destination and target cleared); the move target follows the
@@ -2377,7 +2612,17 @@ impl Simulation {
                         nav.same_pointer(old.target_kind().into(), self.resolved_terrain.as_ref())
                     });
                     if aimed || moving {
-                        self.team_member_queue_mission(member, MissionType::Guard, rules);
+                        team_member_queue_mission(
+                            &self.substrate.occupancy,
+                            &mut self.substrate.entities,
+                            &self.interner,
+                            &self.houses,
+                            self.resolved_terrain.as_ref(),
+                            self.session.binary_frame(),
+                            member,
+                            MissionType::Guard,
+                            rules,
+                        );
                         if moving {
                             self.team_member_set_destination(member, None, rules, frame_effects);
                         }
@@ -2572,7 +2817,8 @@ impl Simulation {
                         continue;
                     };
                     entity = joining;
-                    initiated = self.team_member_initiated(team_id, position, member);
+                    initiated =
+                        team_member_initiated(&self.team_script_vm, team_id, position, member);
                     stray = team_stray(&self.team_script_vm, team_id, rules);
                 }
                 let unload = MissionType::Unload as i32;
@@ -2600,7 +2846,14 @@ impl Simulation {
                 }
                 found = true;
                 let aircraft = entity.category() == EntityCategory::Aircraft;
-                let distance = self.team_member_distance(entity, Some(focus));
+                let distance = team_member_distance(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    entity,
+                    Some(focus),
+                );
                 let mut near = distance <= stray;
                 if near
                     && crate::sim::movement::air_movement::current_fly_height(entity, terrain) < 0
@@ -2629,8 +2882,14 @@ impl Simulation {
                 if near {
                     if entity.mission.effective() == MissionId::from_known(MissionType::Move) {
                         let still_moving = entity.navigation.nav_com().is_some_and(|nav| {
-                            self.team_member_distance(entity, Some(nav_target(nav)))
-                                > rules.general.close_enough
+                            team_member_distance(
+                                &self.substrate.entities,
+                                &self.substrate.voxel_anims,
+                                &self.terrain_objects,
+                                self.resolved_terrain.as_ref(),
+                                entity,
+                                Some(nav_target(nav)),
+                            ) > rules.general.close_enough
                                 || crate::sim::movement::motion_query::is_moving(entity)
                                     == Some(true)
                         });
@@ -2663,8 +2922,26 @@ impl Simulation {
                         entity = recalled;
                     }
                     if entity.mission.effective() != MissionId::from_known(MissionType::Move) {
-                        self.team_member_queue_mission(member, MissionType::Move, rules);
-                        self.team_member_commence(member, rules);
+                        team_member_queue_mission(
+                            &self.substrate.occupancy,
+                            &mut self.substrate.entities,
+                            &self.interner,
+                            &self.houses,
+                            self.resolved_terrain.as_ref(),
+                            self.session.binary_frame(),
+                            member,
+                            MissionType::Move,
+                            rules,
+                        );
+                        team_member_commence(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.houses,
+                            self.resolved_terrain.as_ref(),
+                            self.session.binary_frame(),
+                            member,
+                            rules,
+                        );
                         let Some(moving) = self.substrate.entities.get(member) else {
                             continue;
                         };
@@ -2776,27 +3053,29 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) -> Option<crate::sim::combat::TargetKind> {
-        let mission = self.team_quarry_mission(team_id, quarry);
+        let mission = team_quarry_mission(&self.team_script_vm, team_id, quarry);
         crate::sim::world::direct_greatest_threat(self, rules, registry, leader, mission)
     }
+}
 
-    /// What [`Self::team_quarry_threat`] asks for: `Quarry_To_Threat`'s mask
-    /// of `quarry` and the team's TeamType's `OnlyTargetHouseEnemy=`
-    /// (`+0xF7`).
-    pub(super) fn team_quarry_mission(&self, team_id: u64, quarry: i32) -> ScanMission {
-        let vm = &self.team_script_vm;
-        let only_target_house_enemy = vm
-            .teams
-            .get(&team_id)
-            .and_then(|team| team.team_type_id)
-            .and_then(|id| vm.team_type_ini.get(&id))
-            .is_some_and(|metadata| metadata.only_target_house_enemy);
-        ScanMission::Quarry {
-            mask: quarry_mask(quarry),
-            only_target_house_enemy,
-        }
+/// What [`Self::team_quarry_threat`] asks for: `Quarry_To_Threat`'s mask
+/// of `quarry` and the team's TeamType's `OnlyTargetHouseEnemy=`
+/// (`+0xF7`).
+pub(super) fn team_quarry_mission(teams: &TeamScriptVm, team_id: u64, quarry: i32) -> ScanMission {
+    let vm = teams;
+    let only_target_house_enemy = vm
+        .teams
+        .get(&team_id)
+        .and_then(|team| team.team_type_id)
+        .and_then(|id| vm.team_type_ini.get(&id))
+        .is_some_and(|metadata| metadata.only_target_house_enemy);
+    ScanMission::Quarry {
+        mask: quarry_mask(quarry),
+        only_target_house_enemy,
     }
+}
 
+impl Simulation {
     /// Script1 / Team6EC9A0, dispatched at6E9605 in the supported retail
     /// gamemd. On the first visit, Scenario68BCE0 resolves the waypoint to
     /// its canonical Cell; Cell47C5A0 may replace it with a blocking object.
@@ -2819,20 +3098,34 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         if first {
-            let target =
-                self.team_waypoint_blocker(waypoint)
-                    .map(|(target, blocker)| match blocker {
-                        Some(BlockingObject::Entity(object) | BlockingObject::Terrain(object)) => {
-                            TeamTarget::Object(object)
-                        }
-                        None => target,
-                    });
+            let target = team_waypoint_blocker(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                &self.session,
+                self.resolved_terrain.as_ref(),
+                waypoint,
+            )
+            .map(|(target, blocker)| match blocker {
+                Some(BlockingObject::Entity(object) | BlockingObject::Terrain(object)) => {
+                    TeamTarget::Object(object)
+                }
+                None => target,
+            });
             self.team_assign_mission_target(team_id, target, rules, frame_effects);
         }
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
         };
-        if team.mission_target.is_none() || self.team_out_of_ammo(team_id, rules) {
+        if team.mission_target.is_none()
+            || team_out_of_ammo(
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            )
+        {
             self.team_assign_mission_target(team_id, None, rules, frame_effects);
             if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
                 team.advance_pending = true;
@@ -2860,7 +3153,7 @@ impl Simulation {
             let target = self
                 .session
                 .waypoint_cell(waypoint)
-                .map(|cell| self.canonical_team_cell(cell));
+                .map(|cell| canonical_team_cell(self.resolved_terrain.as_ref(), cell));
             self.team_assign_mission_target(team_id, target, rules, effects);
         }
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
@@ -2901,39 +3194,45 @@ impl Simulation {
         }
         self.team_coordinate_attack(team_id, rules, effects);
     }
+}
 
-    /// Shared Scenario68BCE0 -> Cell47C5A0 selection for Script1 and59.
-    /// Structural bridge bit100 selects the native bridge blocker list;
-    /// each action owns its distinct admission of the returned object.
-    fn team_waypoint_blocker(&self, waypoint: i32) -> Option<(TeamTarget, Option<BlockingObject>)> {
-        let cell = self.session.waypoint_cell(waypoint)?;
-        let target = self.canonical_team_cell(cell);
-        let TeamTarget::Cell { x, y } = target else {
-            unreachable!("canonical_team_cell returns a Cell target")
-        };
-        let layer = self
-            .resolved_terrain
-            .as_ref()
-            .map_or(MovementLayer::Ground, |terrain| {
-                let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                if cells.flags(cells.lookup(cell)) & 0x100 != 0 {
-                    MovementLayer::Bridge
-                } else {
-                    MovementLayer::Ground
-                }
-            });
-        Some((
-            target,
-            find_blocking_object(
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                (x as u16, y as u16),
-                layer,
-            ),
-        ))
-    }
+/// Shared Scenario68BCE0 -> Cell47C5A0 selection for Script1 and59.
+/// Structural bridge bit100 selects the native bridge blocker list;
+/// each action owns its distinct admission of the returned object.
+fn team_waypoint_blocker(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    waypoint: i32,
+) -> Option<(TeamTarget, Option<BlockingObject>)> {
+    let cell = session.waypoint_cell(waypoint)?;
+    let target = canonical_team_cell(resolved_terrain, cell);
+    let TeamTarget::Cell { x, y } = target else {
+        unreachable!("canonical_team_cell returns a Cell target")
+    };
+    let layer = resolved_terrain.map_or(MovementLayer::Ground, |terrain| {
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        if cells.flags(cells.lookup(cell)) & 0x100 != 0 {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        }
+    });
+    Some((
+        target,
+        find_blocking_object(
+            occupancy,
+            entities,
+            terrain_objects,
+            (x as u16, y as u16),
+            layer,
+        ),
+    ))
+}
 
+impl Simulation {
     /// Script59 / Team6ECA70, distinct from Script1: the first waypoint
     /// query admits only a BuildingRTTI6 returned by shared Cell47C5A0.
     /// Empty ground, terrain and another Foot finish the action. Subsequent
@@ -2951,24 +3250,38 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         if first {
-            let target = self
-                .team_waypoint_blocker(waypoint)
-                .and_then(|(_, blocker)| {
-                    let Some(BlockingObject::Entity(id)) = blocker else {
-                        return None;
-                    };
-                    self.substrate
-                        .entities
-                        .get(id)
-                        .filter(|entity| entity.category() == EntityCategory::Structure)
-                        .map(|_| TeamTarget::Object(id))
-                });
+            let target = team_waypoint_blocker(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                &self.session,
+                self.resolved_terrain.as_ref(),
+                waypoint,
+            )
+            .and_then(|(_, blocker)| {
+                let Some(BlockingObject::Entity(id)) = blocker else {
+                    return None;
+                };
+                self.substrate
+                    .entities
+                    .get(id)
+                    .filter(|entity| entity.category() == EntityCategory::Structure)
+                    .map(|_| TeamTarget::Object(id))
+            });
             self.team_assign_mission_target(team_id, target, rules, effects);
         }
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
         };
-        if team.mission_target.is_some() && !self.team_out_of_ammo(team_id, rules) {
+        if team.mission_target.is_some()
+            && !team_out_of_ammo(
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            )
+        {
             self.team_coordinate_attack(team_id, rules, effects);
             return;
         }
@@ -3011,30 +3324,46 @@ impl Simulation {
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
         };
-        let finished = team.mission_target.is_none() || self.team_out_of_ammo(team_id, rules);
+        let finished = team.mission_target.is_none()
+            || team_out_of_ammo(
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            );
         if finished && let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
             team.advance_pending = true;
         }
         self.team_coordinate_attack(team_id, rules, frame_effects);
     }
+}
 
-    /// Every member carries ammunition (`Ammo=` above 0, type `+0x684`) and
-    /// has none left (`+0x2FC`, [`member_ammo`]), as a team without members
-    /// does. Actions 0 (`0x006ED17C..0x006ED19A`), 1
-    /// (`0x006ECA11..0x006ECA3E`),59 (`0x006ECAF6..0x006ECB1A`) and46
-    /// (`0x006EE396..0x006EE3BC`) walk the members from the first and stop
-    /// attacking only then.
-    fn team_out_of_ammo(&self, team_id: u64, rules: &RuleSet) -> bool {
-        self.team_script_vm.teams.get(&team_id).is_none_or(|team| {
-            team.members().all(|member| {
-                self.substrate.entities.get(member).is_some_and(|entity| {
-                    self.object_type(entity.type_ref(), rules)
-                        .is_some_and(|object| object.ammo > 0 && member_ammo(entity, object) <= 0)
-                })
+/// Every member carries ammunition (`Ammo=` above 0, type `+0x684`) and
+/// has none left (`+0x2FC`, [`member_ammo`]), as a team without members
+/// does. Actions 0 (`0x006ED17C..0x006ED19A`), 1
+/// (`0x006ECA11..0x006ECA3E`),59 (`0x006ECAF6..0x006ECB1A`) and46
+/// (`0x006EE396..0x006EE3BC`) walk the members from the first and stop
+/// attacking only then.
+fn team_out_of_ammo(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    team_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    teams.teams.get(&team_id).is_none_or(|team| {
+        team.members().all(|member| {
+            entities.get(member).is_some_and(|entity| {
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.ammo > 0 && member_ammo(entity, object) <= 0)
             })
         })
-    }
+    })
+}
 
+impl Simulation {
     /// Script action 46 (`0x006EE310`), attack enemy building: on its first
     /// frame a team with no mission target and a member takes as one the
     /// building [`Self::team_find_target_building`] picks for its first
@@ -3073,7 +3402,17 @@ impl Simulation {
             .next()
             .filter(|_| first && team.mission_target.is_none());
         if let Some(unit) = unit
-            && let Some(building) = self.team_find_target_building(team_id, unit, argument)
+            && let Some(building) = team_find_target_building(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                team_id,
+                unit,
+                argument,
+            )
         {
             self.team_assign_mission_target(
                 team_id,
@@ -3085,7 +3424,15 @@ impl Simulation {
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
         };
-        if team.mission_target.is_some() && !self.team_out_of_ammo(team_id, rules) {
+        if team.mission_target.is_some()
+            && !team_out_of_ammo(
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            )
+        {
             self.team_coordinate_attack(team_id, rules, frame_effects);
             return;
         }
@@ -3121,11 +3468,38 @@ impl Simulation {
             .filter(|_| team.mission_target.is_none());
         if let Some(unit) = unit {
             // `0x006EE411..0x006EE591`.
-            if let Some(building) = self.team_find_target_building(team_id, unit, argument) {
-                let target = self
-                    .team_building_approach_cell(unit, building, rules)
-                    //TeamMoveToBuilding6EE583 selects the Cell pointer.
-                    .map(|(x, y)| self.canonical_team_cell((x as i16, y as i16)));
+            if let Some(building) = team_find_target_building(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                team_id,
+                unit,
+                argument,
+            ) {
+                let target = team_building_approach_cell(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    self.zone_grid.as_ref(),
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    unit,
+                    building,
+                    rules,
+                )
+                //TeamMoveToBuilding6EE583 selects the Cell pointer.
+                .map(|(x, y)| {
+                    canonical_team_cell(self.resolved_terrain.as_ref(), (x as i16, y as i16))
+                });
                 self.team_assign_mission_target(team_id, target, rules, frame_effects);
             }
             // `0x006EE59A..0x006EE5A3`.
@@ -3137,86 +3511,84 @@ impl Simulation {
         }
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
     }
+}
 
-    /// `Find_Best_Target_Building @ 0x006EEBD0` as actions 46, 47 and 56 call it
-    /// (`0x006EE32B..0x006EE376`, `0x006EE411..0x006EE45D`, `0x006EFF5D..0x006EFFAF`):
-    /// `unit` is the first member for 46/47, the selected leader for 56.
-    /// BuildingType index `argument & 0xFFFF`, mode
-    /// `(argument >> 16) & 0xFFFF`, the unit's house's enemy (`+0x5600`) and
-    /// the TeamType's `OnlyTargetHouseEnemy=` (`+0xF7`), over every building
-    /// in construction order (BuildingClass::Array, [`target_building_pick`]).
-    pub(super) fn team_find_target_building(
-        &self,
-        team_id: u64,
-        unit: u64,
-        argument: i32,
-    ) -> Option<u64> {
-        let index = argument & 0xFFFF;
-        let mode = (argument as u32) >> 16;
-        let unit_entity = self.substrate.entities.get(unit)?;
-        let owner = unit_entity.owner();
-        let enemy = self
-            .houses
-            .get(&owner)
-            .and_then(|house| house.enemy_house());
-        let terrain = self.resolved_terrain.as_ref();
-        let buildings: Vec<TargetBuilding> = self
-            .substrate
-            .entities
-            .iter_sorted()
-            .filter(|(_, building)| {
-                building.category() == EntityCategory::Structure
-                    && building.seldom.type_facts.base_plan_type_index() == index
-            })
-            .map(|(id, building)| TargetBuilding {
-                id,
-                location: location_xyz(building, terrain),
-                enemy_owned: Some(building.owner()) == enemy,
-                allied: self
-                    .house_alliances
-                    .is_allied(&self.interner, owner, building.owner()),
-                passive: self
-                    .houses
-                    .get(&building.owner())
-                    .is_some_and(|house| house.multiplay_passive()),
-            })
-            .collect();
-        let vm = &self.team_script_vm;
-        let only_enemy = vm
-            .teams
-            .get(&team_id)
-            .and_then(|team| team.team_type_id)
-            .and_then(|id| vm.team_type_ini.get(&id))
-            .is_some_and(|metadata| metadata.only_target_house_enemy);
-        target_building_pick(
-            &buildings,
-            location_xyz(unit_entity, terrain),
-            mode,
-            only_enemy,
-            |building| self.building_threat(owner, building),
-        )
-    }
+/// `Find_Best_Target_Building @ 0x006EEBD0` as actions 46, 47 and 56 call it
+/// (`0x006EE32B..0x006EE376`, `0x006EE411..0x006EE45D`, `0x006EFF5D..0x006EFFAF`):
+/// `unit` is the first member for 46/47, the selected leader for 56.
+/// BuildingType index `argument & 0xFFFF`, mode
+/// `(argument >> 16) & 0xFFFF`, the unit's house's enemy (`+0x5600`) and
+/// the TeamType's `OnlyTargetHouseEnemy=` (`+0xF7`), over every building
+/// in construction order (BuildingClass::Array, [`target_building_pick`]).
+pub(super) fn team_find_target_building(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    team_id: u64,
+    unit: u64,
+    argument: i32,
+) -> Option<u64> {
+    let index = argument & 0xFFFF;
+    let mode = (argument as u32) >> 16;
+    let unit_entity = entities.get(unit)?;
+    let owner = unit_entity.owner();
+    let enemy = houses.get(&owner).and_then(|house| house.enemy_house());
+    let terrain = resolved_terrain;
+    let buildings: Vec<TargetBuilding> = entities
+        .iter_sorted()
+        .filter(|(_, building)| {
+            building.category() == EntityCategory::Structure
+                && building.seldom.type_facts.base_plan_type_index() == index
+        })
+        .map(|(id, building)| TargetBuilding {
+            id,
+            location: location_xyz(building, terrain),
+            enemy_owned: Some(building.owner()) == enemy,
+            allied: alliances.is_allied(interner, owner, building.owner()),
+            passive: houses
+                .get(&building.owner())
+                .is_some_and(|house| house.multiplay_passive()),
+        })
+        .collect();
+    let vm = teams;
+    let only_enemy = vm
+        .teams
+        .get(&team_id)
+        .and_then(|team| team.team_type_id)
+        .and_then(|id| vm.team_type_ini.get(&id))
+        .is_some_and(|metadata| metadata.only_target_house_enemy);
+    target_building_pick(
+        &buildings,
+        location_xyz(unit_entity, terrain),
+        mode,
+        only_enemy,
+        |building| building_threat(entities, houses, resolved_terrain, owner, building),
+    )
+}
 
-    /// The threat `owner`'s house map holds at the cell of `building`'s
-    /// GetCoords (vt+0x48, its foundation centre; `0x0056BCD0`), as
-    /// FindOwnBuilding and Find_Best_Target_Building score it.
-    fn building_threat(&self, owner: InternedId, building: u64) -> i32 {
-        let coords = self
-            .substrate
-            .entities
-            .get(building)
-            .map(|building| {
-                crate::sim::movement::ground_pose::object_get_coords(
-                    building,
-                    self.resolved_terrain.as_ref(),
-                )
-            })
-            .expect("a scored building is live");
-        let cell = crate::util::lepton::lepton_to_cell_packed;
-        self.house_threat_at_cell(owner, (cell(coords.x), cell(coords.y)))
-            .expect("building scoring requires its native House threat source")
-    }
+/// The threat `owner`'s house map holds at the cell of `building`'s
+/// GetCoords (vt+0x48, its foundation centre; `0x0056BCD0`), as
+/// FindOwnBuilding and Find_Best_Target_Building score it.
+fn building_threat(
+    entities: &EntityStore,
+    houses: &Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    owner: InternedId,
+    building: u64,
+) -> i32 {
+    let coords = entities
+        .get(building)
+        .map(|building| crate::sim::movement::ground_pose::object_get_coords(building, terrain))
+        .expect("a scored building is live");
+    let cell = crate::util::lepton::lepton_to_cell_packed;
+    house_threat_at_cell(houses, terrain, owner, (cell(coords.x), cell(coords.y)))
+        .expect("building scoring requires its native House threat source")
+}
 
+impl Simulation {
     /// `Coordinate_Attack @ 0x006EB490`: the team attacks its move target,
     /// which falls back to its mission target. A cell target, for a team
     /// whose leader is not an aircraft, gives way to the object blocking the
@@ -3315,7 +3687,8 @@ impl Simulation {
                         continue;
                     };
                     entity = joining;
-                    initiated = self.team_member_initiated(team_id, position, member);
+                    initiated =
+                        team_member_initiated(&self.team_script_vm, team_id, position, member);
                 }
                 if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
                     busy |= droppod && entity.lifecycle.in_limbo();
@@ -3328,7 +3701,17 @@ impl Simulation {
                         .is_some_and(|object| object.infiltrate);
                 let mission = entity.mission.effective().raw();
                 if infiltrates {
-                    self.team_member_queue_mission(member, MissionType::Capture, rules);
+                    team_member_queue_mission(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        member,
+                        MissionType::Capture,
+                        rules,
+                    );
                     self.team_member_assign_target(member, target, rules, frame_effects);
                     let Some(capturing) = self.substrate.entities.get(member) else {
                         continue;
@@ -3350,7 +3733,17 @@ impl Simulation {
                         rules,
                         frame_effects,
                     );
-                    self.team_member_queue_mission(member, MissionType::Attack, rules);
+                    team_member_queue_mission(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        member,
+                        MissionType::Attack,
+                        rules,
+                    );
                     self.team_member_clear_target(member, rules);
                     self.team_member_set_destination(member, None, rules, frame_effects);
                     let Some(attacking) = self.substrate.entities.get(member) else {

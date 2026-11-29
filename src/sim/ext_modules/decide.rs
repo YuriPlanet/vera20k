@@ -145,9 +145,13 @@ use super::{ModuleEvent, ModuleSource, techno_type};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
+use crate::sim::ext_modules::triggers::module_trigger_house;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{CanBuild, can_build};
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::trigger_difficulty;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -432,7 +436,7 @@ impl Simulation {
         shape: Option<&LinkShape<'_>>,
         area: &mut ResultArea,
     ) -> Option<Link> {
-        let difficulty = self.trigger_difficulty();
+        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
         let trigger = self.trigger_runtime.module_triggers().get(handle)?;
         if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
             return None;
@@ -449,9 +453,15 @@ impl Simulation {
         if self.ext_modules.slots[index].disabled.is_some() {
             return None;
         }
-        let house = house
-            .or(fixed_house)
-            .or_else(|| self.module_trigger_house(rules, event.subject));
+        let house = house.or(fixed_house).or_else(|| {
+            module_trigger_house(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                rules,
+                event.subject,
+            )
+        });
         if !self.module_clauses_hold(rules, source, &clauses, event, house) {
             return None;
         }
@@ -627,31 +637,34 @@ impl Simulation {
             .module_triggers_mut()
             .set_production_refusals(refusals);
     }
+}
 
-    /// Whether the latest `ProductionAllowed` step disallowed `object` to
-    /// `owner`: CanBuild's entry check (module docs). One branch without a
-    /// refusal kept.
-    pub(crate) fn module_refuses_production(
-        &self,
-        rules: &RuleSet,
-        owner: InternedId,
-        object: &ObjectType,
-    ) -> bool {
-        let triggers = self.trigger_runtime.module_triggers();
-        if !triggers.refuses_any_production() {
-            return false;
-        }
-        let (Some(house), Some(type_id)) = (
-            self.houses
-                .index_of(owner)
-                .and_then(|index| u32::try_from(index).ok()),
-            rules.type_handle(&object.id).map(|handle| handle.0),
-        ) else {
-            return false;
-        };
-        triggers.refuses_production(house, type_id)
+/// Whether the latest `ProductionAllowed` step disallowed `object` to
+/// `owner`: CanBuild's entry check (module docs). One branch without a
+/// refusal kept.
+pub(crate) fn module_refuses_production(
+    houses: &Houses,
+    trigger_runtime: &TriggerRuntime,
+    rules: &RuleSet,
+    owner: InternedId,
+    object: &ObjectType,
+) -> bool {
+    let triggers = trigger_runtime.module_triggers();
+    if !triggers.refuses_any_production() {
+        return false;
     }
+    let (Some(house), Some(type_id)) = (
+        houses
+            .index_of(owner)
+            .and_then(|index| u32::try_from(index).ok()),
+        rules.type_handle(&object.id).map(|handle| handle.0),
+    ) else {
+        return false;
+    };
+    triggers.refuses_production(house, type_id)
+}
 
+impl Simulation {
     /// `CommandAllowed` for `command` at the command receiver (module
     /// docs): one request per actor, each with `native` 1.
     pub(crate) fn module_admits_command(
@@ -662,7 +675,16 @@ impl Simulation {
         if !self.trigger_runtime.module_decides(EVENT_COMMAND_ALLOWED) {
             return CommandAdmission::Allowed;
         }
-        let Some(request) = super::orders::command_request(self, rules, command) else {
+        let Some(request) = super::orders::command_request(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            rules,
+            command,
+        ) else {
             return CommandAdmission::Allowed;
         };
         let mut allowed = Vec::with_capacity(request.actors.len());

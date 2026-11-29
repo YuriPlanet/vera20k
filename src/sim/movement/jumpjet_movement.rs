@@ -22,6 +22,8 @@ pub mod jumpjet_flight;
 use crate::sim::cell_kernel::{WorldCoordinate, cell_center};
 use crate::sim::components::DriveCoord;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::houses::Houses;
+use crate::sim::mission::authority::mission_jumpjet_move_to_completion_exact;
 use crate::sim::world::Simulation;
 use crate::sim::world::map_size_diamond;
 use crate::util::lepton::lepton_to_cell_packed;
@@ -414,7 +416,7 @@ pub(crate) fn infantry_destination_coordinate(
     entities: &crate::sim::entity_store::EntityStore,
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut crate::util::forked::Forked<crate::sim::rng::SimRng>,
+    rng: &mut crate::sim::rng::SimRng,
 ) -> Option<DriveCoord> {
     let (slot, bridge) = super::bump_crush::pick_infantry_sublocation(
         Some(terrain),
@@ -694,31 +696,57 @@ impl Simulation {
                 .entities
                 .get_mut(id)?
                 .clear_landing_for_deploy();
-            self.jumpjet_lift_ends_unload(id, rules);
+            jumpjet_lift_ends_unload(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                rules,
+            );
         }
         Some(outcome)
     }
+}
 
-    /// `Move_To`'s lift tail (`0x0054B479..0x0054B4B1`): an owner whose
-    /// current mission (`GetCurrentMission`) is Unload queues Guard with
-    /// `commence_now`, raises the queued-mission bypass `+0xB8` and commences
-    /// it once ready.
-    fn jumpjet_lift_ends_unload(&mut self, id: u64, rules: &crate::rules::ruleset::RuleSet) {
-        use crate::sim::mission::authority::LiveReadyInputProvider;
-        let unloading = self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Unload)
-        });
-        if !unloading {
-            return;
-        }
-        let now = self.session.binary_frame();
-        let _ = self.mission_jumpjet_move_to_completion_exact(
-            id,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
+/// `Move_To`'s lift tail (`0x0054B479..0x0054B4B1`): an owner whose
+/// current mission (`GetCurrentMission`) is Unload queues Guard with
+/// `commence_now`, raises the queued-mission bypass `+0xB8` and commences
+/// it once ready.
+fn jumpjet_lift_ends_unload(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    houses: &Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    use crate::sim::mission::authority::LiveReadyInputProvider;
+    let unloading = entities.get(id).is_some_and(|entity| {
+        entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Unload)
+    });
+    if !unloading {
+        return;
     }
+    let now = binary_frame;
+    let _ = mission_jumpjet_move_to_completion_exact(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        now,
+        &LiveReadyInputProvider { rules },
+    );
+}
 
+impl Simulation {
     /// [`JumpjetRuntime::stop_moving`] on a Jumpjet owner, with what follows it
     /// on the owner: a lift ends an Unload, and a failed search kills a live
     /// owner with the C4 warhead before its destination is cleared. Answers
@@ -752,7 +780,16 @@ impl Simulation {
                     if let Some(entity) = self.substrate.entities.get_mut(id) {
                         entity.clear_landing_for_deploy();
                     }
-                    self.jumpjet_lift_ends_unload(id, rules);
+                    jumpjet_lift_ends_unload(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        id,
+                        rules,
+                    );
                 }
                 true
             }
@@ -888,7 +925,7 @@ mod tests {
         occupancy: &'a OccupancyGrid,
         entities: &'a EntityStore,
         interner: &'a StringInterner,
-        rng: &'a mut Forked<SimRng>,
+        rng: &'a mut SimRng,
         fail: bool,
     }
 

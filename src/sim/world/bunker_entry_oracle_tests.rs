@@ -13,6 +13,13 @@ use crate::sim::docking::bunker_install::BunkerState;
 use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::mission::MissionType;
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
 fn retail_bunker_rules() -> Option<RuleSet> {
@@ -38,7 +45,7 @@ fn retail_bunker_rules() -> Option<RuleSet> {
 }
 
 fn advance(sim: &mut Simulation, rules: &RuleSet) {
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 33);
 }
 
@@ -48,8 +55,8 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
         return;
     };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x43C7E9);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let bunker = sim
         .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -86,18 +93,25 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
     // The snapshot owns the real contact/NavCom state during approach.
     // Reload it before any arrival, then use ordinary turns to finish.
     let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
-    let path = sim.path_grid_snapshot();
+    let path = path_grid_snapshot(&sim.path_grid);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bunker approach", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
         .sim;
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         terrain,
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );
-    restored.install_fixture_path_grid(path.as_deref());
+    install_fixture_path_grid(&mut restored.path_grid, path.as_deref());
     sim = restored;
     assert_eq!(
         sim.substrate
@@ -163,8 +177,8 @@ fn stock_tank_bunker_stop_releases_the_approach_for_another_tank() {
         return;
     };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4C75E0);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let bunker = sim
         .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -376,8 +390,8 @@ impl NativeScene {
                 &inputs["scenario"]["game_mode"],
             )),
         );
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let map = &inputs["map"];
         assert_eq!(map["allocated"], json!([32, 32]));
         assert_eq!(map["level"], 0);
@@ -411,7 +425,17 @@ impl NativeScene {
         );
         *sim.path_grid = Some(std::sync::Arc::new(path));
         *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
         let owner = sim.interner.intern("Americans");
         sim.houses
             .register(crate::sim::house_state::HouseState::new(

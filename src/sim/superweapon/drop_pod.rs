@@ -312,7 +312,16 @@ pub(crate) fn create_with_drop_pod(
     if entity.lifecycle.in_limbo() {
         return false;
     }
-    crate::sim::world::queue_and_commence(sim, id, MissionType::Guard, rules);
+    crate::sim::world::queue_and_commence(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        MissionType::Guard,
+        rules,
+    );
     true
 }
 

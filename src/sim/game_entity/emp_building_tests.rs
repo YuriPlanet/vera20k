@@ -8,6 +8,7 @@ use super::victim_tests::{emp, fire, missions, offline, rules, run, scene, spawn
 use crate::rules::ruleset::RuleSet;
 use crate::sim::mission::MissionType;
 use crate::sim::production::ProductionCategory;
+use crate::sim::world::building_operational_state;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A finished building of the player's, owned and discovered.
@@ -237,7 +238,15 @@ fn ares_emp_holds_a_psychic_sensors_reveal_until_expiry() {
     let (mut sim, grid) = scene(&rules, false);
     for house in ["Americans", "Russians"] {
         let house = sim.interner.intern(house);
-        crate::sim::superweapon::construct_house_supers(&mut sim, &rules, house, false);
+        crate::sim::superweapon::construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            &rules,
+            house,
+            false,
+        );
     }
     let americans = sim.interner.intern("Americans");
     let reveal = sim.interner.intern("PsychicRevealSpecial");
@@ -382,14 +391,34 @@ fn ares_emp_takes_a_coil_a_garrisonable_building_and_cloning_vats_offline() {
     }
     for id in victims {
         assert!(emp(&sim, id) > 0 && offline(&sim, id), "{id} is hit");
-        assert_eq!(sim.building_operational_state(id, &rules), Some(false));
+        assert_eq!(
+            building_operational_state(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.power_states,
+                sim.session.binary_frame(),
+                id,
+                &rules
+            ),
+            Some(false)
+        );
     }
     assert!(run(&mut sim, &rules, &grid, 200, |sim| victims
         .iter()
         .all(|&id| emp(sim, id) == 0)));
     for id in victims {
         assert!(!offline(&sim, id), "{id} recovers");
-        assert_eq!(sim.building_operational_state(id, &rules), Some(true));
+        assert_eq!(
+            building_operational_state(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.power_states,
+                sim.session.binary_frame(),
+                id,
+                &rules
+            ),
+            Some(true)
+        );
     }
 }
 
@@ -417,7 +446,14 @@ fn ares_emp_expiry_enables_an_unpowered_laser_fence_posts_stuff() {
     assert!(!stuff(&sim), "DisableStuff 0x452480 at the hit");
     assert!(run(&mut sim, &rules, &grid, 200, |sim| emp(sim, post) == 0));
     assert_eq!(
-        sim.building_operational_state(post, &rules),
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            post,
+            &rules
+        ),
         Some(false),
         "no power plant"
     );

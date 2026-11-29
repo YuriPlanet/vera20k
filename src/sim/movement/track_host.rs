@@ -23,6 +23,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_approach::object_crushable_by_unit;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
@@ -1144,30 +1145,27 @@ impl Simulation {
             Self::track_raw_mark_at(substrate, path_grid, resolved_terrain, id, coord, put, ares);
         }
     }
+}
 
-    /// The raw (Cell, plane) pairs whose vehicle bit
-    /// [`Self::track_apply_occupation`]`(id, family, false)` clears, read
-    /// without clearing them.
-    pub(super) fn track_occupation_cleared(
-        &self,
-        id: u64,
-        family: TrackFamily,
-    ) -> Vec<((u16, u16), MovementLayer)> {
-        let supplied = head_or_null(self.substrate.entities.get(id), family);
-        Self::track_occupation_coords(&self.substrate, id, family, supplied)
-            .into_iter()
-            .flatten()
-            .map(|coord| {
-                super::foot_mark::raw_occupation_plane(
-                    coord,
-                    false,
-                    self.resolved_terrain.as_ref(),
-                    self.path_grid.as_deref(),
-                )
-            })
-            .collect()
-    }
+/// The raw (Cell, plane) pairs whose vehicle bit
+/// [`Self::track_apply_occupation`]`(id, family, false)` clears, read
+/// without clearing them.
+pub(super) fn track_occupation_cleared(
+    substrate: &ObjectSubstrate,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    family: TrackFamily,
+) -> Vec<((u16, u16), MovementLayer)> {
+    let supplied = head_or_null(substrate.entities.get(id), family);
+    Simulation::track_occupation_coords(substrate, id, family, supplied)
+        .into_iter()
+        .flatten()
+        .map(|coord| super::foot_mark::raw_occupation_plane(coord, false, terrain, path_grid))
+        .collect()
+}
 
+impl Simulation {
     /// The coordinates Apply_Track_Occupation_Mode marks or clears for
     /// `supplied`, in its order: the RawTrack handoff point while the turn
     /// has not passed it, then `supplied`. Neither without a track or for a
@@ -1300,7 +1298,12 @@ impl Simulation {
             //4B1E6D..4B1EBB: the gate question, answer discarded.
             3 => {
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (target.0 as u16, target.1 as u16),
                     id,
                     rules,
@@ -1501,7 +1504,16 @@ impl Simulation {
         // Foot4D831A..8376 asks the active IPiggyback, whatever its class,
         // and ends it before NavQueue when its Is_Ok_To_End allows.
         // Unit saves the base return but still executes its own receiver tail.
-        let ended = self.try_end_piggyback(id, rules);
+        let ended = try_end_piggyback(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        );
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return false;
         };

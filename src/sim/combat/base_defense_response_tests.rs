@@ -295,7 +295,16 @@ fn native_response_uses_the_paid_foot_head_instead_of_navcom() {
     .unwrap();
     let native = &row["coordinate"];
     assert_eq!(
-        destination_cell(&candidate, &sim, None, &rules, &test_interner()).unwrap(),
+        destination_cell(
+            &candidate,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            None,
+            &rules,
+            &test_interner()
+        )
+        .unwrap(),
         (
             native[0].as_i64().unwrap() as i32 / 256,
             native[1].as_i64().unwrap() as i32 / 256

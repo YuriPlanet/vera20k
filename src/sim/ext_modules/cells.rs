@@ -33,6 +33,7 @@ use crate::map::resolved_terrain::{overlay_reduced_zone_type, zone_class};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::trigger_runtime::trigger_difficulty;
 
 /// The MovementZone a `Zone.<MovementZone>` property names.
 fn zone_movement_zone(name: &str) -> Option<MovementZone> {
@@ -203,15 +204,18 @@ impl Reader<'_> {
         let session = &self.sim.session;
         let value = match name {
             "Frame" => i64::from(session.binary_frame()),
-            "PlayerCount" => i64::from(crate::sim::crates::human_player_count(self.sim)),
+            "PlayerCount" => i64::from(crate::sim::crates::human_player_count(&self.sim.houses)),
             "GameSpeed" => i64::from(session.game_options().game_speed),
-            "Difficulty" => i64::from(self.sim.trigger_difficulty()),
+            "Difficulty" => i64::from(trigger_difficulty(
+                &self.sim.session,
+                &self.sim.trigger_runtime,
+            )),
             "MissionTimer" => i64::from(session.campaign_countdown_frames()),
             "MissionTimerRunning" => i64::from(session.scenario_timer_view().is_some()),
             "AmbientLight" => i64::from(session.lighting().current_ambient()),
-            "IonStormActive" => {
-                i64::from(crate::sim::superweapon::lightning_storm::raging(self.sim))
-            }
+            "IonStormActive" => i64::from(crate::sim::superweapon::lightning_storm::raging(
+                &self.sim.lightning_storm,
+            )),
             // The room switch "Allow automation" (RFC 0001 6i, 10).
             "AutomationAllowed" => i64::from(self.sim.ext_modules.automation_allowed),
             _ => return (0, Status::Unsupported),

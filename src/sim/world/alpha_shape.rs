@@ -63,8 +63,19 @@
 use super::Simulation;
 use super::substrate::ObjectKind;
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::anim_class::anim_absolute_coord;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose;
+use crate::sim::particles::ParticleSystemStore;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::world_spawn::entity_object_type;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -195,108 +206,167 @@ pub struct AlphaShapeDraw<'a> {
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn alpha_shape_slots_for_test(&self) -> Vec<(u64, [i32; 2], &str, bool, bool)> {
-        self.alpha_shapes
-            .shapes
-            .iter()
-            .map(|shape| {
-                (
-                    shape.object,
-                    shape.origin,
-                    shape.image.as_str(),
-                    shape.disabled,
-                    shape.anim_listener,
-                )
-            })
-            .collect()
+        alpha_shape_slots_for_test(&self.alpha_shapes)
     }
+}
 
-    /// GetCoords and the AlphaImage name of `object`, of `kind`, for a type
-    /// that names one. The name is read first: UpdateAlphaShape (`10009F40`)
-    /// returns before GetCoords for a type without an AlphaImage, and it runs
-    /// on every AI visit under Ares.
-    fn alpha_source<'r>(
-        &self,
-        object: u64,
-        kind: ObjectKind,
-        rules: &'r RuleSet,
-    ) -> Option<AlphaSource<'r>> {
-        let named = |image: &'r str| (!image.is_empty()).then_some(image);
-        let (image, coord) = match kind {
-            ObjectKind::Entity => {
-                let entity = self.substrate.entities.get(object)?;
-                let image = named(&entity_object_type(&self.interner, entity, rules)?.alpha_image)?;
-                let coord = ground_pose::object_get_coords(entity, self.resolved_terrain.as_ref());
-                (image, [coord.x, coord.y, coord.z])
-            }
-            // `AnimClass::GetCoords @ 0x00422BE0`: Location plus its owner's.
-            ObjectKind::Anim => {
-                let anim = self.anim(object)?;
-                let config = self
-                    .interner
-                    .anim_type_config_handle(anim.type_id(), rules)?;
-                let image = named(&rules.art().anim_config(config).alpha_image)?;
-                let coord = self.anim_absolute_coord(object)?;
-                (image, [coord.x, coord.y, coord.z])
-            }
-            // Terrain, Bullets, ParticleSystems and VoxelAnims inherit
-            // `ObjectClass::GetCoords @ 0x005F65A0`: Location (+0x9C).
-            ObjectKind::Terrain => {
-                let terrain = self.terrain_objects.get(object)?;
-                let terrain_type = rules.terrain_object_type_case_insensitive(
-                    self.interner.resolve(terrain.type_ref()),
-                )?;
-                let coord = terrain.world_coord();
-                (
-                    named(&terrain_type.alpha_image)?,
-                    [coord.x, coord.y, coord.z],
-                )
-            }
-            ObjectKind::Projectile => {
-                let bullet = self.projectiles.get(object)?;
-                let bullet_type = self
-                    .interner
-                    .projectile_type(bullet.payload().projectile_type()?, rules)?;
-                let coord = bullet.position();
-                (
-                    named(&bullet_type.alpha_image)?,
-                    [coord.x, coord.y, coord.z],
-                )
-            }
-            ObjectKind::ParticleSystem => {
-                let system = self.substrate.particle_systems.get(object)?;
-                (
-                    named(&rules.particle_system_type(system.type_id()).alpha_image)?,
-                    system.coords().to_array(),
-                )
-            }
-            ObjectKind::VoxelAnim => {
-                let piece = self.substrate.voxel_anims.get(object)?;
-                (
-                    named(&rules.find_voxel_anim_type(piece.type_id())?.alpha_image)?,
-                    piece.world_coord().to_array(),
-                )
-            }
-            // A Particle is read where its constructor reveals it
-            // ([`Self::unlimbo_particle_alpha_shape`]); Spotlights, Waves and
-            // Smudges never construct one.
-            ObjectKind::Particle
-            | ObjectKind::Spotlight
-            | ObjectKind::Wave
-            | ObjectKind::Smudge => return None,
-        };
-        Some(AlphaSource { coord, image })
-    }
+#[cfg(any(test, feature = "test-support"))]
+pub fn alpha_shape_slots_for_test(
+    alpha_shapes: &crate::sim::world::alpha_shape::AlphaShapes,
+) -> Vec<(u64, [i32; 2], &str, bool, bool)> {
+    alpha_shapes
+        .shapes
+        .iter()
+        .map(|shape| {
+            (
+                shape.object,
+                shape.origin,
+                shape.image.as_str(),
+                shape.disabled,
+                shape.anim_listener,
+            )
+        })
+        .collect()
+}
 
+/// GetCoords and the AlphaImage name of `object`, of `kind`, for a type
+/// that names one. The name is read first: UpdateAlphaShape (`10009F40`)
+/// returns before GetCoords for a type without an AlphaImage, and it runs
+/// on every AI visit under Ares.
+fn alpha_source<'r>(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    particle_systems: &ParticleSystemStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    object: u64,
+    kind: ObjectKind,
+    rules: &'r RuleSet,
+) -> Option<AlphaSource<'r>> {
+    let named = |image: &'r str| (!image.is_empty()).then_some(image);
+    let (image, coord) = match kind {
+        ObjectKind::Entity => {
+            let entity = entities.get(object)?;
+            let image = named(&entity_object_type(interner, entity, rules)?.alpha_image)?;
+            let coord = ground_pose::object_get_coords(entity, resolved_terrain);
+            (image, [coord.x, coord.y, coord.z])
+        }
+        // `AnimClass::GetCoords @ 0x00422BE0`: Location plus its owner's.
+        ObjectKind::Anim => {
+            let anim = anims.get(object)?;
+            let config = interner.anim_type_config_handle(anim.type_id(), rules)?;
+            let image = named(&rules.art().anim_config(config).alpha_image)?;
+            let coord = anim_absolute_coord(entities, anims, resolved_terrain, object)?;
+            (image, [coord.x, coord.y, coord.z])
+        }
+        // Terrain, Bullets, ParticleSystems and VoxelAnims inherit
+        // `ObjectClass::GetCoords @ 0x005F65A0`: Location (+0x9C).
+        ObjectKind::Terrain => {
+            let terrain = terrain_objects.get(object)?;
+            let terrain_type =
+                rules.terrain_object_type_case_insensitive(interner.resolve(terrain.type_ref()))?;
+            let coord = terrain.world_coord();
+            (
+                named(&terrain_type.alpha_image)?,
+                [coord.x, coord.y, coord.z],
+            )
+        }
+        ObjectKind::Projectile => {
+            let bullet = projectiles.get(object)?;
+            let bullet_type =
+                interner.projectile_type(bullet.payload().projectile_type()?, rules)?;
+            let coord = bullet.position();
+            (
+                named(&bullet_type.alpha_image)?,
+                [coord.x, coord.y, coord.z],
+            )
+        }
+        ObjectKind::ParticleSystem => {
+            let system = particle_systems.get(object)?;
+            (
+                named(&rules.particle_system_type(system.type_id()).alpha_image)?,
+                system.coords().to_array(),
+            )
+        }
+        ObjectKind::VoxelAnim => {
+            let piece = voxel_anims.get(object)?;
+            (
+                named(&rules.find_voxel_anim_type(piece.type_id())?.alpha_image)?,
+                piece.world_coord().to_array(),
+            )
+        }
+        // A Particle is read where its constructor reveals it
+        // ([`crate::sim::world::Simulation::unlimbo_particle_alpha_shape`]); Spotlights, Waves and
+        // Smudges never construct one.
+        ObjectKind::Particle | ObjectKind::Spotlight | ObjectKind::Wave | ObjectKind::Smudge => {
+            return None;
+        }
+    };
+    Some(AlphaSource { coord, image })
+}
+
+impl Simulation {
     /// The AlphaShapeClass block of `ObjectClass::Unlimbo`
     /// (`0x005F5045..0x005F5100`) for `object`, of `kind`, once its Unlimbo
     /// succeeded. The ctor's `DirtyScreenRect` has no port: the A plane
     /// redraws whenever the shape list changes.
     pub(crate) fn unlimbo_alpha_shape(&mut self, object: u64, kind: ObjectKind, rules: &RuleSet) {
-        if let Some(source) = self.alpha_source(object, kind, rules) {
-            self.construct_unlimbo_alpha_shape(object, kind, source, rules);
-        }
+        unlimbo_alpha_shape(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.particle_systems,
+            &self.interner,
+            &self.terrain_objects,
+            &self.projectiles,
+            self.resolved_terrain.as_ref(),
+            &mut self.alpha_shapes,
+            object,
+            kind,
+            rules,
+        )
     }
+}
 
+/// The AlphaShapeClass block of `ObjectClass::Unlimbo`
+/// (`0x005F5045..0x005F5100`) for `object`, of `kind`, once its Unlimbo
+/// succeeded. The ctor's `DirtyScreenRect` has no port: the A plane
+/// redraws whenever the shape list changes.
+pub(crate) fn unlimbo_alpha_shape(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    particle_systems: &ParticleSystemStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut crate::sim::world::alpha_shape::AlphaShapes,
+    object: u64,
+    kind: ObjectKind,
+    rules: &RuleSet,
+) {
+    if let Some(source) = alpha_source(
+        entities,
+        anims,
+        voxel_anims,
+        particle_systems,
+        interner,
+        terrain_objects,
+        projectiles,
+        terrain,
+        object,
+        kind,
+        rules,
+    ) {
+        construct_unlimbo_alpha_shape(alpha_shapes, object, kind, source, rules);
+    }
+}
+
+impl Simulation {
     /// [`Self::unlimbo_alpha_shape`] for a Particle its constructor
     /// (`ParticleClass::Constructor`, `0x0062BB0E`) reveals before the
     /// particle reaches its system's vector.
@@ -305,72 +375,105 @@ impl Simulation {
         particle: &crate::sim::particles::Particle,
         rules: &RuleSet,
     ) {
-        let image = rules.particle_type(particle.type_id()).alpha_image.as_str();
-        if image.is_empty() {
-            return;
-        }
-        let source = AlphaSource {
-            coord: particle.coords().to_array(),
-            image,
-        };
-        self.construct_unlimbo_alpha_shape(
-            particle.stable_id(),
-            ObjectKind::Particle,
-            source,
-            rules,
-        );
+        unlimbo_particle_alpha_shape(&mut self.alpha_shapes, particle, rules)
     }
+}
 
-    fn construct_unlimbo_alpha_shape(
-        &mut self,
-        object: u64,
-        kind: ObjectKind,
-        source: AlphaSource<'_>,
-        rules: &RuleSet,
-    ) {
-        // Unlimbo refuses 0,0,0 before its glow block (`0x005F4ECD`), for
-        // every kind.
-        if source.coord == [0, 0, 0] {
-            return;
-        }
-        let Some(image) = rules.alpha_image(source.image) else {
-            return;
-        };
-        let [x, y] = Self::alpha_screen(source.coord);
-        let [width, height] = image.canvas();
-        self.alpha_shapes.construct(
-            object,
-            [x - width / 2, y - height / 2],
-            source.image,
-            rules.ares() && kind == ObjectKind::Anim,
-            rules.ares(),
-        );
+/// [`Self::unlimbo_alpha_shape`] for a Particle its constructor
+/// (`ParticleClass::Constructor`, `0x0062BB0E`) reveals before the
+/// particle reaches its system's vector.
+pub(crate) fn unlimbo_particle_alpha_shape(
+    alpha_shapes: &mut crate::sim::world::alpha_shape::AlphaShapes,
+    particle: &crate::sim::particles::Particle,
+    rules: &RuleSet,
+) {
+    let image = rules.particle_type(particle.type_id()).alpha_image.as_str();
+    if image.is_empty() {
+        return;
     }
+    let source = AlphaSource {
+        coord: particle.coords().to_array(),
+        image,
+    };
+    construct_unlimbo_alpha_shape(
+        alpha_shapes,
+        particle.stable_id(),
+        ObjectKind::Particle,
+        source,
+        rules,
+    );
+}
 
+fn construct_unlimbo_alpha_shape(
+    alpha_shapes: &mut crate::sim::world::alpha_shape::AlphaShapes,
+    object: u64,
+    kind: ObjectKind,
+    source: AlphaSource<'_>,
+    rules: &RuleSet,
+) {
+    // Unlimbo refuses 0,0,0 before its glow block (`0x005F4ECD`), for
+    // every kind.
+    if source.coord == [0, 0, 0] {
+        return;
+    }
+    let Some(image) = rules.alpha_image(source.image) else {
+        return;
+    };
+    let [x, y] = crate::sim::world::Simulation::alpha_screen(source.coord);
+    let [width, height] = image.canvas();
+    alpha_shapes.construct(
+        object,
+        [x - width / 2, y - height / 2],
+        source.image,
+        rules.ares() && kind == ObjectKind::Anim,
+        rules.ares(),
+    );
+}
+
+impl Simulation {
     /// `CoordsToClient2` plus ViewOrigin: GetCoords in absolute tactical
     /// pixels.
     fn alpha_screen([x, y, z]: [i32; 3]) -> [i32; 2] {
         let (x, y) = crate::util::lepton::absolute_leptons_to_screen(x, y, z);
         [x as i32, y as i32]
     }
+}
 
-    /// Ares `ObjectClass_DTOR` (hook `0x005F3D65`, `Ares.dll 100476E0`):
-    /// destroying an object deletes its glow at once, whether or not its
-    /// UnInit disabled it. Stock leaves the shape to PurgeDisabled.
-    pub(crate) fn delete_alpha_shape(&mut self, object: u64, rules: &RuleSet) {
-        if rules.ares() {
-            self.alpha_shapes.delete(object);
-        }
+/// Ares `ObjectClass_DTOR` (hook `0x005F3D65`, `Ares.dll 100476E0`):
+/// destroying an object deletes its glow at once, whether or not its
+/// UnInit disabled it. Stock leaves the shape to PurgeDisabled.
+pub(crate) fn delete_alpha_shape(
+    alpha_shapes: &mut crate::sim::world::alpha_shape::AlphaShapes,
+    object: u64,
+    rules: &RuleSet,
+) {
+    if rules.ares() {
+        alpha_shapes.delete(object);
     }
+}
 
+impl Simulation {
     /// [`Self::delete_alpha_shape`] for an Anim destroyed outside the common
     /// destructor: a scalar slot delete, or the local list's drain. Only Ares
     /// puts an Anim's shape on the Anim listeners, so that flag stands for
     /// the Ares switch here.
     pub(crate) fn delete_anim_alpha_shape(&mut self, anim: u64) {
-        self.alpha_shapes.anim_destroyed(anim);
+        delete_anim_alpha_shape(&mut self.alpha_shapes, anim)
     }
+}
 
+/// [`Self::delete_alpha_shape`] for an Anim destroyed outside the common
+/// destructor: a scalar slot delete, or the local list's drain. Only Ares
+/// puts an Anim's shape on the Anim listeners, so that flag stands for
+/// the Ares switch here.
+pub(crate) fn delete_anim_alpha_shape(
+    alpha_shapes: &mut crate::sim::world::alpha_shape::AlphaShapes,
+    anim: u64,
+) {
+    alpha_shapes.anim_destroyed(anim);
+}
+
+impl Simulation {
     /// Ares 3.0 `AlphaShapeExt::UpdateAlphaShape` (`Ares.dll 10009F40`), at
     /// the head of `ObjectClass::AI @ 0x005F3E70` (hook
     /// `ObjectClass_Update_AlphaLight`, `10047730`) for Technos, Terrain and
@@ -388,83 +491,169 @@ impl Simulation {
     /// The dirty rects it marks (around the shape, and around a moving
     /// Foot's last cell) serve gamemd's partial redraw and have no port.
     pub(crate) fn update_alpha_shape(&mut self, object: u64, kind: ObjectKind, rules: &RuleSet) {
-        let Some(source) = self.alpha_source(object, kind, rules) else {
-            return;
-        };
-        let Some(image) = rules.alpha_image(source.image) else {
-            return;
-        };
-        if self.alpha_shape_withheld(object, kind, rules) {
-            self.alpha_shapes.delete(object);
-            return;
-        }
-        if self.session.binary_frame() % 2 == 0 {
-            return;
-        }
-        let [x, y] = Self::alpha_screen(source.coord);
-        let [width, height] = image.canvas();
-        self.alpha_shapes.construct(
+        update_alpha_shape(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.particle_systems,
+            &self.interner,
+            &self.terrain_objects,
+            &self.projectiles,
+            self.resolved_terrain.as_ref(),
+            &self.power_states,
+            &mut self.alpha_shapes,
+            self.session.binary_frame(),
             object,
-            [x - (width + 1) / 2, y - (height + 1) / 2],
-            source.image,
-            kind == ObjectKind::Anim,
-            true,
-        );
+            kind,
+            rules,
+        )
     }
+}
 
-    /// UpdateAlphaShape's removal test (`10009F40` at `0x1000A09E..0x1000A145`):
-    /// the object is in Limbo (`+0x81`), or it is a Techno that is
-    /// deactivated (`+0x1C8`), cloaked (CloakState `+0x220` = 2), deeper than
-    /// 10 leptons below the ground (GetHeight vt+0x1C8), disguised (vt+0xC4,
-    /// the `+0x1D8` flag) as a TerrainType (GetDisguise(1) vt+0xCC, the
-    /// `+0x518` type of a Unit or Infantry), or a Building outside
-    /// Construction (vt+0x184 not `0x12`) that is not operational
-    /// (`BuildingClass::Is_Operational_For_Output` vt+0x350, `0x004555D0`).
-    ///
-    /// Only a Techno's Limbo is read: the other kinds run their AI only from
-    /// Logic, which Limbo leaves. RESIDUAL: a destroyed local Anim keeps its
-    /// local-list visit until the frame's drain, so under Ares that visit can
-    /// make its glow again; the drain deletes it before any draw.
-    fn alpha_shape_withheld(&self, object: u64, kind: ObjectKind, rules: &RuleSet) -> bool {
-        if kind != ObjectKind::Entity {
-            return false;
-        }
-        let Some(entity) = self.substrate.entities.get(object) else {
-            return false;
-        };
-        if entity.in_limbo()
-            || entity.deactivated.is_offline()
-            || entity
-                .cloak
-                .as_ref()
-                .is_some_and(|cloak| cloak.state() == 2)
-            || crate::sim::movement::air_movement::current_fly_height(
-                entity,
-                self.resolved_terrain.as_ref(),
-            ) < -10
-        {
-            return true;
-        }
-        let disguised_as_terrain = matches!(
-            entity.category(),
-            EntityCategory::Unit | EntityCategory::Infantry
-        ) && entity
-            .seldom
-            .disguise
+/// Ares 3.0 `AlphaShapeExt::UpdateAlphaShape` (`Ares.dll 10009F40`), at
+/// the head of `ObjectClass::AI @ 0x005F3E70` (hook
+/// `ObjectClass_Update_AlphaLight`, `10047730`) for Technos, Terrain and
+/// Bullets, and in `AnimClass::AI` (`AnimClass_Update_AlphaLight`,
+/// `0x00423B0B`, `100476C0`; a flaming guy's reaches ObjectClass::AI at
+/// `0x00423B1E` instead). For an object whose type's AlphaImage loaded:
+/// - while it is withheld ([`Self::alpha_shape_withheld`]) its shape is
+///   deleted;
+/// - otherwise, on an odd frame (`[0x00A8ED84] & 1`), a new shape is made
+///   at its current GetCoords less `(size + 1) / 2`, replacing the old
+///   one at the end of the vector (`AlphaShapeClass_CTOR`). This also
+///   gives a glow back once an object stops being withheld. An even frame
+///   leaves the shape where it is.
+///
+/// The dirty rects it marks (around the shape, and around a moving
+/// Foot's last cell) serve gamemd's partial redraw and have no port.
+pub(crate) fn update_alpha_shape(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    particle_systems: &ParticleSystemStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    alpha_shapes: &mut crate::sim::world::alpha_shape::AlphaShapes,
+    binary_frame: u32,
+    object: u64,
+    kind: ObjectKind,
+    rules: &RuleSet,
+) {
+    let Some(source) = alpha_source(
+        entities,
+        anims,
+        voxel_anims,
+        particle_systems,
+        interner,
+        terrain_objects,
+        projectiles,
+        terrain,
+        object,
+        kind,
+        rules,
+    ) else {
+        return;
+    };
+    let Some(image) = rules.alpha_image(source.image) else {
+        return;
+    };
+    if alpha_shape_withheld(
+        entities,
+        interner,
+        terrain,
+        power_states,
+        binary_frame,
+        object,
+        kind,
+        rules,
+    ) {
+        alpha_shapes.delete(object);
+        return;
+    }
+    if binary_frame % 2 == 0 {
+        return;
+    }
+    let [x, y] = crate::sim::world::Simulation::alpha_screen(source.coord);
+    let [width, height] = image.canvas();
+    alpha_shapes.construct(
+        object,
+        [x - (width + 1) / 2, y - (height + 1) / 2],
+        source.image,
+        kind == ObjectKind::Anim,
+        true,
+    );
+}
+
+/// UpdateAlphaShape's removal test (`10009F40` at `0x1000A09E..0x1000A145`):
+/// the object is in Limbo (`+0x81`), or it is a Techno that is
+/// deactivated (`+0x1C8`), cloaked (CloakState `+0x220` = 2), deeper than
+/// 10 leptons below the ground (GetHeight vt+0x1C8), disguised (vt+0xC4,
+/// the `+0x1D8` flag) as a TerrainType (GetDisguise(1) vt+0xCC, the
+/// `+0x518` type of a Unit or Infantry), or a Building outside
+/// Construction (vt+0x184 not `0x12`) that is not operational
+/// (`BuildingClass::Is_Operational_For_Output` vt+0x350, `0x004555D0`).
+///
+/// Only a Techno's Limbo is read: the other kinds run their AI only from
+/// Logic, which Limbo leaves. RESIDUAL: a destroyed local Anim keeps its
+/// local-list visit until the frame's drain, so under Ares that visit can
+/// make its glow again; the drain deletes it before any draw.
+fn alpha_shape_withheld(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    object: u64,
+    kind: ObjectKind,
+    rules: &RuleSet,
+) -> bool {
+    if kind != ObjectKind::Entity {
+        return false;
+    }
+    let Some(entity) = entities.get(object) else {
+        return false;
+    };
+    if entity.in_limbo()
+        || entity.deactivated.is_offline()
+        || entity
+            .cloak
             .as_ref()
-            .filter(|disguise| disguise.is_disguised())
-            .and_then(|disguise| disguise.type_id())
-            .is_some_and(|disguise| {
-                rules
-                    .terrain_object_type_case_insensitive(self.interner.resolve(disguise))
-                    .is_some()
-            });
-        disguised_as_terrain
-            || (entity.category() == EntityCategory::Structure
-                && entity.mission.effective().raw() != 0x12
-                && self.building_operational_state(object, rules) == Some(false))
+            .is_some_and(|cloak| cloak.state() == 2)
+        || crate::sim::movement::air_movement::current_fly_height(entity, terrain) < -10
+    {
+        return true;
     }
+    let disguised_as_terrain = matches!(
+        entity.category(),
+        EntityCategory::Unit | EntityCategory::Infantry
+    ) && entity
+        .seldom
+        .disguise
+        .as_ref()
+        .filter(|disguise| disguise.is_disguised())
+        .and_then(|disguise| disguise.type_id())
+        .is_some_and(|disguise| {
+            rules
+                .terrain_object_type_case_insensitive(interner.resolve(disguise))
+                .is_some()
+        });
+    disguised_as_terrain
+        || (entity.category() == EntityCategory::Structure
+            && entity.mission.effective().raw() != 0x12
+            && building_operational_state(
+                entities,
+                interner,
+                power_states,
+                binary_frame,
+                object,
+                rules,
+            ) == Some(false))
+}
 
+impl Simulation {
     /// The glows the A plane draws, in vector order.
     ///
     /// Stock `DrawAll_NoMask @ 0x00421350` draws every shape, disabled ones
@@ -490,55 +679,91 @@ impl Simulation {
         &'a self,
         rules: &'a RuleSet,
     ) -> impl Iterator<Item = AlphaShapeDraw<'a>> + 'a {
-        let ares = rules.ares();
-        let frame = self.session.binary_frame();
-        self.alpha_shapes.shapes.iter().filter_map(move |shape| {
-            let mut draw = AlphaShapeDraw {
-                origin: shape.origin,
-                image: &shape.image,
-                frame: 0,
-            };
-            if !ares {
-                return Some(draw);
-            }
-            if shape.disabled {
+        alpha_shape_draws(
+            &self.substrate.entities,
+            &self.interner,
+            &self.alpha_shapes,
+            self.session.binary_frame(),
+            rules,
+        )
+    }
+}
+
+/// The glows the A plane draws, in vector order.
+///
+/// Stock `DrawAll_NoMask @ 0x00421350` draws every shape, disabled ones
+/// too until the purge, with frame 0. With Ares the
+/// `TacticalClass_UpdateAlphasInRectangle_ShouldDraw` hook (`0x00421371`,
+/// `Ares.dll 100477D0`; `AlphaLightClass_UpdateScreen_ShouldDraw`
+/// `0x00420F75`, `10047470`, for the masked redraw) skips a disabled shape
+/// and a Techno's whose VisualCharacter (vt+0x68) for (1, its owner) is
+/// not Normal or whose `+0x1D8` disguise flag is up (`100445B0`), and the
+/// Header and Body hooks (`0x0042146E`/`0x0042152C`, and
+/// `0x004210AC`/`0x004211AC`) draw a Techno's PrimaryFacing frame
+/// ([`AlphaImage::facing_frame`]).
+///
+/// So under Ares an `InvisibleInGame=yes` building the player does not
+/// own draws no glow: BuildingType ReadINI (`0x00460E09`) sets its
+/// Invisible byte (`+0xC9A`), and `TechnoClass::VisualCharacter @
+/// 0x00703860` answers Hidden for an Invisible type unless `+0x41A`
+/// (owned by the player) is set. No retail type has both: the one retail
+/// AlphaImage, `[TSTLAMP]`'s `ALPHATST`, is on a visible lamp.
+///
+/// [`AlphaImage::facing_frame`]: crate::rules::alpha_image_assets::AlphaImage::facing_frame
+pub fn alpha_shape_draws<'a>(
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    alpha_shapes: &'a crate::sim::world::alpha_shape::AlphaShapes,
+    binary_frame: u32,
+    rules: &'a RuleSet,
+) -> impl Iterator<Item = AlphaShapeDraw<'a>> + 'a {
+    let ares = rules.ares();
+    let frame = binary_frame;
+    alpha_shapes.shapes.iter().filter_map(move |shape| {
+        let mut draw = AlphaShapeDraw {
+            origin: shape.origin,
+            image: &shape.image,
+            frame: 0,
+        };
+        if !ares {
+            return Some(draw);
+        }
+        if shape.disabled {
+            return None;
+        }
+        if let Some(techno) = entities.get(shape.object) {
+            let object = entity_object_type(interner, techno, rules);
+            let cloaking_stages = object.map_or(rules.general.cloaking_stages, |object| {
+                object.cloaking_stages(rules.general.cloaking_stages)
+            });
+            let invisible = object.is_some_and(|object| {
+                object.invisible
+                    || (techno.category() == EntityCategory::Structure && object.invisible_in_game)
+            });
+            // A forced query's zero answer reads neither of the sensor
+            // inputs.
+            let character = techno.visual_character(
+                cloaking_stages,
+                invisible,
+                techno.seldom.discovery.owned_by_current_house(),
+                crate::sim::cloak_disguise::VisualCharacterQuery::sensor(true, false, false),
+            );
+            let disguised = techno
+                .seldom
+                .disguise
+                .as_ref()
+                .is_some_and(|disguise| disguise.is_disguised());
+            if character != 0 || disguised {
                 return None;
             }
-            if let Some(techno) = self.substrate.entities.get(shape.object) {
-                let object = entity_object_type(&self.interner, techno, rules);
-                let cloaking_stages = object.map_or(rules.general.cloaking_stages, |object| {
-                    object.cloaking_stages(rules.general.cloaking_stages)
-                });
-                let invisible = object.is_some_and(|object| {
-                    object.invisible
-                        || (techno.category() == EntityCategory::Structure
-                            && object.invisible_in_game)
-                });
-                // A forced query's zero answer reads neither of the sensor
-                // inputs.
-                let character = techno.visual_character(
-                    cloaking_stages,
-                    invisible,
-                    techno.seldom.discovery.owned_by_current_house(),
-                    crate::sim::cloak_disguise::VisualCharacterQuery::sensor(true, false, false),
-                );
-                let disguised = techno
-                    .seldom
-                    .disguise
-                    .as_ref()
-                    .is_some_and(|disguise| disguise.is_disguised());
-                if character != 0 || disguised {
-                    return None;
-                }
-                // The frame picker (Ares.dll `0x100431A0`) reads PrimaryFacing
-                // through Ares' own FacingClass::Current (`0x10009CC0`).
-                draw.frame = rules.alpha_image(&shape.image).map_or(0, |image| {
-                    image.facing_frame(techno.body_facing_current_ares(frame))
-                });
-            }
-            Some(draw)
-        })
-    }
+            // The frame picker (Ares.dll `0x100431A0`) reads PrimaryFacing
+            // through Ares' own FacingClass::Current (`0x10009CC0`).
+            draw.frame = rules.alpha_image(&shape.image).map_or(0, |image| {
+                image.facing_frame(techno.body_facing_current_ares(frame))
+            });
+        }
+        Some(draw)
+    })
 }
 
 #[cfg(all(test, tests_sim_world_a_b))]

@@ -57,17 +57,22 @@ use super::world_receiver::{
     ReceiverRun, apply_area_damage_in_run_with_target, commit_entities, commit_projectiles,
 };
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::phobos_crit::{AffectedTarget, PhobosAbilityFlags};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::combat::veterancy::{VeterancyRank, has_weapon_ability};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
     ProjectileTarget,
 };
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::Simulation;
 
 /// The per-detonation crit state `WarheadTypeExt::Detonate` sets before its
@@ -112,7 +117,13 @@ pub(crate) fn detonate(
             .get(source_id)
             .map(|source| source.owner())
     });
-    let chance = get_crit_chance(world, rules, warhead, source_id);
+    let chance = get_crit_chance(
+        &world.substrate.entities,
+        &world.interner,
+        rules,
+        warhead,
+        source_id,
+    );
     // `PossibleCellSpreadDetonate`, of which VERA reads the AttachEffect lists.
     let attach = !warhead.attach_effect.is_empty();
     if !(attach || chance > 0.0) {
@@ -150,7 +161,14 @@ pub(crate) fn detonate(
     }
     let invoker = (source_id != 0).then_some(source_id);
     let mut active = false;
-    for target_id in detonation_targets(world, warhead, impact, intended_target, receivers) {
+    for target_id in detonation_targets(
+        &world.substrate.entities,
+        world.resolved_terrain.as_ref(),
+        warhead,
+        impact,
+        intended_target,
+        receivers,
+    ) {
         if !can_detonate_on(world, rules, warhead, house, target_id) {
             continue;
         }
@@ -211,7 +229,14 @@ fn can_detonate_on(
     if !crate::sim::shield::can_target_house(warhead, house, target.owner(), world) {
         return false;
     }
-    can_affect_target(world, rules, warhead, target)
+    can_affect_target(
+        &world.interner,
+        &world.session,
+        world.resolved_terrain.as_ref(),
+        rules,
+        warhead,
+        target,
+    )
 }
 
 /// `WarheadTypeExt::CanAffectTarget` (`WarheadType/Body.cpp:37..57`) past
@@ -221,7 +246,9 @@ fn can_detonate_on(
 /// without it `GetTotalDamage(100, WH, armor, 0) / 100`.
 #[cfg(feature = "phobos")]
 fn can_affect_target(
-    world: &Simulation,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     warhead: &WarheadType,
     target: &crate::sim::game_entity::GameEntity,
@@ -231,13 +258,13 @@ fn can_affect_target(
     }
     let in_air = crate::sim::movement::air_movement::is_high_flying(
         target,
-        world.resolved_terrain.as_ref(),
-        Some((rules, &world.interner)),
+        terrain,
+        Some((rules, interner)),
     );
     if (in_air && !warhead.affects_air) || (!in_air && !warhead.affects_ground) {
         return false;
     }
-    let Some(target_type) = world.interner.object_type(target.type_ref(), rules) else {
+    let Some(target_type) = interner.object_type(target.type_ref(), rules) else {
         return false;
     };
     let armor = crate::sim::shield::warhead_versus_armor(target, rules, warhead, target_type);
@@ -251,7 +278,7 @@ fn can_affect_target(
             warhead.percent_at_max_f64,
             verses,
             0,
-            world.session.no_damage(),
+            session.no_damage(),
             rules.combat_damage.max_damage,
         ) != 0
     }
@@ -265,7 +292,8 @@ fn can_affect_target(
 /// warhead: the multiplier on the chance, the extra beside the effects'.
 #[cfg(feature = "phobos")]
 fn get_crit_chance(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     warhead: &WarheadType,
     owner_id: u64,
@@ -277,10 +305,10 @@ fn get_crit_chance(
     if owner_id == 0 {
         return chance;
     }
-    let Some(owner) = world.substrate.entities.get(owner_id) else {
+    let Some(owner) = entities.get(owner_id) else {
         return chance;
     };
-    let Some(object) = world.interner.object_type(owner.type_ref(), rules) else {
+    let Some(object) = interner.object_type(owner.type_ref(), rules) else {
         return chance;
     };
     let rank = owner.veterancy.rank_kind();
@@ -509,7 +537,7 @@ fn crit_effects(
     if crit.extra_damage_apply_firepower_mult(globals)
         && let Some(owner) = world.substrate.entities.get(source_id)
     {
-        let firepower = current_firepower_multiplier(world, rules, owner);
+        let firepower = current_firepower_multiplier(&world.interner, &world.houses, rules, owner);
         damage = crate::sim::attach_effect::scale_i32(damage, firepower);
     }
 
@@ -593,7 +621,8 @@ fn crit_effects(
 /// occupiable building's `OccupyDamageMultiplier=`.
 #[cfg(feature = "phobos")]
 fn current_firepower_multiplier(
-    world: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
 ) -> f64 {
@@ -601,11 +630,10 @@ fn current_firepower_multiplier(
     use crate::util::native_x87::NativeF64Bits;
     let f64_bits = |bits: NativeF64Bits| f64::from_bits(bits.bits());
     let mut multiplier = f64_bits(entity.firepower_multiplier());
-    multiplier *= world
-        .houses
+    multiplier *= houses
         .get(&entity.owner())
         .map_or(1.0, |house| f64_bits(house.firepower_bias()));
-    if let Some(object) = world.interner.object_type(entity.type_ref(), rules) {
+    if let Some(object) = interner.object_type(entity.type_ref(), rules) {
         if has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Firepower) {
             multiplier *= rules.general.veteran_combat;
         }
@@ -716,7 +744,8 @@ fn spawn_anim_at_coord(
 /// within 64 leptons of the impact (Ares' quarter-cell tolerance).
 #[cfg(feature = "phobos")]
 fn detonation_targets(
-    world: &Simulation,
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     warhead: &WarheadType,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
@@ -733,11 +762,8 @@ fn detonation_targets(
     }
     intended_target
         .filter(|&id| {
-            world.substrate.entities.get(id).is_some_and(|target| {
-                let coords = crate::sim::movement::ground_pose::object_get_coords(
-                    target,
-                    world.resolved_terrain.as_ref(),
-                );
+            entities.get(id).is_some_and(|target| {
+                let coords = crate::sim::movement::ground_pose::object_get_coords(target, terrain);
                 let dx = i64::from(impact.x) - i64::from(coords.x);
                 let dy = i64::from(impact.y) - i64::from(coords.y);
                 let dz = i64::from(impact.z) - i64::from(coords.z);

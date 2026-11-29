@@ -54,7 +54,11 @@ fn extended_ifv_selects_weapon_model_and_normal_elite_muzzle() {
             name
         );
         let fire = crate::sim::combat::fire_coord::fire_coordinate(
-            &world,
+            world.entities(),
+            world.interner(),
+            world.terrain_objects(),
+            world.resolved_terrain(),
+            world.session().binary_frame(),
             &rules,
             &source,
             object,

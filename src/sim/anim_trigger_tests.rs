@@ -8,8 +8,11 @@ use crate::map::waypoints::Waypoint;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{NativeRulesRegistryState, process_native_rules_cold_start};
 use crate::rules::retail_ini_fixture::retail_rules_and_art;
+use crate::sim::anim_class::lifecycle::anim_display_layer;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -153,7 +156,7 @@ fn rules_for_history(retail: &IniFile, physical_art: &IniFile, row: &Value) -> R
 
 fn simulation_for_history(rules: &RuleSet, row: &Value) -> Simulation {
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     let x = row["input"]["cell"][0].as_i64().unwrap() as u16;
@@ -174,7 +177,7 @@ fn simulation_for_history(rules: &RuleSet, row: &Value) -> Simulation {
     // The original fixture supplies Scenario+214=1000. Reserve the same
     // prefix through the existing cursor; stable IDs remain independent.
     for _ in 0..1000 {
-        sim.next_native_runtime_id();
+        next_native_runtime_id(&mut sim.native_unique_ids);
     }
     sim
 }
@@ -283,7 +286,7 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
         assert_state(&sim, id, &row["initial"], label);
         assert_sound_calls(&rules, &sim, &row["constructor_calls"], label);
         assert_eq!(
-            sim.anim_display_layer(id, &rules),
+            anim_display_layer(&sim.substrate.anims, &sim.interner, id, &rules),
             Some(crate::sim::world::display_layers::DisplayLayer::TOP)
         );
         sim.sound_events.clear_for_test();

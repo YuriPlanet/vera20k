@@ -12,6 +12,8 @@ use crate::rules::terrain_rules::SpeedCostProfile;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::house_state::HouseState;
 use crate::sim::miner::{CargoBale, MinerKind, MinerState, ResourceType};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -21,6 +23,12 @@ use crate::sim::pathfinding::zone_hierarchy::{
 };
 use crate::sim::rng::SimRngLogicalState;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::rebuild_zone_grid;
+use crate::sim::world::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 
 const GRID_SIZE: u16 = 64;
@@ -105,7 +113,7 @@ fn outbound_contract_oracle() -> OutboundContractOracle {
 
 fn production_sim(seed: u64, oracle: &OutboundContractOracle) -> Simulation {
     let mut sim = Simulation::with_seed(seed);
-    sim.intern_rule_type_ids(&oracle.rules);
+    intern_rule_type_ids(&mut sim.interner, &oracle.rules);
     sim.resolve_type_handles(&oracle.rules);
     sim
 }
@@ -193,7 +201,15 @@ fn install_world(
     // destination search read.
     *sim.path_grid = Some(std::sync::Arc::new(grid.clone()));
     if install_zones {
-        sim.rebuild_zone_grid(grid);
+        rebuild_zone_grid(
+            sim.playfield_bounds(),
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            grid,
+        );
         assert!(sim.zone_grid.is_some());
     } else {
         *sim.zone_grid = None;
@@ -313,7 +329,10 @@ fn spawn_inert_dock_instance(sim: &mut Simulation) {
         INERT_DOCK_ID,
     );
     if sim.next_stable_object_id() <= INERT_DOCK_ID {
-        sim.set_next_stable_object_id_for_test(INERT_DOCK_ID + 1);
+        set_next_stable_object_id_for_test(
+            &mut sim.substrate.next_stable_object_id,
+            INERT_DOCK_ID + 1,
+        );
     }
 }
 
@@ -525,7 +544,7 @@ fn production_stock_miners_use_drive_command_for_adjacent_ore() {
         spawn_inert_dock_instance(&mut sim);
         let start_position = position_tuple(&sim, entity_id);
         arm_search(&mut sim, entity_id);
-        let rng_before_search = sim.rng_state();
+        let rng_before_search = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         // The scan sets the destination inside its OWN dispatch and then falls
         // into the default Rate epilogue, so the drive command and exactly one
         // RandomRanged(0,2) both belong to the scan dispatch — not to a later one.
@@ -533,7 +552,7 @@ fn production_stock_miners_use_drive_command_for_adjacent_ore() {
 
         advance(&mut sim, &oracle, &grid);
 
-        let rng_after_search = sim.rng_state();
+        let rng_after_search = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(
             rng_after_search.scenario, scenario_after_scan,
             "{type_id} scan dispatch draws the Rate epilogue jitter exactly once"
@@ -588,7 +607,7 @@ fn production_stock_miners_use_drive_command_for_adjacent_ore() {
         advance(&mut sim, &oracle, &grid);
         advance(&mut sim, &oracle, &grid);
         assert_eq!(
-            sim.rng_state().scenario,
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).scenario,
             rng_after_search.scenario,
             "{type_id} undispatched ticks must not draw"
         );
@@ -673,7 +692,7 @@ fn production_stock_miners_use_drive_command_for_adjacent_ore() {
         // still-driving dispatch exits through the default Rate epilogue,
         // drawing one RandomRanged(0,2). Only the non-scenario streams stay
         // untouched across the leg.
-        let rng_after = sim.rng_state();
+        let rng_after = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(rng_after.main, rng_before_search.main, "{type_id} main RNG");
         assert_eq!(
             rng_after.mapgen, rng_before_search.mapgen,
@@ -693,12 +712,12 @@ fn production_harv_outbound_drive_uses_rule_profile() {
     let entity_id = spawn_stock_miner(&mut sim, &oracle, "HARV", MinerKind::War);
     spawn_inert_dock_instance(&mut sim);
     arm_search(&mut sim, entity_id);
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     // Scan, Set_Destination and the Rate epilogue are one dispatch: one draw.
     let scenario_after_scan = scenario_after_one_epilogue_draw(&mut sim);
 
     advance(&mut sim, &oracle, &grid);
-    let rng_after_scan = sim.rng_state();
+    let rng_after_scan = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(rng_after_scan.scenario, scenario_after_scan);
     assert_eq!(rng_after_scan.main, rng_before.main);
     assert_eq!(rng_after_scan.mapgen, rng_before.mapgen);
@@ -746,7 +765,7 @@ fn production_harv_outbound_drive_uses_rule_profile() {
         0x3fae_b851_eb85_1eb8,
     );
     assert_eq!(
-        sim.rng_state().scenario,
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).scenario,
         rng_after_scan.scenario,
         "a tick with no Harvest dispatch draws no epilogue jitter"
     );
@@ -851,7 +870,15 @@ fn production_stock_harv_far_return_drive_uses_rule_profile() {
         entity.foot_speed.native_applied_fraction().bits() >= harv.accel_factor.bits(),
         "the rules accel profile ramps once the hull is under way"
     );
-    assert!(sim.current_speed_for_test(entity_id, &oracle.rules) > 0);
+    assert!(
+        current_speed_for_test(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            entity_id,
+            &oracle.rules
+        ) > 0
+    );
 }
 
 #[test]
@@ -1068,7 +1095,12 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
         .radio_contacts
         .clone();
     let sound_count_before = sim.sound_events.len();
-    assert!(!crate::sim::miner::miner_dock::test_support::dock_test_is_occupied(&sim, refinery_id));
+    assert!(
+        !crate::sim::miner::miner_dock::test_support::dock_test_is_occupied(
+            &sim.substrate.entities,
+            refinery_id
+        )
+    );
 
     // The scan dispatch left the Rate epilogue on the dispatch timer, so ask for
     // the next dispatch explicitly — the gate under test is what that dispatch
@@ -1103,14 +1135,19 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
             .radio_contacts,
         refinery_contacts_before,
     );
-    assert!(!crate::sim::miner::miner_dock::test_support::dock_test_is_occupied(&sim, refinery_id));
+    assert!(
+        !crate::sim::miner::miner_dock::test_support::dock_test_is_occupied(
+            &sim.substrate.entities,
+            refinery_id
+        )
+    );
     assert!(!crate::sim::miner::miner_dock::has_contact(
-        &sim,
+        &sim.substrate.entities,
         refinery_id,
         entity_id
     ),);
     assert!(!crate::sim::miner::miner_dock::test_support::has_entered(
-        &sim,
+        &sim.substrate.entities,
         refinery_id,
         entity_id
     ),);
@@ -1130,7 +1167,7 @@ fn production_cmin_unreachable_outbound_drive_returns_to_teleport() {
     let entity_id = spawn_stock_miner(&mut sim, &oracle, "CMIN", MinerKind::Chrono);
     spawn_inert_dock_instance(&mut sim);
     arm_search(&mut sim, entity_id);
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let scenario_after_scan = scenario_after_one_epilogue_draw(&mut sim);
 
     // The scan finds the ore and hands the destination to the mover in the same
@@ -1153,7 +1190,7 @@ fn production_cmin_unreachable_outbound_drive_returns_to_teleport() {
         None,
     );
     // The scan dispatch arms the Rate epilogue: one scenario draw.
-    let rng_after_scan = sim.rng_state();
+    let rng_after_scan = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(rng_after_scan.scenario, scenario_after_scan);
     assert_eq!(rng_after_scan.main, rng_before.main);
     assert_eq!(rng_after_scan.mapgen, rng_before.mapgen);
@@ -1167,7 +1204,7 @@ fn production_cmin_unreachable_outbound_drive_returns_to_teleport() {
     assert!(crate::sim::movement::motion_query::is_moving(&entity) != Some(true));
     assert_eq!(entity.navigation.nav_com(), None);
     assert_eq!(locomotor_tuple(&sim, entity_id), before);
-    let rng_after_retry = sim.rng_state();
+    let rng_after_retry = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(rng_after_retry.scenario, scenario_after_retry);
     assert_eq!(rng_after_retry.main, rng_before.main);
     assert_eq!(rng_after_retry.mapgen, rng_before.mapgen);
@@ -1206,7 +1243,7 @@ fn production_harv_navcom_defers_removed_target_revalidation() {
         overlay_grid.clear_overlay(original.0, original.1);
         overlay_grid.place_overlay(replacement.0, replacement.1, oracle.tib01, 0);
     }
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     // The still-driving dispatch (non-null NavCom) exits through the default
     // Rate epilogue: exactly one scenario RandomRanged(0,2) draw, no scan.
     arm_dispatch_now(&mut sim, entity_id);
@@ -1220,7 +1257,7 @@ fn production_harv_navcom_defers_removed_target_revalidation() {
         Some(NavTargetRef::cell(original.0, original.1)),
         "non-null NavCom must defer depletion validation and command reissue",
     );
-    let rng_after = sim.rng_state();
+    let rng_after = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(rng_after.scenario, expected_scenario_after_draw);
     assert_eq!(rng_after.main, rng_before.main);
     assert_eq!(rng_after.mapgen, rng_before.mapgen);

@@ -15,6 +15,7 @@ use super::{FrameEffects, SimSoundEvent, Simulation, UninitContext};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::voxel_anim_type::VoxelAnimTypeId;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::bounce_landing_deck_z;
 use crate::sim::bounce::BounceOutcome;
 use crate::sim::combat::{
     CombatLightRequest, DamageWriteback, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
@@ -27,8 +28,11 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::voxel_anim::VoxelAnimAiStep;
+use crate::sim::voxel_anim::VoxelTypeDamage;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::cell_content::next_cell_object;
+use crate::sim::world::sim_map_services::publish_tiberium_cells;
+use crate::sim::world::trigger_camera::trigger_waypoint_coord;
 
 /// The native caller's packet and target-coordinate contract. Anim423A01
 /// asks virtual GetCoords and supplies a fresh local damage value; Voxel
@@ -47,21 +51,41 @@ pub(crate) enum BounceContactDamage {
 impl Simulation {
     /// Current shared VoxelAnimType+2F0, including concrete receiver writes.
     pub fn voxel_type_damage(&self, type_id: VoxelAnimTypeId, rules: &RuleSet) -> i32 {
-        self.voxel_type_damage
-            .get(type_id, rules.voxel_anim_type(type_id).damage)
+        voxel_type_damage(&self.voxel_type_damage, type_id, rules)
     }
+}
 
+/// Current shared VoxelAnimType+2F0, including concrete receiver writes.
+pub fn voxel_type_damage(
+    voxel_type_damage: &VoxelTypeDamage,
+    type_id: VoxelAnimTypeId,
+    rules: &RuleSet,
+) -> i32 {
+    voxel_type_damage.get(type_id, rules.voxel_anim_type(type_id).damage)
+}
+
+impl Simulation {
     pub(crate) fn write_voxel_type_damage(
         &mut self,
         type_id: VoxelAnimTypeId,
         value: i32,
         rules: &RuleSet,
     ) {
-        let kind = rules.voxel_anim_type(type_id);
-        self.voxel_type_damage
-            .set(type_id, &kind.name, value, kind.damage);
+        write_voxel_type_damage(&mut self.voxel_type_damage, type_id, value, rules)
     }
+}
 
+pub(crate) fn write_voxel_type_damage(
+    voxel_type_damage: &mut VoxelTypeDamage,
+    type_id: VoxelAnimTypeId,
+    value: i32,
+    rules: &RuleSet,
+) {
+    let kind = rules.voxel_anim_type(type_id);
+    voxel_type_damage.set(type_id, &kind.name, value, kind.damage);
+}
+
+impl Simulation {
     /// Canonical sparse order for snapshot validation and the shared hash.
     pub fn voxel_type_damage_entries(&self) -> impl Iterator<Item = (VoxelAnimTypeId, i32)> + '_ {
         self.voxel_type_damage.entries()
@@ -99,7 +123,9 @@ impl Simulation {
         else {
             return false;
         };
-        let Some([x, y, z]) = self.trigger_waypoint_coord(waypoint) else {
+        let Some([x, y, z]) =
+            trigger_waypoint_coord(&self.session, self.resolved_terrain.as_ref(), waypoint)
+        else {
             return false;
         };
         if let Err(error) = self.emit_debris_voxel(
@@ -218,7 +244,7 @@ impl Simulation {
                     // Ares 1005D659..1005D680 requires a warhead and nonzero
                     // damage, and passes a separate copy to each receiver.
                     let source = if rules.ares() {
-                        let damage = self.voxel_type_damage(type_id, rules);
+                        let damage = voxel_type_damage(&self.voxel_type_damage, type_id, rules);
                         (kind.damage_radius >= 0 && damage != 0 && kind.warhead.is_some())
                             .then_some(BounceContactDamage::AresVoxel(damage))
                     } else {
@@ -264,7 +290,12 @@ impl Simulation {
         let impact = debris.bounce().position_leptons();
         let kind = rules.voxel_anim_type(type_id);
         let water = self.bounce_cell_is_water(location, rules);
-        let above = location.z >= self.bounce_landing_deck_z(location);
+        let above = location.z
+            >= bounce_landing_deck_z(
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                location,
+            );
         if water && !above {
             if kind.is_meteor {
                 //74A035..099: the last SplashList entry at Location+5.
@@ -394,7 +425,7 @@ impl Simulation {
         };
         let warhead_ref = self.interner.intern(&warhead.id);
         let coord = ProjectileCoord::new(impact.x, impact.y, impact.z);
-        let damage = self.voxel_type_damage(type_id, rules);
+        let damage = voxel_type_damage(&self.voxel_type_damage, type_id, rules);
         let changed = world_receiver::apply_area_damage(
             self,
             rules,
@@ -408,7 +439,7 @@ impl Simulation {
         )
         .bridge_state_changed;
         //74A1F6..225 reloads the shared Type value after the nested area.
-        let damage = self.voxel_type_damage(type_id, rules);
+        let damage = voxel_type_damage(&self.voxel_type_damage, type_id, rules);
         self.combat_light_requests.emit(CombatLightRequest::Impact {
             target_id: None,
             damage,
@@ -479,7 +510,22 @@ impl Simulation {
         // constructor has already completed each lifecycle and special Mark
         // callback, including nested CellAnim/Start, before the next cell.
         if !placed.is_empty() {
-            self.publish_tiberium_cells(rules, registry, &placed);
+            publish_tiberium_cells(
+                self.playfield_bounds(),
+                &self.substrate.entities,
+                &self.interner,
+                *self.object_placement_scope_depth,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                &mut self.dirty_cells,
+                rules,
+                registry,
+                &placed,
+            );
         }
         Ok(())
     }
@@ -546,7 +592,7 @@ impl Simulation {
                     let (damage, writeback) = match source {
                         BounceContactDamage::Anim(value) => (value, None),
                         BounceContactDamage::VoxelType(id) => (
-                            self.voxel_type_damage(id, rules),
+                            voxel_type_damage(&self.voxel_type_damage, id, rules),
                             Some(DamageWriteback::VoxelType(id)),
                         ),
                         BounceContactDamage::AresVoxel(value) => (value, None),

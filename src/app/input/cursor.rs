@@ -3719,7 +3719,10 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         ] {
             assert_eq!(
                 crate::sim::combat::can_fire_at_target(
-                    &sim,
+                    sim.entities(),
+                    sim.terrain_objects(),
+                    sim.overlay_grid(),
+                    sim.session().binary_frame(),
                     &rules,
                     sim.interner(),
                     actor,
@@ -4016,7 +4019,8 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             actor,
             &target,
             weapon,
-            &sim,
+            sim.entities(),
+            sim.terrain_objects(),
             terrain,
             (&rules, sim.interner()),
         )
@@ -4029,7 +4033,8 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             weapon,
             &rules,
             sim.interner(),
-            &sim,
+            sim.entities(),
+            sim.terrain_objects(),
             terrain,
             &LineOfFireInputs::terrain_only(),
         ));

@@ -1,5 +1,6 @@
 //! ForceDecloak's common new/refresh tail calls the existing cloak owner.
 use crate::rules::ruleset::RuleSet;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{cloak_disguise::CloakRuntime, projectile::ProjectileCoord, world::Simulation};
 
 fn scene() -> (Simulation, RuleSet, u64, u64) {
@@ -15,7 +16,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     );
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let target = sim
         .spawn_object("VICTIM", "Russians", 10, 10, 0, &rules)
         .unwrap();

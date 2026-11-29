@@ -102,8 +102,12 @@ mod tests {
 
     fn world(rules: &RuleSet) -> Simulation {
         let mut sim = Simulation::with_seed(31);
-        sim.intern_rule_type_ids(rules);
-        sim.resolve_type_handles(rules);
+        crate::sim::world::sim_construction::intern_rule_type_ids(&mut sim.interner, rules);
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut sim.interner,
+            &mut sim.rule_handles,
+            rules,
+        );
         let cells = (0..8)
             .flat_map(|y| {
                 (0..8).map(move |x| {
@@ -520,8 +524,12 @@ mod tests {
         )
         .unwrap();
         let mut sim = Simulation::with_seed(31);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        crate::sim::world::sim_construction::intern_rule_type_ids(&mut sim.interner, &rules);
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut sim.interner,
+            &mut sim.rule_handles,
+            &rules,
+        );
         let cells = (0..8)
             .flat_map(|y| {
                 (0..8).map(move |x| {

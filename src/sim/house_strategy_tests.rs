@@ -22,6 +22,10 @@ use crate::sim::house_state::HouseStrategyEmergencyState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::timer::CdTimer;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::append_house_base_building_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use serde_json::Value;
 
 fn oracle() -> &'static Value {
@@ -108,7 +112,7 @@ fn spawn(
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.lifecycle.set_cell_marked_for_test(true);
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(id + 1);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, id + 1);
     id
 }
 
@@ -127,7 +131,7 @@ fn spawn_building(
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(limbo);
-    sim.append_house_base_building_for_test(id);
+    append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     id
 }
 

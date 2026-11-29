@@ -31,6 +31,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_coordinate::foot_should_be_on_bridge;
 use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
@@ -762,7 +763,16 @@ impl crate::sim::world::Simulation {
             // deck lookup, before effective-mission reads/Cell481180. Use the
             // existing Mission authority; a queued Attack can become current
             // here after51AA40's earlier current-mission Stop decision.
-            if self.mission_ready_to_commence(id, rules) {
+            if mission_ready_to_commence(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                rules,
+            ) {
                 self.substrate
                     .mission_commence_exact(id, self.session.binary_frame())
                     .map_err(|error| format!("Teleport resolver Commence: {error}"))?;

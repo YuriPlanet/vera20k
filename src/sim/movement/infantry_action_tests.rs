@@ -1,5 +1,6 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::world::rng_state;
 use serde_json::Value;
 
 #[test]
@@ -89,7 +90,7 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
             92,
             1,
         ));
-        let before_rng = sim.rng_state();
+        let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         sim.infantry_cheer(
             id,
             input["bypass_admission"].as_bool().unwrap_or(false),
@@ -124,7 +125,7 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
             "{input}: shared native clock"
         );
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             before_rng,
             "{input}: no random first-frame request"
         );
@@ -687,7 +688,7 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
             Some(native_moving),
             "{name}: original ILocomotion+10 input"
         );
-        let rng_before = sim.rng_state();
+        let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert!(
             !sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()),
             "{name}: retained owner"
@@ -699,7 +700,7 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
         );
         assert_stage(&sim, id, &row["after"], &name);
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             rng_before,
             "{name}: all three complete RNG states"
         );
@@ -774,7 +775,7 @@ fn retail_full_slaves_remap_walk_before_fear_and_keep_the_action_clock_on_refusa
             .set_infantry_doing_verified(current)
             .unwrap();
         let old_stage = actor.native_stage().clone();
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(
             sim.infantry_do_action(id, request, false, &rules, &mut FrameEffects::default())
                 .unwrap(),
@@ -785,7 +786,10 @@ fn retail_full_slaves_remap_walk_before_fear_and_keep_the_action_clock_on_refusa
         if !accepted {
             assert_eq!(sim.entities().get(id).unwrap().native_stage(), &old_stage);
         }
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
     }
 }
 

@@ -2,6 +2,7 @@
 //! sound draws, and under-attack and unit-lost events.
 
 use super::*;
+use crate::sim::world::intern_rule_type_ids;
 
 fn selected_death_sounds_for(
     rules: &RuleSet,
@@ -861,7 +862,7 @@ fn retail_area_damage_delivers_miner_warning_before_neighboring_base_warning() {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x7385_1D);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let local = sim.intern("Americans");
     sim.session.set_current_house_for_test(Some(local));

@@ -3,6 +3,14 @@
 //! acquire, return-fire and duel scenario.
 
 use super::*;
+use crate::sim::native_identity::native_identity_cursor;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
+use crate::sim::world::sim_combat_commit::prepare_fired_wave;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_object_admission::admit_wave;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::techno_ai::active_wave_id;
 
 fn sonic_wave_test_rules(range: u8) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&format!(
@@ -52,7 +60,16 @@ fn stock_psychedelic_wave_can_affect_the_firers_own_house() {
         WaveRecordedCell::real(8, 10),
     ]);
     let id = sim.substrate.allocate_stable_id();
-    sim.admit_wave(id, wave);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        id,
+        wave,
+    );
     assert!(sim.object_ai_visit_one(id, Some(&rules), &mut Default::default()));
     let berserk = |id| sim.entities().get(id).unwrap().berserk.is_active();
     assert!(berserk(hostile), "the hostile GI went berserk");
@@ -75,9 +92,17 @@ fn sonic_tail_order_test_rules() -> RuleSet {
 }
 
 fn admit_test_wave(sim: &mut Simulation, rules: &RuleSet, event: &SimFireEvent) {
-    let wave = sim
-        .prepare_fired_wave(rules, event, 0)
-        .expect("wave prepared");
+    let wave = prepare_fired_wave(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        rules,
+        event,
+        0,
+    )
+    .expect("wave prepared");
     sim.admit_fired_wave(event.attacker_id, wave, rules);
 }
 
@@ -98,7 +123,11 @@ fn sonic_fire_event(
     let entity = sim.substrate.entities.get(attacker_id).unwrap();
     let object = sim.interner.object_type(entity.type_ref(), rules).unwrap();
     let fire_coord = crate::sim::combat::fire_coord::fire_coordinate(
-        sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         rules,
         &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
         object,
@@ -145,10 +174,10 @@ fn sonic_constructor_dead_pointer_link_lives_until_deferred_delete_at_239() {
     sim.substrate.entities.insert(target);
     let event = sonic_fire_event(&mut sim, &rules, firer_id, target_id);
 
-    let cursor = sim.native_identity_cursor();
+    let cursor = native_identity_cursor(sim.native_unique_ids.as_ref());
     admit_test_wave(&mut sim, &rules, &event);
     assert_eq!(
-        sim.native_identity_cursor(),
+        native_identity_cursor(sim.native_unique_ids.as_ref()),
         cursor,
         "short ctor abort precedes CreateID"
     );
@@ -184,7 +213,17 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         None,
     );
     let event = sonic_fire_event(&mut sim, &rules, dolphin, yard);
-    let wave = sim.prepare_fired_wave(&rules, &event, 0).unwrap();
+    let wave = prepare_fired_wave(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &rules,
+        &event,
+        0,
+    )
+    .unwrap();
     // Ares CreateWave passes the launch source first instead.
     if !rules.ares() {
         assert_eq!(
@@ -325,8 +364,8 @@ fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
         *sim.fog = crate::sim::vision::FogState::new(32, 32);
         let owner = sim.interner.intern("Americans");
         sim.session.set_current_house_for_test(Some(owner));
-        sim.intern_rule_type_ids(rules);
-        sim.resolve_type_handles(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
         let source = sim
             .spawn_object("MTNK", "Americans", 16, 16, 64, rules)
             .unwrap();
@@ -345,7 +384,7 @@ fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
             },
             Some(rules),
         ));
-        let grid = sim.path_grid_snapshot().unwrap();
+        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
         let health = |sim: &Simulation| {
             sim.substrate
                 .entities
@@ -363,7 +402,7 @@ fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
                 assert_eq!(before - health(&sim), 3, "{key}: one AmbientDamage");
                 damaged_updates += 1;
             }
-            if let Some(id) = sim.active_wave_id(source) {
+            if let Some(id) = active_wave_id(&sim.active_wave_links, source) {
                 assert_eq!(*wave_id.get_or_insert(id), id, "{key}: one shot");
                 assert_eq!(sim.waves.get(id).unwrap().wave_type(), wave_type, "{key}");
             }
@@ -396,14 +435,14 @@ fn sonic_constructor_at_240_registers_then_runs_at_same_pass_tail() {
     sim.substrate.entities.insert(target);
     let event = sonic_fire_event(&mut sim, &rules, firer_id, target_id);
 
-    let cursor = sim.native_identity_cursor().unwrap();
+    let cursor = native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap();
     admit_test_wave(&mut sim, &rules, &event);
     let native = &crate::test_fixture::json("tools/procedural_drawing_oracle/magnetic_wave.json")["birth_rows"]
         [0];
     let delta = (native["id_after"].as_u64().unwrap() as u32)
         .wrapping_sub(native["id_before"].as_u64().unwrap() as u32);
     assert_eq!(
-        sim.native_identity_cursor(),
+        native_identity_cursor(sim.native_unique_ids.as_ref()),
         Some(cursor.wrapping_add(delta)),
         "admitted Wave spends the original CreateID count through the Scenario owner"
     );
@@ -441,9 +480,22 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
     terrain.test_set_dummy_cell_level_slope(2, 0);
     let process_dummy = terrain.shared_cell_dummy();
     process_dummy.set_bridge_flags_0x1180(crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL);
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     assert!(
-        process_dummy.same_identity(&sim.effective_shared_cell_dummy()),
+        process_dummy.same_identity(&effective_shared_cell_dummy(
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy
+        )),
         "the Wave lookup must retain the map's process-global dummy identity",
     );
 
@@ -561,7 +613,17 @@ fn guard_infantry_acquire_return_fire_and_finish_a_duel() {
             .collect(),
     );
     install_rectangular_test_playfield(&mut sim, terrain.width(), terrain.height());
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     // Both full-frame receivers can reach InfantryClass::AI's native fear
     // owner after taking damage. A live map actor has its real House.
     for name in ["Americans", "Russians"] {
@@ -699,7 +761,17 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
             .collect(),
     );
     install_rectangular_test_playfield(&mut sim, terrain.width(), terrain.height());
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     let dolphin_id = sim
         .spawn_object("DLPH", "Americans", 0, 0, 64, &rules)
         .expect("Dolphin placed first in Logic order");
@@ -735,7 +807,7 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
         later_id,
         later_target_id
     ));
-    sim.clear_lifecycle_test_events_for_test();
+    clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
 
     let path = PathGrid::test_all_passable(8, 3);
     *sim.path_grid = Some(std::sync::Arc::new(path));
@@ -864,7 +936,17 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         cell.bridge_facts.raw_flags |= crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
     }
     install_rectangular_test_playfield(&mut sim, 8, 1);
-    sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(8, 1, cells));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        ResolvedTerrainGrid::from_cells(8, 1, cells),
+    );
     // Stay inside Range=6 after the native Cell range query includes the
     // 416-lepton height difference; this test covers the Wave receiver plane.
     let dolphin_id = sim
@@ -916,7 +998,8 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         rules.weapon("SonicZap").unwrap(),
         &rules,
         &sim.interner,
-        &sim,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
         terrain,
         &Default::default(),
     ));

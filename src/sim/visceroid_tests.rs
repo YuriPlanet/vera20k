@@ -8,6 +8,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 const VISCEROIDS: &str = "\
 [VehicleTypes]
@@ -46,7 +47,7 @@ pub(crate) fn two_small_visceroids() -> Option<VisceroidScene> {
     let side = rules.country_side_index_raw("Russians").unwrap();
     sim.houses
         .register(HouseState::new(id, side, Some(id), false, 0, 10));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.resolve_rule_animation_lists(&rules);
     let first = sim

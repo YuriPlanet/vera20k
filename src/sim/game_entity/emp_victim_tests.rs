@@ -9,6 +9,8 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::mission::MissionType;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::vision::FogState;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use std::sync::Arc;
 
@@ -51,9 +53,9 @@ pub(super) fn scene(rules: &RuleSet, water: bool) -> (Simulation, Arc<PathGrid>)
             sim.fog.mark_visible_for_owner(americans, x, y);
         }
     }
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
-    let grid = sim.path_grid_snapshot().expect("arena path grid");
+    let grid = path_grid_snapshot(&sim.path_grid).expect("arena path grid");
     (sim, grid)
 }
 

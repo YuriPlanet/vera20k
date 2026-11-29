@@ -11,13 +11,15 @@ use super::{ExplosionEffect, ProjectileCoord, RuleSet, WarheadType};
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback_leptons};
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
+use crate::sim::world::effective_shared_cell_dummy;
 use crate::util::fixed_math::SimFixed;
 
 fn cell_at(world: &Simulation, coord: ProjectileCoord) -> CellRef<'_> {
     if world.resolved_terrain.is_some() {
         get_cellclass_fallback_leptons(world.resolved_terrain.as_ref(), coord.x, coord.y)
     } else {
-        let cell = world.effective_shared_cell_dummy();
+        let cell =
+            effective_shared_cell_dummy(world.resolved_terrain.as_ref(), &world.shared_cell_dummy);
         cell.stamp_coord(coord.x / 256, coord.y / 256);
         CellRef::Dummy { cell }
     }
@@ -41,7 +43,7 @@ pub(crate) fn bullet_land(
 ) -> i32 {
     let surface = crate::sim::projectile::projectile_surface_z(
         world.resolved_terrain.as_ref(),
-        &world.effective_shared_cell_dummy(),
+        &effective_shared_cell_dummy(world.resolved_terrain.as_ref(), &world.shared_cell_dummy),
         coordinate,
         on_bridge,
     );
@@ -162,7 +164,7 @@ pub(crate) fn select_with_context(
     {
         let floor = crate::sim::projectile::projectile_ground_z(
             world.resolved_terrain.as_ref(),
-            &world.effective_shared_cell_dummy(),
+            &effective_shared_cell_dummy(world.resolved_terrain.as_ref(), &world.shared_cell_dummy),
             coordinate,
         );
         if coordinate.z < floor.wrapping_add(2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32) {
@@ -308,14 +310,16 @@ pub(crate) fn effect(
 /// keeps the invoker House. `Random` draws one House in native array order.
 #[cfg(feature = "phobos")]
 fn anim_owner_house(
-    world: &mut Simulation,
+    interner: &crate::sim::intern::StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    houses: &mut crate::sim::houses::Houses,
     rules: &RuleSet,
     type_id: InternedId,
     invoker: Option<InternedId>,
 ) -> Option<InternedId> {
     use crate::rules::ares_warhead::HouseSelector;
     let (make_owner, create_unit) = {
-        let name = world.interner.resolve(type_id);
+        let name = interner.resolve(type_id);
         rules
             .art()
             .anim_runtime_config(name)
@@ -331,20 +335,27 @@ fn anim_owner_house(
         .or(make_owner)
         .unwrap_or(HouseSelector::Default);
     let random_house = if kind == HouseSelector::Random {
-        let order = world.houses.order();
+        let order = houses.order();
         if order.is_empty() {
             None
         } else {
-            let index = world
-                .scenario_rng
-                .next_range_i32_inclusive(0, order.len() as i32 - 1)
-                as usize;
+            let index = rng.next_range_i32_inclusive(0, order.len() as i32 - 1) as usize;
             order.get(index).copied()
         }
     } else {
         None
     };
-    world.house_kind(kind, invoker, invoker, invoker, None, rules, random_house)
+    crate::sim::world::house_kind(
+        interner,
+        &*houses,
+        kind,
+        invoker,
+        invoker,
+        invoker,
+        None,
+        rules,
+        random_house,
+    )
 }
 
 /// Phobos' `BulletClass_Logics_DamageAnimSelected` (`0x469C46`) late tail:
@@ -353,7 +364,15 @@ fn anim_owner_house(
 /// independently.
 #[cfg(feature = "phobos")]
 pub(crate) fn bullet_effects(
-    world: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &mut crate::sim::intern::StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    warhead_anim_runtime: &mut crate::sim::world::gated::WarheadAnimRuntime,
+    houses: &mut crate::sim::houses::Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
     rules: &RuleSet,
     warhead: &WarheadType,
     warhead_ref: InternedId,
@@ -369,8 +388,8 @@ pub(crate) fn bullet_effects(
     // `PlayAnimUnderground=no` then drops it when the floor is still above
     // the result. Each constructed animation keeps `AnimZAdjust`.
     let cell_height = crate::sim::projectile::projectile_ground_z(
-        world.resolved_terrain.as_ref(),
-        &world.effective_shared_cell_dummy(),
+        terrain,
+        &effective_shared_cell_dummy(terrain, shared_cell_dummy),
         placement,
     );
     let base_z = if warhead.phobos_anim.play_anim_above_surface {
@@ -397,16 +416,14 @@ pub(crate) fn bullet_effects(
     // with a live owner; otherwise the warhead type owns it. The gate runs
     // before any list expansion so a skipped detonation interns nothing.
     let allowed = if interval > 0
-        && let Some(source) = world.substrate.entities.get_mut(source_id)
+        && let Some(source) = entities.get_mut(source_id)
     {
         source
             .seldom
             .wh_anim_remaining_creation_interval
             .interval_allows(interval)
     } else {
-        world
-            .warhead_anim_runtime
-            .interval_allows(warhead_ref, interval)
+        warhead_anim_runtime.interval_allows(warhead_ref, interval)
     };
     if !allowed {
         return Vec::new();
@@ -422,7 +439,7 @@ pub(crate) fn bullet_effects(
                 .phobos_anim
                 .splash_list_names(rules)
                 .into_iter()
-                .map(|name| world.interner.intern(name))
+                .map(|name| interner.intern(name))
                 .collect::<Vec<_>>()
         })
     } else {
@@ -439,7 +456,7 @@ pub(crate) fn bullet_effects(
                         .crit
                         .anim_list()
                         .iter()
-                        .map(|name| world.interner.intern(name))
+                        .map(|name| interner.intern(name))
                         .collect::<Vec<_>>()
                 })
         } else {
@@ -447,7 +464,7 @@ pub(crate) fn bullet_effects(
                 warhead
                     .anim_list
                     .iter()
-                    .map(|name| world.interner.intern(name))
+                    .map(|name| interner.intern(name))
                     .collect::<Vec<_>>()
             })
         }
@@ -470,19 +487,13 @@ pub(crate) fn bullet_effects(
     for type_id in types {
         let coordinate = if allow_scatter {
             let distance = if scatter_max >= 0 || scatter_min >= 0 {
-                world
-                    .scenario_rng
-                    .next_range_i32_inclusive(scatter_min, scatter_max)
+                rng.next_range_i32_inclusive(scatter_min, scatter_max)
             } else {
                 32
             };
             let (x, y) = super::inviso_scatter::random_direction_coord(
-                crate::sim::world::cell_grid(
-                    world.playfield_bounds(),
-                    world.playfield_size_height(),
-                    world.resolved_terrain.as_ref(),
-                ),
-                &mut world.scenario_rng,
+                crate::sim::world::cell_grid(playfield_bounds, playfield_size_height, terrain),
+                &mut *rng,
                 placement.x,
                 placement.y,
                 distance,
@@ -493,7 +504,8 @@ pub(crate) fn bullet_effects(
             placement
         };
         let mut effect = placed_effect_with_z_adjust(type_id, coordinate, z_adjust);
-        effect.owner_house = anim_owner_house(world, rules, type_id, invoker_house);
+        effect.owner_house =
+            anim_owner_house(&*interner, rng, houses, rules, type_id, invoker_house);
         effects.push(effect);
     }
     effects
@@ -594,7 +606,10 @@ mod tests {
         ))
         .unwrap();
         let mut world = Simulation::new();
-        let dummy = world.effective_shared_cell_dummy();
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
+        );
         let rows = native["dummy_land_controls"].as_array().unwrap();
         assert_eq!(dummy.land_type(), rows[0]["land"].as_i64().unwrap() as i32);
         let clean_hash = world.state_hash();
@@ -615,7 +630,13 @@ mod tests {
             clean_hash,
             "live fallback land affects subsequent impact choice"
         );
-        world.reconstruct_cellclass_dummy_for_map_resize();
+        crate::sim::world::reconstruct_cellclass_dummy_for_map_resize(
+            &mut world.substrate.raw_cell_occupation,
+            &mut world.substrate.base_reservations,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
+            &mut world.trigger_runtime,
+        );
         assert_eq!(dummy.land_type(), rows[4]["land"].as_i64().unwrap() as i32);
         assert_eq!(world.state_hash(), clean_hash);
     }
@@ -979,7 +1000,15 @@ mod phobos_enhancement_tests {
         .unwrap();
         let warhead_ref = world.interner.intern("WH");
         let effects = bullet_effects(
-            &mut world,
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
             &all,
             all.warhead("WH").unwrap(),
             warhead_ref,
@@ -1031,7 +1060,15 @@ mod phobos_enhancement_tests {
         .unwrap();
         let warhead_ref = world.interner.intern("WH");
         let effects = bullet_effects(
-            &mut world,
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
             &override_list,
             override_list.warhead("WH").unwrap(),
             warhead_ref,
@@ -1137,7 +1174,15 @@ mod phobos_enhancement_tests {
         let first = select(&mut world);
         assert!(first.splashed);
         let effects = bullet_effects(
-            &mut world,
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
             &rules,
             rules.warhead("WH").unwrap(),
             warhead_ref,
@@ -1155,7 +1200,15 @@ mod phobos_enhancement_tests {
         let second = select(&mut world);
         assert!(
             bullet_effects(
-                &mut world,
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                &mut world.substrate.entities,
+                &mut world.interner,
+                &mut world.scenario_rng,
+                &mut world.warhead_anim_runtime,
+                &mut world.houses,
+                world.resolved_terrain.as_ref(),
+                &world.shared_cell_dummy,
                 &rules,
                 rules.warhead("WH").unwrap(),
                 warhead_ref,
@@ -1183,7 +1236,15 @@ mod phobos_enhancement_tests {
                     .unwrap();
             let warhead_ref = world.interner.intern("WH");
             let effects = bullet_effects(
-                &mut world,
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                &mut world.substrate.entities,
+                &mut world.interner,
+                &mut world.scenario_rng,
+                &mut world.warhead_anim_runtime,
+                &mut world.houses,
+                world.resolved_terrain.as_ref(),
+                &world.shared_cell_dummy,
                 &rules,
                 warhead,
                 warhead_ref,
@@ -1238,7 +1299,15 @@ mod phobos_enhancement_tests {
             select_with_context(&mut world, &rules, warhead, 50, 0, placement, false).unwrap();
         let warhead_ref = world.interner.intern("WH");
         let effects = bullet_effects(
-            &mut world,
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
             &rules,
             warhead,
             warhead_ref,
@@ -1267,7 +1336,15 @@ mod phobos_enhancement_tests {
         let warhead_ref = world.interner.intern("WH");
         let invoker = world.substrate.entities.get(1).unwrap().owner();
         let effects = bullet_effects(
-            &mut world,
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
             &rules,
             warhead,
             warhead_ref,
@@ -1367,7 +1444,15 @@ CreateUnit.Owner=special
         let warhead_ref = world.interner.intern("WH");
         let invoker_house = world.interner.intern("Americans");
         let effects = bullet_effects(
-            &mut world,
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
             &rules,
             warhead,
             warhead_ref,
@@ -1445,7 +1530,15 @@ CreateUnit.Owner=special
         let warhead_ref = world.interner.intern("WH");
         assert!(
             bullet_effects(
-                &mut world,
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                &mut world.substrate.entities,
+                &mut world.interner,
+                &mut world.scenario_rng,
+                &mut world.warhead_anim_runtime,
+                &mut world.houses,
+                world.resolved_terrain.as_ref(),
+                &world.shared_cell_dummy,
                 &rules,
                 rules.warhead("WH").unwrap(),
                 warhead_ref,
@@ -1478,7 +1571,15 @@ CreateUnit.Owner=special
         .unwrap();
         let warhead_ref = world.interner.intern("WH");
         let effects = bullet_effects(
-            &mut world,
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
             &scattered,
             scattered.warhead("WH").unwrap(),
             warhead_ref,
@@ -1507,7 +1608,15 @@ CreateUnit.Owner=special
         .unwrap();
         let warhead_ref = world.interner.intern("WH");
         let effects = bullet_effects(
-            &mut world,
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.resolved_terrain.as_ref(),
+            &world.shared_cell_dummy,
             &default,
             default.warhead("WH").unwrap(),
             warhead_ref,
@@ -1537,7 +1646,15 @@ CreateUnit.Owner=special
         for _ in 0..4 {
             counts.push(
                 bullet_effects(
-                    &mut world,
+                    world.playfield_bounds(),
+                    world.playfield_size_height(),
+                    &mut world.substrate.entities,
+                    &mut world.interner,
+                    &mut world.scenario_rng,
+                    &mut world.warhead_anim_runtime,
+                    &mut world.houses,
+                    world.resolved_terrain.as_ref(),
+                    &world.shared_cell_dummy,
                     &rules,
                     warhead,
                     warhead_ref,
@@ -1563,7 +1680,15 @@ CreateUnit.Owner=special
         for _ in 0..4 {
             counts.push(
                 bullet_effects(
-                    &mut world,
+                    world.playfield_bounds(),
+                    world.playfield_size_height(),
+                    &mut world.substrate.entities,
+                    &mut world.interner,
+                    &mut world.scenario_rng,
+                    &mut world.warhead_anim_runtime,
+                    &mut world.houses,
+                    world.resolved_terrain.as_ref(),
+                    &world.shared_cell_dummy,
                     &rules,
                     warhead,
                     warhead_ref,
@@ -1601,7 +1726,7 @@ CreateUnit.Owner=special
         ))
         .unwrap();
         let mut world = Simulation::with_seed(7);
-        world.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let mut terrain = crate::map::resolved_terrain::test_flat_ground_grid(16);
         terrain.cell_mut_for_test(5, 5).unwrap().land_type = 2;

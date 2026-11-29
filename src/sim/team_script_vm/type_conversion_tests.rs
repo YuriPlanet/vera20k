@@ -2,6 +2,8 @@
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::take_looks;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
@@ -36,7 +38,7 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
     };
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 19);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let members: Vec<_> = [("OLD", 10), ("FOOT", 12), ("BAD", 14)]
         .into_iter()
@@ -109,10 +111,10 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         NativeF64Bits::from_bits(2.0_f64.to_bits()),
     );
     let count = sim.entities().len();
-    sim.take_looks();
+    take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims);
     sim.team_step_script(team, &rules, None, &mut FrameEffects::empty());
     assert_eq!(
-        sim.take_looks().entities,
+        take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims).entities,
         crate::sim::Touched::Ids(members[..2].to_vec()),
         "new models must reach atlas refresh without an entity spawn"
     );

@@ -15,6 +15,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::infantry_jumpjet_destination::prepare_jumpjet_infantry_destination;
 use crate::sim::movement::scatter::scatter_nearby_cell;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -424,15 +425,18 @@ fn infantry_setter_refuses(
             .is_some_and(|leaf| DEPLOY_DOINGS.contains(&leaf.doing()))
 }
 
-impl Simulation {
-    /// Whether the non-null Infantry51AA40 destination owner represents this
-    /// receiver. This checks port coverage, not native admission.
-    pub(crate) fn infantry_setter_receiver(&self, id: u64, rules: &RuleSet) -> bool {
-        self.substrate.entities.get(id).is_some_and(|actor| {
-            entity_object_type(&self.interner, actor, rules).is_some()
-                && represented_infantry_destination(actor)
-        })
-    }
+/// Whether the non-null Infantry51AA40 destination owner represents this
+/// receiver. This checks port coverage, not native admission.
+pub(crate) fn infantry_setter_receiver(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|actor| {
+        entity_object_type(interner, actor, rules).is_some()
+            && represented_infantry_destination(actor)
+    })
 }
 
 /// Pure dependency availability for the represented 51AA40 owner below.
@@ -688,7 +692,9 @@ impl Simulation {
         let enter_radio_arm = super::movement_commands::enter_without_contact(actor);
         super::movement_commands::clear_destination_path_head(actor);
         let techno_target = match requested {
-            NavTargetRef::Object { id: target } => crate::sim::radio::as_techno(self, target),
+            NavTargetRef::Object { id: target } => {
+                crate::sim::radio::as_techno(&self.substrate.entities, target)
+            }
             NavTargetRef::Cell { .. } => None,
         };
         if let Some(target) = techno_target.filter(|_| enter_radio_arm) {
@@ -704,8 +710,24 @@ impl Simulation {
             }
         }
         let requested = if jumpjet_type {
-            let Some(target) =
-                self.prepare_jumpjet_infantry_destination(id, requested, hover_attack, rules)?
+            let Some(target) = prepare_jumpjet_infantry_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                id,
+                requested,
+                hover_attack,
+                rules,
+            )?
             else {
                 self.foot_null_destination(id, rules, registry, frame_effects);
                 return Ok(true);

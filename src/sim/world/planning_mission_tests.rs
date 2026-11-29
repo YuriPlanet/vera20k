@@ -1,13 +1,23 @@
 //! Resolved special clicks through retained plans and the real mission owners.
 use super::*;
 use crate::sim::command::Command;
+use crate::sim::world::command_schedule::issue_local_command;
+use crate::sim::world::command_schedule::pending_command_snapshot;
+use crate::sim::world::command_schedule::queue_commands;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::world_commands::decode_native_command_record;
+use crate::sim::world::world_commands::encode_megamission_record;
 
 fn scene() -> Option<(Simulation, crate::rules::ruleset::RuleSet, InternedId)> {
     let retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")?;
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 638120, 64);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     *sim.input_delay_ticks = 0;
     sim.session.game_options_mut_for_test().short_game = false;
     sim.session.game_options_mut_for_test().multi_engineer = false;
@@ -130,12 +140,23 @@ fn planned(
     owner: InternedId,
     command: Command,
 ) {
-    let record = sim
-        .encode_planning_order_record(owner, &command, None)
-        .expect("resolved click is representable");
-    let command = sim
-        .decode_native_command_record(&record, sim.session.tick())
-        .unwrap();
+    let record = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &command,
+        None,
+    )
+    .expect("resolved click is representable");
+    let command = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .unwrap();
     assert!(
         sim.apply_command("Americans", &command.payload, Some(rules)),
         "append {command:?}"
@@ -143,15 +164,20 @@ fn planned(
 }
 
 fn commit(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet, owner: InternedId) {
-    let record = sim.encode_plan_commit_record(owner).unwrap();
-    let command = sim
-        .decode_native_command_record(&record, sim.session.tick())
-        .unwrap();
+    let record = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
+    let command = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .unwrap();
     assert!(sim.apply_command("Americans", &command.payload, Some(rules)));
 }
 
 fn step(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet) {
-    let commands = sim.take_due_commands();
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
     sim.advance_app_frame(
         &commands,
         rules,
@@ -199,19 +225,21 @@ fn retail_plan_publication_uses_final_timing_and_yields_to_an_existing_player_mo
             },
         );
     }
-    let mut player_move = sim
-        .encode_megamission_record(
-            owner,
-            &Command::Move {
-                entity_id: actor,
-                target_rx: 18,
-                target_ry: 12,
-            },
-        )
-        .unwrap();
+    let mut player_move = encode_megamission_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::Move {
+            entity_id: actor,
+            target_rx: 18,
+            target_ry: 12,
+        },
+    )
+    .unwrap();
     player_move.set_frame_stamp(305);
     let player_frame = player_move.frame_stamp();
-    let commit = sim.encode_plan_commit_record(owner).unwrap();
+    let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
     // This supported timing shrink clears the retime window. Publication
     // must observe the new rate, rather than hoping a later scan repairs it.
     let timing = TimingRecord {
@@ -223,7 +251,13 @@ fn retail_plan_publication_uses_final_timing_and_yields_to_an_existing_player_mo
     }
     .encode()
     .unwrap();
-    sim.queue_commands(
+    queue_commands(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
         [player_move, commit, timing].map(|record| CommandEnvelope::synchronized(record, 0)),
     );
     let advance = |sim: &mut Simulation| {
@@ -240,7 +274,13 @@ fn retail_plan_publication_uses_final_timing_and_yields_to_an_existing_player_mo
         output
     };
     advance(&mut sim);
-    let queued = sim.pending_command_snapshot();
+    let queued = pending_command_snapshot(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &sim.pending_commands,
+        &sim.local_commands,
+    );
     assert_eq!(queued.len(), 2);
     assert!(
         matches!(&queued[0].payload, Command::PlanningRecord { record }
@@ -258,7 +298,17 @@ fn retail_plan_publication_uses_final_timing_and_yields_to_an_existing_player_mo
         Some(NavTargetRef::cell(18, 12)),
         "the existing player order executes after the generated plan order"
     );
-    assert!(sim.planning_paths(owner).is_empty());
+    assert!(
+        planning_paths(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.planning,
+            owner
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -280,7 +330,7 @@ fn retail_rate_one_plans_replay_with_the_same_publication_order_and_state() {
         sim.session
             .install_network_command_timing(1, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
         sim.network_command_queues().configure_sequenced_clock(30);
-        sim.hash_state_every(std::num::NonZeroU64::MIN);
+        hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
         for y in [12, 13] {
             let actor = sim
                 .spawn_object("E1", "Americans", 12, y, 0, &rules)
@@ -329,11 +379,20 @@ fn retail_rate_one_plans_replay_with_the_same_publication_order_and_state() {
             .contains("unsupported replay version")
     );
     assert_eq!(live.simulation.state_hash(), replay.simulation.state_hash());
-    let commit = live.simulation.encode_plan_commit_record(owner).unwrap();
-    assert!(
-        live.simulation
-            .issue_local_command(CommandEnvelope::synchronized(commit, 0))
-    );
+    let commit =
+        encode_plan_commit_record(&live.simulation.session, &live.simulation.houses, owner)
+            .unwrap();
+    assert!(issue_local_command(
+        &live.simulation.substrate.entities,
+        &live.simulation.session,
+        &live.simulation.houses,
+        &mut live.simulation.pending_commands,
+        &mut live.simulation.local_commands,
+        &live.simulation.dispatch_reserved_slots,
+        &mut live.simulation.frame_command_admissions,
+        *live.simulation.replaying_recorded_commands,
+        CommandEnvelope::synchronized(commit, 0)
+    ));
     for frame in 0..13 {
         let mut output = live
             .advance_frame(
@@ -370,7 +429,13 @@ fn retail_rate_one_plans_replay_with_the_same_publication_order_and_state() {
             "replay state at frame {frame}"
         );
         if frame == 0 {
-            let queued = live.simulation.pending_command_snapshot();
+            let queued = pending_command_snapshot(
+                &live.simulation.substrate.entities,
+                &live.simulation.session,
+                &live.simulation.houses,
+                &live.simulation.pending_commands,
+                &live.simulation.local_commands,
+            );
             assert_eq!(queued.len(), 2);
             assert!(
                 queued.iter().all(|command| matches!(&command.payload,
@@ -392,10 +457,23 @@ fn targetless_mobile_self_click_does_not_create_a_planning_node() {
         .unwrap();
     // Event633BC0 returns (-1,-1,-1) for three NULL tokens; PlanMgr638158
     // rejects that coordinate. A self-click is not the deploy key's Event9.
-    let record = sim
-        .encode_planning_order_record(owner, &Command::DeployMcv { entity_id: actor }, None)
-        .unwrap();
-    let command = sim.decode_native_command_record(&record, 0).unwrap();
+    let record = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::DeployMcv { entity_id: actor },
+        None,
+    )
+    .unwrap();
+    let command = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        0,
+    )
+    .unwrap();
     assert!(!sim.apply_command("Americans", &command.payload, Some(&rules)));
     assert!(sim.planning.paths.is_empty());
     assert!(sim.entities().get(actor).is_some());
@@ -460,10 +538,21 @@ fn retail_planned_tanya_plants_c4_and_continues_to_the_next_waypoint() {
         .unwrap()
         .sim;
     sim.restore_after_snapshot_load().unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // Map terrain/navigation are external to a GameSnapshot, as on load.
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     commit(&mut sim, &rules, owner);
     let mut planted = false;
     let mut arrived = false;
@@ -491,7 +580,7 @@ fn retail_planned_tanya_plants_c4_and_continues_to_the_next_waypoint() {
         "planned C4 must reach the real arrival/charge owner"
     );
     assert!(arrived, "the route must continue after sabotage");
-    assert!(!sim.planning_has_remaining_nodes(tanya));
+    assert!(!planning_has_remaining_nodes(&sim.planning, tanya));
 }
 
 #[test]
@@ -584,7 +673,7 @@ fn retail_planned_enter_reaches_transport_and_bunker_adapters() {
             }
         }
         assert!(entered, "planned Enter, bunker={bunker}");
-        assert!(!sim.planning_has_remaining_nodes(actor));
+        assert!(!planning_has_remaining_nodes(&sim.planning, actor));
     }
 }
 
@@ -708,12 +797,24 @@ fn planned_special_order_keeps_shared_nodes_after_stop_and_expired_target() {
     // Removing a clicked target invalidates only its target node, through
     // the existing expiry owner; it must not leave a dangling saved plan.
     sim.uninit_with_rules(target, &rules);
-    sim.validate_planning_references().unwrap();
+    validate_planning_references(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &sim.planning,
+    )
+    .unwrap();
     commit(&mut sim, &rules, owner);
     for _ in 0..4 {
         step(&mut sim, &rules);
     }
-    sim.validate_planning_references().unwrap();
+    validate_planning_references(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &sim.planning,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -739,7 +840,18 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
                 (17, 12),
             );
             *sim.overlay_grid = Some(grid);
-            assert!(sim.rebuild_dynamic_navigation(&rules));
+            assert!(rebuild_dynamic_navigation(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &mut sim.structure_navigation_cells,
+                sim.resolved_terrain.as_ref(),
+                sim.bridge_state.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &rules
+            ));
             // Native Harvest73E67F..73E6C2 requires an owned instance of a
             // type in Dock=. An enemy refinery must not satisfy that gate.
             // Ares 3.0 1004D6C0 (hook 0x73E66D) skips that loop, so HARV

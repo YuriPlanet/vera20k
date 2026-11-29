@@ -6,6 +6,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use glam::IVec3;
 
 fn rules(gas: &str) -> RuleSet {
@@ -36,7 +37,7 @@ fn rules(gas: &str) -> RuleSet {
 
 fn world(rules: &RuleSet) -> Simulation {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x62C23D);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim
 }

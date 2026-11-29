@@ -5,6 +5,7 @@ use crate::map::waypoints::Waypoint;
 use crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::meteor_tests::formed_sim;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::{FrameEffects, Simulation};
 use glam::IVec3;
 use std::collections::HashMap;
@@ -39,7 +40,7 @@ pub(in crate::sim) fn fly_to_expiry(sim: &mut Simulation, rules: &RuleSet, id: u
 /// scenario init resolves before any area damage.
 pub(in crate::sim) fn waypoint_sim(rules: &RuleSet) -> Simulation {
     let mut sim = formed_sim(31, 0);
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     sim.session.install_waypoints(&HashMap::from([(
         7,
         Waypoint {

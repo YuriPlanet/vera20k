@@ -9,6 +9,7 @@ use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::superweapon::chronosphere_tests::{
     charge_super, click, retail_rules_binding, world_with,
 };
+use crate::sim::world::install_session_admission;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -245,7 +246,7 @@ fn ares_reveal_exclusions_follow_the_admitted_rules_in_network_play() {
         (local, local.stock_rule_policy(class), true),
     ] {
         let (rules, mut sim, owner) = ares_scene("3,3");
-        sim.install_session_admission(mode, class, policy);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, class, policy);
         // This direct launch omits the frame's fog-dimension update.
         *sim.fog = crate::sim::vision::FogState::new(64, 64);
         let sw_type = sim.interner.get(REVEAL).unwrap();

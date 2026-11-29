@@ -12,6 +12,7 @@ use super::fire_error::FireError;
 use super::fire_error_world::FireSubject;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 /// A Boris-shaped vehicle: primary `PRIMARY`, secondary `SECONDARY` whose
 /// warhead carries the airstrike flag under test.
@@ -42,7 +43,7 @@ fn rules_for(airstrike_targets: &str, target_flags: &str, primary_airstrike: boo
 
 fn scene(rules: &RuleSet) -> (Simulation, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let scorer = sim
         .spawn_object("SCORER", "Russians", 10, 10, 0, rules)

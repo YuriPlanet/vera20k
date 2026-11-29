@@ -10,12 +10,18 @@ use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
+use crate::sim::ext_modules::module_claims;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement;
 use crate::sim::movement::ScatterFlags;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -100,18 +106,22 @@ const TRY_TO_DEPLOY_SITES: [(i16, i16); 36] = [
 
 /// UnitType+0x404 `DeploysInto`, the BuildingType it resolved to.
 pub(crate) fn deploys_into<'r>(
-    sim: &Simulation,
+    interner: &StringInterner,
     entity: &GameEntity,
     rules: &'r RuleSet,
 ) -> Option<&'r ObjectType> {
-    let obj = sim.object_type(entity.type_ref(), rules)?;
+    let obj = interner.object_type(entity.type_ref(), rules)?;
     rules.object(obj.deploys_into.as_deref()?)
 }
 
 /// `DeploysInto` is one of `[AI] BuildConst=` (Rules `+0x8AC`, compared by
 /// pointer): a Construction Yard maker.
-fn deploys_into_build_const(sim: &Simulation, entity: &GameEntity, rules: &RuleSet) -> bool {
-    deploys_into(sim, entity, rules).is_some_and(|yard| yard.build_const_eligible())
+fn deploys_into_build_const(
+    interner: &StringInterner,
+    entity: &GameEntity,
+    rules: &RuleSet,
+) -> bool {
+    deploys_into(interner, entity, rules).is_some_and(|yard| yard.build_const_eligible())
 }
 
 /// The owner's AutoBaseBuilding latch (House+0x1F3) and that no human
@@ -119,11 +129,21 @@ fn deploys_into_build_const(sim: &Simulation, entity: &GameEntity, rules: &RuleS
 ///
 /// VERA: false while a Wasm module claims the house's `Production` (RFC 0001
 /// 6i, `sim::ext_modules::claims`): the module deploys the MCV by order.
-fn owner_builds_its_own_base(sim: &Simulation, entity: &GameEntity) -> bool {
-    sim.houses.get(&entity.owner()).is_some_and(|house| {
+fn owner_builds_its_own_base(
+    session: &ScenarioSession,
+    houses: &Houses,
+    ext_modules: &ExtModules,
+    entity: &GameEntity,
+) -> bool {
+    houses.get(&entity.owner()).is_some_and(|house| {
         house.ai_activation().auto_base_building
-            && !house.is_controlled_by_human(sim.session.rule_policy())
-    }) && !sim.module_claims(entity.owner(), vera20k_wasm_ext::DOMAIN_PRODUCTION)
+            && !house.is_controlled_by_human(session.rule_policy())
+    }) && !module_claims(
+        houses,
+        ext_modules,
+        entity.owner(),
+        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+    )
 }
 
 /// `UnitClass::AI @ 0x007363DE..0x0073645B`, just before the Ready/Commence
@@ -134,8 +154,8 @@ pub(crate) fn ai_queue_hunt(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
     };
-    let hunts = deploys_into_build_const(sim, entity, rules)
-        && owner_builds_its_own_base(sim, entity)
+    let hunts = deploys_into_build_const(&sim.interner, entity, rules)
+        && owner_builds_its_own_base(&sim.session, &sim.houses, &sim.ext_modules, entity)
         && sim.session.rule_policy().uses_managed_ai_base()
         && sim
             .houses
@@ -154,14 +174,21 @@ pub(crate) fn ai_queue_hunt(sim: &mut Simulation, id: u64, rules: &RuleSet) {
 /// type deploys into a building, and that building is a Construction Yard
 /// maker, or the unit holds a target, or a human controls it
 /// (`0x0073EFC4..0x0073F013`). Otherwise the Foot hunt runs.
-pub(crate) fn hunt_deploys(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+pub(crate) fn hunt_deploys(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
         return false;
     };
-    deploys_into(sim, entity, rules).is_some_and(|yard| {
+    deploys_into(interner, entity, rules).is_some_and(|yard| {
         yard.build_const_eligible()
             || entity.attack_target.target().is_some()
-            || owner_is_human(&sim.session, &sim.houses, entity.owner())
+            || owner_is_human(session, houses, entity.owner())
     })
 }
 
@@ -229,7 +256,7 @@ pub(crate) fn try_to_deploy(
 ) -> bool {
     let Some((yard, cell, owner)) = sim.substrate.entities.get(id).and_then(|entity| {
         Some((
-            deploys_into(sim, entity, rules)?,
+            deploys_into(&sim.interner, entity, rules)?,
             (entity.position.rx() as i16, entity.position.ry() as i16),
             entity.owner(),
         ))
@@ -310,15 +337,24 @@ pub(crate) fn try_to_deploy(
 /// (`0x007408C7..0x00740A19`), after the Slave Miner kick and the harvester
 /// arms: a base-building computer house's unit queues Unload. Its caller
 /// returns the Guard epilogue (`ftol(Rate * 900) + RandomRanged(0, 2)`).
-pub(crate) fn guard_queues_unload(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
-    sim.substrate.entities.get(id).is_some_and(|entity| {
-        deploys_into_build_const(sim, entity, rules) && owner_builds_its_own_base(sim, entity)
+pub(crate) fn guard_queues_unload(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    ext_modules: &ExtModules,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        deploys_into_build_const(interner, entity, rules)
+            && owner_builds_its_own_base(session, houses, ext_modules, entity)
     })
 }
 
-pub(crate) fn is_mcv(sim: &Simulation, entity: &GameEntity, rules: &RuleSet) -> bool {
+pub(crate) fn is_mcv(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
     entity.category() == EntityCategory::Unit
-        && sim
+        && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|obj| {
                 // The passenger/refinery branches precede DeploysInto in
@@ -348,7 +384,7 @@ pub(crate) fn yield_base_hunts(sim: &mut Simulation, owner: InternedId, rules: &
         .filter(|&id| {
             sim.substrate.entities.get(id).is_some_and(|entity| {
                 (entity.mission.current() == hunt || entity.mission.queued() == hunt)
-                    && deploys_into_build_const(sim, entity, rules)
+                    && deploys_into_build_const(&sim.interner, entity, rules)
             })
         })
         .collect();
@@ -479,7 +515,12 @@ pub(crate) fn finish_initial_attempt(sim: &mut Simulation, id: u64, rules: &Rule
                 .get(&e.owner())
                 .is_some_and(|house| !house.is_controlled_by_human(sim.session.rule_policy()))
                 && sim.session.rule_policy().uses_managed_ai_base()
-                && !sim.module_claims(e.owner(), vera20k_wasm_ext::DOMAIN_PRODUCTION);
+                && !module_claims(
+                    &sim.houses,
+                    &sim.ext_modules,
+                    e.owner(),
+                    vera20k_wasm_ext::DOMAIN_PRODUCTION,
+                );
             queue(
                 sim,
                 id,

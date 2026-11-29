@@ -8,6 +8,10 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::ShipLocomotionRuntime;
 use crate::sim::rng::SimRng;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
+use crate::sim::world::sim_state_access::rng_state;
 use crate::util::fixed_math::SimFixed;
 
 fn fixture(relative_z: i32) -> (Simulation, RuleSet, u64) {
@@ -148,8 +152,8 @@ fn sinking_state_is_hashed_and_survives_snapshot() {
     sim.session.set_map_name_for_test("SINK.MAP".to_owned());
     // Both futures begin with the production rule handles initialized. Their
     // warhead names must already be interned when the first wake is allocated.
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // Native load restarts Scenario from Seed0. Begin both compared futures
     // at that same cursor; this test does not assert saved Scenario retention.
     *sim.scenario_rng = SimRng::new(0);
@@ -172,11 +176,19 @@ fn sinking_state_is_hashed_and_survives_snapshot() {
         .unwrap()
         .sim;
     // Production keeps Main/MapGen as process state, outside serialized sim.
-    loaded.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.session,
+        &mut loaded.main_rng,
+        &mut loaded.mapgen_rng,
+        &mut loaded.resolved_terrain,
+        &mut loaded.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     // Map-derived floor data is supplied by the ordinary map reload.
     *loaded.resolved_terrain = (*sim.resolved_terrain).clone();
     loaded.restore_after_snapshot_load().unwrap();
-    loaded.resolve_type_handles(&rules);
+    resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &rules);
     assert_eq!(loaded.state_hash(), expected_hash);
     assert!(
         loaded
@@ -206,7 +218,11 @@ fn sinking_state_is_hashed_and_survives_snapshot() {
             terminal
         );
         assert_eq!(loaded.state_hash(), sim.state_hash(), "frame {frame}");
-        assert_eq!(loaded.rng_state(), sim.rng_state(), "frame {frame}");
+        assert_eq!(
+            rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            "frame {frame}"
+        );
         if terminal {
             let hull = loaded.substrate.entities.get(id).unwrap();
             assert!(!hull.lifecycle.object_alive());
@@ -415,9 +431,17 @@ fn load_preserves_sinking_edge_and_resets_shared_foot_sound_bytes() {
         let mut loaded = GameSnapshot::load_validated(&bytes, 17, 18, "SINK.MAP")
             .unwrap()
             .sim;
-        loaded.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut loaded.substrate.raw_cell_occupation,
+            &mut loaded.session,
+            &mut loaded.main_rng,
+            &mut loaded.mapgen_rng,
+            &mut loaded.resolved_terrain,
+            &mut loaded.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         loaded.restore_after_snapshot_load().unwrap();
-        loaded.resolve_type_handles(&rules);
+        resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &rules);
         let hull = loaded.substrate.entities.get(id).unwrap();
         assert_eq!(hull.sinking.is_active(), row["after_noinit"][0] == 1);
         assert_eq!(hull.sinking.sound_edge_seen, row["after_noinit"][1] == 1);
@@ -429,7 +453,7 @@ fn load_preserves_sinking_edge_and_resets_shared_foot_sound_bytes() {
             i64::from(hull.move_sound.countdown()),
             row["after_tail"]["move_countdown"].as_i64().unwrap()
         );
-        let rng = loaded.rng_state();
+        let rng = rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng);
         assert!(loaded.sound_events.is_empty());
         Simulation::sinking_edge_sounds(
             &loaded.interner,
@@ -452,7 +476,10 @@ fn load_preserves_sinking_edge_and_resets_shared_foot_sound_bytes() {
                 .sound_edge_seen,
             row["after_edge_seen"] == 1
         );
-        assert_eq!(loaded.rng_state(), rng);
+        assert_eq!(
+            rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng),
+            rng
+        );
     }
 }
 
@@ -479,7 +506,7 @@ fn retained_health_one_ship_is_illegal_as_firer_and_target() {
     firer.position.set_z_for_test(2);
     firer.position.set_exact_z_leptons_for_test(Some(208));
     sim.substrate.entities.insert(firer);
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let query = |sim: &Simulation| {
         FireSubject {
             world: sim,

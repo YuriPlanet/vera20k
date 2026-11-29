@@ -26,11 +26,22 @@ use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_upgrades::can_install_building_upgrade;
 use crate::sim::cell_kernel::nearest_cell_object;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::debug_flags_for;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::unit_mark_up_raw_cleared;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::locomotor_owner::locomotor_occupation_cleared;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::occupancy::{CellObjectMember, RawCellKey};
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::cell_objects;
+use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// CellClass+0x140 bit tested beside `0x400` by both the overlay and the
@@ -74,13 +85,22 @@ pub struct LiftedUnit {
 
 impl LiftedUnit {
     pub fn read(sim: &Simulation, id: u64) -> Self {
-        let ground_cells = sim
-            .unit_mark_up_raw_cleared(id)
-            .into_iter()
-            .chain(sim.locomotor_occupation_cleared(id))
-            .filter(|&(_, layer)| layer != MovementLayer::Bridge)
-            .map(|(at, _)| at)
-            .collect();
+        let ground_cells = unit_mark_up_raw_cleared(
+            &sim.substrate.entities,
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            id,
+        )
+        .into_iter()
+        .chain(locomotor_occupation_cleared(
+            &sim.substrate,
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            id,
+        ))
+        .filter(|&(_, layer)| layer != MovementLayer::Bridge)
+        .map(|(at, _)| at)
+        .collect();
         Self { id, ground_cells }
     }
 
@@ -179,7 +199,19 @@ pub(crate) fn is_clear_to_build(
     let canonical = NativeCellQuery::canonical(terrain);
     let cells = native_cells.unwrap_or(&canonical);
     if let Some(ty) = ty
-        && !objects_admit(sim, rules, terrain, cell, ty, house, lifted)
+        && !objects_admit(
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            rules,
+            terrain,
+            cell,
+            ty,
+            house,
+            lifted,
+        )
     {
         return false;
     }
@@ -188,7 +220,11 @@ pub(crate) fn is_clear_to_build(
     }
     // Deliberate developer override; object occupancy and bounds above still apply.
     #[cfg(feature = "debug-tools")]
-    if ty.is_some() && house.is_some_and(|house| sim.debug_flags_for(house).build_anywhere) {
+    if ty.is_some()
+        && house.is_some_and(|house| {
+            debug_flags_for(&sim.session, &sim.debug_tools, &sim.houses, house).build_anywhere
+        })
+    {
         return true;
     }
     let flags = cells.flags(cell);
@@ -283,7 +319,7 @@ pub(crate) fn flush_for_placement(
     let mut scattered = false;
     for (dx, dy) in ty.foundation.cell_offsets() {
         let cell = (origin.0.wrapping_add(dx), origin.1.wrapping_add(dy));
-        if !sim.map_cell_in_bounds(cell) {
+        if !map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell) {
             continue;
         }
         let (Ok(rx), Ok(ry)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
@@ -317,7 +353,14 @@ pub(crate) fn flush_for_placement(
         if object.category() == EntityCategory::Structure {
             // Flush45EF68..45EF7B skips this host, then scans the remaining
             // foundation cells. Overlay admission above still applies.
-            if sim.can_install_building_upgrade(id, ty, house, rules) {
+            if can_install_building_upgrade(
+                &sim.substrate.entities,
+                &sim.interner,
+                id,
+                ty,
+                house,
+                rules,
+            ) {
                 continue;
             }
             return Flush::Blocked;
@@ -349,7 +392,11 @@ pub(crate) fn flush_for_placement(
 /// The type-specific object tests before the playfield test
 /// (`0x0047C638..0x0047C866`).
 fn objects_admit(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
     rules: &RuleSet,
     terrain: &ResolvedTerrainGrid,
     cell: NativeCellIdentity,
@@ -362,8 +409,8 @@ fn objects_admit(
         NativeCellIdentity::Real(index) => {
             let cell = &terrain.cells()[index];
             cell_objects(
-                &sim.substrate.occupancy,
-                &sim.terrain_objects,
+                occupancy,
+                terrain_objects,
                 (cell.rx, cell.ry),
                 MovementLayer::Ground,
             )
@@ -382,15 +429,13 @@ fn objects_admit(
         _ => 0,
     };
     let category = |member: &CellObjectMember| match *member {
-        CellObjectMember::Entity(id) => sim.substrate.entities.get(id).map(|e| e.category()),
+        CellObjectMember::Entity(id) => entities.get(id).map(|e| e.category()),
         CellObjectMember::Terrain(_) => None,
     };
     let is_terrain = |member: &CellObjectMember| matches!(member, CellObjectMember::Terrain(_));
     let occupation_clear = || {
         let key = RawCellKey::from_native(terrain, cell);
-        sim.substrate
-            .raw_cell_occupation
-            .bits_at(key, MovementLayer::Ground)
+        raw_occupation.bits_at(key, MovementLayer::Ground)
             & !lifted_bits
             & OCCUPATION_INFANTRY_OR_VEHICLE
             == 0
@@ -415,8 +460,8 @@ fn objects_admit(
                 };
                 let cell = &terrain.cells()[index];
                 nearest_cell_object(
-                    &sim.substrate.occupancy,
-                    &sim.substrate.entities,
+                    occupancy,
+                    entities,
                     (cell.rx, cell.ry),
                     MovementLayer::Ground,
                     lifted_id,
@@ -427,9 +472,9 @@ fn objects_admit(
         match blocker {
             None => occupation_clear(),
             Some(CellObjectMember::Entity(id)) => {
-                sim.substrate.entities.get(id).is_some_and(|e| {
+                entities.get(id).is_some_and(|e| {
                     e.category() == EntityCategory::Structure
-                        && sim
+                        && interner
                             .object_type(e.type_ref(), rules)
                             .is_some_and(|blocker| blocker.laser_fence)
                         && Some(e.owner()) == house

@@ -7,6 +7,16 @@ use super::{
     enqueue_by_type,
 };
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::world::cost_of;
+use crate::sim::world::encode_object_action_record;
+use crate::sim::world::encode_production_record;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::owned_object_counts;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
 use crate::sim::{intern::InternedId, rng::SimRng, world::Simulation};
 
 /// Begin4FA41C clears the local category prediction gate before a failed
@@ -20,7 +30,7 @@ fn refused_begin_still_publishes_the_local_prediction_gate_transition() {
 
     let rules = super::tests::basic_infantry_rules();
     let mut sim = Simulation::with_seed(0x4FA4_1C00);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -85,7 +95,7 @@ fn an_idle_factory_refuses_a_type_its_house_is_at_the_limit_for() {
     ));
     let rules = RuleSet::from_ini(&ini).expect("airfield fixture");
     let mut sim = Simulation::with_seed(0x50B3_7000);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -174,7 +184,7 @@ fn paid_destroyer_runs_shipyard_production_animation_through_idle_recovery() {
         "TEMPERATE",
     );
     let mut sim = Simulation::with_seed(0x4441_7500);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     super::tests::install_infantry_delivery_fixture_map(&mut sim);
     let water = super::tests::water_terrain(64, 64);
@@ -214,7 +224,13 @@ fn paid_destroyer_runs_shipyard_production_animation_through_idle_recovery() {
     sim.set_building_anim_slot(yard, 18, false, false, 0, &rules)
         .expect("the completed shipyard's physical Idle asset is bound");
     let destroyer = sim.interner.get("DEST").unwrap();
-    let cost = sim.cost_of(owner, rules.object("DEST").unwrap(), &rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("DEST").unwrap(),
+        &rules,
+    );
     let mut runtime = SimRuntime {
         simulation: sim,
         resources: std::sync::Arc::new(SimResources::new(rules)),
@@ -372,7 +388,7 @@ fn world_with_creation_cue(seed: u64) -> (Simulation, RuleSet, InternedId) {
 
 fn world_with(rules: RuleSet, seed: u64) -> (Simulation, RuleSet, InternedId) {
     let mut sim = Simulation::with_seed(seed);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -460,7 +476,7 @@ fn record_last_built_matches_native_class_slots_score_gate_and_rng() {
             );
 
             let mut sim = Simulation::with_seed(0);
-            sim.intern_rule_type_ids(rules);
+            intern_rule_type_ids(&mut sim.interner, rules);
             sim.resolve_type_handles(rules);
             let owner = sim.interner.intern("Americans");
             sim.houses
@@ -552,7 +568,7 @@ fn record_last_built_enforces_map_authored_negative_limit() {
     assert_eq!(e2.build_limit, -1);
     assert!(!e2.dont_score);
     let mut sim = Simulation::with_seed(0x4FB6_B000);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern("Russians");
     sim.houses
@@ -743,7 +759,7 @@ pub(super) fn retail_barracks_sale_runtime(
     rules.bind_building_buildup_assets(&assets, "TEMPERATE");
     assert!(rules.has_buildup("NAHAND"));
     let mut sim = Simulation::with_seed(0x5091_4000);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     super::tests::install_infantry_delivery_fixture_map(&mut sim);
     let owner = sim.interner.intern("Russians");
@@ -949,7 +965,15 @@ fn offline_backup_recovery_distinguishes_saved_system_and_user_holds() {
         hold_hashes.push(sim.state_hash());
         let bytes = GameSnapshot::save(sim, 0, rules.simulation_config_hash(), "offline-backup", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(SnapshotProcessState::Live(sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            SnapshotProcessState::Live(sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
         restored.resolve_type_handles(rules);
         restored.rebuild_caches_after_load(
@@ -1100,15 +1124,15 @@ fn selling_last_retail_barracks_keeps_paid_head_before_map_exit() {
             barracks,
         ));
         let frame = u64::from(runtime.simulation.session.binary_frame()) + 1;
-        let sale = runtime
-            .simulation
-            .encode_object_action_record(
-                owner,
-                &Command::SellBuilding {
-                    entity_id: barracks,
-                },
-            )
-            .unwrap();
+        let sale = encode_object_action_record(
+            &runtime.simulation.session,
+            &runtime.simulation.houses,
+            owner,
+            &Command::SellBuilding {
+                entity_id: barracks,
+            },
+        )
+        .unwrap();
         runtime
             .advance_frame(
                 &[CommandEnvelope::synchronized(sale, frame)],
@@ -1144,9 +1168,15 @@ fn selling_last_retail_barracks_keeps_paid_head_before_map_exit() {
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
             .sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(
-            &runtime.simulation,
-        ));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&runtime.simulation),
+        );
         restored.restore_after_snapshot_load().unwrap();
         restored.resolve_type_handles(rules);
         restored.rebuild_caches_after_load(
@@ -1312,7 +1342,13 @@ fn restore_accepts_a_queued_tail_left_by_a_refused_start_next() {
         .unwrap();
     assert!(factory.object.is_none());
     assert_eq!(factory.queue.len(), 1);
-    super::validate_restored_factory_state(sim, rules).unwrap();
+    super::validate_restored_factory_state(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        rules,
+    )
+    .unwrap();
 }
 
 /// Execute the callback boundary separately from sale crew/animation. The
@@ -1525,7 +1561,7 @@ fn paid_boris_delivery_requests_its_creation_cue_once_at_the_delivered_location(
     };
     let rules = retail.rules;
     let mut sim = Simulation::with_seed(0x4FB6_B000);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     super::tests::install_infantry_delivery_fixture_map(&mut sim);
     let owner = sim.interner.intern("Russians");
@@ -1567,7 +1603,13 @@ fn paid_boris_delivery_requests_its_creation_cue_once_at_the_delivered_location(
             "the real reader/prerequisite owners admit {name}"
         );
     }
-    let cost = sim.cost_of(owner, rules.object("BORIS").unwrap(), &rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("BORIS").unwrap(),
+        &rules,
+    );
     assert!(cost > 0);
     let mut runtime = SimRuntime {
         simulation: sim,
@@ -1711,7 +1753,7 @@ fn retail_prerequisite_loss_refunds_after_the_factory_charge_sweep() {
         sim.install_resolved_terrain_for_new_map(
             crate::map::resolved_terrain::test_flat_ground_grid(64),
         );
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
@@ -1978,7 +2020,15 @@ fn prerequisite_loss_events_preserve_player_copies_cleanup_and_snapshot_replay_b
     *sim.scenario_rng = SimRng::new(0);
     let bytes = GameSnapshot::save(&sim, 0, rules.simulation_config_hash(), "factory-loss", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     restored
         .restore_after_snapshot_load()
         .expect("restore held-object references");
@@ -2012,9 +2062,16 @@ fn prerequisite_loss_events_preserve_player_copies_cleanup_and_snapshot_replay_b
     let type_id = live.simulation.interner.get("SMIN").unwrap();
     let cancellation = |event| {
         CommandEnvelope::synchronized(
-            live.simulation
-                .encode_production_record(owner, event, type_id, &live.resources.rules)
-                .unwrap(),
+            encode_production_record(
+                &live.simulation.interner,
+                &live.simulation.session,
+                &live.simulation.houses,
+                owner,
+                event,
+                type_id,
+                &live.resources.rules,
+            )
+            .unwrap(),
             live.simulation.session.tick() + 1,
         )
     };
@@ -2108,7 +2165,7 @@ fn retail_superweapon_construction_survives_revalidation() {
             off_104: 200,
             off_108: 200,
         }));
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
@@ -2291,7 +2348,7 @@ fn limited_heads_survive_revalidation_without_bypassing_limits_or_cleanup() {
     .unwrap();
     for (name, producer) in [("B", "YARD"), ("I", "BARRACKS"), ("T", "WAR"), ("A", "AIR")] {
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -2417,7 +2474,7 @@ pub(super) fn children(sim: &Simulation, parent: u64) -> Vec<u64> {
 }
 
 fn counts(sim: &Simulation, owner: InternedId) -> (u32, u32) {
-    sim.owned_object_counts(owner)
+    owned_object_counts(&sim.substrate.entities, owner)
 }
 
 fn assert_gone(sim: &Simulation, parent: u64, child_ids: &[u64]) {
@@ -2628,7 +2685,7 @@ fn a_produced_slave_miner_leaves_tethered_without_hunting_yet() {
             .test_arm_ready(owner, ProductionCategory::Vehicle)
     );
     let grid = crate::sim::pathfinding::PathGrid::new(64, 64);
-    sim.install_fixture_path_grid(Some(&grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
     assert!(dispatch_production_changes_for_tests(&mut sim, &rules));
     let entity = sim.substrate.entities.get(produced).unwrap();
     assert!(!entity.lifecycle.in_limbo(), "SMIN delivered");
@@ -2674,7 +2731,7 @@ fn produced_infantry_retains_its_barracks_rally_until_exit_handoff() {
             .test_arm_ready(owner, ProductionCategory::Infantry)
     );
     let grid = crate::sim::pathfinding::PathGrid::new(64, 64);
-    sim.install_fixture_path_grid(Some(&grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
     assert!(dispatch_production_changes_for_tests(&mut sim, &rules));
     let entity = sim.substrate.entities.get(produced).unwrap();
     assert!(!entity.lifecycle.in_limbo(), "E1 delivered");
@@ -2746,7 +2803,13 @@ fn ready_manager_is_refunded_and_disposed_by_another_buildings_produce() {
     );
     super::publish_production_changes_for_tests(&mut sim, &rules, owner);
     assert_eq!(
-        crate::sim::production::ready_buildings_for_owner(&sim, &rules, "Americans").len(),
+        crate::sim::production::ready_buildings_for_owner(
+            &sim.interner,
+            &sim.production,
+            &rules,
+            "Americans"
+        )
+        .len(),
         1
     );
     let mut expected = sim.scenario_rng.clone();
@@ -2795,7 +2858,13 @@ fn ready_manager_is_refunded_and_disposed_by_another_buildings_produce() {
     assert_eq!(sim.houses[&owner].economy().credits(), credits + 1000);
     assert_eq!(counts(&sim, owner), (before.0 + 1, before.1));
     assert!(
-        crate::sim::production::ready_buildings_for_owner(&sim, &rules, "Americans").is_empty()
+        crate::sim::production::ready_buildings_for_owner(
+            &sim.interner,
+            &sim.production,
+            &rules,
+            "Americans"
+        )
+        .is_empty()
     );
     let successor = held_id(&sim, owner, ProductionCategory::Building);
     assert!(successor > parent);
@@ -3223,7 +3292,7 @@ pub(crate) fn prerequisite_loss_cancellation_fixture(
     let other = receiver.interner.get("Russians").unwrap();
     receiver.session.set_current_house_for_test(Some(other));
     let held = held_id(&sender, owner, ProductionCategory::Vehicle);
-    let rng = sender.rng_state();
+    let rng = rng_state(&sender.scenario_rng, &sender.main_rng, &sender.mapgen_rng);
     let events = sender.recheck_house_tech_tree(owner, &rules, &mut Default::default());
     assert!(
         receiver
@@ -3233,7 +3302,10 @@ pub(crate) fn prerequisite_loss_cancellation_fixture(
     );
     assert!(!sender.houses[&owner].tech_recheck_pending());
     assert!(!receiver.houses[&owner].tech_recheck_pending());
-    assert_eq!(sender.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sender.scenario_rng, &sender.main_rng, &sender.mapgen_rng),
+        rng
+    );
     assert_eq!(
         held_id(&sender, owner, ProductionCategory::Vehicle),
         held,
@@ -3299,7 +3371,14 @@ pub(crate) fn prerequisite_loss_cancellation_fixture(
             "ABANDON_ALL must not remove the valid promoted successor"
         );
     }
-    assert_eq!(sender.rng_state(), receiver.rng_state());
+    assert_eq!(
+        rng_state(&sender.scenario_rng, &sender.main_rng, &sender.mapgen_rng),
+        rng_state(
+            &receiver.scenario_rng,
+            &receiver.main_rng,
+            &receiver.mapgen_rng
+        )
+    );
     assert_eq!(sender.state_hash(), receiver.state_hash());
 }
 
@@ -3346,7 +3425,13 @@ fn prerequisite_revalidation_disposes_manager_and_promoted_build_steps_a_rate_la
             .unwrap();
         assert!(factory.progress() > 0 && factory.progress() < 54);
         let balance = factory.balance();
-        sim.cost_of(owner, rules.object("SMIN").unwrap(), &rules) - balance
+        cost_of(
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules.object("SMIN").unwrap(),
+            &rules,
+        ) - balance
     };
     let before = sim.houses[&owner].economy().credits();
     let mut expected = sim.scenario_rng.clone();
@@ -3554,7 +3639,13 @@ fn factory_loss_revalidation_disposes_parent_and_children_before_returning() {
                 .unwrap();
             assert!(factory.progress() > 0 && factory.progress() < 54);
             let balance = factory.balance();
-            sim.cost_of(owner, rules.object(parent_type).unwrap(), &rules) - balance
+            cost_of(
+                &sim.interner,
+                &sim.houses,
+                owner,
+                rules.object(parent_type).unwrap(),
+                &rules,
+            ) - balance
         };
         let before = sim.houses[&owner].economy().credits();
         let allocated = sim.next_stable_object_id();
@@ -3562,7 +3653,7 @@ fn factory_loss_revalidation_disposes_parent_and_children_before_returning() {
         sim.uninit_with_rules(1, &rules);
         assert_gone(&sim, parent, &child_ids);
         assert_eq!(sim.houses[&owner].economy().credits(), before + spent);
-        assert_eq!(sim.owned_object_counts(owner).1, 0);
+        assert_eq!(owned_object_counts(&sim.substrate.entities, owner).1, 0);
         assert_eq!(sim.next_stable_object_id(), allocated);
         assert_eq!(sim.scenario_rng.logical_state(), rng);
         assert!(
@@ -3602,7 +3693,13 @@ fn a_ready_building_goes_with_the_last_construction_yard() {
     );
     super::publish_production_changes_for_tests(&mut sim, &rules, owner);
     assert_eq!(
-        crate::sim::production::ready_buildings_for_owner(&sim, &rules, "Americans").len(),
+        crate::sim::production::ready_buildings_for_owner(
+            &sim.interner,
+            &sim.production,
+            &rules,
+            "Americans"
+        )
+        .len(),
         1
     );
     let tracked = sim.houses[&owner].tracking().buildings();
@@ -3623,7 +3720,13 @@ fn a_ready_building_goes_with_the_last_construction_yard() {
     assert_eq!(sim.houses[&owner].tracking().buildings(), tracked - 1);
     assert_eq!(sim.houses[&owner].economy().credits(), credits + 800);
     assert!(
-        crate::sim::production::ready_buildings_for_owner(&sim, &rules, "Americans").is_empty()
+        crate::sim::production::ready_buildings_for_owner(
+            &sim.interner,
+            &sim.production,
+            &rules,
+            "Americans"
+        )
+        .is_empty()
     );
     assert!(
         sim.production
@@ -3649,7 +3752,7 @@ fn plant_world() -> (Simulation, RuleSet, InternedId) {
         32,
     ));
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Russians");
     sim.houses
@@ -3764,7 +3867,13 @@ fn occupied_barracks_radio_refunds_discards_and_promotes_one_gi() {
     super::tests::install_infantry_delivery_fixture_map(&mut sim);
     let category = ProductionCategory::Infantry;
     let producer = 2;
-    let cost = sim.cost_of(owner, rules.object("E1").unwrap(), &rules);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("E1").unwrap(),
+        &rules,
+    );
     assert!(cost > 0);
 
     assert!(
@@ -3891,7 +4000,13 @@ fn occupied_barracks_radio_refunds_discards_and_promotes_one_gi() {
     assert_eq!(completed.queue.len(), 1);
     let credits = sim.houses[&owner].economy().credits();
     let spent = sim.houses[&owner].economy().spent_credits();
-    let refund = sim.cost_of(owner, rules.object("E1").unwrap(), &rules);
+    let refund = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("E1").unwrap(),
+        &rules,
+    );
     let prior_ids: Vec<_> = sim
         .substrate
         .entities
@@ -4069,7 +4184,15 @@ fn secret_lab_fallback_capture_paid_queue_snapshot_and_loss_share_the_existing_o
     assert!(sim.houses[&owner].economy().spent_credits() > 0);
     let bytes = GameSnapshot::save(&sim, 0, rules.simulation_config_hash(), "secret-lab", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        SnapshotProcessState::Live(&sim),
+    );
     restored.restore_after_snapshot_load().unwrap();
     restored.resolve_type_handles(&rules);
     assert_eq!(
@@ -4170,7 +4293,7 @@ fn a_yard_going_offline_refreshes_the_defense_queue_with_ares() {
     ))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.houses

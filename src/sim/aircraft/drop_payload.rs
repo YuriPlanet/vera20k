@@ -75,6 +75,8 @@ use crate::sim::cell_rect::{
     CellPassabilityArgs, canonical_cell_ref, cell_is_in_playfield_leptons, check_cell_passability,
 };
 use crate::sim::components::DriveCoord;
+#[cfg(all(test, tests_sim_a_b))]
+use crate::sim::entity_store::EntityStore;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_action::DO_PARADROP;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
@@ -83,6 +85,8 @@ use crate::sim::movement::{ground_pose, walk_head};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::passenger::PassengerRole;
 use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head};
+#[cfg(all(test, tests_sim_a_b))]
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{
@@ -649,9 +653,8 @@ mod tests {
         sim.substrate.entities.insert(passenger);
     }
 
-    fn set_ammo(sim: &mut Simulation, id: u64, ammo: i32) {
-        sim.substrate
-            .entities
+    fn set_ammo(entities: &mut EntityStore, id: u64, ammo: i32) {
+        entities
             .get_mut(id)
             .unwrap()
             .ammo_mut()
@@ -681,8 +684,8 @@ mod tests {
             .to_vec()
     }
 
-    fn chute_sounds(sim: &Simulation) -> Vec<(u16, u16)> {
-        sim.sound_events
+    fn chute_sounds(sounds: &FrameChannel<SimSoundEvent>) -> Vec<(u16, u16)> {
+        sounds
             .iter()
             .filter_map(|event| match event {
                 SimSoundEvent::ChuteSound { world } => {
@@ -733,7 +736,7 @@ mod tests {
                     .body_facing
                     .snap(row["facing"].as_u64().unwrap() as u16, 0);
                 set_ammo(
-                    &mut sim,
+                    &mut sim.substrate.entities,
                     1,
                     sweep["post_count"].as_i64().unwrap() as i32 + 1,
                 );
@@ -824,7 +827,7 @@ mod tests {
                 .body_facing
                 .snap(0x7F, 0);
             // An even Ammo after the decrement turns right.
-            set_ammo(&mut sim, 1, 1);
+            set_ammo(&mut sim.substrate.entities, 1, 1);
             // Opposite admission outcomes on the two adjacent cells: the old
             // byte-facing/offset path chose (51,20), the native row (50,20).
             block_three_spots(&mut sim, if blocked { native_cell } else { (51, 20) });
@@ -1233,7 +1236,7 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
 
-        assert_eq!(chute_sounds(&sim), vec![(50, 20)]);
+        assert_eq!(chute_sounds(&sim.sound_events), vec![(50, 20)]);
         let plane = sim.substrate.entities.get(aircraft_id).unwrap();
         assert_eq!(
             plane.mission_leaf.as_aircraft().unwrap().paradrop_passes(),
@@ -1319,7 +1322,7 @@ mod tests {
                 &mut crate::sim::world::FrameEffects::default(),
             );
 
-            assert!(chute_sounds(&sim).is_empty());
+            assert!(chute_sounds(&sim.sound_events).is_empty());
             assert_eq!(cargo(&sim, aircraft_id), vec![passenger_id]);
             assert_eq!(ammo(&sim, aircraft_id), 4);
             let plane = sim.substrate.entities.get(aircraft_id).unwrap();
@@ -1427,7 +1430,7 @@ mod tests {
                 z: centre[2]
             }
         );
-        assert_eq!(chute_sounds(&sim), vec![(50, 20)]);
+        assert_eq!(chute_sounds(&sim.sound_events), vec![(50, 20)]);
     }
 
     #[test]
@@ -1463,7 +1466,7 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
 
-        assert!(chute_sounds(&sim).is_empty());
+        assert!(chute_sounds(&sim.sound_events).is_empty());
         assert_eq!(cargo(&sim, aircraft_id), vec![missing_passenger_id]);
         assert!(
             !sim.substrate
@@ -1558,7 +1561,7 @@ mod tests {
                 "post_attach={post_attach}: {:?}",
                 sim.sound_events
             );
-            assert!(chute_sounds(&sim).is_empty());
+            assert!(chute_sounds(&sim.sound_events).is_empty());
             if !post_attach {
                 assert_eq!(sim.scenario_rng.state(), rng_before);
             }
@@ -1593,7 +1596,7 @@ mod tests {
                         && passenger.seldom.in_logic_vector.is_member()
                 );
                 assert!(!passenger.passenger_role().is_inside_transport());
-                assert_eq!(chute_sounds(&sim).len(), 1);
+                assert_eq!(chute_sounds(&sim.sound_events).len(), 1);
             }
         }
     }

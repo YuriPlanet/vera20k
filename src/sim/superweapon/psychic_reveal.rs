@@ -41,7 +41,10 @@ mod tests;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::vision;
+use crate::sim::world::fog_viewers;
 use crate::sim::world::map_size_diamond;
+use crate::sim::world::reveal_notifies_viewer;
+use crate::sim::world::sight_reveal_config;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// What [`launch`] called, in the oracle's terms (observation only).
@@ -79,7 +82,7 @@ pub fn launch(
     target_ry: u16,
     sw_type: InternedId,
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
     let ground = crate::sim::projectile::cell_ground_coord(
@@ -94,13 +97,18 @@ pub fn launch(
         .clamp(0, i32::from(u16::MAX)) as u16;
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::RevealArea(coord, radius));
-    let config = sim.sight_reveal_config(rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        rules,
+    );
     let viewers = vision::direct_reveal_viewers(
         sim.house_alliances.as_map(),
         owner,
         &config,
         &sim.interner,
-        &sim.fog_viewers(),
+        &fog_viewers(&sim.session, &sim.houses, &sim.reveal_viewers),
     );
     for final_pass in [false, true] {
         let _ = sim.reveal_area(
@@ -138,7 +146,7 @@ pub(super) fn ares_launch(
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     target: (u16, u16),
 ) {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return;
     }
     let Some(metadata) = rules.super_weapon_metadata(&sw.id) else {
@@ -147,19 +155,30 @@ pub(super) fn ares_launch(
     let (width, height) = metadata
         .launch()
         .range_or_radius(rules.general.psychic_reveal_radius.min(10));
-    let center = vision::conceal_area_centre(super::deck_coords(sim, target));
+    let center =
+        vision::conceal_area_centre(super::deck_coords(sim.resolved_terrain.as_ref(), target));
     // 100751A1 also admits a radar spy through RadarVisibleTo (+0x54E4).
     // Its House state is the shared residual documented in sim::spy_infiltration.
     let local = sim.session.current_house();
     let viewers: Vec<_> = vision::direct_reveal_viewers(
         sim.house_alliances.as_map(),
         owner,
-        &sim.sight_reveal_config(rules),
+        &sight_reveal_config(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.houses,
+            rules,
+        ),
         &sim.interner,
-        &sim.fog_viewers(),
+        &fog_viewers(&sim.session, &sim.houses, &sim.reveal_viewers),
     )
     .into_iter()
-    .map(|viewer| (viewer, sim.reveal_notifies_viewer(viewer, local)))
+    .map(|viewer| {
+        (
+            viewer,
+            reveal_notifies_viewer(&sim.session, &sim.houses, viewer, local),
+        )
+    })
     .collect();
     if viewers.is_empty() {
         return;

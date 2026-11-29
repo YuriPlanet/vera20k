@@ -7,7 +7,11 @@
 //! tactical pass (`EBoltMgr::UpdateAndDrawAll @ 0x004C2830`) moves the bolt's
 //! source to the owner's current FLH ([`owner_source`]).
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::terrain_object::TerrainObjectStore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ElectricBoltBirth {
@@ -39,14 +43,22 @@ pub struct ElectricBoltOwner {
 /// (vt+0xB0) with no base coordinate, as SpawnElectricBoltEffect asks it
 /// (`0x006FD5A3`) and the tactical pass re-asks it for an owned bolt.
 fn bolt_source(
-    world: &crate::sim::world::Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
     source: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
     index: i32,
 ) -> ProjectileCoord {
     super::fire_coord::fire_coordinate(
-        world,
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
         rules,
         &super::fire_coord::FireSource::of_entity(source),
         object,
@@ -61,14 +73,22 @@ fn bolt_source(
 /// current FLH for the bolt's weapon. `None` once the Unit is gone, which
 /// the Unit destructor's ClearOwner (`0x00735789`) answers by detaching.
 pub fn owner_source(
-    world: &crate::sim::world::Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &crate::rules::ruleset::RuleSet,
     owner: ElectricBoltOwner,
 ) -> Option<ProjectileCoord> {
-    let source = world.substrate.entities.get(owner.unit)?;
-    let object = world.interner.object_type(source.type_ref(), rules)?;
+    let source = entities.get(owner.unit)?;
+    let object = interner.object_type(source.type_ref(), rules)?;
     Some(bolt_source(
-        world,
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
         rules,
         source,
         object,
@@ -113,7 +133,17 @@ pub(crate) fn fired(
     ) else {
         return;
     };
-    let from = bolt_source(world, rules, source, object, index);
+    let from = bolt_source(
+        &world.substrate.entities,
+        &world.interner,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
+        world.session.binary_frame(),
+        rules,
+        source,
+        object,
+        index,
+    );
     // `0x006FD5E2..0x006FD5FA` admits a live Unit (its `+0x6DC` slot is the
     // app registry's); SetOwner (`0x004C2BF2`) then refuses one in Limbo.
     // RESIDUAL: native has already stored the bolt in `+0x6DC` by then
@@ -131,7 +161,7 @@ pub(crate) fn fired(
         world,
         rules,
         source_id,
-        target.projectile_target(world),
+        target.projectile_target(&world.terrain_objects, world.resolved_terrain.as_ref()),
         selected.weapon,
         from,
         owner,
@@ -154,12 +184,20 @@ pub(crate) fn create(
         return;
     };
     let z_adjust = super::fire_coord::effect_z_adjust(
-        world,
+        world.resolved_terrain.as_ref(),
         source,
         from,
         super::fire_coord::EffectDepthProjection::ClampedBuilding,
     );
-    let Some(to) = super::fire_coord::effect_target_coordinate(world, rules, target) else {
+    let Some(to) = super::fire_coord::effect_target_coordinate(
+        &world.substrate.entities,
+        &world.interner,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
+        &world.shared_cell_dummy,
+        rules,
+        target,
+    ) else {
         return;
     };
     // Ares TechnoClass_FireEBolt (Ares.dll 10056350, hook 0x6FD469) creates

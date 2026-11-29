@@ -95,9 +95,12 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::components::NavTargetRef;
+use crate::sim::ext_modules::held::ext_module_image;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::world::entity_display_layer;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::object_seen_by;
 
 /// `Relation` values (appendix 8.3, enum 9).
 const RELATION_SELF: i64 = 0;
@@ -216,7 +219,13 @@ impl Reader<'_> {
         let frame = self.sim.session.binary_frame();
         let id = entity.stable_id();
         let value = match name {
-            "Layer" => match self.sim.entity_display_layer(id, self.rules) {
+            "Layer" => match entity_display_layer(
+                &self.sim.substrate.entities,
+                &self.sim.interner,
+                self.sim.resolved_terrain.as_ref(),
+                id,
+                self.rules,
+            ) {
                 Some(layer) => i64::from(layer.index()),
                 None => return (0, Status::Gone),
             },
@@ -357,7 +366,7 @@ impl Reader<'_> {
                 i64::from(entity.in_active_bstate())
             }
             "Animating" => return (0, Status::Unsupported),
-            "ImageOverride" => match self.sim.ext_module_image(id) {
+            "ImageOverride" => match ext_module_image(&self.sim.ext_modules, id) {
                 None => 0,
                 Some(image) => match self.rules.type_handle(image) {
                     Some(handle) => type_ref(NAME_TECHNO_TYPE, handle.0),
@@ -502,7 +511,16 @@ impl Reader<'_> {
     pub(super) fn visible(&self, entity: &GameEntity, view: View) -> (i64, Status) {
         match self.viewpoint(view) {
             Ok(viewer) => (
-                i64::from(self.sim.object_seen_by(self.rules, entity, viewer)),
+                i64::from(object_seen_by(
+                    &self.sim.interner,
+                    &self.sim.session,
+                    &self.sim.fog,
+                    &self.sim.house_alliances,
+                    self.sim.resolved_terrain.as_ref(),
+                    self.rules,
+                    entity,
+                    viewer,
+                )),
                 Status::Ok,
             ),
             Err(status) => (0, status),

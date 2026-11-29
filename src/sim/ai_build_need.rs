@@ -63,11 +63,15 @@ use crate::sim::ai_buildable::{
 use crate::sim::ai_unit_choice::UnitChoiceKind;
 use crate::sim::base_plan::{BasePlanNode, unpack_base_plan_cell};
 use crate::sim::credit_income::available_money;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_state::HouseState;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::production::ProductionState;
 use crate::sim::production::{SellOrder, can_sell_building, sell_back, techno_refund};
+use crate::sim::world::cost_of;
 use crate::sim::world::{FrameEffects, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -150,7 +154,7 @@ fn can_make_money(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool 
     }
     let money = available_money(&sim.houses, owner);
     let types = EconomyTypes::of(sim, rules, house);
-    let price = |object: &ObjectType| sim.cost_of(owner, object, rules);
+    let price = |object: &ObjectType| cost_of(&sim.interner, &sim.houses, owner, object, rules);
     let harvester = types.harvester.map_or(i32::MAX, price);
     let Some(war_factory) = types.war_factory.map(price) else {
         return false;
@@ -198,7 +202,7 @@ pub(crate) fn check_build_need(sim: &Simulation, rules: &RuleSet, owner: Interne
     let money = available_money(&sim.houses, owner);
     let types = EconomyTypes::of(sim, rules, house);
     if house.tracking().resource_destinations() > 0 {
-        if refinery_under_construction(sim, rules, house) {
+        if refinery_under_construction(&sim.substrate.entities, &sim.interner, rules, house) {
             return false;
         }
         let Some(harvester) = types.harvester else {
@@ -207,9 +211,9 @@ pub(crate) fn check_build_need(sim: &Simulation, rules: &RuleSet, owner: Interne
         let chosen = rules.type_array_index(ObjectCategory::Vehicle, &harvester.id)
             == Some(house.ai_unit_choices().get(UnitChoiceKind::Unit));
         if !chosen {
-            return money < sim.cost_of(owner, harvester, rules);
+            return money < cost_of(&sim.interner, &sim.houses, owner, harvester, rules);
         }
-        return balance_owed(sim, rules, owner, |object| {
+        return balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
             object.category == ObjectCategory::Vehicle && object.resource_gatherer
         })
         .is_none_or(|owed| money < owed);
@@ -218,12 +222,12 @@ pub(crate) fn check_build_need(sim: &Simulation, rules: &RuleSet, owner: Interne
         return true;
     };
     if house.ai_production().building_choice() == building.base_plan_type_index {
-        return balance_owed(sim, rules, owner, |object| {
+        return balance_owed(&sim.interner, &sim.production, rules, owner, |object| {
             object.category == ObjectCategory::Building && object.id == building.id
         })
         .is_none_or(|owed| money < owed);
     }
-    money < sim.cost_of(owner, building, rules)
+    money < cost_of(&sim.interner, &sim.houses, owner, building, rules)
 }
 
 /// `0x004FDA56..0x004FDAA7`: among the first buildings of BuildingClass::Array
@@ -231,16 +235,20 @@ pub(crate) fn check_build_need(sim: &Simulation, rules: &RuleSet, owner: Interne
 /// (`+0x78`) and whoever owns them, one whose type is `[AI]
 /// BuildRefinery=`'s first or second and whose mission (`+0xAC`) is
 /// Construction.
-fn refinery_under_construction(sim: &Simulation, rules: &RuleSet, house: &HouseState) -> bool {
+fn refinery_under_construction(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    house: &HouseState,
+) -> bool {
     let refineries: Vec<InternedId> = rules
         .build_refinery_types
         .iter()
         .take(2)
-        .filter_map(|id| sim.interner.get(id))
+        .filter_map(|id| interner.get(id))
         .collect();
     let construction = MissionId::from_known(MissionType::Construction);
-    sim.substrate
-        .entities
+    entities
         .values()
         .filter(|entity| entity.category() == EntityCategory::Structure)
         .take(house.base_projection().buildings().len())
@@ -254,12 +262,13 @@ fn refinery_under_construction(sim: &Simulation, rules: &RuleSet, house: &HouseS
 /// 0x004CA160`) `holds` accepts by its type (`0x004FDB0E..0x004FDB79`,
 /// `0x004FDC0C..0x004FDC70`).
 fn balance_owed(
-    sim: &Simulation,
+    interner: &StringInterner,
+    production: &ProductionState,
     rules: &RuleSet,
     owner: InternedId,
     holds: impl Fn(&ObjectType) -> bool,
 ) -> Option<i32> {
-    sim.production
+    production
         .factories()
         .holders_insertion_ordered()
         .map(|(_, factory)| factory)
@@ -268,7 +277,7 @@ fn balance_owed(
             factory
                 .object()
                 .as_ref()
-                .and_then(|object| sim.object_type(object.type_id, rules))
+                .and_then(|object| interner.object_type(object.type_id, rules))
                 .is_some_and(&holds)
         })
         .map(|factory| factory.balance())
@@ -325,7 +334,7 @@ pub(crate) fn manage_build_queue(
     };
     let (Rebuild::Harvester(object) | Rebuild::Refinery(object) | Rebuild::WarFactory(object)) =
         rebuild;
-    let price = sim.cost_of(owner, object, rules);
+    let price = cost_of(&sim.interner, &sim.houses, owner, object, rules);
 
     let nodes = sim
         .houses
@@ -402,7 +411,17 @@ fn sell_node(
             .get(id)
             .and_then(|building| sim.object_type(building.type_ref(), rules))
             .map(|object| object.gate);
-        let (Some(gate), Some(refund)) = (gate, techno_refund(sim, rules, id)) else {
+        let (Some(gate), Some(refund)) = (
+            gate,
+            techno_refund(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                rules,
+                id,
+            ),
+        ) else {
             return;
         };
         if gate {
@@ -411,7 +430,14 @@ fn sell_node(
         sale.refunds = sale.refunds.wrapping_add(refund);
         return;
     }
-    if !node_satisfied(sim, rules, owner, &node, registry) {
+    if !node_satisfied(
+        &sim.substrate,
+        sim.overlay_grid.as_ref(),
+        rules,
+        owner,
+        &node,
+        registry,
+    ) {
         return;
     }
     if let Some(overlays) = registry {
@@ -468,7 +494,16 @@ fn restart_production(
         }
         Rebuild::Refinery(building) | Rebuild::WarFactory(building) => building,
     };
-    let index = match find_node(sim, rules, owner, -1, registry) {
+    let index = match find_node(
+        &sim.substrate,
+        &sim.session,
+        &mut sim.houses,
+        sim.overlay_grid.as_ref(),
+        rules,
+        owner,
+        -1,
+        registry,
+    ) {
         Some(0) => return false,
         Some(index) => index,
         // Native first tests the vector's capacity (`+0x570C`) against 2;

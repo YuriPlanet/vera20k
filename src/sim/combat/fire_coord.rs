@@ -13,15 +13,23 @@
 //! - Part of sim/ — depends on rules/, util/, sim/combat, sim/movement.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::ArtEntry;
 use crate::rules::flh::Flh;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::capture_manager::outermost_transporter;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_targeting::AttackerSnapshot;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::intern::StringInterner;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
+use crate::sim::terrain_object::TerrainObjectStore;
+#[cfg(all(test, tests_sim_combat_d_z))]
 use crate::sim::world::Simulation;
+use crate::sim::world::effective_shared_cell_dummy;
 use crate::util::direction_tables::{facing16_between, round_facing16_to_8, step32_from_facing16};
 use crate::util::lepton::LEPTONS_PER_LEVEL;
 use crate::util::pixel_conversion::PixelConversionBounds;
@@ -49,33 +57,34 @@ pub(crate) struct FireCoordinate {
 /// Object+A4 is GetCoords; Building4500A0 adds TargetCoordOffset to its
 /// foundation centre. Cell+58 keeps its separate structural-bridge query.
 pub(crate) fn effect_target_coordinate(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
     rules: &RuleSet,
     target: ProjectileTarget,
 ) -> Option<ProjectileCoord> {
     match target {
         ProjectileTarget::Entity(id) => {
-            let target = world.substrate.entities.get(id)?;
+            let target = entities.get(id)?;
             let point = crate::sim::movement::ground_pose::object_target_coords(
                 target,
-                world.resolved_terrain.as_ref(),
-                world.interner.object_type(target.type_ref(), rules),
+                terrain,
+                interner.object_type(target.type_ref(), rules),
             );
             Some(ProjectileCoord::new(point.x, point.y, point.z))
         }
         // Terrain+A4 (41BDD0) delegates to its retained Object+48 (5F65A0).
-        ProjectileTarget::Terrain(id) => world
-            .terrain_objects
+        ProjectileTarget::Terrain(id) => terrain_objects
             .objects()
             .get(&id)
             .map(crate::sim::terrain_object::TerrainObjectState::world_coord),
-        ProjectileTarget::Cell { rx, ry } => Some(crate::sim::projectile::cell_target_coord(
-            world.resolved_terrain.as_ref(),
-            rx,
-            ry,
-        )),
+        ProjectileTarget::Cell { rx, ry } => {
+            Some(crate::sim::projectile::cell_target_coord(terrain, rx, ry))
+        }
         ProjectileTarget::DummyCell => Some(crate::sim::projectile::dummy_cell_target_coord(
-            &world.effective_shared_cell_dummy(),
+            &effective_shared_cell_dummy(terrain, shared_cell_dummy),
         )),
         // Native dereferences a null target. Keep an unresolved caller inert;
         // no stock beam creation call supplies a null Abstract pointer.
@@ -96,7 +105,7 @@ pub(crate) enum EffectDepthProjection {
 /// (6FD210/6FD460). Explicit-source lasers bypass this calculation.
 /// Each projection stays with the existing native world-to-screen owner.
 pub(crate) fn effect_z_adjust(
-    world: &Simulation,
+    terrain: Option<&ResolvedTerrainGrid>,
     source: &GameEntity,
     from: ProjectileCoord,
     projection: EffectDepthProjection,
@@ -106,8 +115,7 @@ pub(crate) fn effect_z_adjust(
     {
         return 0;
     }
-    let location =
-        crate::sim::movement::ground_pose::object_location(source, world.resolved_terrain.as_ref());
+    let location = crate::sim::movement::ground_pose::object_location(source, terrain);
     let base = if source.category() == EntityCategory::Structure {
         crate::sim::movement::ground_pose::building_render_order_parts(location, false, false).0
     } else {
@@ -242,17 +250,25 @@ impl From<&AttackerSnapshot> for FireSource {
 /// occupied building takes the unoccupied arms here (no EMP cannon is
 /// occupiable in any retail type).
 pub fn turret_pivot_coordinate(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     entity: &GameEntity,
     weapon_index: i32,
 ) -> Option<ProjectileCoord> {
-    let obj = world.interner.object_type(entity.type_ref(), rules)?;
+    let obj = interner.object_type(entity.type_ref(), rules)?;
     let source = FireSource::of_entity(entity);
     if entity.category() == EntityCategory::Infantry {
         return Some(
             fire_coordinate(
-                world,
+                entities,
+                interner,
+                terrain_objects,
+                terrain,
+                binary_frame,
                 rules,
                 &source,
                 obj,
@@ -263,7 +279,16 @@ pub fn turret_pivot_coordinate(
             .coord,
         );
     }
-    let base = fire_coordinate_base(world, rules, &source, obj);
+    let base = fire_coordinate_base(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        &source,
+        obj,
+    );
     let building = entity.category() == EntityCategory::Structure;
     if building {
         if let Some((px, py)) = building_pixel_offset(base.art, &source) {
@@ -275,7 +300,8 @@ pub fn turret_pivot_coordinate(
             ));
         }
         if obj.barrel_anim_is_voxel {
-            return barrel_voxel_coordinate(world, &source, obj, &base).map(|fire| fire.coord);
+            return barrel_voxel_coordinate(entities, binary_frame, &source, obj, &base)
+                .map(|fire| fire.coord);
         }
     }
     let (voxel_x, voxel_y) = if building && obj.turret_anim_is_voxel {
@@ -377,7 +403,11 @@ pub fn turret_pivot_coordinate(
 /// ([`building_fire_facings`]) less a quarter. The authored body heading does
 /// not supply a second matrix rotation.
 pub(crate) fn fire_coordinate(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     snap: &FireSource,
     obj: &ObjectType,
@@ -386,7 +416,15 @@ pub(crate) fn fire_coordinate(
     base_coords: Flh,
 ) -> FireCoordinate {
     if snap.category == EntityCategory::Infantry
-        && let Some(fire) = open_topped_port_coordinate(world, rules, snap)
+        && let Some(fire) = open_topped_port_coordinate(
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            rules,
+            snap,
+        )
     {
         return fire;
     }
@@ -398,7 +436,16 @@ pub(crate) fn fire_coordinate(
     } else {
         base_coords
     };
-    let base = fire_coordinate_base(world, rules, snap, obj);
+    let base = fire_coordinate_base(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        snap,
+        obj,
+    );
     let (source_x, source_y, source_z) = (base.x, base.y, base.z);
     let aim_facing16 = base.fire_facing;
     let art = base.art;
@@ -408,14 +455,14 @@ pub(crate) fn fire_coordinate(
     let flh = if weapon_index < 0 {
         obj.alternate_fire_flh((-i64::from(weapon_index) - 1) as usize)
     } else {
-        let record = if let Some(entity) = world.substrate.entities.get(snap.stable_id) {
+        let record = if let Some(entity) = entities.get(snap.stable_id) {
             super::combat_weapon::get_weapon_record(
                 entity,
                 obj,
                 weapon_index,
-                &world.substrate.entities,
+                entities,
                 rules,
-                &world.interner,
+                interner,
             )
         } else {
             super::combat_weapon::weapon_for_index(obj, snap.veterancy, weapon_index)
@@ -472,7 +519,7 @@ pub(crate) fn fire_coordinate(
     if snap.category == EntityCategory::Structure
         && building_pixel_offset(art, snap).is_none()
         && obj.barrel_anim_is_voxel
-        && let Some(fire) = barrel_voxel_coordinate(world, snap, obj, &base)
+        && let Some(fire) = barrel_voxel_coordinate(entities, binary_frame, snap, obj, &base)
     {
         return fire;
     }
@@ -522,7 +569,7 @@ struct FireBase<'r> {
 /// comes from the live canonical Cell query, independent of display bands,
 /// voxel assets and camera projection. A null native cache key omits no tilt.
 fn fly_locomotor_basis(
-    world: &Simulation,
+    terrain: Option<&ResolvedTerrainGrid>,
     entity: &GameEntity,
     obj: &ObjectType,
     secondary: &crate::sim::movement::FacingClass,
@@ -533,11 +580,7 @@ fn fly_locomotor_basis(
     };
     use crate::sim::movement::facing_class::RotationDirection;
     let step = step32_from_facing16(secondary.current(frame));
-    if crate::sim::movement::air_movement::current_fly_height(
-        entity,
-        world.resolved_terrain.as_ref(),
-    ) <= 0
-    {
+    if crate::sim::movement::air_movement::current_fly_height(entity, terrain) <= 0 {
         return voxel_body_facing(step);
     }
     let pitching = entity
@@ -583,22 +626,19 @@ fn fly_locomotor_basis(
 }
 
 fn fire_coordinate_base<'r>(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    u32: u32,
     rules: &'r RuleSet,
     snap: &FireSource,
     obj: &ObjectType,
 ) -> FireBase<'r> {
-    let binary_frame = world.session.binary_frame();
-    let source_z = world
-        .substrate
-        .entities
+    let binary_frame = u32;
+    let source_z = entities
         .get(snap.stable_id)
-        .map(|entity| {
-            crate::sim::movement::ground_pose::object_world_z_leptons(
-                entity,
-                world.resolved_terrain.as_ref(),
-            )
-        })
+        .map(|entity| crate::sim::movement::ground_pose::object_world_z_leptons(entity, terrain))
         .or(snap.exact_z_leptons)
         .unwrap_or_else(|| i32::from(snap.level).wrapping_mul(LEPTONS_PER_LEVEL as i32));
     // The object coordinate every arm starts from, `vtable+0xAC`. For a
@@ -625,9 +665,7 @@ fn fire_coordinate_base<'r>(
         .barrel_facing
         .as_ref()
         .map_or(body_facing16, |barrel| barrel.current(binary_frame));
-    let matrix_facing16 = if world
-        .substrate
-        .entities
+    let matrix_facing16 = if entities
         .get(snap.stable_id)
         .and_then(|e| e.locomotor.as_ref())
         .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Fly)
@@ -650,74 +688,77 @@ fn fire_coordinate_base<'r>(
     // pivot also serves the presentation's target lines: a miss, which needs a
     // Location outside every allocated cell, stamps that query's Dummy, not
     // the simulation's as GetFLH's lookups would natively.
-    let locomotor_basis = world
-        .substrate
-        .entities
-        .get(snap.stable_id)
-        .and_then(|entity| {
-            use crate::rules::locomotor_type::LocomotorKind;
-            let kind = entity.locomotor.as_ref()?.active_kind();
-            if kind == LocomotorKind::Fly {
-                return Some(fly_locomotor_basis(
-                    world,
-                    entity,
-                    obj,
-                    snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
-                    binary_frame,
-                ));
-            }
-            use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};
-            use crate::sim::movement::slope_transition::{SlopeRenderPhase, phase_for_entity};
-            if !matches!(
-                kind,
-                LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover
-            ) {
-                return None;
-            }
-            let half_sizes = rules.object_voxel_half_sizes(&obj.id)?;
-            let angles = entity
-                .rocking
-                .as_ref()
-                .map_or([0.; 2], |state| state.angles_native());
-            let (slope, blend) = if kind == LocomotorKind::Hover {
-                let cells = world
-                    .resolved_terrain
-                    .as_ref()
-                    .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-                (
-                    crate::sim::movement::hover::hover_draw_slope(entity, cells.as_ref(), angles),
-                    None,
-                )
-            } else {
-                match phase_for_entity(entity, binary_frame) {
-                    Some(SlopeRenderPhase::Stable(slope)) => (slope, None),
-                    Some(SlopeRenderPhase::Transition {
+    let locomotor_basis = entities.get(snap.stable_id).and_then(|entity| {
+        use crate::rules::locomotor_type::LocomotorKind;
+        let kind = entity.locomotor.as_ref()?.active_kind();
+        if kind == LocomotorKind::Fly {
+            return Some(fly_locomotor_basis(
+                terrain,
+                entity,
+                obj,
+                snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
+                binary_frame,
+            ));
+        }
+        use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};
+        use crate::sim::movement::slope_transition::{SlopeRenderPhase, phase_for_entity};
+        if !matches!(
+            kind,
+            LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover
+        ) {
+            return None;
+        }
+        let half_sizes = rules.object_voxel_half_sizes(&obj.id)?;
+        let angles = entity
+            .rocking
+            .as_ref()
+            .map_or([0.; 2], |state| state.angles_native());
+        let (slope, blend) = if kind == LocomotorKind::Hover {
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+            (
+                crate::sim::movement::hover::hover_draw_slope(entity, cells.as_ref(), angles),
+                None,
+            )
+        } else {
+            match phase_for_entity(entity, binary_frame) {
+                Some(SlopeRenderPhase::Stable(slope)) => (slope, None),
+                Some(SlopeRenderPhase::Transition {
+                    from_slope,
+                    to_slope,
+                    phase_num,
+                    phase_den,
+                }) => (
+                    to_slope,
+                    Some(VxlSlopeBlend {
                         from_slope,
                         to_slope,
                         phase_num,
                         phase_den,
-                    }) => (
-                        to_slope,
-                        Some(VxlSlopeBlend {
-                            from_slope,
-                            to_slope,
-                            phase_num,
-                            phase_den,
-                        }),
-                    ),
-                    None => (0, None),
-                }
-            };
-            Some(ground_locomotor_matrix(
-                slope,
-                blend,
-                crate::util::direction_tables::step32_from_facing16(body_facing16),
-                angles,
-                half_sizes,
-            ))
-        });
+                    }),
+                ),
+                None => (0, None),
+            }
+        };
+        Some(ground_locomotor_matrix(
+            slope,
+            blend,
+            crate::util::direction_tables::step32_from_facing16(body_facing16),
+            angles,
+            half_sizes,
+        ))
+    });
     let (flh_facing16, fire_facing) = if snap.category == EntityCategory::Structure {
-        building_fire_facings(world, rules, snap, obj, art, aim_facing16)
+        building_fire_facings(
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            rules,
+            snap,
+            obj,
+            art,
+            aim_facing16,
+        )
     } else {
         (aim_facing16, aim_facing16)
     };
@@ -763,33 +804,27 @@ pub fn firer_art<'r>(rules: &'r RuleSet, obj: &ObjectType) -> Option<&'r ArtEntr
 ///
 /// A TarCom no longer stored reads as none: native detaches it.
 fn building_fire_facings(
-    world: &Simulation,
+    entity_store: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     snap: &FireSource,
     obj: &ObjectType,
     art: Option<&ArtEntry>,
     current: u16,
 ) -> (u16, u16) {
-    let entities = &world.substrate.entities;
+    let entities = entity_store;
     let building = entities.get(snap.stable_id);
     let origin = building.map(|entity| coords_xy(super::target_coords(entity)));
     let target = snap.tar_com.and_then(|target| {
-        super::resolve_target_coords(
-            &target,
-            &world.substrate.entities,
-            &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
-        )
+        super::resolve_target_coords(&target, entity_store, terrain_objects, terrain)
     });
     let (Some(origin), Some(target)) = (origin, target.map(coords_xy)) else {
         // `0x0044D7F4..0x0044D7FF`: `((current >> 7) + 1) >> 1` as the high byte.
         return (current, u16::from(round_facing16_to_8(current)) << 8);
     };
-    if building.is_some_and(|entity| {
-        entity
-            .building_upgrades()
-            .has_turret(obj, rules, &world.interner)
-    }) {
+    if building.is_some_and(|entity| entity.building_upgrades().has_turret(obj, rules, interner)) {
         // `0x0044D83A..0x0044D844`.
         let fire = if obj.turret_anim_is_voxel {
             facing16_between(aim_origin(origin, obj, art), target)
@@ -811,18 +846,16 @@ fn building_fire_facings(
 /// (`0x0044B056`), GetFireError's FACING test (`0x00447FF8`) and the fire
 /// facing aim through it. `None` for a target no longer stored.
 pub fn building_direction_to(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     building: &GameEntity,
     target: TargetKind,
 ) -> Option<u16> {
-    let obj = world.object_type(building.type_ref(), rules)?;
-    let target = super::resolve_target_coords(
-        &target,
-        &world.substrate.entities,
-        &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
-    )?;
+    let obj = interner.object_type(building.type_ref(), rules)?;
+    let target = super::resolve_target_coords(&target, entities, terrain_objects, terrain)?;
     let origin = coords_xy(super::target_coords(building));
     Some(facing16_between(
         aim_origin(origin, obj, firer_art(rules, obj)),
@@ -897,11 +930,15 @@ fn flh_world_delta(
 /// transport's coordinate. The shot keeps the rider's aim facing for its
 /// muzzle animation (`Fire_At` picks it from the firer).
 fn open_topped_port_coordinate(
-    world: &Simulation,
+    entity_store: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     snap: &FireSource,
 ) -> Option<FireCoordinate> {
-    let entities = &world.substrate.entities;
+    let entities = entity_store;
     let rider = entities.get(snap.stable_id)?;
     let transport_id = rider.passenger_role().open_transport_id()?;
     let transport = entities.get(transport_id)?;
@@ -911,19 +948,28 @@ fn open_topped_port_coordinate(
         .passengers()
         .iter()
         .position(|&id| id == snap.stable_id)?;
-    let transport_obj = world.interner.object_type(transport.type_ref(), rules)?;
+    let transport_obj = interner.object_type(transport.type_ref(), rules)?;
     // NPatch (#2974): a fortress riding inside another hull keeps the port
     // offset but takes the outermost hull's live position.
     let outer = rules
         .npatch_fixes()
-        .then(|| world.outermost_transporter(transport_id))
+        .then(|| outermost_transporter(entity_store, transport_id))
         .flatten()
         .and_then(|id| entities.get(id));
     let source = outer.map_or_else(
         || FireSource::of_entity(transport),
         |outer| FireSource::of_entity_at(transport, outer),
     );
-    let base = fire_coordinate_base(world, rules, &source, transport_obj);
+    let base = fire_coordinate_base(
+        entity_store,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        &source,
+        transport_obj,
+    );
     let flh = transport_obj.alternate_fire_flh(port);
     let burst_index = (transport.seldom.weapon_burst.index() & 1) as u8;
     let delta = flh_world_delta(
@@ -935,10 +981,14 @@ fn open_topped_port_coordinate(
     )
     .unwrap_or((0, 0, 0));
     let rider_aim = fire_coordinate_base(
-        world,
+        entity_store,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
         rules,
         snap,
-        world.interner.object_type(rider.type_ref(), rules)?,
+        interner.object_type(rider.type_ref(), rules)?,
     )
     .facings
     .aim;
@@ -986,15 +1036,16 @@ fn building_pixel_offset(art: Option<&ArtEntry>, snap: &FireSource) -> Option<(i
 /// coordinate and its `ZAdjust` input `offset_y` follow the other arms'
 /// shape.
 fn barrel_voxel_coordinate(
-    world: &Simulation,
+    entities: &EntityStore,
+    binary_frame: u32,
     snap: &FireSource,
     obj: &ObjectType,
     base: &FireBase,
 ) -> Option<FireCoordinate> {
     // Native reads a live building's `+0x370` barrel elevation; the
     // synthetic unstored sources of the shared fixtures keep the base arms.
-    let entity = world.substrate.entities.get(snap.stable_id)?;
-    let frame = world.session.binary_frame();
+    let entity = entities.get(snap.stable_id)?;
+    let frame = binary_frame;
     // 0x00453C98..0x00453CDD: the chain and its truncations. The steps stay
     // inside the trig table for every facing, so `None` is unreachable.
     let (delta_x, delta_y, delta_z) =
@@ -1232,8 +1283,19 @@ mod tests {
                 .set_current_speed_bits_for_test(speed);
             let source = FireSource::of_entity(world.substrate.entities.get(id).unwrap());
             for (burst, [x, y, z]) in expected.into_iter().enumerate() {
-                let fire =
-                    fire_coordinate(&world, &rules, &source, obj, 0, burst as u8, Flh::default());
+                let fire = fire_coordinate(
+                    &world.substrate.entities,
+                    &world.interner,
+                    &world.terrain_objects,
+                    world.resolved_terrain.as_ref(),
+                    world.session.binary_frame(),
+                    &rules,
+                    &source,
+                    obj,
+                    0,
+                    burst as u8,
+                    Flh::default(),
+                );
                 assert_eq!(
                     fire.coord,
                     ProjectileCoord::new(x, y, z),
@@ -1297,7 +1359,11 @@ mod tests {
         for row in native["cases"].as_array().unwrap() {
             world.session.set_binary_frame_for_test(row["supplied"]["binary_frame"].as_u64().unwrap() as u32);
             let shot = fire_coordinate(
-                &world,
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
                 &rules,
                 &shooter,
                 obj,
@@ -1354,7 +1420,11 @@ mod tests {
         for row in native["get_flh"].as_array().unwrap() {
             let obj = rules.object(row["owner"].as_str().unwrap()).unwrap();
             let shot = fire_coordinate(
-                &world,
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
                 &rules,
                 &shooter,
                 obj,
@@ -1442,7 +1512,11 @@ mod tests {
                 triple(&row["source_coords"])
             );
             let muzzle = fire_coordinate(
-                &world,
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
                 rules,
                 &FireSource::of_entity(source),
                 obj,
@@ -1456,7 +1530,11 @@ mod tests {
                 "{input}"
             );
             let target = effect_target_coordinate(
-                &world,
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                &world.shared_cell_dummy,
                 rules,
                 crate::sim::projectile::ProjectileTarget::Entity(ids[1]),
             )
@@ -1499,24 +1577,60 @@ mod tests {
         let mut shooter = source(EntityCategory::Unit);
         let obj = rules.object("FV").unwrap();
         assert_eq!(
-            fire_coordinate(&world, &rules, &shooter, obj, 2, 0, Flh::default())
-                .coord
-                .z,
+            fire_coordinate(
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
+                &rules,
+                &shooter,
+                obj,
+                2,
+                0,
+                Flh::default()
+            )
+            .coord
+            .z,
             Z + 6
         );
         shooter.veterancy = 200;
         assert_eq!(
-            fire_coordinate(&world, &rules, &shooter, obj, 2, 0, Flh::default())
-                .coord
-                .z,
+            fire_coordinate(
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
+                &rules,
+                &shooter,
+                obj,
+                2,
+                0,
+                Flh::default()
+            )
+            .coord
+            .z,
             Z + 9
         );
         // GetWeapon70E140 falls back to the normal record for a null elite
         // weapon pointer; its otherwise-authored elite FLH is not selected.
         assert_eq!(
-            fire_coordinate(&world, &rules, &shooter, obj, 0, 0, Flh::default())
-                .coord
-                .z,
+            fire_coordinate(
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
+                &rules,
+                &shooter,
+                obj,
+                0,
+                0,
+                Flh::default()
+            )
+            .coord
+            .z,
             Z + 3
         );
     }
@@ -1544,7 +1658,11 @@ mod tests {
         let source = source(EntityCategory::Unit);
         let shot = |rules: &RuleSet| {
             fire_coordinate(
-                &world,
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
                 rules,
                 &source,
                 rules.object("TEST").unwrap(),
@@ -1567,7 +1685,11 @@ mod tests {
         let source = source(EntityCategory::Unit);
         let shot = |rules: &RuleSet| {
             fire_coordinate(
-                &world,
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
                 rules,
                 &source,
                 rules.object("TEST").unwrap(),
@@ -1593,7 +1715,11 @@ mod tests {
         let mut shooter = source(EntityCategory::Infantry);
         shooter.stable_id = id;
         let fire = fire_coordinate(
-            &world,
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.resolved_terrain.as_ref(),
+            world.session.binary_frame(),
             &rules,
             &shooter,
             rules.object("E1").unwrap(),
@@ -1611,17 +1737,53 @@ mod tests {
         let mut bunker = source(EntityCategory::Structure);
         // `IsometricPixelToWorld`: 30 px east, 15 px down is one cell along X.
         bunker.garrison_fire_index = Some(0);
-        let port0 = fire_coordinate(&world, &rules, &bunker, obj, 0, 0, Flh::default());
+        let port0 = fire_coordinate(
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.resolved_terrain.as_ref(),
+            world.session.binary_frame(),
+            &rules,
+            &bunker,
+            obj,
+            0,
+            0,
+            Flh::default(),
+        );
         assert_eq!(port0.coord, ProjectileCoord::new(X - 128 + 256, Y - 128, Z));
         assert_eq!(port0.offset_y, 0);
         // The mirrored port is one cell along Y instead.
         bunker.garrison_fire_index = Some(1);
-        let port1 = fire_coordinate(&world, &rules, &bunker, obj, 0, 0, Flh::default());
+        let port1 = fire_coordinate(
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.resolved_terrain.as_ref(),
+            world.session.binary_frame(),
+            &rules,
+            &bunker,
+            obj,
+            0,
+            0,
+            Flh::default(),
+        );
         assert_eq!(port1.coord, ProjectileCoord::new(X - 128, Y - 128 + 256, Z));
         assert_eq!(port1.offset_y, 256);
         // A port the art does not author is the building coordinate itself.
         bunker.garrison_fire_index = Some(7);
-        let none = fire_coordinate(&world, &rules, &bunker, obj, 0, 0, Flh::default());
+        let none = fire_coordinate(
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.resolved_terrain.as_ref(),
+            world.session.binary_frame(),
+            &rules,
+            &bunker,
+            obj,
+            0,
+            0,
+            Flh::default(),
+        );
         assert_eq!(none.coord, ProjectileCoord::new(X - 128, Y - 128, Z));
     }
 
@@ -1816,7 +1978,11 @@ mod control_link_port_tests {
             actor.barrel_facing = Some(crate::sim::movement::FacingClass::new(heading, 0));
             let source = FireSource::of_entity(actor);
             let result = fire_coordinate(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
                 &rules,
                 &source,
                 rules.object("DRED").unwrap(),

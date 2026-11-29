@@ -4,7 +4,11 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::crates::CrateSlot;
 use crate::sim::intern::InternedId;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::dispatch::trigger_action_context;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 fn fixture() -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, u64) {
@@ -225,7 +229,15 @@ fn authored_placement_matches_eight_original_controls_and_all_rng_streams() {
         let registries_before = sim.load_objects.registry_counts();
         let result = sim.apply_live_trigger_action(
             &action,
-            sim.trigger_action_context(typ, None, TagEventInput::default(), &rules),
+            trigger_action_context(
+                &sim.interner,
+                &sim.houses,
+                &sim.trigger_runtime,
+                typ,
+                None,
+                TagEventInput::default(),
+                &rules,
+            ),
             &mut Vec::new(),
             &rules,
             Some(&registry),
@@ -274,7 +286,7 @@ fn authored_placement_matches_eight_original_controls_and_all_rng_streams() {
         }
         assert_rng(&sim, &case["rng_after"], name);
         assert_eq!(
-            json!(sim.native_identity_cursor().unwrap()),
+            json!(native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap()),
             case["output"]["scenario_id_cursor"],
             "{name}: constructor identity continuation"
         );
@@ -305,7 +317,7 @@ fn authored_placement_matches_eight_original_controls_and_all_rng_streams() {
                     "{name}: {phase} retained Overlay tickets"
                 );
                 assert_eq!(
-                    json!(sim.native_identity_cursor().unwrap()),
+                    json!(native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap()),
                     lifetime[phase]["cursor"],
                     "{name}: {phase} identity continuation"
                 );
@@ -391,7 +403,13 @@ fn money_pickup_matches_original_reentrant_owner_alive_and_notification_controls
             ),
         );
         if input["tag"] != false {
-            sim.attach_object_trigger_tag(actor, Some("PICKTAG"));
+            attach_object_trigger_tag(
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.trigger_runtime,
+                actor,
+                Some("PICKTAG"),
+            );
         }
         if input["alive"] == false {
             sim.substrate
@@ -501,7 +519,12 @@ fn crate_predicates_match_all_original_controls_and_registration_classes() {
             ),
         );
         let tag_type = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-        let tag = sim.shared_trigger_tag(tag_type);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            tag_type,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let typ = sim.trigger_runtime.trigger(live).unwrap().type_index;
         sim.trigger_runtime.definitions.trigger_types[typ].events[0].retained_house =
@@ -617,7 +640,7 @@ fn retail_all07_elapsed_crates_and_money_survive_save_and_notify_logic() {
     let roster =
         crate::map::houses::parse_house_roster(&stock_map.ini, &rules.color_schemes, Some(&rules));
     let (mut sim, _, _) = crate::sim::world::entry_test_fixture::fixture();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));

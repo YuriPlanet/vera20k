@@ -31,6 +31,14 @@ use crate::sim::movement::ground_pose;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::production::ProductionCategory;
 use crate::sim::radio::{self, TransmitRecord};
+use crate::sim::world::command_schedule::issue_local_command;
+use crate::sim::world::command_schedule::pending_command_snapshot;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::world_orders::click_order_receivers;
 use serde_json::{Value, json};
 
 const TICK_MS: u32 = 67;
@@ -191,8 +199,8 @@ fn ground_command_fixture(
     let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let terrain_rules = TerrainRules::from_ini(&retail.processed_rules);
     let mut sim = Simulation::with_seed(2);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     install_ground(
         &mut sim,
         &rules,
@@ -1107,14 +1115,17 @@ pub fn check_initialized_ground_reissues(names: &[&str], produce: GroundCommandP
             assert_eq!(entity_id, id);
             let expected = ground_command_nav_target(&dispatch["after"]).unwrap();
             assert_eq!(NavTargetRef::cell(target_rx, target_ry), expected);
-            assert!((sim.apply_command_with_overlays(
-                crate::sim::command::CommandSender::Player(None),
-                "Americans",
-                &decoded.payload,
-                &rules,
-                Some(&registry),
-                &mut crate::sim::world::FrameEffects::default()
-            )).is_ok());
+            assert!(
+                (sim.apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Americans",
+                    &decoded.payload,
+                    &rules,
+                    Some(&registry),
+                    &mut crate::sim::world::FrameEffects::default()
+                ))
+                .is_ok()
+            );
             assert_ground_command_fields(&sim, id, row, &dispatch["after"]);
         }
     }
@@ -1149,14 +1160,17 @@ pub fn check_initialized_unit_paid_reissues(produce: GroundCommandProducer) {
             return;
         };
         if let Some(stop) = stop {
-            assert!((sim.apply_command_with_overlays(
-                crate::sim::command::CommandSender::Player(None),
-                "Americans",
-                &Command::Stop { entity_id: id },
-                &rules,
-                Some(&registry),
-                &mut crate::sim::world::FrameEffects::default()
-            )).is_ok());
+            assert!(
+                (sim.apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Americans",
+                    &Command::Stop { entity_id: id },
+                    &rules,
+                    Some(&registry),
+                    &mut crate::sim::world::FrameEffects::default()
+                ))
+                .is_ok()
+            );
             assert_ground_command_fields(&sim, id, row, &stop["after"]);
         }
         let input = row["inputs"].as_array().unwrap().last().unwrap();
@@ -1170,14 +1184,17 @@ pub fn check_initialized_unit_paid_reissues(produce: GroundCommandProducer) {
             false,
         );
         assert!(matches!(decoded.payload, Command::Move { .. }));
-        assert!((sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Americans",
-            &decoded.payload,
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default()
-        )).is_ok());
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &decoded.payload,
+                &rules,
+                Some(&registry),
+                &mut crate::sim::world::FrameEffects::default()
+            ))
+            .is_ok()
+        );
         let dispatch = boundaries
             .iter()
             .rfind(|boundary| boundary["label"] == "actual_local_OutList_DoList_dispatch")
@@ -1229,7 +1246,8 @@ fn initialized_unit_delayed_move_reaches_original_class_refusal() {
             &rules,
             Some(&registry),
             &mut crate::sim::world::FrameEffects::default()
-        )).is_ok(),
+        ))
+        .is_ok(),
         "the void class refusal is still an executed Move"
     );
     assert_ground_command_fields(&sim, id, row, &dispatch["after"]);
@@ -1271,18 +1289,21 @@ fn initialized_gi_move_clears_original_archive_before_destination() {
         )
         .unwrap()
         .unwrap();
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::Move {
-            entity_id: id,
-            target_rx: resolved.0,
-            target_ry: resolved.1,
-        },
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::Move {
+                entity_id: id,
+                target_rx: resolved.0,
+                target_ry: resolved.1,
+            },
+            &rules,
+            Some(&registry),
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     assert_ground_command_fields(&sim, id, row, &row["final"]);
 }
 
@@ -1351,18 +1372,21 @@ fn initialized_gi_retained_priors_and_stop_reissues_match_original_returns() {
             )
             .unwrap()
             .unwrap();
-        assert!((sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Americans",
-            &Command::Move {
-                entity_id: id,
-                target_rx: resolved.0,
-                target_ry: resolved.1,
-            },
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default()
-        )).is_ok());
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &Command::Move {
+                    entity_id: id,
+                    target_rx: resolved.0,
+                    target_ry: resolved.1,
+                },
+                &rules,
+                Some(&registry),
+                &mut crate::sim::world::FrameEffects::default()
+            ))
+            .is_ok()
+        );
         assert_ground_command_fields(&sim, id, row, &row["final"]);
     }
 }
@@ -1591,7 +1615,8 @@ fn check_initialized_no_order_contexts(names: &[&str]) {
         // ClickedAction can send (`click_order_receivers`, the Berserk
         // refusal), then resolves the Cell, which the class What_Action and
         // ClickedAction refuse.
-        let berserk_refused = sim.click_order_receivers(&[id], rules.ares()).is_empty();
+        let berserk_refused =
+            click_order_receivers(&sim.substrate.entities, &[id], rules.ares()).is_empty();
         assert_eq!(berserk_refused, name.contains("berserk"), "{name}");
         if !berserk_refused {
             let input = &row["inputs"][0];
@@ -1640,18 +1665,21 @@ fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
         )
         .unwrap()
         .unwrap();
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::Move {
-            entity_id: id,
-            target_rx: resolved.0,
-            target_ry: resolved.1,
-        },
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::Move {
+                entity_id: id,
+                target_rx: resolved.0,
+                target_ry: resolved.1,
+            },
+            &rules,
+            Some(&registry),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     assert_ground_command_fields(&sim, id, row, &row["final"]);
 }
 
@@ -1783,8 +1811,29 @@ pub(super) fn install_ground(
         rules.bridge_rules.strength,
         size,
     ));
-    sim.install_resolved_terrain_for_new_map(terrain);
-    assert!(sim.rebuild_dynamic_navigation(rules));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        rules
+    ));
 }
 
 fn local_state(sim: &Simulation, id: u64) -> Value {
@@ -1898,8 +1947,8 @@ fn joined_two_paid_gi(route: OutputRoute) {
     let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let terrain_rules = TerrainRules::from_ini(&retail.processed_rules);
     let mut sim = Simulation::with_seed(2);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     install_ground(&mut sim, &rules, &terrain_rules, None);
     let owner = sim.interner.intern("Americans");
     // Human/currentHouse/difficulty0 and cash10000 are retained native priors.
@@ -1959,7 +2008,17 @@ fn joined_two_paid_gi(route: OutputRoute) {
                 producer_ids: vec![producer],
             },
         );
-        assert!(sim.issue_local_command(command));
+        assert!(issue_local_command(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+            command
+        ));
         sim.advance_tick(&[], Some(&rules), None, Some(&registry), TICK_MS);
         assert_eq!(
             sim.substrate.entities.get(producer).unwrap().rally_cell(),
@@ -2017,7 +2076,7 @@ fn joined_two_paid_gi(route: OutputRoute) {
             ));
         }
         // The ordinary app drains player ingress before advancing each frame.
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         let visits = sim.production.factories().strip_visits_for_test(owner);
         let mut effects = crate::sim::world::FrameEffects::default().with_production_strip(&visits);
         if route == OutputRoute::RallyBetweenCompletionAndPlace {
@@ -2125,7 +2184,7 @@ fn joined_two_paid_gi(route: OutputRoute) {
                 let entity = sim.substrate.entities.get(held).unwrap();
                 assert!(entity.lifecycle.in_limbo() && !entity.seldom.in_logic_vector.is_member());
                 assert!(
-                    !sim.pending_command_snapshot().iter().any(|command| {
+                    !pending_command_snapshot(&sim.substrate.entities, &sim.session, &sim.houses, &sim.pending_commands, &sim.local_commands).iter().any(|command| {
                         matches!(&command.payload, Command::SynchronizedRecord { record } if crate::sim::command::PlaceRecord::decode(record).is_some())
                     }),
                     "Factory completion retains its change flag until the next Strip prefix"
@@ -2360,7 +2419,16 @@ fn joined_two_paid_gi(route: OutputRoute) {
         .factories()
         .view(owner, ProductionCategory::Infantry);
     assert!(factory.is_none_or(|view| view.object.is_none() && view.queue.is_empty()));
-    assert!(sim.pending_command_snapshot().is_empty());
+    assert!(
+        pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        )
+        .is_empty()
+    );
     assert_eq!(
         json!(sim.houses[&owner].economy().credits()),
         native["final_wallet"]["credits"]

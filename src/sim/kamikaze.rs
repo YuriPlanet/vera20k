@@ -68,6 +68,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::timer::CdTimer;
@@ -302,7 +303,13 @@ impl KamikazeHost for WorldHost<'_> {
 
     fn queue_attack(&mut self, child: u64) {
         let now = self.sim.session.binary_frame();
-        let _ = self.sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.sim.substrate.occupancy,
+            &mut self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.session.binary_frame(),
             child,
             MissionId::from_known(MissionType::Attack),
             0,
