@@ -33,13 +33,9 @@ palabra sobre su rumbo.
 
 ¿Juegas en una Nintendo Switch? Prueba la [versión homebrew no oficial](https://gitee.com/chumenzuoguai/vera20k-switch/releases) de chumenzuoguai.
 
-## Objetivos del proyecto
+## Estado y planes
 
-1. Conservar la jugabilidad, el aspecto visual y la atmósfera del Red Alert 2: Yuri's Revenge
-   original.
-2. Permitir batallas más grandes en mapas de 500×500 con hasta **20 000 unidades**, **120 plazas para jugadores** en escaramuzas sin conexión y **30** en partidas en red local o por internet.
-3. Incorporar funciones ya conocidas de otros RTS y algunas nunca vistas.
-4. Cliente multijugador integrado
+VERA20K sigue en desarrollo. Las escaramuzas y las partidas en red local o por internet funcionan, pero las campañas aún no están terminadas. Lo siguiente: terminar las campañas, que las batallas grandes funcionen bien en PC antiguos y añadir nuevas funciones de RTS, algunas nunca vistas.
 
 ## Contribuir
 

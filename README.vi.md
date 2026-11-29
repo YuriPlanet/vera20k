@@ -33,12 +33,9 @@ Gặp khó khăn? Xem [trang trợ giúp](https://vera20k.org/help) (tiếng Anh
 
 Chơi trên Nintendo Switch? Hãy thử [bản homebrew không chính thức](https://gitee.com/chumenzuoguai/vera20k-switch/releases) của chumenzuoguai.
 
-## Mục tiêu dự án
+## Tình trạng và kế hoạch
 
-1. Giữ nguyên lối chơi, hình ảnh và không khí của Red Alert 2: Yuri's Revenge gốc.
-2. Hỗ trợ những trận đánh lớn hơn trên bản đồ 500×500 với tối đa **20.000 đơn vị**, **120 ô người chơi** trong chế độ Skirmish ngoại tuyến và **30 ô** khi chơi qua mạng LAN hoặc Internet.
-3. Đưa vào các tính năng RTS quen thuộc và cả một số tính năng chưa từng có.
-4. Client chơi mạng tích hợp sẵn
+VERA20K vẫn đang được phát triển. Chế độ Skirmish và các trận qua mạng LAN hoặc Internet đã chơi được, nhưng các chiến dịch vẫn chưa hoàn thiện. Tiếp theo: hoàn thiện các chiến dịch, giúp các trận đánh lớn chạy mượt trên máy tính cũ và thêm các tính năng RTS mới, có cả những tính năng chưa từng có.
 
 ## Đóng góp
 

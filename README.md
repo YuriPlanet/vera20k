@@ -33,12 +33,9 @@ Stuck? See the [help page](https://vera20k.org/help).
 
 On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chumenzuoguai/vera20k-switch/releases) by chumenzuoguai.
 
-## Project goals
+## Status and plans
 
-1. Keep the gameplay, visuals and atmosphere of the original Red Alert 2: Yuri's Revenge.
-2. Support bigger battles on 500×500 maps with up to **20,000 units**, **120 player slots** in offline Skirmish and **30** on LAN or online.
-3. Incorporate known RTS features and some never seen before.
-4. Integrated multiplayer client
+VERA20K is still in development. Skirmish, LAN and online matches work, but the campaigns aren't finished yet. Next up: finishing the campaigns, running big battles well on older PCs, and new RTS features, some never seen before.
 
 ## Contributing
 

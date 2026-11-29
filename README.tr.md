@@ -33,12 +33,9 @@ Takıldınız mı? [Yardım sayfasına](https://vera20k.org/tr/help) göz atın.
 
 Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sürümünü](https://gitee.com/chumenzuoguai/vera20k-switch/releases) deneyin.
 
-## Projenin hedefleri
+## Durum ve planlar
 
-1. Orijinal Red Alert 2: Yuri's Revenge'in oynanışını, görsellerini ve atmosferini korumak.
-2. 500×500 haritalarda **20.000 birime** kadar çıkan büyük savaşları desteklemek. Çevrimdışı çatışmalarda en fazla **120 oyuncu yuvası**, yerel ağda veya internet üzerinden oynanan maçlarda ise en fazla **30** yuva sunmak.
-3. Bilinen RTS özelliklerini ve daha önce hiç görülmemiş bazı özellikleri eklemek.
-4. Entegre çok oyunculu istemci
+VERA20K hâlâ geliştirme aşamasında. Çatışma, yerel ağ ve internet maçları çalışıyor, ancak kampanyalar henüz tamamlanmadı. Sırada kampanyaları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı çalıştırmak ve bazıları daha önce hiç görülmemiş yeni RTS özellikleri eklemek var.
 
 ## Katkıda bulunma
 

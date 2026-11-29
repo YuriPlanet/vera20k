@@ -33,12 +33,9 @@ Fastnat? Läs [hjälpsidan](https://vera20k.org/sv/help).
 
 Spelar du på en Nintendo Switch? Testa den inofficiella [homebrew-porten](https://gitee.com/chumenzuoguai/vera20k-switch/releases) av chumenzuoguai.
 
-## Projektets mål
+## Status och planer
 
-1. Bevara spelmekaniken, utseendet och stämningen i originalversionen av Red Alert 2: Yuri's Revenge.
-2. Stödja större slag på 500×500-kartor med upp till **20 000 enheter**, **120 spelarplatser** i skirmish offline och **30** i matcher över LAN eller internet.
-3. Integrera kända RTS-funktioner och några som aldrig setts förut.
-4. Integrerad flerspelarklient
+VERA20K är fortfarande under utveckling. Skirmish och matcher över LAN och internet fungerar, men kampanjerna är inte klara än. Härnäst: göra klart kampanjerna, få stora slag att flyta på äldre datorer och lägga till nya RTS-funktioner, några som aldrig setts förut.
 
 ## Bidra
 
