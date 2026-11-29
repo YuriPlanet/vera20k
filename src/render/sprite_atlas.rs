@@ -920,6 +920,11 @@ impl SpriteAtlas {
                 }
                 break;
             };
+            // The browser build composes each page only now, so it holds one
+            // page's pixels at a time; they are dropped with `page` at the
+            // end of this pass, once uploaded.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let page = page.compose();
             let texture =
                 crate::render::picture_zoom::page_texture(device, queue, batch, &page.page);
             self.pages.push(SpriteAtlasPage { texture });

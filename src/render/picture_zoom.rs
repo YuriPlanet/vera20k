@@ -24,6 +24,7 @@ pub(crate) struct PictureHdPage {
 }
 
 impl PictureHdPage {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, page: &PicturePage) -> Self {
         use wgpu::util::DeviceExt;
         let size = wgpu::Extent3d {
@@ -72,6 +73,88 @@ impl PictureHdPage {
                     wgpu::TextureFormat::Rg8Unorm,
                     levels,
                     &chain,
+                )
+            }),
+            size: page.size,
+        }
+    }
+
+    /// The browser build's: the same textures, each level written from the
+    /// page as it is made (`picture_atlas::for_each_mip`), so no copy of a
+    /// page's whole mip chain is made beside the page. Wasm memory never
+    /// shrinks, and those copies were most of a page upload's peak.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, page: &PicturePage) -> Self {
+        let levels = page.levels();
+        let texture = |label, format, mip_level_count, level0: &[u8], channels: u32| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: page.size[0],
+                    height: page.size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                // `create_texture_with_data` adds COPY_DST as well.
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            crate::render::picture_atlas::for_each_mip(
+                level0,
+                page.size,
+                channels as usize,
+                mip_level_count,
+                |level, [width, height], texels| {
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &texture,
+                            mip_level: level,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        texels,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(width * channels),
+                            rows_per_image: Some(height),
+                        },
+                        wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                },
+            );
+            texture.create_view(&Default::default())
+        };
+        Self {
+            // Encoded bytes, as the palette rows: the shader divides by alpha
+            // and hands the result to the palette light unchanged.
+            color: texture(
+                "Picture page",
+                wgpu::TextureFormat::Rgba8Unorm,
+                levels,
+                &page.rgba,
+                4,
+            ),
+            indices: texture(
+                "Picture page indices",
+                wgpu::TextureFormat::R8Uint,
+                1,
+                &page.indices,
+                1,
+            ),
+            house: page.house.as_deref().map(|house| {
+                texture(
+                    "Picture page house layer",
+                    wgpu::TextureFormat::Rg8Unorm,
+                    levels,
+                    house,
+                    2,
                 )
             }),
             size: page.size,

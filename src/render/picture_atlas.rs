@@ -1293,7 +1293,7 @@ impl PicturePage {
         Some(mip_chain(self.house.as_ref()?, self.size, 2, levels))
     }
 
-    fn levels(&self) -> u32 {
+    pub(crate) fn levels(&self) -> u32 {
         page_levels(self.scale).min(self.size[0].max(self.size[1]).ilog2() + 1)
     }
 }
@@ -1303,6 +1303,89 @@ impl PicturePage {
 pub(crate) struct PackedPicturePage {
     pub page: PicturePage,
     pub frames: Vec<(PagedFrame, [u32; 2])>,
+}
+
+/// What [`pack_picture_pages`] hands out: composed pages. The browser build
+/// gets each page's plan instead and composes it only when it uploads it
+/// (`PicturePagePlan::compose`): its pages are packed a decode batch at a
+/// time, and holding every composed page of a batch until the first is
+/// uploaded raised the tab's memory, which wasm never gives back.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) type PackedPage = PackedPicturePage;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) type PackedPage = PicturePagePlan;
+
+/// A packed picture page not composed yet: its frames at their game-pixel
+/// corners, and their sprites, one for each frame in the same order.
+#[cfg(any(
+    all(test, tests_render_a_r),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) struct PicturePagePlan {
+    scale: u32,
+    /// In game pixels.
+    extent: [u32; 2],
+    max_side: u32,
+    pub frames: Vec<(PagedFrame, [u32; 2])>,
+    sprites: Vec<PageSprite>,
+}
+
+#[cfg(any(
+    all(test, tests_render_a_r),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+impl PicturePagePlan {
+    /// The plan of a page `extent` game pixels large with `frames` (all of
+    /// one `scale`) at their game-pixel corners.
+    fn new(
+        scale: u32,
+        extent: [u32; 2],
+        max_side: u32,
+        frames: Vec<((PictureFrameId, PictureFrame), [u32; 2])>,
+    ) -> Self {
+        let (frames, sprites) = frames
+            .into_iter()
+            .map(|((id, frame), at)| {
+                (
+                    (
+                        PagedFrame {
+                            id,
+                            canvas: frame.canvas,
+                            origin: frame.sprite.origin,
+                            size: frame.sprite.size,
+                        },
+                        at,
+                    ),
+                    frame.sprite,
+                )
+            })
+            .unzip();
+        Self {
+            scale,
+            extent,
+            max_side,
+            frames,
+            sprites,
+        }
+    }
+
+    /// The page, as [`pack_picture_pages`] composes it; the sprites are
+    /// dropped once they are on it.
+    pub(crate) fn compose(self) -> PackedPicturePage {
+        let page = {
+            let sprites: Vec<(&PageSprite, [u32; 2])> = self
+                .sprites
+                .iter()
+                .zip(&self.frames)
+                .map(|(sprite, (_, at))| (sprite, *at))
+                .collect();
+            PicturePage::compose(self.scale, self.extent, self.max_side, &sprites)
+        };
+        PackedPicturePage {
+            page,
+            frames: self.frames,
+        }
+    }
 }
 
 /// A frame on a page: what an atlas entry drawn from it needs.
@@ -1315,6 +1398,7 @@ pub(crate) struct PagedFrame {
 
 /// `levels` mip levels of `level0`, `channels` bytes a texel: each the 2x2
 /// mean of the level above, one after another, level 0 first.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec<u8> {
     let mut chain = level0.to_vec();
     let (mut level, mut size) = (level0.to_vec(), size);
@@ -1341,6 +1425,61 @@ fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec
     chain
 }
 
+/// `levels` mip levels of `level0`, `channels` bytes a texel: each the 2x2
+/// mean of the level above, one after another, level 0 first.
+///
+/// The browser build's: [`for_each_mip`]'s levels gathered.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec<u8> {
+    let mut chain = Vec::new();
+    for_each_mip(level0, size, channels, levels, |_, _, texels| {
+        chain.extend_from_slice(texels)
+    });
+    chain
+}
+
+/// Hand `write` each of `levels` mip levels of `level0` (`size` texels,
+/// `channels` bytes a texel) in turn, with its number and size: `level0`
+/// itself, then each the 2x2 mean of the level before, as [`mip_chain`]
+/// makes them. Only the level being made and the one it is made from are
+/// held, so the browser build uploads a page's levels without a copy of the
+/// whole chain beside the page (`picture_zoom::PictureHdPage::new`).
+#[cfg(any(
+    all(test, tests_render_a_r),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn for_each_mip(
+    level0: &[u8],
+    size: [u32; 2],
+    channels: usize,
+    levels: u32,
+    mut write: impl FnMut(u32, [u32; 2], &[u8]),
+) {
+    write(0, size, level0);
+    let (mut previous, mut size): (Option<Vec<u8>>, [u32; 2]) = (None, size);
+    for number in 1..levels {
+        let level = previous.as_deref().unwrap_or(level0);
+        let next = size.map(|side| (side / 2).max(1));
+        let mut out = Vec::with_capacity(next[0] as usize * next[1] as usize * channels);
+        for y in 0..next[1] {
+            for x in 0..next[0] {
+                let mut sum = [0u32; 4];
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let sx = (x * 2 + dx).min(size[0] - 1);
+                    let sy = (y * 2 + dy).min(size[1] - 1);
+                    let at = (sy * size[0] + sx) as usize * channels;
+                    for channel in 0..channels {
+                        sum[channel] += u32::from(level[at + channel]);
+                    }
+                }
+                out.extend(sum[..channels].iter().map(|total| ((total + 2) / 4) as u8));
+            }
+        }
+        write(number, next, &out);
+        (previous, size) = (Some(out), next);
+    }
+}
+
 /// Pack `frames` onto pages no wider or taller than `max_side` texels,
 /// tallest first in shelves, [`PAGE_GAP`] empty game pixels around each. A
 /// sprite larger than a page is left out, logged.
@@ -1350,7 +1489,7 @@ fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec
 pub(crate) fn pack_picture_pages(
     frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
-) -> Vec<PackedPicturePage> {
+) -> Vec<PackedPage> {
     // A browser adapter can advertise 16384. A page that size needs over a
     // GiB of upload buffers. Normally use at most 2048, but preserve a
     // larger single sprite when the actual adapter supports it.
@@ -1390,7 +1529,7 @@ fn pack_scale(
     mut frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
     scale: u32,
-) -> Vec<PackedPicturePage> {
+) -> Vec<PackedPage> {
     let page_side = max_side / scale;
     frames.sort_by_key(|(_, frame)| std::cmp::Reverse(frame.sprite.size[1]));
     let mut placed: Vec<Vec<((PictureFrameId, PictureFrame), [u32; 2])>> = Vec::new();
@@ -1429,6 +1568,14 @@ fn pack_scale(
         x += width + PAGE_GAP;
         shelf = shelf.max(height + PAGE_GAP);
     }
+    // The browser build composes each page as it uploads it.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    return placed
+        .into_iter()
+        .zip(extents)
+        .map(|(frames, extent)| PicturePagePlan::new(scale, extent, max_side, frames))
+        .collect();
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     placed
         .into_iter()
         .zip(extents)
@@ -1948,5 +2095,79 @@ mod tests {
         assert_eq!(first.rgba, RED.repeat(16));
         assert_eq!((second.origin, second.texel_size), ([1, 0], [4, 4]));
         assert_eq!(second.rgba, BLUE.repeat(16));
+    }
+
+    /// The browser build uploads a page's mip levels one at a time
+    /// ([`for_each_mip`]): they are the levels [`mip_chain`] makes, with
+    /// their sizes, down to one texel and past it.
+    #[test]
+    fn mips_made_a_level_at_a_time_are_the_mip_chain() {
+        let size = [7, 5];
+        for channels in [4, 2, 1] {
+            let level0: Vec<u8> = (0..size[0] * size[1] * channels as u32)
+                .map(|i| (i * 37 % 251) as u8)
+                .collect();
+            let (mut levels, mut joined) = (Vec::new(), Vec::new());
+            for_each_mip(&level0, size, channels, 4, |number, size, texels| {
+                assert_eq!(texels.len(), (size[0] * size[1]) as usize * channels);
+                levels.push((number, size));
+                joined.extend_from_slice(texels);
+            });
+            assert_eq!(levels, [(0, [7, 5]), (1, [3, 2]), (2, [1, 1]), (3, [1, 1])]);
+            assert_eq!(joined, mip_chain(&level0, size, channels, 4));
+        }
+    }
+
+    /// The browser build composes each packed page only as it uploads it
+    /// ([`PicturePagePlan`]): its plan composes the page packing composes,
+    /// house layer included, with the same frames at the same corners.
+    #[test]
+    fn a_page_plan_composes_the_page_packing_composes() {
+        let mut house = plain_frame(4, [12, 12], 50);
+        house.0.deferred = true;
+        house.1.sprite.house = Some((0..12 * 12 * 2).map(|i| i as u8).collect());
+        let frames = vec![
+            plain_frame(0, [3, 1], 10),
+            plain_frame(1, [2, 2], 20),
+            plain_frame(2, [20, 4], 30),
+            plain_frame(3, [10, 30], 40),
+            house,
+            plain_frame(5, [30, 30], 60),
+        ];
+        let pages = pack_picture_pages(frames.clone(), 40);
+        assert_eq!(pages.len(), 2);
+        for packed in &pages {
+            let placed = packed
+                .frames
+                .iter()
+                .map(|(paged, at)| {
+                    let frame = frames.iter().find(|(id, _)| *id == paged.id).unwrap();
+                    (frame.clone(), *at)
+                })
+                .collect();
+            let scale = packed.page.scale;
+            let extent = packed.page.size.map(|side| side / scale);
+            let composed = PicturePagePlan::new(scale, extent, 40, placed).compose();
+            let (page, want) = (&composed.page, &packed.page);
+            assert_eq!((page.scale, page.size), (want.scale, want.size));
+            assert_eq!(page.rgba, want.rgba);
+            assert_eq!(page.indices, want.indices);
+            assert_eq!(page.house, want.house);
+            let paged = |page: &PackedPicturePage| -> Vec<_> {
+                page.frames
+                    .iter()
+                    .map(|(frame, at)| {
+                        (
+                            frame.id.clone(),
+                            frame.canvas,
+                            frame.origin,
+                            frame.size,
+                            *at,
+                        )
+                    })
+                    .collect()
+            };
+            assert_eq!(paged(&composed), paged(packed));
+        }
     }
 }
