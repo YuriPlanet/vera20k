@@ -189,8 +189,10 @@ mod tests {
         let bytes = archive(&[(9, b"rules"), (3, &big), (-4, b"x")]);
         let in_memory = MixArchive::from_bytes(bytes.clone()).unwrap();
         let (file, external) = open(bytes);
-        // The 4-byte marker, the index header and three entries.
-        let header = 4 + 6 + 3 * 12;
+        // `index_end`'s peek (wide enough for an encrypted header), then the
+        // 4-byte marker, the index header and three entries.
+        let peek = NEW_FORMAT_HEADER_SIZE + RSA_KEY_BLOCK_SIZE + BLOWFISH_BLOCK_SIZE;
+        let header = peek + 4 + 6 + 3 * 12;
         assert_eq!(fake::bytes_read(file), header);
         assert_eq!(external.entry_count(), 3);
         assert_eq!(external.byte_len(), in_memory.byte_len());
