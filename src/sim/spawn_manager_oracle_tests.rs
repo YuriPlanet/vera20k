@@ -389,7 +389,9 @@ impl SpawnHost for Replay<'_> {
                 let (x, y) = adjacent_cell(x as u16, y as u16, direction);
                 json!(["cell", x, y])
             }
-            SpawnDestination::Owner => json!("owner"),
+            // The captured receiver is stock 6B783B; it gets the owner
+            // object during docking too.
+            SpawnDestination::Owner | SpawnDestination::Dock => json!("owner"),
         };
         self.log(json!([
             "set_destination",

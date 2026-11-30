@@ -55,23 +55,19 @@ impl Simulation {
     ///   negative terrain); the report records that caller residual. See
     ///   docs/research/RAMP_UNIT_HEIGHT_GHIDRA_REPORT.md.
     /// - AircraftType keeps the coordinate (`0x0041CF80`), whose Z
-    ///   AircraftClass::Unlimbo 0x414310 set first: a `MissileSpawn=` type
-    ///   keeps its input (`0x00414338`), with no floor read; one without
-    ///   Techno+3D4 (`0x00414342`) inside the playfield (`0x005785F0`) takes
+    ///   AircraftClass::Unlimbo 0x414310 set first. Ares 3.0p1
+    ///   AircraftClass_Put_SpawnHigh (`0x414338` -> `0x10049860`, resumes
+    ///   `0x41433E`) takes the original keep-input branch for a
+    ///   `MissileSpawn=` type or an aircraft with SpawnOwner (+0x2D4).
+    ///   Otherwise one without Techno+3D4 inside the playfield takes
     ///   the floor (`0x00414361`); any other the floor plus its FlightLevel
     ///   (type virtual +0xBC, `0x00414383`). Native comparison:
     ///   tools/spatial_oracle/aircraft_unlimbo_height.json.
     ///
-    /// A falling paradrop keeps its drop's Z, and a `MissileSpawn=` aircraft
-    /// the Z its caller staged on its limbo Location (the spawn launch's
-    /// coordinate, `spawn_manager::launch_coordinate`). Exact-coordinate input
-    /// is retained independently of the legacy coarse level. `None` keeps no exact Z, for:
-    /// - a tube owner, whose own state carries the height;
-    /// - a `MissileSpawn=` aircraft whose caller staged no exact Z (no
-    ///   production caller does);
-    /// - an Aircraft whose type the rules lack (fixtures);
-    /// - an object revealed without terrain (headless fixtures), except a
-    ///   `MissileSpawn=` aircraft, whose Z reads no floor.
+    /// A falling paradrop or spawn launch keeps the caller's exact Z
+    /// independently of the coarse level. A tube owner uses its tube state.
+    /// An ordinary reveal without terrain, or an Aircraft without a rules
+    /// type, has no exact Z from this path.
     fn unlimbo_z(
         &self,
         stable_id: u64,
@@ -102,7 +98,10 @@ impl Simulation {
                 )
             })
             .flatten();
-        if aircraft_type.is_some_and(|object| object.missile_spawn) {
+        if aircraft_type.is_some_and(|object| object.missile_spawn)
+            || entity.category() == EntityCategory::Aircraft
+                && entity.seldom.spawn_owner_id.owner().is_some()
+        {
             return position
                 .exact_z_leptons()
                 .or(entity.position.exact_z_leptons());

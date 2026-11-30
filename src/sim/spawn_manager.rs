@@ -542,6 +542,8 @@ enum SpawnDestination {
 
 /// What the manager's bodies reach outside the manager: its owner, its
 /// children and the kamikaze tracker. Queries do not change the world.
+    /// Case 4's resumed approach to the dock.
+    Dock,
 /// It supplies the reads of the `SpawnManagerClass` bodies: AI (`0x006B7230`), the
 /// constructor (`0x006B6C90`), PointerExpired (`0x006B7C60`), ClearAllTargets
 /// (`0x006B7BB0`) and Kill_All_Spawns (`0x006B7100`).
@@ -665,7 +667,7 @@ fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
             }
             match host.manager().promote_queued_target() {
                 None => {
-                    recall(host, child);
+                    recall(host, child, SpawnDestination::Owner);
                     host.manager().slots[index].state = ComingHome;
                 }
                 Some(_) => {
@@ -685,7 +687,7 @@ fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
                     host.queue_mission(child, MissionType::Attack);
                 }
                 None => {
-                    recall(host, child);
+                    recall(host, child, SpawnDestination::Owner);
                     host.manager().slots[index].state = ComingHome;
                 }
             }
@@ -708,7 +710,7 @@ fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
                     slot.state = Reloading;
                     slot.timer = CdTimer::started(frame, reload);
                 }
-                None => recall(host, child),
+                None => recall(host, child, SpawnDestination::Dock),
             }
         }
         Reloading => {
@@ -795,8 +797,8 @@ fn fill_slot(host: &mut impl SpawnHost, index: usize) {
 
 /// `Assign_Destination(owner, 1)`, `Assign_Target(NULL)` and
 /// `Queue_Mission(Move, 0)` (`0x006B7663..0x006B7687`, `0x006B7838..`).
-fn recall(host: &mut impl SpawnHost, child: u64) {
-    host.set_destination(child, SpawnDestination::Owner);
+fn recall(host: &mut impl SpawnHost, child: u64, destination: SpawnDestination) {
+    host.set_destination(child, destination);
     host.assign_target(child, None);
     host.queue_mission(child, MissionType::Move);
 }
@@ -1388,8 +1390,9 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         // direction, with no `0x00A8E7AC` raised: AircraftClass::Unlimbo
         // (`0x00414310`) reaches Object's class +1AC query (`0x005F4F1B`),
         // AircraftClass::Can_Enter_Cell, which can refuse it. The request
-        // keeps the owner's coarse level; a `MissileSpawn=` type keeps its Z
-        // whole (`unlimbo_z`), an aircraft's is replaced. A placed child snaps
+        // keeps the owner's coarse level. Ares 3.0p1's Aircraft Put hook
+        // keeps the same exact launch Z for a SpawnOwner's child, through
+        // the shared `unlimbo_z` owner. A placed child snaps
         // its body to the direction (`0x006F6DAA`). The original ignores the
         // answer: a refused child stays in limbo where it was.
         let Some(mut requested) = self
@@ -1489,6 +1492,34 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         self.sim
             .assign_aircraft_destination(child, destination, rules, self.context.effects());
     }
+            SpawnDestination::Dock => {
+                use crate::map::resolved_terrain::NativeCellQuery;
+                use crate::sim::components::NavTargetRef;
+                use crate::sim::movement::{air_movement, ground_pose};
+
+                let Some(owner) = self.sim.substrate.entities.get(self.owner_id) else {
+                    return;
+                };
+                let cells = self.sim.resolved_terrain.as_ref().map(NativeCellQuery::canonical);
+                // Ares 3.0p1 SpawnManagerClass_Update_SpawnHigh (0x6B783B ->
+                // 0x1004A920, resumes the Assign_Destination at 0x6B783B).
+                // Case 4 switches from the owner object to its physical
+                // Object+0x1BC cell only when Object+0x1C8 GetHeight is positive.
+                if air_movement::queried_flight_height(owner, cells.as_ref()) > 0 {
+                    let (x, y) = cells.as_ref().map_or_else(
+                        || (owner.position.rx(), owner.position.ry()),
+                        |cells| {
+                            let physical = ground_pose::position_world_coord(&owner.position);
+                            let cell = ground_pose::query_object_cell(cells, physical);
+                            let (x, y) = cells.coord(cell);
+                            (x as u16, y as u16)
+                        },
+                    );
+                    Some(NavTargetRef::cell(x, y))
+                } else {
+                    Some(TargetKind::Entity(self.owner_id).into())
+                }
+            }
 
     fn queue_mission(&mut self, child: u64, mission: MissionType) {
         let _ = self.sim.mission_queue_exact(
