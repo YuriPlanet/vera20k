@@ -2301,7 +2301,8 @@ mod tests {
     /// rooms though no game-folder file changes them, and Quick Match says
     /// how to fix each: without `expandmd01.mix` the rules are `ra2md.mix`'s,
     /// Yuri's Revenge without patch 1.001; an `expandmd01.mix` with other
-    /// rules is named. The retail install is the original game.
+    /// rules is named. A game-folder copy is a changed file and names no
+    /// archive. The retail install is the original game.
     #[cfg(unix)]
     #[test]
     fn a_missing_patch_or_an_edited_original_archive_ends_quick_match() {
@@ -2322,6 +2323,12 @@ mod tests {
             }
         }
         let retail_patch = retail_patch.expect("the retail install's expandmd01.mix");
+        // Never through a link into the retail install.
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            assert!(std::fs::symlink_metadata(&path).is_err(), "{name}");
+            std::fs::write(path, bytes).unwrap();
+        };
         let start = || {
             let game = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
             let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
@@ -2342,11 +2349,11 @@ mod tests {
 
         let mut rules = retail.installed_file("rulesmd.ini").unwrap().1.to_vec();
         rules.extend_from_slice(b"\r\n[General]\r\nBuildSpeed=.6\r\n");
-        std::fs::write(
-            dir.path().join(patch),
-            crate::map::source::test_support::make_new_format_mix_bytes(&[("rulesmd.ini", &rules)]),
-        )
-        .unwrap();
+        let mix = [("rulesmd.ini", rules.as_slice())];
+        write(
+            patch,
+            &crate::map::source::test_support::make_new_format_mix_bytes(&mix),
+        );
         let edited = start();
         assert_eq!(
             original_game_changes(None, &edited),
@@ -2357,6 +2364,13 @@ mod tests {
         std::fs::remove_file(dir.path().join(patch)).unwrap();
         std::os::unix::fs::symlink(root.join(&retail_patch), dir.path().join(&retail_patch))
             .unwrap();
+        write("rulesmd.ini", &rules);
+        let loose = ["rulesmd.ini".to_owned()];
+        assert_eq!(
+            original_game_changes(None, &start()),
+            [OriginalGameChange::ChangedFiles(&loose)]
+        );
+        std::fs::remove_file(dir.path().join("rulesmd.ini")).unwrap();
         assert_eq!(original_game_changes(None, &start()), []);
     }
 

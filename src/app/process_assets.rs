@@ -1388,14 +1388,20 @@ impl ProcessAssets {
             crate::rules::retail_sources::OriginalFiles::default()
         } else {
             use crate::rules::native_ini_hash::NativeIni;
+            use crate::rules::retail_sources::{files_changing_shipped_inis, original_files};
             let roots = assets.ini_roots();
             let original_ai = joined == crate::rules::retail_sources::AiFile::Original;
-            let inis: Vec<(String, bool)> = crcs
+            // A mode roster the game folder changes names the mode INIs
+            // itself, and is a changed game file: its modes say nothing of
+            // the archives that hold them.
+            let roster_changed = !files_changing_shipped_inis(assets, &[roots.modes()]).is_empty();
+            let inis: Vec<(&str, bool)> = crcs
                 .not_original()
                 .into_iter()
                 .filter_map(|ini| match ini {
                     NativeIni::RulesRoot => Some((roots.rules(), false)),
                     NativeIni::ModeRoster => Some((roots.modes(), false)),
+                    NativeIni::Mode(_) if roster_changed => None,
                     NativeIni::Mode(id) => usize::try_from(id - 1)
                         .ok()
                         .and_then(|index| mode_files.get(index))
@@ -1404,29 +1410,9 @@ impl ProcessAssets {
                     NativeIni::Ai => Some((roots.ai(), original_ai)),
                     NativeIni::Art => Some((roots.art(), false)),
                 })
-                .map(|(name, shipped)| (name.to_owned(), shipped))
                 .collect();
-            crate::rules::retail_sources::original_files(assets, roots.rules(), &inis)
+            original_files(assets, roots.rules(), &inis)
         };
-        if self.original_files.unpatched {
-            log::warn!(
-                "Yuri's Revenge without patch 1.001: {} comes from ra2md.mix, not expandmd01.mix",
-                assets.ini_roots().rules()
-            );
-        }
-        let edited: Vec<String> = self
-            .original_files
-            .inis
-            .iter()
-            .filter(|(_, archive)| self.original_files.edited.iter().any(|e| e == archive))
-            .map(|(ini, archive)| format!("{ini} in {archive}"))
-            .collect();
-        if !edited.is_empty() {
-            log::warn!(
-                "Original game files that are not the original game's: {}",
-                edited.join(", ")
-            );
-        }
     }
 
     /// VERA: the original game's own files that keep this game out of the

@@ -687,7 +687,7 @@ impl<'a> ShippedInis<'a> {
         if shipped_source(source) {
             return Some(found);
         }
-        let shipped = self.shipped(name);
+        let shipped = self.shipped(name).map(|(_, bytes)| bytes);
         let dropped = vera_drawing_keys(self.assets, name);
         if !shipped.is_some_and(|shipped| same_entries(shipped, bytes, dropped)) {
             found.shipped = ShippedCopy::Changed(shipped);
@@ -695,36 +695,19 @@ impl<'a> ShippedInis<'a> {
         Some(found)
     }
 
-    /// The copy of `name` a retail install ships: a shipped archive's own
-    /// entry, else the one in `ra2md.mix`'s own `localmd.mix`.
-    fn shipped(&self, name: &str) -> Option<&[u8]> {
+    /// The copy of `name` a retail install ships, with the shipped archive
+    /// that holds it by outermost name: a shipped archive's own entry, else
+    /// the one in `ra2md.mix`'s own `localmd.mix`.
+    fn shipped(&self, name: &str) -> Option<(&'static str, &[u8])> {
         SHIPPED_ARCHIVES
             .iter()
-            .find_map(|archive| {
+            .find_map(|&archive| {
                 self.assets
                     .archive_with_source(archive)
-                    .and_then(|(_, archive)| archive.get_by_name(name))
+                    .and_then(|(_, mix)| mix.get_by_name(name))
+                    .map(|bytes| (archive, bytes))
             })
-            .or_else(|| self.local()?.get_by_name(name))
-    }
-
-    /// The shipped archive, by outermost name, that holds [`Self::shipped`]'s
-    /// copy of `name`.
-    fn shipped_archive(&self, name: &str) -> Option<&'static str> {
-        SHIPPED_ARCHIVES
-            .iter()
-            .copied()
-            .find(|archive| {
-                self.assets
-                    .archive_with_source(archive)
-                    .is_some_and(|(_, archive)| archive.get_by_name(name).is_some())
-            })
-            .or_else(|| {
-                self.local()?
-                    .get_by_name(name)
-                    .is_some()
-                    .then_some(SHIPPED_MASTER)
-            })
+            .or_else(|| Some((SHIPPED_MASTER, self.local()?.get_by_name(name)?)))
     }
 
     fn local(&self) -> Option<&MixArchive> {
@@ -755,8 +738,6 @@ pub struct OriginalFiles {
     /// `ra2md.mix`), that hold another copy of one of those INIs than the
     /// original game's, each once.
     pub edited: Vec<String>,
-    /// Each such INI with the archive that holds it, for the log.
-    pub inis: Vec<(String, &'static str)>,
 }
 
 /// VERA: where the game's copies of `inis` come from, INIs the join's rules
@@ -768,15 +749,15 @@ pub struct OriginalFiles {
 /// here, as is a name no shipped archive holds; a folder copy with the
 /// shipped one's entries stands for it. [`files_changing_shipped_inis`]
 /// takes every shipped archive for the original, so a replaced or edited
-/// one is named only here.
+/// one is named only here. Each finding is logged with its INI.
 pub fn original_files(
     assets: &AssetManager,
     rules_root: &str,
-    inis: &[(String, bool)],
+    inis: &[(&str, bool)],
 ) -> OriginalFiles {
     let shipped = ShippedInis::new(assets);
     let mut found = OriginalFiles::default();
-    for (name, reads_shipped) in inis {
+    for &(name, reads_shipped) in inis {
         if !reads_shipped
             && shipped
                 .used(name)
@@ -784,15 +765,21 @@ pub fn original_files(
         {
             continue;
         }
-        let Some(archive) = shipped.shipped_archive(name) else {
+        let Some((archive, _)) = shipped.shipped(name) else {
             continue;
         };
         if name.eq_ignore_ascii_case(rules_root) && archive == SHIPPED_MASTER {
+            log::warn!(
+                "Yuri's Revenge without patch 1.001: {name} comes from {archive}'s \
+                 {SHIPPED_LOCAL}, as no expandmd01.mix holds one"
+            );
             found.unpatched = true;
-        } else if !found.edited.iter().any(|edited| edited == archive) {
-            found.edited.push(archive.to_owned());
+        } else {
+            log::warn!("{name} in {archive} is not the original game's");
+            if !found.edited.iter().any(|edited| edited == archive) {
+                found.edited.push(archive.to_owned());
+            }
         }
-        found.inis.push((name.clone(), archive));
     }
     found
 }
@@ -839,7 +826,7 @@ pub fn select_ai_ini(assets: &AssetManager, file: AiFile) -> Result<IniFile, Str
         .is_some_and(|used| !shipped_source(used.source_archive));
     if file == AiFile::Original
         && from_folder
-        && let Some(bytes) = shipped.shipped(name)
+        && let Some((_, bytes)) = shipped.shipped(name)
     {
         let ships_ares = assets.ships_ares();
         let _ares_way = crate::rules::ares_switch::read_ares_way(ships_ares);

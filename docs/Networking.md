@@ -199,7 +199,8 @@ startup; the message names three and counts the rest, which the log lists; and l
 retail archives themselves where they are not the original game's. Each INI the join's
 rules hash reads is held against the CRC of Yuri's Revenge with patch 1.001
 (`NativeIniCrcs::not_original`), and one that differs though no game-folder file changes
-it comes from a retail archive (`retail_sources::original_files`): a Rules root from
+it (nor, for a mode INI, the mode roster that names it) comes from a retail archive
+(`retail_sources::original_files`): a Rules root from
 `ra2md.mix`'s `localmd.mix` means patch 1.001 is missing (`VERA:QuickMatchUnpatched`),
 and any other names its archive, such as `expandmd01.mix`, as holding other rules
 (`VERA:QuickMatchEditedFiles`). Neither is looked for with a mod, RA2 Mode, other INI
