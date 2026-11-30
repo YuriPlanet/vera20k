@@ -15,6 +15,8 @@ use crate::sim::world::encode_production_record;
 use crate::sim::world::install_fixture_path_grid;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::remove_entity_occupancy;
+#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::owned_object_counts;
 use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::rng_state;
@@ -241,7 +243,20 @@ fn paid_destroyer_runs_shipyard_production_animation_through_idle_recovery() {
             .unwrap()
             .health
             .set_for_test(rules.object(name).unwrap().strength);
-        sim.remove_entity_occupancy(id);
+        remove_entity_occupancy(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            id,
+        );
         super::tests::stamp_type_foundation(&mut sim, &rules, id);
         sim.add_entity_occupancy(id);
         assert!(sim.register_live_object(id));
@@ -945,7 +960,20 @@ pub(super) fn retail_barracks_sale_runtime(
             .unwrap()
             .health
             .set_for_test(rules.object(name).unwrap().strength);
-        sim.remove_entity_occupancy(id);
+        remove_entity_occupancy(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            id,
+        );
         super::tests::stamp_type_foundation(&mut sim, &rules, id);
         sim.add_entity_occupancy(id);
         assert!(
@@ -1750,7 +1778,20 @@ fn paid_boris_delivery_requests_its_creation_cue_once_at_the_delivered_location(
             .unwrap()
             .health
             .set_for_test(rules.object(name).unwrap().strength);
-        sim.remove_entity_occupancy(id);
+        remove_entity_occupancy(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            id,
+        );
         super::tests::stamp_type_foundation(&mut sim, &rules, id);
         sim.add_entity_occupancy(id);
     }
@@ -1947,7 +1988,20 @@ fn retail_prerequisite_loss_refunds_after_the_factory_charge_sweep() {
                 .unwrap()
                 .health
                 .set_for_test(rules.object(name).unwrap().strength);
-            sim.remove_entity_occupancy(id);
+            remove_entity_occupancy(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.lifecycle_test_events,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &mut sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                sim.bridge_state.as_ref(),
+                &mut sim.overlay_grid,
+                id,
+            );
             super::tests::stamp_type_foundation(&mut sim, rules, id);
             sim.add_entity_occupancy(id);
         }
@@ -2357,7 +2411,20 @@ fn retail_superweapon_construction_survives_revalidation() {
                 .set_for_test(rules.object(name).unwrap().strength);
             // The compact helper marks one cell. Install the stock foundation
             // through the occupancy boundary before running whole-world ticks.
-            sim.remove_entity_occupancy(id);
+            remove_entity_occupancy(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.lifecycle_test_events,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &mut sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                sim.bridge_state.as_ref(),
+                &mut sim.overlay_grid,
+                id,
+            );
             super::tests::stamp_type_foundation(&mut sim, rules, id);
             sim.add_entity_occupancy(id);
         }

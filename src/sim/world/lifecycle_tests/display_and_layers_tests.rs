@@ -9,6 +9,8 @@ use crate::sim::world::display_registry::ground_draw_order;
 use crate::sim::world::lifecycle::register_projectile;
 use crate::sim::world::lifecycle::register_terrain_object;
 use crate::sim::world::lifecycle::register_wave;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::lifecycle::reveal_particle_system;
 use crate::sim::world::lifecycle::reveal_voxel_anim;
 use crate::sim::world::lifecycle::unregister_non_entity_object;
@@ -297,7 +299,20 @@ fn pre_logic_save_observes_input_and_unsorted_ground_before_first_tick() {
         [1, 2, 3, 4]
     );
     for id in 1..=4 {
-        sim.remove_entity_occupancy(id);
+        remove_entity_occupancy(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            id,
+        );
         sim.substrate
             .entities
             .get_mut(id)

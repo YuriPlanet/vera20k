@@ -26,10 +26,17 @@ use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
 use crate::util::native_x87::{X87Chop53, distance_3d_leptons, sqrt_approx_f32};
 
 use super::{FrameEffects, Simulation};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_claims;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_base::house_unit_repair_stations;
 
 /// `0x00455DD0`'s reach, `ftol(CellDiagonal * 20.0)`
@@ -62,13 +69,24 @@ impl Simulation {
         use crate::sim::miner::miner_system::find_docking_bay;
 
         let bay = find_docking_bay(
-            self,
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.production,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.resolved_terrain.as_ref(),
+            &self.ares_tunnels,
             rules,
             id,
             &rules.repair_bay_types,
             false,
             false,
-            effects,
         );
         crate::sim::miner::miner_system::unit_ai_clear_harvesting(&mut self.substrate, id);
         if let Some(bay) = bay {
@@ -92,13 +110,24 @@ impl Simulation {
                 return 1;
             }
         } else if find_docking_bay(
-            self,
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.production,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.resolved_terrain.as_ref(),
+            &self.ares_tunnels,
             rules,
             id,
             &rules.repair_bay_types,
             true,
             false,
-            effects,
         )
         .is_some()
         {
@@ -163,7 +192,19 @@ impl Simulation {
         {
             return;
         }
-        let Some(station) = self.nearest_unit_repair_station(id, rules, effects) else {
+        let Some(station) = nearest_unit_repair_station(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.ares_tunnels,
+            self.session.binary_frame(),
+            id,
+            rules,
+        ) else {
             return;
         };
         let Some(unit) = self.substrate.entities.get_mut(id) else {
@@ -195,82 +236,76 @@ impl Simulation {
             effects,
         );
     }
+}
 
-    /// `0x00455DD0`: of the House's UnitRepair stations
-    /// ([`Self::house_unit_repair_stations`]), in list order, the first
-    /// strictly nearest one that answers the Unit's CAN_LOAD (vt+0x278(0x0F))
-    /// with anything but silence and lies nearer than [`unit_repair_reach`].
-    /// The distance is between the two Locations (`+0x9C`), `(dx²+dz²)+dy²`
-    /// through Sqrt_Approx and ftol (`0x00455E5D..0x00455EBF`).
-    fn nearest_unit_repair_station(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Option<u64> {
-        let owner = self.substrate.entities.get(id)?.owner();
-        let reach = unit_repair_reach();
-        let mut best = None;
-        let mut best_distance = i32::MAX;
-        for station in house_unit_repair_stations(
-            &self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            owner,
-            rules,
-        ) {
-            // Ares 3.0 HouseClass_FindRepairBay (1005CB50, hook 0x455E4C):
-            // a BalloonHover unit, a bay of the other Naval kind, an
-            // aircraft factory, a helipad, or a hover pad without
-            // `SeparateAircraft=` is passed over without the query.
-            if rules.ares()
-                && !ares_repair_bay_accepts(
-                    &self.substrate.entities,
-                    &self.interner,
-                    id,
-                    station,
-                    rules,
-                )
-            {
-                continue;
-            }
-            let answer = crate::sim::radio::transmit_object_message(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                id,
-                station,
-                crate::sim::radio::RadioMessage::CanEnter,
-                crate::sim::radio::RadioPayload::default(),
-                rules,
-            );
-            // 1005CB50 also takes only ROGER; the original any answer.
-            if answer == RadioResponse::None || rules.ares() && answer != RadioResponse::Roger {
-                continue;
-            }
-            let (Some(unit), Some(building)) = (
-                self.substrate.entities.get(id),
-                self.substrate.entities.get(station),
-            ) else {
-                continue;
-            };
-            let terrain = self.resolved_terrain.as_ref();
-            let from = object_location(unit, terrain);
-            let to = object_location(building, terrain);
-            let distance = distance_3d_leptons([to.x, to.z, to.y], [from.x, from.z, from.y]);
-            if distance < best_distance && distance < reach {
-                best_distance = distance;
-                best = Some(station);
-            }
+/// `0x00455DD0`: of the House's UnitRepair stations
+/// ([`Self::house_unit_repair_stations`]), in list order, the first
+/// strictly nearest one that answers the Unit's CAN_LOAD (vt+0x278(0x0F))
+/// with anything but silence and lies nearer than [`unit_repair_reach`].
+/// The distance is between the two Locations (`+0x9C`), `(dx²+dz²)+dy²`
+/// through Sqrt_Approx and ftol (`0x00455E5D..0x00455EBF`).
+fn nearest_unit_repair_station(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let owner = substrate.entities.get(id)?.owner();
+    let reach = unit_repair_reach();
+    let mut best = None;
+    let mut best_distance = i32::MAX;
+    for station in house_unit_repair_stations(&substrate.entities, interner, houses, owner, rules) {
+        // Ares 3.0 HouseClass_FindRepairBay (1005CB50, hook 0x455E4C):
+        // a BalloonHover unit, a bay of the other Naval kind, an
+        // aircraft factory, a helipad, or a hover pad without
+        // `SeparateAircraft=` is passed over without the query.
+        if rules.ares()
+            && !ares_repair_bay_accepts(&substrate.entities, interner, id, station, rules)
+        {
+            continue;
         }
-        best
+        let answer = crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            resolved_terrain,
+            binary_frame,
+            &mut *lifecycle_test_events,
+            id,
+            station,
+            crate::sim::radio::RadioMessage::CanEnter,
+            crate::sim::radio::RadioPayload::default(),
+            rules,
+        );
+        // 1005CB50 also takes only ROGER; the original any answer.
+        if answer == RadioResponse::None || rules.ares() && answer != RadioResponse::Roger {
+            continue;
+        }
+        let (Some(unit), Some(building)) =
+            (substrate.entities.get(id), substrate.entities.get(station))
+        else {
+            continue;
+        };
+        let terrain = resolved_terrain;
+        let from = object_location(unit, terrain);
+        let to = object_location(building, terrain);
+        let distance = distance_3d_leptons([to.x, to.z, to.y], [from.x, from.z, from.y]);
+        if distance < best_distance && distance < reach {
+            best_distance = distance;
+            best = Some(station);
+        }
     }
+    best
 }
 
 /// The type tests of `HouseClass_FindRepairBay @ 1005CB50` (Ares 3.0,

@@ -4,6 +4,8 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::foot_mark::foot_mark_remove_for_test;
 use crate::sim::world::Simulation;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -247,7 +249,20 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             rules,
             None,
         );
-        assert!(sim.foot_mark_remove_for_test(mcv, rules, None));
+        assert!(foot_mark_remove_for_test(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            mcv,
+            rules,
+            None
+        ));
         sim.locomotor_mark_all_occupation_bits(mcv, false, rules.ares_form());
         let lifted = crate::sim::build_site::can_place_building_at(
             sim.playfield_bounds(),

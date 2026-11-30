@@ -318,7 +318,20 @@ mod tests {
                     .unwrap();
                 //The native source is a retained, unlisted component input.
                 //Use the existing Mark owner, not a second occupancy list.
-                world.remove_entity_occupancy(id);
+                crate::sim::world::lifecycle::remove_entity_occupancy(
+                    world.playfield_bounds(),
+                    &mut world.substrate,
+                    &world.interner,
+                    &world.session,
+                    &mut world.lifecycle_test_events,
+                    &mut world.zone_grid,
+                    &mut world.path_grid,
+                    &mut world.structure_navigation_cells,
+                    &mut world.resolved_terrain,
+                    world.bridge_state.as_ref(),
+                    &mut world.overlay_grid,
+                    id,
+                );
                 world
                     .substrate
                     .entities
@@ -520,7 +533,20 @@ mod tests {
         let upper = world
             .spawn_object("MTNK", "Americans", 12, 20, 0, &rules)
             .unwrap();
-        world.remove_entity_occupancy(upper);
+        crate::sim::world::lifecycle::remove_entity_occupancy(
+            world.playfield_bounds(),
+            &mut world.substrate,
+            &world.interner,
+            &world.session,
+            &mut world.lifecycle_test_events,
+            &mut world.zone_grid,
+            &mut world.path_grid,
+            &mut world.structure_navigation_cells,
+            &mut world.resolved_terrain,
+            world.bridge_state.as_ref(),
+            &mut world.overlay_grid,
+            upper,
+        );
         world
             .substrate
             .entities

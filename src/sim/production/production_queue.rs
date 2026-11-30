@@ -729,7 +729,20 @@ fn exit_land(
             &sim.interner,
         );
         sim.mark_entity_put(spawned, context);
-        mark_war_factory_spawn_contact(sim, rules, producer_id, spawned, effects);
+        mark_war_factory_spawn_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            producer_id,
+            spawned,
+            rules,
+        );
         //4445F0 queues producer Unload16. Its existing Building mission
         //owner opens the shared Door and forces the native exit track.
         let _ = sim.mission_queue_exact(

@@ -660,7 +660,6 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        use crate::sim::radio::{self, RadioMessage};
         if layer == Some(DisplayLayer::GROUND) {
             self.clear_fly_foot_destination(id, rules, frame_effects);
             crate::sim::radio::broadcast_object_message(
@@ -1239,7 +1238,20 @@ mod tests {
             let owner = e.owner();
             let occupant = input["occupant"].as_str();
             if occupant == Some("self") {
-                sim.remove_entity_occupancy(1);
+                crate::sim::world::lifecycle::remove_entity_occupancy(
+                    sim.playfield_bounds(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.zone_grid,
+                    &mut sim.path_grid,
+                    &mut sim.structure_navigation_cells,
+                    &mut sim.resolved_terrain,
+                    sim.bridge_state.as_ref(),
+                    &mut sim.overlay_grid,
+                    1,
+                );
                 sim.add_entity_occupancy(1);
             } else if occupant.is_some() || input.get("reservation").is_some() {
                 let type_ref = sim.interner.intern("BLOCKER");

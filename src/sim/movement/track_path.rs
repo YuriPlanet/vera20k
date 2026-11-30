@@ -46,13 +46,16 @@ use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_wheel_cell;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::concrete_effects::destination_setter_available;
@@ -65,6 +68,8 @@ use crate::sim::movement::tunnel_process::tunnel_move_to;
 use crate::sim::movement::tunnel_process::unit_tunnel_arm;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -72,6 +77,7 @@ use crate::sim::world::Simulation;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 use crate::util::native_x87::distance_3d_leptons;
@@ -1470,7 +1476,26 @@ impl Simulation {
         }
         let requested = match original_building.filter(|_| !dock_fast_return) {
             Some(building) => {
-                match self.unit_dock_arm(id, building, requested, rules, frame_effects) {
+                match unit_dock_arm(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    &self.ares_tunnels,
+                    self.session.binary_frame(),
+                    id,
+                    building,
+                    requested,
+                    rules,
+                ) {
                     UnitDockArm::Keep => requested,
                     UnitDockArm::Cell((rx, ry)) => NavTargetRef::Cell { rx, ry },
                     UnitDockArm::Null => {
@@ -1630,131 +1655,141 @@ impl Simulation {
         }
         accepted
     }
+}
 
-    /// The Unit setter's Dock arm (`0x00742E47..0x0074312A`): a `Harvester=`
-    /// or `Weeder=` Unit (`Type+0xE0E`/`+0xE0F`) whose original destination is
-    /// a building of its `Dock=` list, on any mission (vt+0x184) but Unload.
-    /// Unless it is already that building's contact, the building is busy,
-    /// its HELLO (`0x00742EF7`) is refused or the mission is Enter or Harvest,
-    /// the miner queues Enter (`0x00742F37`) and the destination becomes
-    /// NULL. Otherwise a destination that is still a building other than the
-    /// contact becomes the nearby passable cell around that dock's Location
-    /// cell (`0x00742FE9..0x00743123`), or NULL when there is none.
-    fn unit_dock_arm(
-        &mut self,
-        id: u64,
-        dock: u64,
-        current: NavTargetRef,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> UnitDockArm {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return UnitDockArm::Keep;
-        };
-        let Some(building) = self.substrate.entities.get(dock) else {
-            return UnitDockArm::Keep;
-        };
-        let Some(object) = entity_object_type(&self.interner, actor, rules) else {
-            return UnitDockArm::Keep;
-        };
-        if actor.category() != EntityCategory::Unit
-            || !(object.harvester || object.weeder)
-            || !rules.harvester_can_dock_at(
-                self.interner.resolve(actor.type_ref()),
-                self.interner.resolve(building.type_ref()),
+/// The Unit setter's Dock arm (`0x00742E47..0x0074312A`): a `Harvester=`
+/// or `Weeder=` Unit (`Type+0xE0E`/`+0xE0F`) whose original destination is
+/// a building of its `Dock=` list, on any mission (vt+0x184) but Unload.
+/// Unless it is already that building's contact, the building is busy,
+/// its HELLO (`0x00742EF7`) is refused or the mission is Enter or Harvest,
+/// the miner queues Enter (`0x00742F37`) and the destination becomes
+/// NULL. Otherwise a destination that is still a building other than the
+/// contact becomes the nearby passable cell around that dock's Location
+/// cell (`0x00742FE9..0x00743123`), or NULL when there is none.
+fn unit_dock_arm(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    id: u64,
+    dock: u64,
+    current: NavTargetRef,
+    rules: &RuleSet,
+) -> UnitDockArm {
+    let Some(actor) = substrate.entities.get(id) else {
+        return UnitDockArm::Keep;
+    };
+    let Some(building) = substrate.entities.get(dock) else {
+        return UnitDockArm::Keep;
+    };
+    let Some(object) = entity_object_type(interner, actor, rules) else {
+        return UnitDockArm::Keep;
+    };
+    if actor.category() != EntityCategory::Unit
+        || !(object.harvester || object.weeder)
+        || !rules.harvester_can_dock_at(
+            interner.resolve(actor.type_ref()),
+            interner.resolve(building.type_ref()),
+        )
+        || actor.mission.effective().known() == Some(MissionType::Unload)
+    {
+        return UnitDockArm::Keep;
+    }
+    let movement_zone = object.movement_zone;
+    let dock_cell = (building.position.rx(), building.position.ry());
+    let mission_is_enter_or_harvest = |entities: &EntityStore| {
+        entities.get(id).is_some_and(|actor| {
+            matches!(
+                actor.mission.effective().known(),
+                Some(MissionType::Enter | MissionType::Harvest)
             )
-            || actor.mission.effective().known() == Some(MissionType::Unload)
-        {
-            return UnitDockArm::Keep;
-        }
-        let movement_zone = object.movement_zone;
-        let dock_cell = (building.position.rx(), building.position.ry());
-        let mission_is_enter_or_harvest = |sim: &Self| {
-            sim.substrate.entities.get(id).is_some_and(|actor| {
-                matches!(
-                    actor.mission.effective().known(),
-                    Some(MissionType::Enter | MissionType::Harvest)
-                )
-            })
-        };
-        let contact = actor.seldom.radio_contacts.slot(0) == Some(dock);
-        let busy = !building.seldom.radio_contacts.is_empty();
-        let queue_near = contact
-            || busy
-            || crate::sim::radio::transmit_object_message(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                id,
-                dock,
-                crate::sim::radio::RadioMessage::Hello,
-                crate::sim::radio::RadioPayload::default(),
-                rules,
-            ) != crate::sim::radio::RadioResponse::Roger
-            || mission_is_enter_or_harvest(self);
-        if !queue_near {
-            let now = self.session.binary_frame();
-            let _ = mission_queue_exact(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                crate::sim::mission::MissionId::from_known(MissionType::Enter),
-                0,
-                now,
-                &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-            );
-            return UnitDockArm::Null;
-        }
-        let current_building = match current {
-            NavTargetRef::Object { id: target } => self
-                .substrate
-                .entities
-                .get(target)
-                .filter(|target| target.category() == EntityCategory::Structure)
-                .map(|_| target),
-            _ => None,
-        };
-        let Some(current_building) = current_building else {
-            return UnitDockArm::Keep;
-        };
-        if self
-            .substrate
+        })
+    };
+    let contact = actor.seldom.radio_contacts.slot(0) == Some(dock);
+    let busy = !building.seldom.radio_contacts.is_empty();
+    let queue_near = contact
+        || busy
+        || crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            &mut *lifecycle_test_events,
+            id,
+            dock,
+            crate::sim::radio::RadioMessage::Hello,
+            crate::sim::radio::RadioPayload::default(),
+            rules,
+        ) != crate::sim::radio::RadioResponse::Roger
+        || mission_is_enter_or_harvest(&substrate.entities);
+    if !queue_near {
+        let now = binary_frame;
+        let _ = mission_queue_exact(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            houses,
+            terrain,
+            binary_frame,
+            id,
+            crate::sim::mission::MissionId::from_known(MissionType::Enter),
+            0,
+            now,
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+        );
+        return UnitDockArm::Null;
+    }
+    let current_building = match current {
+        NavTargetRef::Object { id: target } => substrate
             .entities
-            .get(id)
-            .and_then(|actor| actor.seldom.radio_contacts.slot(0))
-            == Some(current_building)
-        {
-            return UnitDockArm::Keep;
-        }
-        match nearby_wheel_cell(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            dock_cell,
-            movement_zone,
-            crate::sim::find_nearby_cell::NearbySearchOptions::default(),
-        ) {
-            Some(cell) => UnitDockArm::Cell(cell),
-            None => UnitDockArm::Null,
-        }
+            .get(target)
+            .filter(|target| target.category() == EntityCategory::Structure)
+            .map(|_| target),
+        _ => None,
+    };
+    let Some(current_building) = current_building else {
+        return UnitDockArm::Keep;
+    };
+    if substrate
+        .entities
+        .get(id)
+        .and_then(|actor| actor.seldom.radio_contacts.slot(0))
+        == Some(current_building)
+    {
+        return UnitDockArm::Keep;
+    }
+    match nearby_wheel_cell(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        dock_cell,
+        movement_zone,
+        crate::sim::find_nearby_cell::NearbySearchOptions::default(),
+    ) {
+        Some(cell) => UnitDockArm::Cell(cell),
+        None => UnitDockArm::Null,
     }
 }
 

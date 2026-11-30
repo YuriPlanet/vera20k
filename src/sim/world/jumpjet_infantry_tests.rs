@@ -9,6 +9,8 @@ use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
 use crate::sim::world::display_registry::entity_display_layer;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::sim::world::sim_state_access::reconstruct_cellclass_dummy_for_map_resize;
@@ -702,7 +704,20 @@ fn a_parked_rocketeer_scans_and_fires_on_move() {
     assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
     assert!(entity.attack_target.target().is_none());
     // The shooter steps three cells east of the hold.
-    sim.remove_entity_occupancy(shooter);
+    remove_entity_occupancy(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        shooter,
+    );
     {
         let enemy = sim.substrate.entities.get_mut(shooter).unwrap();
         enemy.position.set_rx_for_test(59);
@@ -1134,7 +1149,20 @@ fn rocketeer_crash_fixture(
         );
     }
     reveal(&mut sim, 1, 52, 52);
-    sim.remove_entity_occupancy(1);
+    remove_entity_occupancy(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        1,
+    );
     let height = input["height"].as_i64().unwrap_or(500) as i32;
     {
         let entity = sim.substrate.entities.get_mut(1).unwrap();
@@ -1645,7 +1673,20 @@ fn a_ground_route_order_gives_a_rocketeer_his_navcom_and_move_to() {
 /// The fixture's Soviet unit, moved to `cell` from the (40, 40) the orders
 /// below still name, and given a locomotor, from which a unit answers `+0x4C`.
 fn move_shooter(sim: &mut super::Simulation, shooter: u64, cell: (u16, u16)) {
-    sim.remove_entity_occupancy(shooter);
+    remove_entity_occupancy(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        shooter,
+    );
     {
         let unit = sim.substrate.entities.get_mut(shooter).unwrap();
         unit.position.set_rx_for_test(cell.0);

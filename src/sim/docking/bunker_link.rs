@@ -8,6 +8,7 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -15,6 +16,7 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::docking::bunker_install::BunkerRuntime;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
@@ -31,7 +33,6 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
-use crate::sim::radio::{RadioMessage, RadioPayload, transmit};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
@@ -262,12 +263,12 @@ pub(crate) fn break_bunker_link(
 ) -> Option<u64> {
     let unit_id = sim.substrate.entities.get(building_id)?.bunker.occupant()?;
     // BREAK over the bus (clears any bus-level radio contact both ways).
-    transmit(
+    crate::sim::radio::transmit(
         sim,
         building_id,
         unit_id,
-        RadioMessage::Break,
-        RadioPayload::default(),
+        crate::sim::radio::RadioMessage::Break,
+        crate::sim::radio::RadioPayload::default(),
         crate::rules::ruleset::RuleSet::empty_for_test(),
         effects,
     );
@@ -476,7 +477,19 @@ pub(crate) fn release_normal(
     );
     #[cfg(test)]
     release_tests::record(sim, building_id, unit_id, "building-link");
-    break_first_contact(sim, building_id, rules, effects);
+    break_first_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
+        sim.session.binary_frame(),
+        building_id,
+        rules,
+    );
     #[cfg(test)]
     release_tests::record(sim, building_id, unit_id, "break");
 }
@@ -514,7 +527,19 @@ pub(crate) fn release_sell_destroy(
     }
     #[cfg(test)]
     release_tests::record(sim, building_id, unit_id, "building-link");
-    break_first_contact(sim, building_id, rules, effects);
+    break_first_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
+        sim.session.binary_frame(),
+        building_id,
+        rules,
+    );
     #[cfg(test)]
     release_tests::record(sim, building_id, unit_id, "break");
 }
@@ -576,27 +601,33 @@ fn power_and_force_release(
 /// Radio65ACB0 reads slot0, including an empty slot0 before later live slots.
 /// It neither searches for a live contact nor substitutes the bunker occupant.
 fn break_first_contact(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
     building_id: u64,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let contact = sim
-        .substrate
+    let contact = substrate
         .entities
         .get(building_id)
         .and_then(|building| building.seldom.radio_contacts.slot(0));
     if let Some(contact) = contact {
         crate::sim::radio::transmit_object_message(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.house_alliances,
-            &sim.houses,
-            &sim.ares_tunnels,
-            &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            &mut sim.lifecycle_test_events,
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            &mut *lifecycle_test_events,
             building_id,
             contact,
             crate::sim::radio::RadioMessage::Break,
@@ -640,12 +671,7 @@ pub(super) fn queue_guard(
 /// 12 and 13 (their damaged variants at or below ConditionYellow), BREAK to
 /// radio slot 0 (vt+0x274(3), `0x0065ACB0`), both links cleared, the bunker
 /// state reset and Guard queued. The occupant is not moved.
-pub(crate) fn clear_bunker(
-    sim: &mut Simulation,
-    building_id: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) {
+pub(crate) fn clear_bunker(sim: &mut Simulation, building_id: u64, rules: &RuleSet) {
     let occupant = sim
         .substrate
         .entities
@@ -716,7 +742,19 @@ pub(crate) fn clear_bunker(
         building_id,
         false,
     );
-    break_first_contact(sim, building_id, rules, effects);
+    break_first_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
+        sim.session.binary_frame(),
+        building_id,
+        rules,
+    );
     if let Some(u) = sim.substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::None;
     }
@@ -2079,12 +2117,7 @@ mod tests {
     #[test]
     fn clear_bunker_plays_down_sound_but_does_not_reposition() {
         let mut sim = installed_sim();
-        clear_bunker(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        clear_bunker(&mut sim, 2, &rules());
         let unit = sim.substrate.entities.get(1).unwrap();
         assert_eq!(unit.bunker.link(), BunkerLink::None);
         assert!(
@@ -2167,12 +2200,7 @@ mod tests {
     fn clear_bunker_emits_one_walls_down_anim_event() {
         let mut sim = installed_sim();
         sim.bunker_wall_events.clear();
-        clear_bunker(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        clear_bunker(&mut sim, 2, &rules());
         assert_eq!(
             down_anim_events(&sim.bunker_wall_events),
             1,

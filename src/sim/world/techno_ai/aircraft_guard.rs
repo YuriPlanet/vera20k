@@ -8,6 +8,7 @@ use super::mission_handlers;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::aircraft_find_docking_bay;
 use crate::sim::aircraft::guard_mission::{self, GuardFacts, GuardHost};
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
@@ -267,8 +268,23 @@ impl GuardHost for WorldGuard<'_> {
     }
 
     fn find_dock(&mut self) -> Option<u64> {
-        self.sim
-            .aircraft_find_docking_bay(self.id, self.rules, &mut self.ctx.effects)
+        aircraft_find_docking_bay(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.production,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.house_alliances,
+            &mut self.sim.lifecycle_test_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            self.sim.resolved_terrain.as_ref(),
+            &self.sim.ares_tunnels,
+            self.id,
+            self.rules,
+        )
     }
 
     fn assign_dock(&mut self, dock: u64) {

@@ -1693,7 +1693,20 @@ mod tests {
     /// at that centre as the entry stored it.
     fn unit_at_tube_end() -> (Simulation, RuleSet) {
         let (mut sim, rules) = unit_driving_into(2);
-        sim.remove_entity_occupancy(1);
+        crate::sim::world::lifecycle::remove_entity_occupancy(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            1,
+        );
         let vehicle = sim.substrate.entities.get_mut(1).unwrap();
         vehicle.navigation.set_path_replay_for_test(
             crate::sim::components::FootPathQueue::for_test(vec![8, 2], 1, Some((0, 0))),

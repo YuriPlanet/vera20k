@@ -17,6 +17,7 @@
 //! establish their absence from externally fabricated saves or memory.
 
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::airfield::aircraft_find_docking_bay;
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::OverridePacket;
@@ -222,8 +223,23 @@ impl PatrolHost for WorldPatrol<'_> {
     }
 
     fn find_dock(&mut self) -> Option<u64> {
-        self.sim
-            .aircraft_find_docking_bay(self.id, self.rules, &mut self.ctx.effects)
+        aircraft_find_docking_bay(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.production,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.house_alliances,
+            &mut self.sim.lifecycle_test_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            self.sim.resolved_terrain.as_ref(),
+            &self.sim.ares_tunnels,
+            self.id,
+            self.rules,
+        )
     }
 
     fn greatest_threat(&mut self) -> Option<u64> {

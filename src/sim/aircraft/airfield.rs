@@ -7,10 +7,12 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose;
@@ -19,8 +21,10 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::production::ProductionState;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::distance_3d_leptons;
 
 /// The building distance (leptons) under which the aircraft is taken to be
@@ -215,58 +219,83 @@ pub(crate) fn aircraft_nearest_friendly_airfield_cell(
     crate::sim::components::NavTargetRef::cell(x as u16, y as u16)
 }
 
-impl Simulation {
-    /// `AircraftClass::Find_Docking_Bay @ 0x0041BBD0` (vt+0x528) with the
-    /// type's `Dock=` list and `(0, 0)`, as the idle mode (`0x004179A4`,
-    /// `0x00417B0C`), Mission_Guard (`0x0041A7E0`) and the Enter order
-    /// (`0x0041AB3C`) ask it: an AirportBound aircraft keeps its dock
-    /// (`+0x6CC`) while that dock answers its CAN_LOAD ROGER; otherwise the
-    /// dock is cleared and set to what `FootClass::Find_Docking_Bay(list, 0,
-    /// 0)` answers ([`find_docking_bay`]).
-    ///
-    /// [`find_docking_bay`]: crate::sim::miner::miner_system::find_docking_bay
-    pub(crate) fn aircraft_find_docking_bay(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Option<u64> {
-        let entity = self.substrate.entities.get(id)?;
-        let airport_bound = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.airport_bound);
-        let cached = entity.ammo().and_then(|ammo| ammo.dock());
-        if airport_bound && let Some(cached) = cached {
-            if crate::sim::radio::transmit_object_message(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                id,
-                cached,
-                crate::sim::radio::RadioMessage::CanEnter,
-                crate::sim::radio::RadioPayload::default(),
-                rules,
-            ) == crate::sim::radio::RadioResponse::Roger
-            {
-                return Some(cached);
-            }
-            self.substrate.set_aircraft_dock(id, None);
+/// `AircraftClass::Find_Docking_Bay @ 0x0041BBD0` (vt+0x528) with the
+/// type's `Dock=` list and `(0, 0)`, as the idle mode (`0x004179A4`,
+/// `0x00417B0C`), Mission_Guard (`0x0041A7E0`) and the Enter order
+/// (`0x0041AB3C`) ask it: an AirportBound aircraft keeps its dock
+/// (`+0x6CC`) while that dock answers its CAN_LOAD ROGER; otherwise the
+/// dock is cleared and set to what `FootClass::Find_Docking_Bay(list, 0,
+/// 0)` answers ([`find_docking_bay`]).
+///
+/// [`find_docking_bay`]: crate::sim::miner::miner_system::find_docking_bay
+pub(crate) fn aircraft_find_docking_bay(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let entity = substrate.entities.get(id)?;
+    let airport_bound = interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.airport_bound);
+    let cached = entity.ammo().and_then(|ammo| ammo.dock());
+    if airport_bound && let Some(cached) = cached {
+        if crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
+            id,
+            cached,
+            crate::sim::radio::RadioMessage::CanEnter,
+            crate::sim::radio::RadioPayload::default(),
+            rules,
+        ) == crate::sim::radio::RadioResponse::Roger
+        {
+            return Some(cached);
         }
-        let type_ref = self.substrate.entities.get(id)?.type_ref();
-        let dock_types = &self.interner.object_type(type_ref, rules)?.dock;
-        let dock = crate::sim::miner::miner_system::find_docking_bay(
-            self, rules, id, dock_types, false, false, effects,
-        );
-        self.substrate.set_aircraft_dock(id, dock);
-        dock
+        substrate.set_aircraft_dock(id, None);
     }
+    let type_ref = substrate.entities.get(id)?.type_ref();
+    let dock_types = &interner.object_type(type_ref, rules)?.dock;
+    let dock = crate::sim::miner::miner_system::find_docking_bay(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        production,
+        terrain_objects,
+        session,
+        alliances,
+        lifecycle_test_events,
+        houses,
+        zone_grid,
+        terrain,
+        ares_tunnels,
+        rules,
+        id,
+        dock_types,
+        false,
+        false,
+    );
+    substrate.set_aircraft_dock(id, dock);
+    dock
 }
 
 /// `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` as `0x0041A160`

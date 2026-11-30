@@ -567,7 +567,19 @@ impl Simulation {
         // 0x0073ACD7..0x0073ADC4: a harvester (or weeder) off Enter/Unload
         // drops a refinery (weeder) contact at every track end.
         if reason == PerCellReason::Arrival {
-            crate::sim::miner::per_cell_release_dock_contact(self, rules, id, effects);
+            crate::sim::miner::per_cell_release_dock_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.ares_tunnels,
+                self.session.binary_frame(),
+                rules,
+                id,
+            );
         }
         // `0x0073AE1B..0x0073AFD3`: a stopped unit its own cell refuses
         // scatters on Enter; otherwise it blows itself up and returns before

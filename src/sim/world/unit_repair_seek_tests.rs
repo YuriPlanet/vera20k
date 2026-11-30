@@ -1045,7 +1045,19 @@ fn a_refusing_naval_yard_nearer_than_the_depot_is_the_pick() {
     // the yard, of the other Naval kind, and takes the depot.
     let expected = if rules.ares() { depot } else { yard };
     assert_eq!(
-        sim.nearest_unit_repair_station(tank, &rules, &mut FrameEffects::default()),
+        nearest_unit_repair_station(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            tank,
+            &rules
+        ),
         Some(expected)
     );
 
@@ -1060,7 +1072,19 @@ fn a_refusing_naval_yard_nearer_than_the_depot_is_the_pick() {
     );
     let _ = depot;
     assert_eq!(
-        sim.nearest_unit_repair_station(far, &rules, &mut FrameEffects::default()),
+        nearest_unit_repair_station(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            far,
+            &rules
+        ),
         None
     );
 }

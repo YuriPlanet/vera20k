@@ -914,12 +914,7 @@ impl Simulation {
                 .get(bunker)
                 .is_some_and(|building| building.category() == EntityCategory::Structure)
         {
-            crate::sim::docking::bunker_link::clear_bunker(
-                self,
-                bunker,
-                context.rules(),
-                context.effects(),
-            );
+            crate::sim::docking::bunker_link::clear_bunker(self, bunker, context.rules());
         }
         // Ares 3.0 BuildingClass_Remove_FirestormWall (10014A70, hook
         // 0x445DF4) after the base Limbo disconnects a firestorm wall

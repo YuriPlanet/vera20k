@@ -66,6 +66,7 @@
 //! arrival (`0x00709A6B` -> `0x006385C0`).
 
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::airfield::aircraft_find_docking_bay;
 use crate::sim::aircraft::airfield::aircraft_nearest_friendly_airfield_cell;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::mission_ready_to_commence;
@@ -566,8 +567,23 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn find_dock(&mut self) -> Option<u64> {
-        self.sim
-            .aircraft_find_docking_bay(self.id, self.rules, &mut self.frame_effects)
+        aircraft_find_docking_bay(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.production,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.house_alliances,
+            &mut self.sim.lifecycle_test_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            self.sim.resolved_terrain.as_ref(),
+            &self.sim.ares_tunnels,
+            self.id,
+            self.rules,
+        )
     }
 
     fn hello(&mut self, dock: u64) -> bool {

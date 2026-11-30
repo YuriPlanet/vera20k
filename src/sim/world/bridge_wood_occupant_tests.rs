@@ -20,6 +20,8 @@ use crate::sim::world::cell_content::next_cell_object;
 use crate::sim::world::lifecycle::LifecycleTestEvent;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,8 +117,34 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
         // boundary through existing Mark transactions, with primary -> second
         // order, rather than asserting natural placement permits the overlap.
         let sim = &mut scene.runtime.simulation;
-        sim.remove_entity_occupancy(primary);
-        sim.remove_entity_occupancy(second);
+        remove_entity_occupancy(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            primary,
+        );
+        remove_entity_occupancy(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            second,
+        );
         let entity = sim.substrate.entities.get_mut(second).unwrap();
         entity.position.set_rx_for_test(current.0);
         entity.position.set_ry_for_test(current.1);

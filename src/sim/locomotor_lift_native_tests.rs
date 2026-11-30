@@ -8,6 +8,8 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::{FrameEffects, Simulation};
 use serde_json::{Value, json};
 
@@ -94,7 +96,20 @@ impl Scene {
                     rules,
                 )
                 .unwrap();
-            sim.remove_entity_occupancy(id);
+            remove_entity_occupancy(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.lifecycle_test_events,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &mut sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                sim.bridge_state.as_ref(),
+                &mut sim.overlay_grid,
+                id,
+            );
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity
                 .position

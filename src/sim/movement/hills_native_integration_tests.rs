@@ -8,6 +8,8 @@
 //! Native command dispatch, full placement and paid Drive ticks remain excluded.
 //! No supplied CanEnter answers or synthetic bridge flags.
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::foot_mark::foot_mark_remove_for_test;
 use crate::sim::movement::foot_path::astar_code2_chain;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -905,7 +907,16 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
         // Read the one marker owner between the same Mark0/Mark1 boundary
         // used by Find_Path. The subsequent live search must consume the
         // downgrade; with requested1 retained it would choose a detour.
-        assert!(sim.foot_mark_remove_for_test(
+        assert!(foot_mark_remove_for_test(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
             mover,
             &resources.rules,
             Some(resources.rules.overlay_registry())

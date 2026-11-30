@@ -9,6 +9,8 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 #[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::foot_mark::foot_mark_remove_for_test;
+#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::bomb_attach_for_test;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::bomb_defuse_for_test;
@@ -172,7 +174,20 @@ fn place(sim: &mut Simulation, rules: &RuleSet, id: u64, (x, y): (i32, i32)) {
             rules.ares_form()
         ));
     }
-    assert!(sim.foot_mark_remove_for_test(id, rules, None));
+    assert!(foot_mark_remove_for_test(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        id,
+        rules,
+        None
+    ));
     let coord = crate::sim::components::DriveCoord { x, y, z: 0 };
     crate::sim::movement::ground_pose::foot_set_location(
         &mut sim.substrate.entities,

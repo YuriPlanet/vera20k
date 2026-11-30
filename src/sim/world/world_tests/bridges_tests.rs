@@ -3,6 +3,8 @@
 //! snapshot) and water movers passing under a structural bridge.
 
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
@@ -344,7 +346,20 @@ fn test_bridge_collapse_kills_ground_unit_under_destroyed_cell() {
         .next()
         .map(|(id, _)| id)
         .expect("ground unit spawned");
-    sim.remove_entity_occupancy(id);
+    remove_entity_occupancy(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        id,
+    );
     let unit = sim.substrate.entities.get_mut(id).unwrap();
     unit.set_on_bridge(false);
     if let Some(locomotor) = unit.locomotor.as_mut() {

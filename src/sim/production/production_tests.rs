@@ -1,7 +1,6 @@
 //! Production integration tests — end-to-end tests for build completion, unit spawning,
 //! harvester auto-creation, and sell/undeploy flows through the full production pipeline.
 
-use super::production_spawn::mark_war_factory_spawn_contact;
 use super::{ProductionCategory, STARTING_CREDITS, credits_for_owner};
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::ini_parser::IniFile;
@@ -15,6 +14,8 @@ use crate::sim::world::append_house_base_building_for_test;
 use crate::sim::world::house_added_to_game;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::remove_entity_occupancy;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::owned_object_counts;
 #[cfg(any(test, feature = "test-support"))]
@@ -717,13 +718,7 @@ fn war_factory_spawn_contact_is_marked_per_produced_mover() {
         .spawn_object("MTNK", "Americans", 30, 30, 64, &rules)
         .expect("unrelated tank should spawn");
 
-    mark_war_factory_spawn_contact(
-        &mut sim,
-        &rules,
-        10,
-        produced,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.mark_war_factory_spawn_contact_for_test(&rules, 10, produced);
     assert!(
         sim.substrate
             .entities
@@ -1456,7 +1451,20 @@ fn naval_yard_with_rally(rules: &RuleSet) -> Simulation {
     sim.session.set_map_height_for_test(40);
 
     spawn_structure(&mut sim, rules, 1, "Americans", "GAYARD", 10, 10);
-    sim.remove_entity_occupancy(1);
+    remove_entity_occupancy(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        1,
+    );
     {
         let yard = sim.substrate.entities.get_mut(1).unwrap();
         yard.seldom
@@ -1675,7 +1683,20 @@ fn naval_rally_destination_and_move_survive_beyond_the_path_grid() {
     sim.session.set_map_height_for_test(40);
 
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAYARD", 10, 10);
-    sim.remove_entity_occupancy(1);
+    remove_entity_occupancy(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        1,
+    );
     {
         let yard = sim.substrate.entities.get_mut(1).unwrap();
         yard.seldom

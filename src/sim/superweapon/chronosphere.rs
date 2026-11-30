@@ -560,7 +560,7 @@ fn arm_chrono_warp(
             .get(bunker)
             .is_some_and(|building| building.category() == EntityCategory::Structure)
     {
-        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules, frame_effects);
+        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules);
     }
     let (cx, cy) = warp.destination_cell;
     let [x, y, z] = deck_coords(sim.resolved_terrain.as_ref(), (cx as u16, cy as u16));
@@ -1106,7 +1106,7 @@ fn ares_chronoport(
             .get(bunker)
             .is_some_and(|building| building.category() == EntityCategory::Structure)
     {
-        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules, frame_effects);
+        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules);
     } else if category == EntityCategory::Structure
         && sim
             .substrate

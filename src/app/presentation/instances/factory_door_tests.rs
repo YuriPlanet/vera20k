@@ -71,13 +71,7 @@ fn unloading_factory(rules: &RuleSet, product: &str, unload: bool) -> (Simulatio
     let product = sim
         .spawn_object(product, "Americans", 20, 20, 64, rules)
         .expect("product");
-    crate::sim::production::mark_war_factory_spawn_contact(
-        &mut sim,
-        rules,
-        factory,
-        product,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.mark_war_factory_spawn_contact_for_test(rules, factory, product);
     if unload {
         sim.queue_order_mission(factory, MissionType::Unload, rules);
         sim.advance_tick(&[], Some(rules), None, None, 67);

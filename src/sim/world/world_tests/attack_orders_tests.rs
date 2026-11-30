@@ -4,6 +4,8 @@
 
 use super::*;
 use crate::sim::mission::mega_mission::mega_mission;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
@@ -703,7 +705,20 @@ fn test_area_guard_keeps_its_post_when_displaced_inside_the_native_leash() {
     );
     let _ = sim.advance_tick(&[guard_cmd], Some(&rules), Some(&grid), None, 100);
 
-    sim.remove_entity_occupancy(1);
+    remove_entity_occupancy(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        1,
+    );
     if let Some(e) = sim.substrate.entities.get_mut(1) {
         e.position.set_rx_for_test(5);
         e.position.set_ry_for_test(2);
