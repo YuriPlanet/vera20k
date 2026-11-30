@@ -513,21 +513,23 @@ A direct LAN match and a match spread over several relays cannot pause.
 In a match played through one relay, any player still in it can set the match's
 game speed for everyone from the Esc menu: the Game Speed slider on Game
 Controls, the page the menu opens on, runs from Slowest up to the speed the
-lobby set. gamemd's GAMESPEED event likewise lets every player set it
-(`EventClass::Execute` type 13, `0x004C794B`). Closing the menu with the slider
-moved sends the relay a Speed request (relay README "Speed"); the relay appends
-a speed marker after its last committed frame and seals at that speed from
-there. Every other player and every watcher then reads gamemd's own line,
-"Player <name> has changed the game speed setting.", in that player's colour; the
-player who moved it reads none, as in gamemd. A player changes it at most once
-every 14 seconds (gamemd's limit, `0x004F1534..0x004F16BB`), and the relay
-refuses one sooner than 10 seconds after that player's last. The slowdown below
-still works under it: it slows the match below the speed set and raises it back
-to that speed, never faster. Like a rate change, a speed marker changes only
-playout pacing: the simulation, its saves and replays keep the match's own frame
-rate. The slider shows only once the relay says every player's game takes speed
-changes, and stays hidden in a match spread over several relays, which never
-changes speed; a direct LAN match keeps native GAMESPEED. These matches have no
+lobby set. In gamemd the same slider sends the GAMESPEED event for every change
+in a network game, with no limit (`0x004E1DE0`; `EventClass::Execute` type 13,
+`0x004C794B`). Closing the menu with the slider moved sends the relay a Speed
+request (relay README "Speed"); the relay appends a speed marker after its last
+committed frame and seals at that speed from there. Every game, and every
+watcher, opens the next frame with that player's GAMESPEED event, so each world
+stores the new speed, which SpeedNormalize reads for animation and action
+delays, at the same frame, and a replay does the same. Every other player then
+reads gamemd's own line, "Player <name> has changed the game speed setting.", in
+that player's colour; the player who moved it reads none, as in gamemd. The relay
+refuses a change sooner than 10 seconds after that player's last, or while the
+match is paused, and their game says why in a line. The slowdown below still
+works under it: it slows the match below the speed set and raises it back to
+that speed, never faster. The slider shows only once the relay says every
+player's game takes speed changes, and stays hidden in a match spread over
+several relays, which never changes speed; a direct LAN match keeps native
+GAMESPEED, whose line now names a sender too. These matches have no
 Connection and Speed pair on the Game Options page (FF's): the relay reads
 neither. All players and watchers run one build ([build check](#build-check)),
 so only the relay's version can differ: a relay without Speed answers nothing,

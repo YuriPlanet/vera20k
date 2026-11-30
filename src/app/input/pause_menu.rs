@@ -746,33 +746,19 @@ fn relay_match_speed(match_state: &MatchState) -> bool {
         .is_some_and(|live| live.match_speed().is_some())
 }
 
-/// VERA: asks the relay to run the match at Game Speed `stored`, the relay's
-/// GAMESPEED event (`EventClass::Execute` type 13, `0x004C794B`). The
-/// player's own limiter is FF's Resume's for that event
-/// (`0x004F1534..0x004F16BB`): one change per 900 buckets, a refused one
-/// only logs. The relay's speed entry changes the speed and names the
-/// player to the others (`network_match::post_speed_changes`).
+/// VERA: asks the relay to run the match at Game Speed `stored`. BBB's apply
+/// queues the GAMESPEED event for every change in a network game, with no
+/// limiter (`0x004E1DE0`); the relay orders it instead (relay README
+/// "Speed"), and its Speed entry opens a frame with that event. The relay
+/// refuses a change within its cooldown or while paused, and the player
+/// hears why (`network_match::post_speed_changes`).
 fn request_relay_speed(match_state: &mut MatchState, stored: i32) {
-    let now_bucket = crate::app::match_runtime::frame_pacer::wall_clock_bucket();
-    if match_state
-        .session
-        .pause_event_limiters_mut()
-        .speed
-        .remaining(now_bucket)
-        != 0
-    {
-        log::info!("Ignoring speed change to avoid congestion");
-        return;
-    }
     let frames_per_second = crate::net::lockstep::frame_rate_for_game_speed(stored);
     let requested = match_state
         .live_network
         .as_mut()
         .is_some_and(|live| live.request_match_speed(frames_per_second));
-    if requested {
-        match_state.session.pause_event_limiters_mut().speed =
-            WallBucketTimer::start(now_bucket, PauseEventLimiters::COOLDOWN_BUCKETS);
-    } else {
+    if !requested {
         log::info!("The relay takes no speed change to {frames_per_second} frames a second now");
     }
 }
@@ -1114,10 +1100,10 @@ pub(crate) struct InternetResume {
 /// buckets; a refused change only logs. Speed is read after latency.
 ///
 /// VERA deviation: a relay-paced match emits neither event, and its menu has
-/// no FF group (`current_layout`). The relay never reads LatencyFudge, and a
-/// speed event would only rescale SpeedNormalize's animation delays against
-/// the relay's pace: there Game Controls' Game Speed asks the relay instead
-/// (`request_relay_speed`).
+/// no FF group (`current_layout`). The relay never reads LatencyFudge, and
+/// only the relay changes the match's speed: there Game Controls' Game Speed
+/// asks it (`request_relay_speed`), and its Speed entry becomes the GAMESPEED
+/// event.
 pub(crate) fn internet_resume(
     controls: &InternetPauseControls,
     latency_fudge: i32,

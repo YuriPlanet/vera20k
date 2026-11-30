@@ -59,10 +59,9 @@ pub(super) const ROOM_LIFETIME_MS: u64 =
 // match paused by pausing again after every resume.
 const PAUSE_COOLDOWN_MS: u64 = 30_000;
 // VERA: a player's game speed changes are at least this far apart (README
-// "Speed"). The game's own limit is gamemd's: after a speed event, none for
-// 900 buckets of 16 ms (FF's Resume, `0x004F1534..0x004F16BB`), about 14.4
-// seconds; this shorter one only stops a game that ignores it, without
-// refusing one whose two requests arrive closer than they were sent.
+// "Speed"), so no player can flood a match with speed changes and their
+// lines. gamemd's Game Controls slider has no limit (`0x004E1DE0`); the
+// status of a refused request says so, and the game tells its player.
 const SPEED_COOLDOWN_MS: u64 = 10_000;
 const ENTRY_OVERHEAD: usize = 128;
 const READY_REQUEST: u8 = 0;
@@ -589,6 +588,31 @@ pub enum OrderEntry {
     },
 }
 
+/// VERA: why the relay left a player's speed request unapplied (README
+/// "Speed"), its byte in the speed status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SpeedRefusal {
+    /// The player set the speed less than `SPEED_COOLDOWN_MS` ago.
+    Cooldown = 1,
+    /// The match is paused.
+    Paused = 2,
+    /// The match takes no change now: it has not started, not every
+    /// player's game reads one, or the relay could not store it.
+    Unavailable = 3,
+}
+
+impl SpeedRefusal {
+    fn from_byte(byte: u8) -> Result<Self, RelayError> {
+        match byte {
+            1 => Ok(Self::Cooldown),
+            2 => Ok(Self::Paused),
+            3 => Ok(Self::Unavailable),
+            _ => Err(RelayError::Malformed),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum OrderEvent {
     /// Control acknowledgement only. The canonical Pause entry owns admission.
@@ -601,11 +625,13 @@ pub enum OrderEvent {
         frame: u32,
     },
     /// VERA: the reply to a speed request (README "Speed"). The canonical
-    /// Speed entry owns the change.
+    /// Speed entry owns the change; `refused` says why the request held,
+    /// `request_id`, was not applied.
     SpeedStatus {
         supported_sources: u32,
         active_sources: u32,
         request_id: u64,
+        refused: Option<SpeedRefusal>,
     },
     Ready {
         ready_mask: u32,
@@ -953,6 +979,10 @@ impl ClientSession {
                         supported_sources: reader.u32()?,
                         active_sources: reader.u32()?,
                         request_id: reader.varint()?,
+                        refused: match reader.u8()? {
+                            0 => None,
+                            byte => Some(SpeedRefusal::from_byte(byte)?),
+                        },
                     })
                 };
                 return Ok(read(&mut reader).unwrap_or(OrderEvent::Unrecognized));
@@ -1244,10 +1274,12 @@ struct PauseRequest {
     paused: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 struct SpeedRequest {
     id: u64,
     frames_per_second: u16,
+    /// Why the relay left it unapplied; every reply to it repeats this.
+    refused: Option<SpeedRefusal>,
 }
 
 /// A player's latest pace report, with the frames it ran in its last second.
@@ -2281,16 +2313,19 @@ impl OrderingRoom {
             .fold(0, |mask, (index, _)| mask | (1 << index))
     }
 
-    /// `[16][supported u32][active u32][request_id varint]` (README "Speed").
+    /// `[16][supported u32][active u32][request_id varint][refused u8]`
+    /// (README "Speed"): the last request the relay holds from `source`, and
+    /// why it was refused (0 when it was not).
     fn speed_status(&self, source: u8) -> Vec<Vec<u8>> {
         let mut payload = vec![SPEED_STATUS_EVENT];
         payload.extend_from_slice(&self.supported_speed_sources().to_le_bytes());
         payload.extend_from_slice(&self.active.to_le_bytes());
-        varint::write(
-            self.sources[usize::from(source)]
-                .speed_request
-                .map_or(0, |request| request.id),
-            &mut payload,
+        let request = self.sources[usize::from(source)].speed_request;
+        varint::write(request.map_or(0, |request| request.id), &mut payload);
+        payload.push(
+            request
+                .and_then(|request| request.refused)
+                .map_or(0, |refused| refused as u8),
         );
         vec![payload]
     }
@@ -2301,9 +2336,10 @@ impl OrderingRoom {
     /// entry after the head's frame end names the player; from then on the
     /// clock seals at that rate, and pacing slows it as before but raises it
     /// no faster. It needs every active source's support, a started match
-    /// that is not paused, one of [`FRAME_RATES`] no faster than the
-    /// certificate's other than the current one, and the asker's last change
-    /// `SPEED_COOLDOWN_MS` ago. A refused request returns the unchanged status.
+    /// short of its last frame, one of [`FRAME_RATES`] no faster than the
+    /// certificate's, no pause, and the asker's last change
+    /// `SPEED_COOLDOWN_MS` ago; otherwise the status says which was missing.
+    /// The current speed changes nothing and is no refusal.
     fn control_speed(
         &mut self,
         ticket: Ticket,
@@ -2329,40 +2365,54 @@ impl OrderingRoom {
             state.speed_supported = true;
             return Ok(self.speed_status(source));
         }
-        let request = SpeedRequest {
-            id,
-            frames_per_second,
-        };
         if let Some(previous) = state.speed_request {
-            if request.id == previous.id && request != previous {
+            if id == previous.id && frames_per_second != previous.frames_per_second {
                 return Ok(error(OrderError::ModifiedRetry, previous.id));
             }
-            if request.id <= previous.id {
+            if id <= previous.id {
                 return Ok(self.speed_status(source));
             }
         }
-        state.speed_request = Some(request);
         let cooling = state
             .speed_changed_at
             .is_some_and(|at| now_ms.saturating_sub(at) < SPEED_COOLDOWN_MS);
         let final_frame = (MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz)) as u32;
-        let Some(start) = self.starts_at.filter(|&start| start <= now_ms) else {
-            return Ok(self.speed_status(source));
-        };
-        if cooling
+        let start = self.starts_at.filter(|&start| start <= now_ms);
+        let refused = if start.is_none()
             || self.supported_speed_sources() & self.active != self.active
-            || self.paused_at.is_some()
             || self.head >= final_frame
             || !FRAME_RATES.contains(&frames_per_second)
             || frames_per_second > self.certificate.tick_hz
-            || frames_per_second == self.pace.ceiling
         {
+            Some(SpeedRefusal::Unavailable)
+        } else if self.paused_at.is_some() {
+            Some(SpeedRefusal::Paused)
+        } else if cooling {
+            Some(SpeedRefusal::Cooldown)
+        } else {
+            None
+        };
+        // Held before anything else, so that a retry of the same request is
+        // answered alike.
+        self.sources[usize::from(source)].speed_request = Some(SpeedRequest {
+            id,
+            frames_per_second,
+            refused,
+        });
+        let Some(start) = start.filter(|_| refused.is_none()) else {
+            return Ok(self.speed_status(source));
+        };
+        if frames_per_second == self.pace.ceiling {
             return Ok(self.speed_status(source));
         }
         if let Some(journal) = self.journal.as_mut()
             && !journal.reserve_entries(&[SPEED_ENTRY_BYTES])
         {
-            return Ok(error(OrderError::Backpressure, request.id));
+            // Its retries get the status, which says it was not applied.
+            if let Some(request) = &mut self.sources[usize::from(source)].speed_request {
+                request.refused = Some(SpeedRefusal::Unavailable);
+            }
+            return Ok(error(OrderError::Backpressure, id));
         }
         let mut tail = frames_per_second.to_le_bytes().to_vec();
         tail.push(source);

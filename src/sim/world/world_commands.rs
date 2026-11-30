@@ -1424,9 +1424,21 @@ impl Simulation {
             // Reaching the ordinary EventClass-shaped tail must not apply one.
             Command::SetGameSpeed { .. } => Err(CommandRefusal::Other),
             // 0x0D (type 13, `0x004C794B`) stores the setting at the
-            // EventClass tail, before any House check.
+            // EventClass tail, before any House check; then its House, if
+            // any, gets its line (`0x004C7954..0x004C79EF`).
             Command::LiveGameSpeed { speed } => {
-                CommandRefusal::Other.unless(self.session.apply_in_game_speed(*speed))
+                if !self.session.apply_in_game_speed(*speed) {
+                    return Err(CommandRefusal::Other);
+                }
+                if let Some(house) = self
+                    .interner
+                    .key_id(command_owner)
+                    .filter(|house| self.houses.contains_key(house))
+                {
+                    self.sound_events
+                        .emit(crate::sim::world::SimSoundEvent::GameSpeedChanged { house });
+                }
+                Ok(())
             }
             Command::Cheer => {
                 let Some(owner) = self.interner.key_id(command_owner) else {

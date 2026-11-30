@@ -167,7 +167,7 @@ malformed. Pull is `[2][next varint]`, Pause `[5][request id varint][expected
 epoch varint][paused]`, Speed `[9][request id varint][rate u16]`, Error
 `[6][code][expected varint]`, PauseStatus `[8][supported u32][active u32][request
 id varint][epoch varint][paused][frame u32]` and SpeedStatus `[16][supported
-u32][active u32][request id varint]`.
+u32][active u32][request id varint][refused]`.
 
 Flags: bit0 PUSH subscribes or renews push, bit1 PACE, bit2 PROBE asks for a
 Status, bit3 RESTORING keeps the subscription without new records; `link` is
@@ -267,20 +267,25 @@ status; a positive ID carries the rate wanted. Every request is answered with
 SpeedStatus, whose request ID is the last the relay holds for the asker: a
 rejoined game numbers its own past it. Each source advertises once its match
 has started. A request takes effect only once every active source has, in a
-started match that is not paused and short of its final frame, for a Game Speed
-rate (90, 60, 45, 30, 20, 15, 12 or 10) no faster than the certificate's and
-other than the speed set, at least 10 seconds after the asker's last change;
-anything else returns the unchanged status, and the game's own limit is gamemd's
-one change per 14 seconds. As for pause, the relay counts the asker before it
+started match short of its final frame, for a Game Speed rate (90, 60, 45, 30,
+20, 15, 12 or 10) no faster than the certificate's, while the match is not
+paused and at least 10 seconds after the asker's last change. Otherwise the
+status's refused byte says why, which every retry of that request repeats: 1
+the asker's cooldown, 2 a pause, 3 a match that takes no change (not started,
+not every source advertised, its final frame, a rate it does not take, or a
+journal too full to store it). The speed already set changes nothing and
+refuses nothing (0). As for pause, the relay counts the asker before it
 answers, so a status whose supported mask leaves it out means the room never
 changes speed (a federated room), and the game stops asking. An accepted
 request appends `[13][seq][frame][rate LE u16][source]` after the current
-head's frame end. Later frames are due at that rate from then, and pacing
-(below) waits a step before it changes the rate again; it slows the clock under
-the speed set as before, and raises it back to that speed, never faster. The
-journal line counts the changes as `speed_changes`. A relay without request 9
-counts it as malformed and answers nothing, and a game that never asks never
-advertises, so neither side meets a speed marker it cannot read.
+head's frame end. Every game opens the next frame with that source's GAMESPEED
+event, which stores the matching Game Speed in its world. Later frames are due
+at that rate from then, and pacing (below) waits a step before it changes the
+rate again; it slows the clock under the speed set as before, and raises it
+back to that speed, never faster. The journal line counts the changes as
+`speed_changes`. A relay without request 9 counts it as malformed and answers
+nothing, and a game that never asks never advertises, so neither side meets a
+speed marker it cannot read.
 
 Pace: clients report about once a second in the next UPLINK's pace segment,
 once, with no reply: pace 0 keeping up, 1 behind, 2 catching up, the frames run

@@ -298,7 +298,7 @@ MAC 长度是一个常量 `HOP_TAG_LEN`。改成 8 时格式其他部分不变�
 - ERROR（event 6）：`[6][code u8][expected varint]`。
 - ordering READY（event 0）、PAUSE_STATUS（event 8）里的 u64 字段同样改为 varint。
 - READY_REQUEST、PULL、PAUSE、LEAVE 等请求里的 u64 字段同样改为 varint。
-- VERA 的 SPEED 请求（request 9）`[9][request_id varint][fps u16]` 和 SPEED_STATUS（event 16）`[16][supported u32][active u32][request_id varint]` 一开始就用 varint（relay README "Speed"）。
+- VERA 的 SPEED 请求（request 9）`[9][request_id varint][fps u16]` 和 SPEED_STATUS（event 16）`[16][supported u32][active u32][request_id varint][refused u8]` 一开始就用 varint（relay README "Speed"）。
 - 证书（66 / 67 B）和开局协议摘要（32 B）保持定长。
 
 ---

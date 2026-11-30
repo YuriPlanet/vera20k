@@ -30,6 +30,8 @@ pub use startup::{StartupAgreement, StartupError};
 /// The share of each second the relay lets a player's simulation take,
 /// which online render pacing leaves it.
 pub use vera20k_relay_protocol::SUSTAIN_PERCENT;
+/// Why the relay refused a game speed ([`MatchSpeedChange::Refused`]).
+pub use vera20k_relay_protocol::SpeedRefusal;
 /// The relay's turn length, which online playout follows.
 pub use vera20k_relay_protocol::turn_frames;
 /// The relay link measurements a match's network report reads.

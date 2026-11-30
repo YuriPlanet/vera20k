@@ -1016,7 +1016,8 @@ fn a_pause_holds_the_wait_before_speeding_up() {
 
 /// VERA (README "Speed"): a player's game speed waits until every player's
 /// game reads it, then appends one entry naming them and runs the clock at
-/// it; their next change waits out the cooldown.
+/// it; their next change waits out the cooldown. Each refusal says why, and
+/// so does every retry of it.
 #[test]
 fn a_game_speed_waits_for_every_player_and_its_cooldown() {
     let key = SecretKey::new([73; 32]);
@@ -1026,10 +1027,17 @@ fn a_game_speed_waits_for_every_player_and_its_cooldown() {
         OrderEvent::SpeedStatus {
             supported_sources: 1,
             request_id: 0,
+            refused: None,
             ..
         }
     ));
-    speed_control(&mut server, &mut first, 1, 30, 500);
+    assert!(matches!(
+        speed_control(&mut server, &mut first, 1, 30, 500),
+        OrderEvent::SpeedStatus {
+            refused: Some(SpeedRefusal::Unavailable),
+            ..
+        }
+    ));
     assert_eq!(
         ordering(&server).pace.ceiling,
         45,
@@ -1041,13 +1049,23 @@ fn a_game_speed_waits_for_every_player_and_its_cooldown() {
         OrderEvent::SpeedStatus {
             supported_sources: 3,
             request_id: 2,
+            refused: None,
             ..
         }
     ));
     let pace = &ordering(&server).pace;
     assert_eq!((pace.ceiling, pace.rate), (30, 30));
     let changed = 600 + SPEED_COOLDOWN_MS;
-    speed_control(&mut server, &mut first, 3, 45, changed - 1);
+    for now_ms in [changed - 1, changed] {
+        assert!(matches!(
+            speed_control(&mut server, &mut first, 3, 45, now_ms),
+            OrderEvent::SpeedStatus {
+                request_id: 3,
+                refused: Some(SpeedRefusal::Cooldown),
+                ..
+            }
+        ));
+    }
     assert_eq!(ordering(&server).pace.ceiling, 30);
     speed_control(&mut server, &mut first, 4, 45, changed);
     assert_eq!(ordering(&server).pace.ceiling, 45);

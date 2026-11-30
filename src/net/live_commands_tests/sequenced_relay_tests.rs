@@ -1352,6 +1352,7 @@ fn a_relay_room_that_cannot_pause_is_not_asked_again() {
                 supported_sources,
                 active_sources: 3,
                 request_id: 0,
+                refused: None,
             },
         ]
     };
