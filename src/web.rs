@@ -1,5 +1,6 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
 pub(crate) mod ime;
+pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
 pub(crate) mod sim_worker;
 
@@ -247,15 +248,46 @@ fn relative_path(name: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Import user-selected bytes before starting. The engine never fetches retail assets.
+/// Where the retail files are, config.toml's `ra2_dir` (`config_text`).
+const RETAIL_DIRECTORY: &str = "/retail";
+
+/// Open the retail files the next games read, on demand, from the page's
+/// origin private file system. `files` is a JS array of `[name, handle]`
+/// pairs: `name` a relative resource path (e.g. "ra2md.mix",
+/// "Taunts/TAUAM05.WAV"), `handle` an OPFS `FileSystemFileHandle`. Resolves
+/// once every file is open and its size known; rejects with an Error whose
+/// message starts with "in_use:" when a file is held by another page (OPFS
+/// sync access handles are exclusive), else with the browser's error. A
+/// second call (before a start, or after the engine exited) closes the
+/// previous files first. Fails after the engine started. The engine never
+/// fetches retail assets.
 #[wasm_bindgen]
-pub fn import_file(name: &str, bytes: Vec<u8>) -> Result<(), JsValue> {
-    relative_path(name)?;
-    if LIFECYCLE.with(|slot| slot.borrow().started()) {
-        return Err(JsValue::from_str("Reload before replacing game resources"));
+pub fn mount_retail(files: js_sys::Array) -> js_sys::Promise {
+    let error = |error: JsValue| {
+        let message = error.as_string().unwrap_or_default();
+        js_sys::Promise::reject(&js_sys::Error::new(&message).into())
+    };
+    if let Err(refused) = idle("Mount game resources") {
+        return error(refused);
     }
-    crate::util::file_system::import_file(format!("/retail/{name}"), bytes);
-    Ok(())
+    let mut paths = Vec::with_capacity(files.length() as usize);
+    let handles = js_sys::Array::new();
+    for pair in files.iter() {
+        let Some((name, handle)) = pair
+            .dyn_ref::<js_sys::Array>()
+            .and_then(|pair| Some((pair.get(0).as_string()?, pair.get(1))))
+        else {
+            return error(JsValue::from_str("Expected [name, handle] pairs"));
+        };
+        if let Err(refused) = relative_path(&name) {
+            return error(refused);
+        }
+        paths.push(std::path::PathBuf::from(format!(
+            "{RETAIL_DIRECTORY}/{name}"
+        )));
+        handles.push(&handle);
+    }
+    retail_reader::mount(paths, handles)
 }
 
 /// Directory standing in for the desktop launcher's cwd: spawn.ini and the
@@ -353,13 +385,9 @@ struct PendingImport {
 /// file comes near.
 const MAX_IMPORT_BYTES: f64 = 2_147_483_647.0;
 
-/// Room beside an import's bytes for what `Arc<[u8]>` allocates with them:
-/// its two counters and the allocator's rounding.
-const IMPORT_ARC_SLACK: usize = 64;
-
 /// Begin importing a file in parts, so a large one need not be held whole in
-/// the page as well: `kind` is "retail" (as `import_file`), "spawn" (as
-/// `import_spawn_file`) or "mod:<folder>" (as `import_mod_file`). The engine
+/// the page as well: `kind` is "spawn" (as `import_spawn_file`) or
+/// "mod:<folder>" (as `import_mod_file`). The engine
 /// sets aside `length` bytes at once; `import_part` fills them in order and
 /// the last part stores the file. A new begin drops an unfinished one.
 #[wasm_bindgen]
@@ -369,12 +397,6 @@ pub fn import_begin(kind: &str, name: &str, length: f64) -> Result<(), JsValue> 
         return Err(JsValue::from_str("Expected a file length"));
     }
     let path = match kind {
-        "retail" => {
-            if LIFECYCLE.with(|slot| slot.borrow().started()) {
-                return Err(JsValue::from_str("Reload before replacing game resources"));
-            }
-            format!("/retail/{name}")
-        }
         "spawn" => {
             idle("Import launch files")?;
             format!("{SPAWN_DIRECTORY}/{name}")
@@ -382,24 +404,16 @@ pub fn import_begin(kind: &str, name: &str, length: f64) -> Result<(), JsValue> 
         _ => {
             let folder = kind
                 .strip_prefix("mod:")
-                .ok_or_else(|| JsValue::from_str("Expected retail, spawn or mod:<folder>"))?;
+                .ok_or_else(|| JsValue::from_str("Expected spawn or mod:<folder>"))?;
             mod_folder(folder)?;
             idle("Import mod files")?;
             mod_path(folder, name)
         }
     };
     PENDING.with(|slot| *slot.borrow_mut() = None);
-    // Stable Rust has no fallible `Arc` slice, and an infallible one that
-    // cannot grow memory aborts the page. So reserve the slice first through
-    // the fallible `Vec` call and free it: wasm memory never shrinks, so the
-    // slice below reuses that space unless a worker thread of a threads build
-    // takes it in between. The probe asks for the slice with its `Arc`
-    // counters, so a length within that of the address space is refused here
-    // and not by a panic in the slice's layout.
-    (length as usize)
-        .checked_add(IMPORT_ARC_SLACK)
-        .and_then(|bytes| Vec::<u8>::new().try_reserve_exact(bytes).ok())
-        .ok_or_else(|| JsValue::from_str("Not enough memory for this file"))?;
+    if !crate::util::file_system::room_for_shared(length as usize) {
+        return Err(JsValue::from_str("Not enough memory for this file"));
+    }
     let pending = PendingImport {
         path,
         bytes: std::sync::Arc::new_uninit_slice(length as usize),
@@ -660,7 +674,7 @@ pub fn version() -> String {
 }
 
 /// docs/spawn.md "Probe": the same report as desktop `vera20k --probe`, as a
-/// JSON string, from the retail files imported with `import_file` and, when
+/// JSON string, from the retail files mounted with `mount_retail` and, when
 /// `map_name` is given, the launch file imported with `import_spawn_file`.
 /// It needs no running engine: call it before `start_game`/`start_spawn` or
 /// after exit. It loads the rules synchronously (seconds).
@@ -699,26 +713,19 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
 }
 
 /// docs/spawn.md "Random maps": the random map a share code (`VR1-…`) or
-/// `.SED` text describes, made from the retail files imported with
-/// `import_file` (never a mod), as `{ report, bytes }`: `report` is the JSON
+/// `.SED` text describes, made from the retail files mounted with
+/// `mount_retail` (never a mod), as `{ report, bytes }`: `report` is the JSON
 /// line desktop `vera20k --generate-map` prints, `bytes` the map file. It
 /// rejects with an Error saying what is wrong. It needs no running engine.
-/// On the threaded package with its pool started it runs on a pool worker
-/// and the page's thread goes on; otherwise it runs here (seconds).
+/// It runs here (seconds), on the threaded package too: only the page's
+/// thread reads the retail files (`retail_reader`).
 #[wasm_bindgen(unchecked_return_type = "Promise<{ report: string; bytes: Uint8Array }>")]
 pub fn generate_map(input: String) -> js_sys::Promise {
     install_config();
-    let generate = move || {
-        let config = crate::util::config::GameConfig::load()?;
-        crate::app::random_map_file::generate_from_game(&config, None, &input)
-    };
-    #[cfg(feature = "wasm-threads")]
-    if sim_worker::pool_started() {
-        return wasm_bindgen_futures::future_to_promise(async move {
-            generated_map(on_pool(move || generate().map_err(|error| format!("{error:#}"))).await)
-        });
-    }
-    match generated_map(generate().map_err(|error| format!("{error:#}"))) {
+    let map = crate::util::config::GameConfig::load()
+        .and_then(|config| crate::app::random_map_file::generate_from_game(&config, None, &input))
+        .map_err(|error| format!("{error:#}"));
+    match generated_map(map) {
         Ok(map) => js_sys::Promise::resolve(&map),
         Err(error) => js_sys::Promise::reject(&error),
     }
@@ -741,42 +748,6 @@ fn generated_map(
     Ok(value.into())
 }
 
-/// Run `work` on the rayon pool and wait for it without blocking this
-/// thread, which traps when it waits on another: check every 20 ms.
-#[cfg(feature = "wasm-threads")]
-async fn on_pool(
-    work: impl FnOnce() -> Result<crate::app::random_map_file::RandomMapFile, String> + Send + 'static,
-) -> Result<crate::app::random_map_file::RandomMapFile, String> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    rayon::spawn(move || {
-        let _ = sender.send(work());
-    });
-    loop {
-        match receiver.try_recv() {
-            Ok(result) => return result,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                return Err("the map generation stopped".to_owned());
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-        }
-        // A panic traps the worker before its sender drops.
-        if let Some(error) = sim_worker::worker_panic() {
-            return Err(format!("the map generation stopped: {error}"));
-        }
-        let pause = js_sys::Promise::new(&mut |resolve, _| {
-            let waited = web_sys::window().and_then(|window| {
-                window
-                    .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 20)
-                    .ok()
-            });
-            if waited.is_none() {
-                let _ = resolve.call0(&JsValue::NULL);
-            }
-        });
-        let _ = wasm_bindgen_futures::JsFuture::from(pause).await;
-    }
-}
-
 fn install_config() {
     crate::util::file_system::import_file("/config.toml", config_text().into_bytes());
 }
@@ -784,7 +755,7 @@ fn install_config() {
 /// The config.toml the next launch reads: the imported game folder, and the
 /// mod `set_mod` chose (its name holds nothing to escape: `mod_folder`).
 fn config_text() -> String {
-    let mut text = String::from("[paths]\nra2_dir = \"/retail\"\n");
+    let mut text = format!("[paths]\nra2_dir = \"{RETAIL_DIRECTORY}\"\n");
     if let Some(folder) = MOD.with(|slot| slot.borrow().clone()) {
         text.push_str(&format!("mod = \"{folder}\"\n"));
     }
@@ -805,6 +776,9 @@ fn run(
     }
     if !crate::render::text_engine::web_fonts::preloads_arrived() {
         return Err(JsValue::from_str("Await fonts_ready() before starting"));
+    }
+    if retail_reader::mounting() {
+        return Err(JsValue::from_str("Await mount_retail() before starting"));
     }
     let event_loop =
         winit::event_loop::EventLoop::new().map_err(|e| JsValue::from_str(&e.to_string()))?;

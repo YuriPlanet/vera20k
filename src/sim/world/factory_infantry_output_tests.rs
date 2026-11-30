@@ -255,12 +255,7 @@ fn ground_command_fixture(
         .expect("observed retail actor enters the supplied original clear ground");
     // Retain the observed subcell Location without leaving a competing raw
     // occupation projection. These setup calls are outside the comparison.
-    assert!(sim.foot_mark_remove(
-        id,
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_remove_for_test(id, &rules, Some(&registry)));
     ground_pose::foot_set_location(
         &mut sim.substrate.entities,
         id,
@@ -268,12 +263,7 @@ fn ground_command_fixture(
         &rules,
         &sim.interner,
     );
-    assert!(sim.foot_mark_put(
-        id,
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_put(id, &rules, Some(&registry)));
     if unit && state["target"] != 0 {
         // Recreate the observed admitted GAPOWR TarCom prior. The owner label
         // maps its native pointer identity; it supplies no acquisition history.
@@ -1105,15 +1095,7 @@ pub fn check_initialized_ground_reissues(names: &[&str], produce: GroundCommandP
                     .find(|boundary| boundary["label"] == "actual_GI_DoAction_Down")
                     .unwrap();
                 assert_eq!(down["args"], json!([5, 1, 0]));
-                let _ = sim
-                    .infantry_do_action(
-                        id,
-                        5,
-                        true,
-                        &rules,
-                        &mut crate::sim::world::FrameEffects::default(),
-                    )
-                    .unwrap();
+                let _ = sim.infantry_do_action(id, 5, true, &rules).unwrap();
                 assert_ground_command_fields(&sim, id, row, &down["after"]);
             }
             sim.session.set_binary_frame_for_test(
@@ -1389,19 +1371,11 @@ fn initialized_gi_retained_priors_and_stop_reissues_match_original_returns() {
                 .find(|boundary| boundary["label"] == "actual_GI_DoAction_Down")
                 .unwrap();
             assert_eq!(down["args"], json!([5, 1, 0]));
-            let _ = sim
-                .infantry_do_action(
-                    id,
-                    5,
-                    true,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+            let _ = sim.infantry_do_action(id, 5, true, &rules).unwrap();
             assert_ground_command_fields(&sim, id, row, &down["after"]);
         }
         if name == "paid_head_Stop_B" {
-            replay_original_stop(&mut sim, &rules, &registry, id, row);
+            replay_original_stop(&mut sim, &rules, id, row);
         }
         let input = row["inputs"].as_array().unwrap().last().unwrap();
         let owner = sim.interner.get("Americans").unwrap();
@@ -1454,26 +1428,14 @@ fn initialized_gi_retained_priors_and_stop_reissues_match_original_returns() {
 /// The recorded `actual_GI_Stop` on a fixture built from the state before it,
 /// checked against the state after it. Its paid-head result (head set, no
 /// destination, still moving) exists only after a Stop.
-fn replay_original_stop(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    registry: &OverlayTypeRegistry,
-    id: u64,
-    row: &Value,
-) {
+fn replay_original_stop(sim: &mut Simulation, rules: &RuleSet, id: u64, row: &Value) {
     let stop = row["boundaries"]
         .as_array()
         .unwrap()
         .iter()
         .find(|boundary| boundary["label"] == "actual_GI_Stop")
         .unwrap();
-    sim.infantry_stop_driver(
-        id,
-        rules,
-        Some(registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
+    sim.infantry_stop_driver(id, rules).unwrap();
     assert_ground_command_fields(sim, id, row, &stop["after"]);
 }
 
@@ -1599,11 +1561,11 @@ fn initialized_cell_what_action_matches_every_original_query() {
             } else {
                 &boundary["before"]
             };
-            let Some((mut sim, rules, registry, id)) = ground_command_fixture(row, prior) else {
+            let Some((mut sim, rules, _, id)) = ground_command_fixture(row, prior) else {
                 return;
             };
             if stopped {
-                replay_original_stop(&mut sim, &rules, &registry, id, row);
+                replay_original_stop(&mut sim, &rules, id, row);
             }
             let owner = sim.interner.get("Americans").unwrap();
             let action = cell_move_action(

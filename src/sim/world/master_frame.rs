@@ -300,6 +300,12 @@ impl Simulation {
             !has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups),
             "an anim or discovery follow-up was left between frames"
         );
+        // Nor what a locomotor's stop left: its caller applied it
+        // ([`Self::apply_stop_follow_ups`]).
+        debug_assert!(
+            self.substrate.stop_follow_ups.is_empty(),
+            "a locomotor stop's follow-up was left between frames"
+        );
         // The disabled path reads no clock and does not construct a ledger.
         let mut frame_clock = self
             .frame_profiling
@@ -818,6 +824,7 @@ impl Simulation {
                     &mut self.production,
                     &self.session,
                     &self.debug_tools,
+                    &self.ext_modules,
                     &mut self.houses,
                 );
                 #[cfg(any(test, feature = "test-support"))]
@@ -1138,6 +1145,10 @@ impl Simulation {
         debug_assert!(
             !has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups),
             "an anim or discovery follow-up outlived its frame"
+        );
+        debug_assert!(
+            self.substrate.stop_follow_ups.is_empty(),
+            "a locomotor stop's follow-up outlived its frame"
         );
 
         // The one ordinary ProcessPendingDelete drain follows the native frame

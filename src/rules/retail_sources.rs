@@ -521,13 +521,22 @@ impl<'a> FolderFiles<'a> {
         value: impl FnOnce(&[u8]) -> Option<V>,
         changed: &mut std::collections::BTreeSet<String>,
     ) -> bool {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let shipped = retail
             .into_iter()
             .find_map(|name| self.shipped(name.as_ref()))
             .and_then(value);
+        // The browser build reads the retail copy for this value alone, not
+        // kept by its archive in wasm memory, which never shrinks.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let shipped = retail
+            .into_iter()
+            .find_map(|name| self.shipped_shared(name.as_ref()))
+            .and_then(|bytes| value(&*bytes));
         if shipped == taken {
             return false;
         }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         match self.assets.get_with_source_ref(file) {
             Some((_, source)) if shipped_source(source) => {}
             Some((_, source)) => {
@@ -537,7 +546,37 @@ impl<'a> FolderFiles<'a> {
                 changed.insert(file.to_owned());
             }
         }
+        // The browser build's: where `file` comes from, without its archive
+        // keeping it. Where a repacked archive dropped the retail file (every
+        // picture of an HD pack), this ran for every picture a binder read,
+        // and a borrowed lookup kept each one in wasm memory for good.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        match self
+            .assets
+            .resolve_file_unkept_with_limit(file, None)
+            .expect("unbounded asset resolution cannot exceed a read limit")
+            .map(|resolved| resolved.source_archive())
+        {
+            Some(source) if shipped_source(source) => {}
+            Some(source) => {
+                changed.insert(game_folder_file(source));
+            }
+            None => {
+                changed.insert(file.to_owned());
+            }
+        }
         true
+    }
+
+    /// The browser build's [`Self::shipped`], read for its caller alone.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn shipped_shared(&self, name: &str) -> Option<crate::assets::mix_archive::SharedBytes> {
+        let id = crate::assets::mix_hash::mix_hash(name);
+        self.retail
+            .get_or_init(|| registered_retail(self.assets))
+            .iter()
+            .find(|(_, _, archive)| archive.contains_id(id))
+            .and_then(|(_, _, archive)| archive.get_shared_by_id(id))
     }
 }
 

@@ -1342,9 +1342,21 @@ fn resolve_contiguous_variant_chains(lookup: &mut TilesetLookup, asset_manager: 
         let Some(pristine) = pristine.as_deref() else {
             continue;
         };
-        *siblings = contiguous_variant_filenames(pristine, |candidate| {
-            asset_manager.get_ref(candidate).is_some()
-        });
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            *siblings = contiguous_variant_filenames(pristine, |candidate| {
+                asset_manager.get_ref(candidate).is_some()
+            });
+        }
+        // The browser build reads the probe for this question alone: a
+        // borrowed lookup would keep every variant TMP of the theater in wasm
+        // memory, which never shrinks, for a yes or no.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            *siblings = contiguous_variant_filenames(pristine, |candidate| {
+                asset_manager.get_shared(candidate).is_some()
+            });
+        }
         if !siblings.is_empty() {
             groups += 1;
             sibling_files += siblings.len();
@@ -1624,9 +1636,18 @@ pub fn inject_template_tiles(
     let filename = lookup
         .filename(tile_id as i32)
         .ok_or("no entry in TilesetLookup")?;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let tmp_data = asset_manager
         .get_ref(filename)
         .ok_or_else(|| format!("TMP {filename} missing from MIX archives"))?;
+    // The browser build's: read for this call alone, not kept by its archive
+    // (wasm memory never shrinks); only the cell list is taken from it.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let tmp_share = asset_manager
+        .get_shared(filename)
+        .ok_or_else(|| format!("TMP {filename} missing from MIX archives"))?;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let tmp_data: &[u8] = &tmp_share;
     let tmp = TmpFile::from_bytes(tmp_data)
         .map_err(|error| format!("TMP {filename} failed to parse: {error:#}"))?;
     // A map cell names its subtile in one byte, so a template's cells past
@@ -1665,8 +1686,19 @@ impl TilePicture {
         let max = tmp.tiles.iter().flatten().fold([1u32, 1u32], |max, tile| {
             [max[0].max(tile.pixel_width), max[1].max(tile.pixel_height)]
         });
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let found =
             crate::assets::picture_file::find_picture(name, |name| asset_manager.get_ref(name));
+        // The browser build's: the picture read for this template alone. Its
+        // archive would otherwise keep every tile picture the map draws in
+        // wasm memory, which never shrinks, after its cells are cut out.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let shared =
+            crate::assets::picture_file::find_picture(name, |name| asset_manager.get_shared(name));
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let found = shared
+            .as_ref()
+            .map(|(file, bytes)| (file.clone(), &**bytes));
         let file = found.as_ref().map_or(name, |(file, _)| &**file);
         let loaded = found
             .as_ref()
@@ -1794,7 +1826,25 @@ pub fn load_tile_images(
             }
         };
 
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let tmp_data: &[u8] = match asset_manager.get_ref(filename) {
+            Some(d) => d,
+            None => {
+                missing_file_count += sub_tiles.len() as u32;
+                if missing_file_samples.len() < SAMPLE_CAP {
+                    missing_file_samples.push((*tile_id, filename.to_string()));
+                }
+                log::trace!("TMP not found: {} (tile_id {})", filename, tile_id);
+                continue;
+            }
+        };
+        // The browser build's: the TMP read for this template alone, not kept
+        // by its archive (wasm memory never shrinks); its cells are decoded
+        // below and the file is not read again.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let tmp_share = asset_manager.get_shared(filename);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let tmp_data: &[u8] = match tmp_share.as_deref() {
             Some(d) => d,
             None => {
                 missing_file_count += sub_tiles.len() as u32;
@@ -1876,7 +1926,16 @@ pub fn load_tile_images(
             continue;
         }
         for (var_idx, var_name) in var_names.iter().enumerate() {
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             let Some(var_data) = asset_manager.get_ref(var_name) else {
+                log::warn!("Resolved TMP variant disappeared during atlas load: {var_name}");
+                break;
+            };
+            // The browser build's, read for this variant alone as above.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let var_share = asset_manager.get_shared(var_name);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let Some(var_data) = var_share.as_deref() else {
                 log::warn!("Resolved TMP variant disappeared during atlas load: {var_name}");
                 break;
             };

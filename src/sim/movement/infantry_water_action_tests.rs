@@ -271,7 +271,6 @@ fn compare(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
             signed(&input["request"]),
             input["force"].as_bool().unwrap_or(false),
             rules,
-            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     assert_eq!(accepted, row["accepted"] == 1, "{type_name}: {input}");
@@ -543,7 +542,6 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
                 crate::sim::world::InfantryDeathSequence::Die2
             },
             &rules,
-            &mut crate::sim::world::FrameEffects::default(),
         );
         let doing = signed(&row["after"]["doing"]);
         let frames = rules

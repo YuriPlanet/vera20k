@@ -1,5 +1,7 @@
 use super::*;
-use crate::ui::main_menu_dialogs::options::{HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC};
+use crate::ui::main_menu_dialogs::options::{
+    HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
+};
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
 use LauncherCheckboxId as Check;
 use LauncherComboId as Combo;
@@ -72,6 +74,14 @@ pub(super) fn controls(
             slider(&mut row, Slider::Scroll, right, 357, 181);
 
             section(&mut row, Category::Audio, 440);
+            // VERA's Output Device list stands above the volumes, which move
+            // down from retail's 473/495 to make room for it.
+            let volumes_y = if HAS_AUDIO_OUTPUT {
+                combo(&mut row, Combo::AudioOutput, x, 458);
+                510
+            } else {
+                473
+            };
             for (index, id) in [Slider::Score, Slider::Sound, Slider::Voice]
                 .into_iter()
                 .enumerate()
@@ -80,9 +90,12 @@ pub(super) fn controls(
                 let x = 126 + index as i32 * 144;
                 row(
                     Control::Label(PageLabel::Caption(setting)),
-                    RectPx::new(x, 473, 129, 17),
+                    RectPx::new(x, volumes_y, 129, 17),
                 );
-                row(Control::Setting(setting), RectPx::new(x, 495, 129, 22));
+                row(
+                    Control::Setting(setting),
+                    RectPx::new(x, volumes_y + 22, 129, 22),
+                );
             }
         }
         Category::Enhancements => {

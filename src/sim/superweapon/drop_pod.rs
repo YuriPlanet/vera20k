@@ -385,7 +385,6 @@ pub(crate) fn create_with_drop_pod(
         },
         rules,
         registry,
-        effects,
     );
     // SetDestination(cell, true) (vt+0x480), through the Foot tail
     // (`0x004D94B0`) to the active locomotor's Move_To: the pod's.
@@ -499,7 +498,7 @@ impl Simulation {
             pod.destination = Some([destination.x, destination.y, destination.z]);
             pod.out_of_map = out_of_map;
         }
-        self.foot_set_location_marked(id, start, rules, registry, effects);
+        self.foot_set_location_marked(id, start, rules, registry);
         let placed = self
             .reveal_constructed_object_at_coord_with_overlay_context(
                 id,
@@ -524,7 +523,7 @@ impl Simulation {
             );
             return;
         }
-        self.foot_set_location_marked(id, start, rules, registry, effects);
+        self.foot_set_location_marked(id, start, rules, registry);
         let frame = self.session.binary_frame();
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.body_facing.snap(0x8000, frame);
@@ -615,7 +614,7 @@ impl Simulation {
             y: location.y,
             z: X::ftol_i32_low_masked(X::sub(X::load_i32(location.z), drop)),
         };
-        self.foot_set_location_marked(id, moved, rules, registry, effects);
+        self.foot_set_location_marked(id, moved, rules, registry);
         let frame = self.session.binary_frame();
         if frame % 6 == 0 {
             // An unset trailer takes AnimTypeClass::Find("SMOKEY"), null
@@ -906,7 +905,7 @@ impl Simulation {
             );
         }
         // Mark(DOWN) refuses the Foot the Unlimbo marked.
-        let _ = self.foot_mark_put(id, rules, registry, effects);
+        let _ = self.foot_mark_put(id, rules, registry);
         self.set_object_height(id, 0, rules, effects);
         crate::sim::world::enter_idle_mode(self, id, rules, registry, effects);
         let now = self.session.binary_frame();

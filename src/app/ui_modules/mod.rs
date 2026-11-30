@@ -404,6 +404,8 @@ impl UiModules {
         let outbox = std::mem::take(&mut self.outbox);
         self.local.deliver_outbox(&outbox, view);
         self.local.observe_selection(selected);
+        self.local
+            .observe_placement(inputs.placement, inputs.placement_submits);
         let mut shared = Vec::new();
         self.tree.take_events(&mut shared);
         let mut per_source: Vec<(Source, Vec<ClientEvent>)> = self
@@ -426,7 +428,14 @@ impl UiModules {
                 .unwrap_or_default();
             module.begin_frame();
             if !events.is_empty() {
-                module.events(host, &events)?;
+                let clicks = events
+                    .iter()
+                    .filter(|event| host.tree.module_input(host.source, event))
+                    .count();
+                host.local.begin_input(host.source, &events, clicks);
+                let handled = module.events(host, &events);
+                host.local.end_input();
+                handled?;
             }
             module.render(host, dt, alpha)
         });
@@ -515,8 +524,20 @@ fn local_inputs(state: &AppState) -> LocalInputs {
         left as f32 + width as f32 / 2.0,
         top as f32 + height as f32 / 2.0,
     );
+    let input = &state.match_state.input;
+    let type_id = |name: &str| {
+        let runtime = state.match_state.sim_runtime.runtime()?;
+        runtime
+            .resources
+            .rules
+            .type_handle(name)
+            .map(|handle| handle.0)
+    };
+    let (submits, submitted) = input.building_placement_submits();
     LocalInputs {
         camera_cell: battlefield_cell(state, centre.0, centre.1),
+        placement: input.armed_building_type().and_then(type_id),
+        placement_submits: (submits, submitted.and_then(type_id)),
     }
 }
 

@@ -60,6 +60,18 @@ use crate::assets::mix_crypto;
 use crate::assets::mix_hash::mix_hash;
 use crate::util::read_helpers::{read_u16_le, read_u32_le};
 
+// The browser build's archives in files the page keeps (and its host tests).
+#[cfg(any(
+    all(test, feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+mod external;
+#[cfg(any(
+    all(test, feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub use external::Reread;
+
 /// MIX flags bit: file index is Blowfish-encrypted (with RSA key block).
 const FLAG_ENCRYPTED: u16 = 0x0002;
 const FLAG_CHECKSUM: u16 = 0x0001;
@@ -114,6 +126,13 @@ enum MixBytes {
     Owned(Arc<[u8]>),
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     Mapped(Arc<memmap2::Mmap>),
+    /// An archive read an entry at a time (`external`). `start` and `len`
+    /// place it in its file.
+    #[cfg(any(
+        all(test, feature = "wasm"),
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    External(Arc<external::ExternalMix>),
 }
 
 #[derive(Clone)]
@@ -150,6 +169,15 @@ impl MixData {
             MixBytes::Owned(data) => &data[..],
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             MixBytes::Mapped(map) => &map[..],
+            // Not in memory: entry lookups, shares and nested archives read
+            // the file (`external`) before they come here, and a check of the
+            // whole archive (`validate_complete_layout`, for a map sent over
+            // the network, never external) finds no bytes and refuses it.
+            #[cfg(any(
+                all(test, feature = "wasm"),
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            ))]
+            MixBytes::External(_) => return &[],
         };
         &bytes[self.start..self.start + self.len]
     }
@@ -208,6 +236,27 @@ impl SharedBytes {
                     std::hint::black_box(touched);
                 });
         }
+    }
+}
+
+// The browser build's (and its host tests').
+#[cfg(any(
+    all(test, feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+impl SharedBytes {
+    /// The bytes as one `Arc`, without a copy when they are a whole
+    /// allocation of their own, as an entry an external archive read for this
+    /// share is; else copied out of the storage they share.
+    pub fn into_arc(self) -> Arc<[u8]> {
+        if let MixBytes::Owned(bytes) = &self.0.bytes
+            && self.0.start == 0
+            && self.0.len == bytes.len()
+        {
+            return bytes.clone();
+        }
+        Arc::from(&*self)
     }
 }
 
@@ -298,6 +347,16 @@ impl MixArchive {
 
     /// Load a MIX archive from a file path.
     pub fn load(path: &Path) -> Result<Self, AssetError> {
+        // A file the page keeps (the retail archives) is read as asked for.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if let Some(file) = crate::util::file_system::external_file(path) {
+            let len = usize::try_from(file.len()).map_err(|_| AssetError::InvalidMixHeader {
+                reason: format!("File too large: {} bytes", file.len()),
+            })?;
+            let mut archive = Self::from_external(file, 0, len)?;
+            archive.container_path = Some(Arc::from(path));
+            return Ok(archive);
+        }
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let data = {
             let bytes = crate::util::file_system::read_shared(path)?;
@@ -361,6 +420,13 @@ impl MixArchive {
     /// Look up a file by its pre-computed hash ID.
     pub fn get_by_id(&self, id: i32) -> Option<&[u8]> {
         let entry = self.entry_by_id(id)?;
+        #[cfg(any(
+            all(test, feature = "wasm"),
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        if let MixBytes::External(external) = &self.data.bytes {
+            return self.external_entry(external, entry);
+        }
         let data = self.data.as_slice();
 
         let start = self.body_offset.checked_add(entry.offset as usize)?;
@@ -382,6 +448,13 @@ impl MixArchive {
     /// [`Self::get_by_id`] as a share of the archive storage.
     pub fn get_shared_by_id(&self, id: i32) -> Option<SharedBytes> {
         let entry = self.entry_by_id(id)?;
+        #[cfg(any(
+            all(test, feature = "wasm"),
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        if let MixBytes::External(external) = &self.data.bytes {
+            return self.external_shared(external, entry).map(SharedBytes::from);
+        }
         self.entry_view(entry).map(SharedBytes)
     }
 
@@ -393,6 +466,15 @@ impl MixArchive {
         let Some(data) = self.entry_view(entry) else {
             return Ok(None);
         };
+        #[cfg(any(
+            all(test, feature = "wasm"),
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        if let MixBytes::External(external) = &data.bytes {
+            let mut archive = Self::external_nested(external, &data)?;
+            archive.container_path.clone_from(&self.container_path);
+            return Ok(Some(archive));
+        }
         let mut archive = Self::from_data(data)?;
         archive.container_path.clone_from(&self.container_path);
         Ok(Some(archive))

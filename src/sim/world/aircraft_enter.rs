@@ -11,6 +11,7 @@ use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::{air_movement, ground_pose};
 use crate::sim::radio::{self, RadioMessage, RadioResponse};
@@ -247,7 +248,6 @@ impl EnterHost for WorldEnter<'_> {
             next,
             self.rules,
             Some(self.rules.overlay_registry()),
-            &mut self.effects,
         );
     }
 
@@ -315,11 +315,19 @@ impl EnterHost for WorldEnter<'_> {
             .sim
             .add_cargo_passenger_chain(self.id, &[(cargo, size)], context);
         if accepted {
-            self.sim.foot_mark_remove(
+            foot_mark_remove(
+                self.sim.playfield_bounds(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.zone_grid,
+                &mut self.sim.path_grid,
+                &self.sim.structure_navigation_cells,
+                &mut self.sim.resolved_terrain,
+                &mut self.sim.overlay_grid,
                 self.id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
-                &mut self.effects,
             );
             self.sim.carryall_unload(
                 self.id,
@@ -327,12 +335,8 @@ impl EnterHost for WorldEnter<'_> {
                 Some(self.rules.overlay_registry()),
                 &mut self.effects,
             );
-            self.sim.foot_mark_put(
-                self.id,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-                &mut self.effects,
-            );
+            self.sim
+                .foot_mark_put(self.id, self.rules, Some(self.rules.overlay_registry()));
         } else {
             let airfield = aircraft_nearest_friendly_airfield_cell(
                 self.sim.playfield_bounds(),

@@ -1955,7 +1955,6 @@ fn placement_command_rejects_marked_ground_mobiles_until_they_are_unmarked() {
                 blocker_id,
                 crate::sim::world::InfantryDeathSequence::Die1,
                 &rules,
-                &mut crate::sim::world::FrameEffects::default(),
             );
         }
 

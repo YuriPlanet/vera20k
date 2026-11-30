@@ -179,10 +179,13 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
                     .collect();
                 assert_eq!(actors.len(), 1, "one stock actor owns this cue location");
                 let actor = actors[0];
+                // Do_Action's cue waits for the frame's next synchronous
+                // delivery or its tail (a sim-scale deviation from PlayAt
+                // before the Doing store), so playback follows the store.
                 assert_eq!(
                     actor.infantry_deploy_doing(),
-                    undeploy,
-                    "the stock cue must observe the previous Doing"
+                    !undeploy,
+                    "the stock cue reaches playback after the Doing it announces"
                 );
                 self.cues.borrow_mut().push(sound_id.to_owned());
             }
@@ -300,12 +303,19 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
             cues: &cues,
             delivered: Cell::new(0),
         };
-        runtime.advance_frame(
+        let output = runtime.advance_frame(
             &[],
             22,
             TickLane::Ordinary,
             &mut FrameEffects::for_sound(&mut playback),
-        )
+        )?;
+        // The frame tail: the facts no synchronous delivery took.
+        playback.consume(
+            runtime.simulation.client_world(),
+            &runtime.resources.rules,
+            &output.sound_events,
+        );
+        Ok::<_, crate::sim::world::FrameAdvanceError>(output)
     };
     let mut entered = [false; 2];
     for _ in 0..250 {

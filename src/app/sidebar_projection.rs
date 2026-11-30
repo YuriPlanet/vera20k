@@ -1210,7 +1210,11 @@ impl SidebarModel {
                             .find_factory(rules, owner, object, true, false, false)
                             .is_some()
                     {
-                        let mut duration = crate::sim::production::type_build_time(object, rules);
+                        let mut duration = crate::sim::production::type_build_time(
+                            object,
+                            rules,
+                            sim.production().live_rules(),
+                        );
                         // Select6AB8B6..6AB8DA: Building Wall's coefficient
                         // follows the shared type vt+88 duration. The actual
                         // Time_To_Build has its own later wall arm6F4917.

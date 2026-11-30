@@ -711,6 +711,26 @@ impl LauncherOptionsLayout {
     }
 }
 
+/// Where the Output Device list opens: twice the face's width, so a device's
+/// full name keeps one row, and above the face when the face sits in the
+/// screen's lower half (the launcher page's Audio band), so the list stays
+/// clear of the status line. VERA's own list; retail's lists hang under
+/// their face at its width.
+fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize) -> Option<RectPx> {
+    if rows == 0 {
+        return None;
+    }
+    let row_h = vera20k_gui::shell::list::ListMetrics::combo(layout.scale).row_h;
+    let h = row_h * i32::try_from(rows).ok()?;
+    let screen_h = i32::try_from(layout.screen.1).unwrap_or(i32::MAX);
+    let y = if face.y > screen_h / 2 {
+        face.y - 1 - h
+    } else {
+        face.y + face.h + 1
+    };
+    Some(RectPx::new(face.x, y, face.w * 2, h))
+}
+
 /// A list's rows on a layout, the row and text its face shows, and what a pick
 /// of each row publishes.
 pub(crate) struct LauncherList {
@@ -1019,6 +1039,16 @@ impl OptionsDialogState {
                 };
                 LauncherList::new(tags, &self.language, label, E::LanguageSelected)
             }
+            LauncherComboId::AudioOutput => {
+                let mut list = LauncherList::new(
+                    self.audio_output_choices(),
+                    &self.audio_output().to_owned(),
+                    |id| self.audio_output_label(id, false),
+                    E::AudioOutputSelected,
+                );
+                list.face = self.audio_output_label(self.audio_output(), true);
+                list
+            }
         }
     }
 
@@ -1153,6 +1183,7 @@ impl OptionsDialogState {
                 // publishes even the row the face shows.
                 Control::Setting(Setting::List(combo)) => {
                     let list = self.shell_list(combo, layout);
+                    let rows = list.rows.len();
                     node = node
                         .with(Prop::Selected, Value::Int(list.shown.unwrap_or(0) as i32))
                         .with(Prop::Text, Value::Text(list.face))
@@ -1165,6 +1196,12 @@ impl OptionsDialogState {
                         // enough to clear the footer. Extra installed languages
                         // can use the window above the panel as well.
                         Some(body) => node.with(Prop::PopupBottom, Value::Int(body.y + body.h)),
+                        None if combo == LauncherComboId::AudioOutput => {
+                            match audio_output_popup(rect, layout, rows) {
+                                Some(popup) => node.with(Prop::PopupRect, Value::Rect(popup)),
+                                None => node,
+                            }
+                        }
                         None => node,
                     }
                 }
@@ -1679,6 +1716,58 @@ mod tests {
                 [LauncherOptionsEvent::GraphicsApiSelected(GraphicsApi::Auto)]
             );
         }
+    }
+
+    /// The Output Device list opens on the system default, named after the
+    /// device the system uses, lists a saved device that is unplugged now,
+    /// and publishes a pick at once. It stands above the volume sliders.
+    #[test]
+    fn launcher_audio_output_lists_the_default_first_and_publishes_a_pick() {
+        use super::super::AudioOutputChoice;
+
+        let layout = LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain);
+        let combo = LauncherComboId::AudioOutput;
+        let face = layout.combo_rect(combo);
+        assert_eq!(face.is_some(), super::super::HAS_AUDIO_OUTPUT);
+        let Some(face) = face else { return };
+        let score = layout.trackbar_rect(LauncherTrackbarId::Score).unwrap();
+        assert!(face.y + face.h < score.y);
+
+        let mut dialog = state();
+        dialog.select_category(Category::LauncherMain);
+        let device = |id: &str, name: &str| AudioOutputChoice {
+            id: id.to_owned(),
+            name: format!("{name} (USB)"),
+            short: name.to_owned(),
+        };
+        dialog.set_audio_outputs(
+            vec![
+                device("wasapi:a", "Headphones"),
+                device("wasapi:b", "Speakers"),
+            ],
+            Some(device("wasapi:a", "Headphones")),
+            "wasapi:gone".to_owned(),
+        );
+        let list = dialog.shell_list(combo, &layout);
+        assert_eq!(list.rows.len(), 4);
+        assert!(list.rows[0].contains("Headphones (USB)"));
+        assert_eq!(list.face, crate::i18n::tr("VERA:AudioOutputMissing"));
+
+        dialog.shell_mouse_down(face.x + 4, face.y + face.h / 2, &layout);
+        let popup = dialog.shell_popup(&layout).unwrap();
+        assert_eq!((popup.combo, popup.selected), (combo, 3));
+        dialog.drain_output();
+        let speakers = popup.row_rect(2);
+        dialog.shell_mouse_down(speakers.x + 4, speakers.y + speakers.h / 2, &layout);
+        assert_eq!(
+            dialog.drain_output().events,
+            [LauncherOptionsEvent::AudioOutputSelected(
+                "wasapi:b".to_owned()
+            )]
+        );
+        assert_eq!(dialog.audio_output(), "wasapi:b");
+        // The narrow face shows the short name.
+        assert_eq!(dialog.shell_list(combo, &layout).face, "Speakers");
     }
 
     #[test]

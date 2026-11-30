@@ -241,7 +241,7 @@ impl Simulation {
         // Chrono Warp's sink leaves the hull marked, so it takes the marked
         // arm. Both rejoin the changed-coordinate/OpenTopped tail, not a
         // separate raw-Z setter. Native execution: naval_sink_tick.json.
-        self.foot_set_location_marked(id, coord, rules, registry, frame_effects);
+        self.foot_set_location_marked(id, coord, rules, registry);
         if coord.z.wrapping_sub(floor) < -400 {
             // Unit736500/Aircraft414E15 call their actual RecordKill(NULL)
             // callback before UnInit. A fatal-receiver ship already recorded
@@ -339,7 +339,7 @@ impl Simulation {
         coord.x = coord.x.wrapping_add(3 * dx);
         coord.y = coord.y.wrapping_add(3 * dy);
         coord.z = coord.z.wrapping_sub(9);
-        self.foot_set_location_marked(id, coord, rules, registry, frame_effects);
+        self.foot_set_location_marked(id, coord, rules, registry);
         let floor = ground_surface_z_at(
             [coord.x, coord.y],
             on_bridge,

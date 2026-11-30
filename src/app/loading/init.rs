@@ -2849,10 +2849,17 @@ pub(crate) fn load_map_initial_with_assets(
 
         // Tile-block layouts (sub-cell height/terrain grids) from the theater's
         // real TMP data — the shore tiler and zone classifier read these.
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let blocks =
             crate::map::rmg::theater_blocks::TheaterTileBlocks::build(&theater.lookup, |name| {
                 asset_manager.get_ref(name)
             });
+        // The browser build's: each TMP read for its block alone, not kept.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let blocks = crate::map::rmg::theater_blocks::TheaterTileBlocks::build_shared(
+            &theater.lookup,
+            |name| asset_manager.get_shared(name),
+        );
         if let Some(missing) =
             blocks.missing_cliff_tile(&theater.lookup, resolved.ids.cliffs.cliff_set)
         {
@@ -3228,8 +3235,20 @@ fn load_match_theater(
     if loaded.uses_bundled_ice() || !asset_manager.names_pinned() {
         return Ok(Some(loaded));
     }
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     if crate::map::resolved_terrain::map_tiles_exist(map, &loaded.lookup, |name| {
         asset_manager.get_ref(name).is_some()
+    }) {
+        log::info!("Network match terrain: the original game's files");
+        return Ok(Some(loaded));
+    }
+    // The browser build reads each tile for this yes or no alone: a borrowed
+    // lookup would have its archive keep every TMP the map names in wasm
+    // memory, which never shrinks, and the tile atlas reads them again
+    // through shares of its own.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    if crate::map::resolved_terrain::map_tiles_exist(map, &loaded.lookup, |name| {
+        asset_manager.get_shared(name).is_some()
     }) {
         log::info!("Network match terrain: the original game's files");
         return Ok(Some(loaded));
@@ -4217,6 +4236,12 @@ fn load_map_first_step(
                                                                     // `PostDestructionWallCleanup @ 0x00480630` in that grid. Taken before
                                                                     // the post-map tail places scenario-start crates, which are appended
                                                                     // from the live grid below.
+                                                                    // The browser build's: rubble for the match's
+                                                                    // building types alone.
+                                                                    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                                                                    let match_types = simulation.as_ref().map(|sim| {
+                                                                        crate::render::sprite_atlas_demand::sim_match_object_types(sim, &rules)
+                                                                    });
                                                                     let overlay_assets =
                                                             build_overlay_presentation(
                                                                 &overlays_connected,
@@ -4230,6 +4255,8 @@ fn load_map_first_step(
                                                                 overlay_iso_palette.as_ref(),
                                                                 unit_palette.as_ref(),
                                                                 overlay_tiberium_palette.as_ref(),
+                                                                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                                                                match_types.as_ref(),
                                                             );
 
                                                                     Ok(FreshMapLoadStep::Continue(

@@ -513,13 +513,8 @@ fn vehicle_unload_republishes_threat_and_foot_coefficient_before_movement() {
     let arrival = crate::sim::movement::ground_pose::position_world_coord(
         &fx.sim.substrate.entities.get(transport).unwrap().position,
     );
-    fx.sim.foot_set_location_marked(
-        passenger,
-        arrival,
-        &fx.rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    fx.sim
+        .foot_set_location_marked(passenger, arrival, &fx.rules, None);
     let entity = fx.sim.substrate.entities.get_mut(passenger).unwrap();
     entity
         .navigation

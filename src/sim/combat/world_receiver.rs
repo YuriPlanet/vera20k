@@ -55,6 +55,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::apply_ares_attach_effect_detonation;
 use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::houses::Houses;
+use crate::sim::infantry::infantry_take_web;
 use crate::sim::limpet::clear_limpets;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
@@ -1267,7 +1268,35 @@ fn commit_entity(
             .and_then(|warhead| warhead.webby())
             .copied()
         {
-            if world.infantry_take_web(target_id, &web, rules, run.effects()) {
+            let webbed = infantry_take_web(
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                world.object_placement_scope_depth(),
+                &mut world.substrate,
+                &mut world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &world.debug_tools,
+                &mut world.scenario_rng,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &world.team_script_vm,
+                &world.houses,
+                world.zone_grid.as_ref(),
+                &world.path_grid,
+                &world.resolved_terrain,
+                &world.shared_cell_dummy,
+                world.overlay_grid.as_ref(),
+                &world.ares_firestorm,
+                &world.trigger_runtime,
+                target_id,
+                &web,
+                rules,
+            );
+            world.apply_stop_follow_ups(rules, run.effects());
+            if webbed {
                 caller_damage.write(&mut world.voxel_type_damage, rules, 0);
                 break 'receiver;
             }
@@ -2002,7 +2031,7 @@ fn commit_entity(
             && fatal_category == EntityCategory::Structure
             && event.warhead_ref == world.interner.intern(&rules.bridge_warheads.c4_name)
         {
-            world.building_c4_alarm(target_id, rules, overlay_registry, run.effects());
+            world.building_c4_alarm(target_id, rules, run.effects());
         }
         if entered_techno_death {
             // 0x00737D97: the dying unit's own bunker link (`+0x2E4`) names a
@@ -2023,7 +2052,7 @@ fn commit_entity(
                     .get(bunker)
                     .is_some_and(|building| building.category() == EntityCategory::Structure)
             {
-                crate::sim::docking::bunker_link::clear_bunker(world, bunker, rules, run.effects());
+                crate::sim::docking::bunker_link::clear_bunker(world, bunker, rules);
             }
             let mut nested = handle_death(
                 world,
@@ -2371,7 +2400,6 @@ fn commit_entity(
                 receive_state,
                 warhead_is_malicious(rules, &world.interner, event),
                 rules,
-                overlay_registry,
                 run.effects(),
             );
         }

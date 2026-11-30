@@ -42,7 +42,7 @@
 //!
 //! A tube word at the path head returns here (`0x4B3298`, and `0x4B2F45`
 //! after a found route); the Process_Track after it enters the tube
-//! ([`Simulation::track_tube_head`]).
+//! ([`crate::sim::movement::tube_movement::track_tube_head`]).
 
 use super::foot_path::{FindPathResult, FootPathOutcome, coord_cell};
 use super::ground_pose;
@@ -72,6 +72,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::path_batch::answered_recursion;
@@ -419,11 +420,19 @@ impl Simulation {
         // state, so the pair's two Recalcs only round-trip
         // (`foot_mark_query_scope`).
         let code = if coord_cell(location) == cell {
-            self.foot_mark_remove(
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
                 id,
                 rules,
                 Some(call.rules.overlay_registry()),
-                &mut call.frame_effects,
             );
             let code = track_can_enter(
                 self.playfield_bounds(),
@@ -448,45 +457,34 @@ impl Simulation {
                 direction,
                 height,
             )?;
-            self.foot_mark_put(
-                id,
-                rules,
-                Some(call.rules.overlay_registry()),
-                &mut call.frame_effects,
-            );
+            self.foot_mark_put(id, rules, Some(call.rules.overlay_registry()));
             code
         } else {
-            self.foot_mark_query_scope(
-                id,
-                rules,
-                Some(call.rules.overlay_registry()),
-                &mut call.frame_effects,
-                |sim| {
-                    track_can_enter(
-                        sim.playfield_bounds(),
-                        sim.object_placement_scope_depth(),
-                        &sim.substrate.occupancy,
-                        &sim.substrate.raw_cell_occupation,
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        &sim.terrain_objects,
-                        &sim.session,
-                        &sim.debug_tools,
-                        &sim.fog,
-                        &sim.house_alliances,
-                        &sim.team_script_vm,
-                        &sim.houses,
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
-                        &sim.ares_firestorm,
-                        id,
-                        rules,
-                        cell,
-                        direction,
-                        height,
-                    )
-                },
-            )?
+            self.foot_mark_query_scope(id, rules, Some(call.rules.overlay_registry()), |sim| {
+                track_can_enter(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                    id,
+                    rules,
+                    cell,
+                    direction,
+                    height,
+                )
+            })?
         };
         let object = track_object(&self.substrate.entities, &self.interner, id, rules)?;
         let overlay = track_overlay(

@@ -470,7 +470,6 @@ impl Simulation {
         aircraft: u64,
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
         // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets
         // here.
@@ -505,7 +504,7 @@ impl Simulation {
                 cargo.barrel_facing = Some(facing);
             }
         }
-        self.foot_set_location_marked(cargo, location, rules, registry, effects);
+        self.foot_set_location_marked(cargo, location, rules, registry);
     }
 
     /// `AircraftClass::Carryall_Unload @ 0x00416AF0` (the database calls it

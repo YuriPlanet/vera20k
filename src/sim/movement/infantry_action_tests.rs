@@ -91,11 +91,32 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
             1,
         ));
         let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        sim.infantry_cheer(
+        infantry_cheer(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
             id,
             input["bypass_admission"].as_bool().unwrap_or(false),
             &rules,
-            &mut FrameEffects::default(),
         );
         let actor = sim.substrate.entities.get(id).unwrap();
         let after = &row["after"];
@@ -313,15 +334,7 @@ fn jumpjet_infantry_actions_match_the_native_bodies() {
             "do_action" => {
                 let request = input["request"].as_i64().unwrap() as i32;
                 let force = input["force"].as_bool().unwrap_or(false);
-                let accepted = sim
-                    .infantry_do_action(
-                        id,
-                        request,
-                        force,
-                        &rules,
-                        &mut crate::sim::world::FrameEffects::default(),
-                    )
-                    .unwrap();
+                let accepted = sim.infantry_do_action(id, request, force, &rules).unwrap();
                 assert_eq!(accepted, output["accepted"].as_bool().unwrap(), "{name}");
             }
             "movement" => sim.infantry_movement_actions(
@@ -361,14 +374,8 @@ fn jumpjet_infantry_actions_match_the_native_bodies() {
                 if !input["jumpjet"].as_bool().unwrap() {
                     continue;
                 }
-                sim.infantry_do_action(
-                    id,
-                    DO_FIRE_FLY,
-                    false,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+                sim.infantry_do_action(id, DO_FIRE_FLY, false, &rules)
+                    .unwrap();
             }
             other => panic!("unknown row kind {other}"),
         }
@@ -777,8 +784,35 @@ fn retail_full_slaves_remap_walk_before_fear_and_keep_the_action_clock_on_refusa
         let old_stage = actor.native_stage().clone();
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(
-            sim.infantry_do_action(id, request, false, &rules, &mut FrameEffects::default())
-                .unwrap(),
+            infantry_do_action(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
+                id,
+                request,
+                false,
+                &rules
+            )
+            .unwrap(),
             accepted,
             "{kind}, owner={owner}, cargo={amount}, fear={fear}, current={current}, request={request}"
         );

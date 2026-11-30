@@ -21,6 +21,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::object_navigation_cell;
+use crate::sim::movement::infantry_action::infantry_cheer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::production::ProductionState;
@@ -63,7 +64,34 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.owner() == owner)
             {
-                self.infantry_cheer(id, false, rules, effects);
+                infantry_cheer(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    false,
+                    rules,
+                );
+                self.apply_stop_follow_ups(rules, effects);
             }
         }
         //50C905/50C90B: centered cue follows every member callback, even

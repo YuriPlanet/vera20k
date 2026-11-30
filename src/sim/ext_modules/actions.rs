@@ -927,7 +927,7 @@ impl Run<'_, '_, '_, '_> {
     }
 
     /// RemoveModifiers: this origin's modifiers on the object in group
-    /// `arg2`, of property `id` unless it is −1. Houses take no modifiers.
+    /// `arg2`, of property `id` unless it is −1; a house's too (0.3.0).
     fn remove_modifiers(&mut self, target: i64) -> Act<i64> {
         let stat = match self.params.id {
             -1 => None,
@@ -943,18 +943,26 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
         };
+        // A house's modifiers are keyed by its reference (`modifiers`).
         let id = match decode(target)? {
-            Target::House(_) => return status(Status::Unsupported),
+            Target::House(index) => {
+                if self.sim.houses.order().get(index).is_none() {
+                    return status(Status::Gone);
+                }
+                super::house_ref(index) as u64
+            }
             _ => self.object(target)?,
         };
         let sim = &mut *self.sim;
         let removed = sim.ext_modules.modifiers.remove_group(
             &mut sim.substrate.entities,
+            &mut sim.houses,
             id,
             self.ctx.source,
             self.params.arg2,
             stat,
         );
+        sim.refresh_rates_after_removal(self.ctx.rules, &removed);
         sim.raise_modifiers_expired(self.ctx.rules, self.ctx.frame_effects, &removed);
         Ok(0)
     }

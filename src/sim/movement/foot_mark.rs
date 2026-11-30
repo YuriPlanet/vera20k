@@ -28,15 +28,19 @@
 //!   (`0x0043F9A6..0x0043FB0B`) remains a presentation residual; it must not
 //!   be replaced by PUT/REMOVE or a second cell-list transaction.
 //! - AddContent's shared discovery (`0x0047E953..0x0047E9DC`, `DiscoveredBy(Player)`
-//!   `0x006F4960`) runs after linking and before the raw receiver. Its history,
-//!   House power/radar and House1F4 effects are retained. Attached Tag event4
-//!   remains with the larger live Tag/Trigger mechanism.
+//!   `0x006F4960`) runs after linking and before the raw receiver: its history
+//!   and House power/radar effects at once. A Foot's Place_Down leaves a due
+//!   Tag event 4 for the world, with the House1F4 and Ares recheck gamemd reads
+//!   after the Tag's callbacks
+//!   ([`crate::sim::world::lifecycle::leave_foot_player_discovery`],
+//!   sim-scale deviation).
 //! - AddContent skips the insert when the list's second object is already this
 //!   one (`0x0047E903..0x0047E906`). Mark's +0x74 gate keeps an unmarked
 //!   object out of its lists, and the one direct Place_Down follows its own
 //!   Pick_Up, so VERA's lists never reach that state.
-//! - Recalc runs only when the caller passes an overlay registry. Reveal and
-//!   Limbo pass none, as before this owner existed.
+//! - Recalc runs only when the caller passes an overlay registry. Production
+//!   callers pass the rules' table (Reveal and Limbo through
+//!   `UninitContext::registry`); only fixtures pass none.
 //!
 //! Mark's list choice is `occupancy::cell_list_layer_for_entity`. Readers of
 //! list membership follow the lists themselves, as list walks
@@ -67,17 +71,18 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::{CellListInsertion, OBJECT_OCCUPATION_BIT};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::world::FrameEffects;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::leave_foot_player_discovery;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::recalculate_track_cell;
@@ -229,79 +234,104 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.category() != EntityCategory::Structure)
     }
+}
 
-    /// Techno Mark6F4A81..97 after an accepted Object Mark: read the live
-    /// tether and first contact, transmit literal13 synchronously, then return
-    /// to the class-specific Mark tail. No entity borrow crosses the receiver.
-    pub(crate) fn techno_mark_after_object(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.seldom.tether.partner().is_some())
-        {
-            crate::sim::radio::transmit_to_contact(
-                self,
-                id,
-                crate::sim::radio::RadioMessage::AnimStop,
-                rules,
-                frame_effects,
-            );
-        }
+/// Techno Mark6F4A81..97 after an accepted Object Mark: read the live
+/// tether and first contact, transmit literal13 synchronously and drop
+/// the answer, then return to the class-specific Mark tail. AnimStop
+/// changes nothing in its receiver
+/// ([`crate::sim::radio::transmit_anim_stop_to_contact`]).
+pub(crate) fn techno_mark_after_object(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| entity.seldom.tether.partner().is_some())
+    {
+        let _ = crate::sim::radio::transmit_anim_stop_to_contact(substrate, interner, id, rules);
     }
+}
 
-    /// Mark(UP). +0x74 is cleared (`0x005F5913`) before the layer query, so
-    /// a Jumpjet answers as an unmarked object. The list unlink and the raw
-    /// clear use the Cell and OnBridge the object holds now.
-    pub(crate) fn foot_mark_remove(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        self.foot_mark_remove_with(id, rules, registry, frame_effects, true)
+/// Mark(UP). +0x74 is cleared (`0x005F5913`) before the layer query, so
+/// a Jumpjet answers as an unmarked object. The list unlink and the raw
+/// clear use the Cell and OnBridge the object holds now.
+pub(crate) fn foot_mark_remove(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    foot_mark_remove_with(
+        playfield_bounds,
+        substrate,
+        interner,
+        lifecycle_test_events,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        overlay_grid,
+        id,
+        rules,
+        registry,
+        true,
+    )
+}
+
+/// [`foot_mark_remove`], with the Pick_Up's Recalc only when
+/// `recalc` asks for it ([`Simulation::foot_mark_query_scope`]).
+fn foot_mark_remove_with(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    recalc: bool,
+) -> bool {
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return false;
+    };
+    if !entity.lifecycle.admit_mark_up() {
+        return false;
     }
+    techno_mark_after_object(&*substrate, interner, id, rules);
+    foot_pick_up(
+        playfield_bounds,
+        &mut *substrate,
+        &mut *lifecycle_test_events,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        structure_navigation_cells,
+        &mut *resolved_terrain,
+        &mut *overlay_grid,
+        id,
+        rules,
+        registry,
+        recalc,
+    );
+    true
+}
 
-    /// [`Self::foot_mark_remove`], with the Pick_Up's Recalc only when
-    /// `recalc` asks for it ([`Self::foot_mark_query_scope`]).
-    fn foot_mark_remove_with(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-        recalc: bool,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        if !entity.lifecycle.admit_mark_up() {
-            return false;
-        }
-        self.techno_mark_after_object(id, rules, frame_effects);
-        foot_pick_up(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            id,
-            rules,
-            registry,
-            recalc,
-        );
-        true
-    }
-
+impl Simulation {
     /// Mark0, a query, Mark1: the fresh arm's `4B345B..4B34D1` asks the entry
     /// question with its own mark dropped so the Cell answers without it.
     /// `body` asks about a Cell other than the one the mark holds, so nothing
@@ -322,13 +352,26 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
         body: impl FnOnce(&mut Simulation) -> R,
     ) -> R {
-        let marked = self.foot_mark_remove_with(id, rules, registry, frame_effects, false);
+        let marked = foot_mark_remove_with(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+            false,
+        );
         let answer = body(self);
         if marked {
-            self.foot_mark_put_with(id, rules, registry, &mut |_, _| {}, frame_effects, false);
+            self.foot_mark_put_with(id, rules, registry, &mut |_, _| {}, false);
         }
         answer
     }
@@ -401,9 +444,8 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        self.foot_mark_put_observed(id, rules, registry, &mut |_, _| {}, frame_effects)
+        self.foot_mark_put_observed(id, rules, registry, &mut |_, _| {})
     }
 
     /// Mark(DOWN). `receive` runs after the list link, where AddContent's
@@ -415,9 +457,8 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         receive: &mut impl FnMut(&mut Simulation, u64),
-        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        self.foot_mark_put_with(id, rules, registry, receive, frame_effects, true)
+        self.foot_mark_put_with(id, rules, registry, receive, true)
     }
 
     /// [`Self::foot_mark_put_observed`], with the Place_Down's Recalc only
@@ -428,7 +469,6 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         receive: &mut impl FnMut(&mut Simulation, u64),
-        frame_effects: &mut FrameEffects<'_>,
         recalc: bool,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
@@ -437,8 +477,8 @@ impl Simulation {
         if !entity.lifecycle.admit_mark_down() {
             return false;
         }
-        self.techno_mark_after_object(id, rules, frame_effects);
-        self.foot_place_down(id, rules, registry, receive, frame_effects, recalc);
+        techno_mark_after_object(&self.substrate, &self.interner, id, rules);
+        self.foot_place_down(id, rules, registry, receive, recalc);
         #[cfg(any(test, feature = "test-support"))]
         self.trace_lifecycle_for_test(LifecycleTestEvent::CellMarked);
         true
@@ -446,8 +486,10 @@ impl Simulation {
 
     /// `MapClass::Place_Down` (`0x005683C0`) of a Foot: AddContent
     /// (`0x0047E8A0`) prepends it to the list [`Self::foot_mark_cell`] picks,
-    /// `receive` runs where its discovery sits, then the raw receiver tail and
-    /// Recalc. Both the Foot enable and the Location are read again after
+    /// its discovery records itself and leaves its Tag event for the world
+    /// ([`crate::sim::world::lifecycle::leave_foot_player_discovery`]),
+    /// `receive` runs where that discovery sits, then the raw receiver tail
+    /// and Recalc. Both the Foot enable and the Location are read again after
     /// `receive`; Recalc still addresses the Cell it linked. Mark(DOWN) runs it
     /// after setting +0x74; the Aircraft Unload ejection calls it directly
     /// (`0x00415565`).
@@ -457,7 +499,6 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         receive: &mut impl FnMut(&mut Simulation, u64),
-        frame_effects: &mut FrameEffects<'_>,
         recalc: bool,
     ) {
         let Some((cell, layer)) =
@@ -475,10 +516,20 @@ impl Simulation {
         self.substrate
             .occupancy
             .add(cell.0, cell.1, id, layer, sub_cell, insertion);
-        self.discover_by_player(
+        leave_foot_player_discovery(
+            self.object_placement_scope_depth(),
+            &mut self.substrate.entities,
+            &mut self.substrate.discovery_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.houses,
+            self.resolved_terrain.as_ref(),
+            &mut self.power_states,
+            &self.trigger_runtime,
             id,
-            Some(cell),
-            crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+            cell,
+            rules,
         );
         #[cfg(any(test, feature = "test-support"))]
         self.trace_lifecycle_for_test(LifecycleTestEvent::RawOccupationListLinked);
@@ -522,7 +573,7 @@ pub(crate) fn foot_mark_cell(
 }
 
 /// The raw (Cell, plane) pairs whose vehicle bit Mark(UP) clears for the
-/// Unit `id` ([`Self::foot_mark_remove`]), read without clearing them:
+/// Unit `id` ([`foot_mark_remove`]), read without clearing them:
 /// once Mark(UP) admits it and [`Self::foot_pick_up`] finds its Cell,
 /// [`Self::foot_mark_raw`] clears the plane its Location picks, and the
 /// plane its last mark chose where Ares recorded one
@@ -670,6 +721,32 @@ impl crate::sim::world::ObjectSubstrate {
     pub(crate) fn replace_foot_marked_byte(&mut self, id: u64, marked: bool) -> bool {
         let entity = self.entities.get_mut(id).expect("marked Foot exists");
         entity.lifecycle.replace_cell_marked(marked)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Simulation {
+    /// [`foot_mark_remove`] for a test holding the whole world.
+    pub(crate) fn foot_mark_remove_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) -> bool {
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        )
     }
 }
 

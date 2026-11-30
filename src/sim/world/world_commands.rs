@@ -832,7 +832,20 @@ impl Simulation {
                 // Event6 sends BREAK to every sparse contact (vt28065ACE0
                 // at4C75E0), before NULL destination4C75ED/target4C75F8.
                 // Unlike MEGAMISSION it never clears Foot pending-entry+500.
-                crate::sim::radio::broadcast_break(self, *entity_id, rules, frame_effects);
+                crate::sim::radio::broadcast_object_message(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
+                    *entity_id,
+                    crate::sim::radio::RadioMessage::Break,
+                    rules,
+                );
                 // `0x004C75ED`: the class setter's null destination, which
                 // reaches the active locomotor's Stop_Moving (a Teleport's
                 // drops only an armed warp, a moving Jumpjet's re-targets the
@@ -1270,7 +1283,9 @@ impl Simulation {
                 // 4C6F5A..4C6F96: a Unit or Aircraft with a Building in the
                 // cell of its coordinate takes On_Sold(-1). Ares makes the
                 // player's SellUnit click send it (hook 0x6929FC); a game
-                // without Ares keeps the building-only receiver.
+                // without Ares keeps the building-only receiver. VERA also
+                // asks the SellUnit cursor's type test of that Building and
+                // the unit (`production::player_unit_sale_type_admits`).
                 if rules.ares()
                     && matches!(
                         entity.category(),
@@ -1282,7 +1297,7 @@ impl Simulation {
                         entity,
                         self.resolved_terrain.as_ref(),
                     );
-                    let on_building = u16::try_from(at.x.div_euclid(256))
+                    let building = u16::try_from(at.x.div_euclid(256))
                         .ok()
                         .zip(u16::try_from(at.y.div_euclid(256)).ok())
                         .and_then(|(rx, ry)| {
@@ -1291,17 +1306,23 @@ impl Simulation {
                                 ry,
                                 crate::sim::movement::locomotor::MovementLayer::Ground,
                             )
-                        })
-                        .is_some();
+                        });
                     return CommandRefusal::Other.unless(
-                        on_building
-                            && production::foot_on_sold(
-                                self,
+                        building.is_some_and(|building| {
+                            production::player_unit_sale_type_admits(
+                                &self.substrate.entities,
+                                &self.interner,
                                 rules,
                                 *entity_id,
-                                crate::sim::world::UninitContext::new(rules)
-                                    .with_effects(frame_effects),
-                            ),
+                                building,
+                            )
+                        }) && production::foot_on_sold(
+                            self,
+                            rules,
+                            *entity_id,
+                            crate::sim::world::UninitContext::new(rules)
+                                .with_effects(frame_effects),
+                        ),
                     );
                 }
                 // `command_house_allowed` above still owns the native

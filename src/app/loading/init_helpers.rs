@@ -553,6 +553,8 @@ pub(crate) fn prepare_presentation_manifest(
             theater_iso_palette,
             None, // initial build — no existing cache
             Some(sim.interner()),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            &coverage.anim_demand,
         )
     });
     // Init_Game52BFCE..52C075 builds the global 53-row plain Convert

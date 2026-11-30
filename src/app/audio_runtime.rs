@@ -281,6 +281,23 @@ impl AppAudioRuntime {
         self.theme.set_score_volume(value);
     }
 
+    /// VERA's Options pick (`[VERA] AudioOutput=`, blank for the system
+    /// default): both outputs move to it at their next service pass. The
+    /// browser build plays on the browser's own output.
+    pub(crate) fn set_output_device(&mut self, saved: &str) {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            let choice = crate::audio::output_health::parse_choice(saved);
+            if let Some(player) = self.music_player.as_mut() {
+                player.set_output_choice(choice.clone());
+            }
+            if let Some(player) = self.sfx_player.as_mut() {
+                player.set_output_choice(choice);
+            }
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let _ = saved;
+    }
     fn theme_gates(&self) -> ThemeGates {
         ThemeGates {
             launcher_audio_available: self.launcher_audio_available,
