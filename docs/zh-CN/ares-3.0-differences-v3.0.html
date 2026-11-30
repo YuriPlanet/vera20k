@@ -3921,8 +3921,8 @@
 <p><a id="ares-entry-difference-013"></a></p>
 <h3 id="ini-1" class="entry-heading kind-difference"><span class="status-label kind-difference">行为有差异</span> 任意 INI：<code>+=</code> 自动编号</h3>
 <p><strong><code>[Section]►+=</code></strong>（注册项）</p>
-<p class="dll-evidence" data-dll-kind="verified"><strong>Ares 3.0p1 DLL 指令</strong> 新读入节和并入已有 INI 的两个 <code>+</code> 钩子分别位于 <code>0x10066200</code> 与 <code>0x10066270</code>。它们递增同一个 DLL 全局计数器，并生成 <code>var_%d</code>。VERA 将计数归到各个根 INI。对照<a href="../ares-ini-syntax.md#residuals">两种编号范围</a>。</p>
-<p><strong>VERA现状</strong> 普通新对局按 Full_Init 清零后的规则文件顺序共享自动编号。战役依次处理附属 INI、<code>MISSIONMD</code> 和 <code>LANGRULE</code>，普通遭遇战的模式 INI 和选用的 <code>TMCJ4F</code> 接续前面已读取文件。联机规则摘要覆盖正式读取的编号，已解析地图、独立预览和随机地图保留各自的编号。原版 LAN/WOL 校验会提前缓存模式，跨局还可能重复使用已解析的模式或地形；这类缓存会改变 P1 的后续编号。VERA 保持一套联机双方可复现的编号。</p>
+<p class="dll-evidence" data-dll-kind="verified"><strong>Ares 3.0p1 DLL 指令</strong> 新读入节和并入已有 INI 的两个 <code>+</code> 钩子分别位于 <code>0x10066200</code> 与 <code>0x10066270</code>。它们递增同一个 DLL 全局计数器，并生成 <code>var_%d</code>。<code>Scenario_ClearClasses</code> 经 <code>0x685659</code> 进入 <code>0x100057C0</code>，在 <code>0x10004FF7</code> 清零。</p>
+<p><strong>VERA现状</strong> 普通新对局按 Full_Init 清零后的规则文件顺序共享自动编号。战役依次处理附属 INI、<code>MISSIONMD</code> 和 <code>LANGRULE</code>，普通遭遇战的模式 INI 和选用的 <code>TMCJ4F</code> 接续前面已读取文件。联机规则摘要覆盖正式读取的编号，已解析地图、独立预览和随机地图保留各自的编号。原版 LAN/WOL 校验会提前缓存模式，跨局还可能重复使用已解析的模式或战区 INI；这类缓存会改变 P1 的后续编号。VERA 保持一套联机双方可复现的编号。</p>
 <p>见 <a href="../ares-ini-syntax.md#residuals">INI 差异</a>。</p>
 <p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-difference-067"></a></p>

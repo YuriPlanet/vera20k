@@ -26,6 +26,10 @@ Sight=9
   file or map read starts at zero and continues through its include tree.
   An explicitly authored `var_<n>` still participates in the normal key
   collision rules. The resolved key is visible to INI readers and digests.
+  After the new-match reset, an ordinary game numbers the selected LANGRULE
+  and mode INI in sequence. Offline skirmish continues through the theater
+  read and its includes when loading TMCJ4F. A campaign numbers its optional
+  scenario-named INI, mission INI and LANGRULE in their own loading order.
 - **Section inheritance.** The parent must already exist in the document
   being loaded. The child incorporates the parent's keys, then applies its
   authored keys. The first header in an included file can inherit from the
@@ -62,8 +66,9 @@ The source selection order is in [`retail_sources.rs`](../src/rules/retail_sourc
 - P1 shares one counter across all INI objects and clears it in
   `Scenario_ClearClasses` (`0x685659` → `0x100057C0`, reset at `0x10004FF7`).
   VERA's scoped sequences keep previews and multiplayer map agreement
-  deterministic. Interleaving separate reads, or starting the next scenario
-  in an existing P1 process, can produce other numbers.
+  deterministic. P1 can cache a mode during LAN/WOL rules validation and
+  reuse a parsed mode or theater across matches. Those cached reads can
+  change the numbers that follow in P1.
 - P1 copies fresh defaults through `PutString` before linking the child's own
   section. The duplicate section name can hide either set of keys. VERA
   combines both sets in the child section. P1 ordinarily skips parsing the
