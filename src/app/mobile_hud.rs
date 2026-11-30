@@ -77,6 +77,15 @@ pub(crate) fn active() -> bool {
     crate::web::mobile_hud::active()
 }
 
+/// Whether a touch plays by the overlay's gestures: in a match, with the
+/// in-game menu closed (the overlay steps aside for it, and its buttons take
+/// plain taps).
+pub(crate) fn gestures(state: &AppState) -> bool {
+    active()
+        && state.frontend.screen == GameScreen::InGame
+        && !state.match_state.match_presentation.in_game_menu.is_open()
+}
+
 /// The match layout while the overlay is mounted, in place of the mod's and
 /// the player's.
 pub(crate) fn layout() -> Option<crate::ui::match_layout::MatchLayoutFile> {
@@ -154,6 +163,12 @@ enum Command {
     Sell,
     Scroll {
         up: bool,
+    },
+    /// Move the camera by (`dx`, `dy`) CSS pixels of the screen: the
+    /// overlay's stick, sent every frame it is held.
+    Pan {
+        dx: f32,
+        dy: f32,
     },
 }
 
@@ -396,6 +411,17 @@ fn apply(state: &mut AppState, command: Command) {
             select(state, vec![id]);
         }
         Command::Building { action } => building_order(state, &action),
+        Command::Pan { dx, dy } if dx.is_finite() && dy.is_finite() => {
+            let scale = state.platform.window.scale_factor() as f32;
+            let input = &mut state.match_state.input;
+            let zoom = input.zoom_level.max(0.01);
+            let position = (
+                input.camera_x + dx * scale / zoom,
+                input.camera_y + dy * scale / zoom,
+            );
+            crate::app::input::camera::set_camera_position(input, position);
+        }
+        Command::Pan { .. } => {}
         Command::Scroll { up } => dispatch_hud_hotkey(
             state,
             if up {
@@ -837,6 +863,12 @@ fn snapshot(state: &mut AppState) -> Value {
     let mut out = json!({
         "v": crate::web::mobile_hud::PROTOCOL,
         "inGame": true,
+        "menu": presentation.in_game_menu.is_open(),
+        "theme": match crate::app::presentation::sidebar_render::current_sidebar_theme(frontend, match_state) {
+            crate::ui::sidebar::SidebarTheme::Allied => "allied",
+            crate::ui::sidebar::SidebarTheme::Soviet => "soviet",
+            crate::ui::sidebar::SidebarTheme::Yuri => "yuri",
+        },
         "aim": aim,
         "orderLock": lock,
         "boxSelect": input.touch_box_select,

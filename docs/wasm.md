@@ -401,6 +401,9 @@ in place of the sidebar and the command bar. The engine offers four calls:
   below 0 or above 1), `repair`, `sell`, and `radar` (the radar's map
   picture as `[x, y, w, h]` fractions of the canvas). Each `selection` entry
   also has `hp` (its average health, 0 to 1), `building` and `deploy`.
+  `menu` is true while the in-game menu is open: the overlay steps aside, and
+  touches play as plain taps on it. `theme` is the local side's sidebar look
+  (`allied`, `soviet` or `yuri`).
 - `touch_hud_picture(id)`: a cameo for a production card or a superweapon
   (`items[].id`, `supers[].section`), as `{width, height, data}` with RGBA
   bytes; `null` while the engine draws it (ask again on a later frame),
@@ -416,8 +419,10 @@ in place of the sidebar and the command bar. The engine offers four calls:
   `infantry`, `vehicle` or `aircraft`), `group` (`n`,
   optional `assign`),
   `selectType` (`id`), `deselect`, `boxSelect` (`on`), `base`, `event`,
-  `menu`, `diplomacy`, `chat`, `repair`, `sell` and `scroll` (`up`). Each goes
-  through the input the sidebar, the command bar or its key uses.
+  `menu`, `diplomacy`, `chat`, `repair`, `sell`, `scroll` (`up`) and `pan`
+  (`dx`, `dy`: move the camera by that many CSS pixels of the screen, sent
+  each frame a stick is held). Each goes through the input the sidebar, the
+  command bar or its key uses.
 
 With the HUD on, a finger on the battlefield plays it this way: a tap clicks,
 two taps on an own unit type select every one of them on the screen, a drag

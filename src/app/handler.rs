@@ -1835,7 +1835,7 @@ impl ApplicationHandler for App {
                 let scale = state.platform.window.scale_factor();
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 if matches!(touch.phase, winit::event::TouchPhase::Started) {
-                    let hud = crate::app::mobile_hud::active() && in_game;
+                    let hud = crate::app::mobile_hud::gestures(state);
                     let pans = crate::app::mobile_hud::one_finger_pans(
                         state,
                         touch.location.x,
