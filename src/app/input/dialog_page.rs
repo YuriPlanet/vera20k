@@ -237,7 +237,6 @@ pub(crate) fn in_game_pointer(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     menu: crate::ui::pause_menu::InGameMenuState,
     down: Option<bool>,
 ) {
@@ -261,7 +260,6 @@ pub(crate) fn in_game_pointer(
             audio,
             persistence,
             settings,
-            startup,
             down,
         ),
         InGameMenuState::AbortConfirm => super::abort::pointer(
@@ -281,7 +279,6 @@ pub(crate) fn in_game_pointer(
             audio,
             persistence,
             settings,
-            startup,
             down,
         ),
         InGameMenuState::Surrender => super::surrender::pointer(
@@ -301,7 +298,6 @@ pub(crate) fn in_game_pointer(
             audio,
             persistence,
             settings,
-            startup,
             down,
         ),
         InGameMenuState::Sound => super::sound::pointer(
@@ -320,7 +316,6 @@ pub(crate) fn in_game_pointer(
             audio,
             persistence,
             settings,
-            startup,
             down,
         ),
         InGameMenuState::Diplomacy => super::diplomacy::pointer(
@@ -340,7 +335,6 @@ pub(crate) fn in_game_pointer(
             audio,
             persistence,
             settings,
-            startup,
             down,
         ),
         InGameMenuState::MissionBriefing => super::restate::pointer(
@@ -359,7 +353,6 @@ pub(crate) fn in_game_pointer(
             audio,
             persistence,
             settings,
-            startup,
             down,
         ),
         _ => {}

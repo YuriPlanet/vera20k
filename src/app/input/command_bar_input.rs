@@ -185,7 +185,6 @@ pub(super) fn apply(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     id: u16,
     right: bool,
 ) -> bool {
@@ -250,7 +249,6 @@ pub(super) fn apply(
         audio,
         persistence,
         settings,
-        startup,
         (id - 0xD6) as usize,
         right,
     );

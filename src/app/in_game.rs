@@ -181,7 +181,6 @@ impl App {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
         );
         state.match_state.match_presentation.options_page_category = None;
         state.match_state.match_presentation.in_game_menu =
@@ -474,7 +473,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
     ) {
         use crate::ui::pause_menu::InGameMenuState;
 
@@ -498,7 +496,6 @@ impl App {
                 audio,
                 persistence,
                 settings,
-                startup,
             ) || crate::app::input::pause_menu::back_from_options(
                 &mut match_state.match_presentation,
             ))
@@ -521,7 +518,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             current.on_escape(),
         );
     }
@@ -551,7 +547,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         next: crate::ui::pause_menu::InGameMenuState,
     ) {
         use crate::ui::pause_menu::InGameMenuState;
@@ -580,7 +575,6 @@ impl App {
                 audio,
                 persistence,
                 settings,
-                startup,
             );
         }
         if !next.is_open() {
@@ -662,7 +656,6 @@ impl App {
                 frontend,
                 match_state,
                 strings,
-                startup,
                 audio.launcher_audio_available(),
                 settings,
             );
@@ -756,7 +749,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         outcome: crate::ui::pause_menu::ModalOutcome,
     ) {
         use crate::ui::pause_menu::ModalOutcome;
@@ -778,7 +770,6 @@ impl App {
                 audio,
                 persistence,
                 settings,
-                startup,
                 next,
             ),
             ModalOutcome::LeaveMatch { destruct } => {
@@ -802,7 +793,6 @@ impl App {
                     audio,
                     persistence,
                     settings,
-                    startup,
                 )
             }
             ModalOutcome::Observe => {
@@ -827,7 +817,6 @@ impl App {
                     audio,
                     persistence,
                     settings,
-                    startup,
                     crate::ui::pause_menu::InGameMenuState::Closed,
                 );
             }
@@ -851,7 +840,6 @@ impl App {
                     audio,
                     persistence,
                     settings,
-                    startup,
                     crate::ui::pause_menu::InGameMenuState::Closed,
                 );
             }
@@ -903,7 +891,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
     ) {
         // The result is already decided and only its commander clip is left.
         // Leaving now cuts that clip: the card, the theme and the score page
@@ -945,7 +932,6 @@ impl App {
                 audio,
                 persistence,
                 settings,
-                startup,
                 crate::ui::pause_menu::InGameMenuState::Closed,
             );
             return;
@@ -993,7 +979,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             crate::ui::pause_menu::InGameMenuState::Closed,
         );
     }
