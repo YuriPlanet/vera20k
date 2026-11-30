@@ -76,6 +76,9 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::movement::foot_mark::foot_mark_query_lift;
+use crate::sim::movement::foot_mark::foot_mark_query_restore;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -462,11 +465,43 @@ impl Simulation {
                 direction,
                 height,
             )?;
-            self.foot_mark_put(id, rules, Some(call.rules.overlay_registry()));
+            foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                Some(call.rules.overlay_registry()),
+            );
             code
         } else {
             let registry = Some(call.rules.overlay_registry());
-            let marked = self.foot_mark_query_lift(id, rules, registry);
+            let marked = foot_mark_query_lift(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                id,
+                rules,
+                registry,
+            );
             let code = track_can_enter(
                 self.playfield_bounds(),
                 self.object_placement_scope_depth(),
@@ -490,7 +525,27 @@ impl Simulation {
                 direction,
                 height,
             );
-            self.foot_mark_query_restore(id, rules, registry, marked);
+            foot_mark_query_restore(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                registry,
+                marked,
+            );
             code?
         };
         let object = track_object(&self.substrate.entities, &self.interner, id, rules)?;

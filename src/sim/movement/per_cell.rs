@@ -51,6 +51,7 @@ use crate::sim::world::each_represented_player_map;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::house_return_cell;
+use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::lifecycle::leave_techno_discovery;
 use crate::sim::world::promote_entity_playfield_membership_after_move;
 use crate::sim::world::refresh_object_sight;
@@ -2172,7 +2173,22 @@ impl Simulation {
                 })
         });
         if deck_gone {
-            self.drop_as_bomb(
+            drop_as_bomb(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 id,
                 crate::sim::world::UninitContext::new(rules).with_effects(effects),
             );

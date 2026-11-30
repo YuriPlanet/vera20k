@@ -599,7 +599,7 @@ pub(crate) use fly_orders::fly_power_off;
 pub(crate) use fly_orders::fly_stop_moving;
 pub(crate) use follow_ups::has_world_follow_ups;
 pub(crate) use follow_ups::{
-    DiscoveryFollowUp, DiscoveryFollowUps, SelfDestructTail, LocomotorFollowUp, LocomotorFollowUps,
+    DiscoveryFollowUp, DiscoveryFollowUps, LocomotorFollowUp, LocomotorFollowUps, SelfDestructTail,
 };
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_power_outage;
@@ -716,6 +716,7 @@ pub(crate) use sim_map_services::map_size_diamond;
 pub(crate) use sim_map_services::place_smudge_request;
 #[cfg(test)]
 pub(crate) use sim_map_services::prepare_fog_view_for;
+pub(crate) use sim_map_services::publish_tiberium_cells;
 #[cfg(test)]
 pub(crate) use sim_map_services::tick_scenario_lighting_transition;
 pub(crate) use sim_navigation_rebuild::StructureNavigationCells;

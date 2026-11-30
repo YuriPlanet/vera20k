@@ -21,6 +21,7 @@ use crate::sim::house_state::{HouseState, MatchStatistics};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::movement::run_walk_boundary;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellListInsertion;
@@ -663,7 +664,22 @@ impl Fixture {
         // Same supplied head and <17-lepton pre-arrival distance as original
         // walk_arrival. This does not purport to compare a whole route search.
         let head = DriveCoord::cell(10, 10 + index as u16, 0);
-        self.sim.run_walk_boundary(
+        run_walk_boundary(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.session,
+            &self.sim.fog,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.houses,
+            &mut self.sim.zone_grid,
+            &mut self.sim.path_grid,
+            &self.sim.structure_navigation_cells,
+            &mut self.sim.resolved_terrain,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.power_states,
+            &self.sim.trigger_runtime,
             id,
             DriveCoord {
                 x: head.x - 16,
@@ -1019,9 +1035,27 @@ fn original_engineer_receiver_terminal_branches_return_before_foot_tail() {
         for (index, arrival) in route["arrivals"].as_array().unwrap().iter().enumerate() {
             let head = fixture.prepare_paid_arrival(index, &arrival["before"]);
             let id = fixture.engineers[index];
-            fixture
-                .sim
-                .run_walk_boundary(id, head, &fixture.rules, Some(&fixture.registry));
+            run_walk_boundary(
+                fixture.sim.playfield_bounds(),
+                fixture.sim.object_placement_scope_depth(),
+                &mut fixture.sim.substrate,
+                &fixture.sim.interner,
+                &fixture.sim.session,
+                &fixture.sim.fog,
+                &mut fixture.sim.lifecycle_test_events,
+                &mut fixture.sim.houses,
+                &mut fixture.sim.zone_grid,
+                &mut fixture.sim.path_grid,
+                &fixture.sim.structure_navigation_cells,
+                &mut fixture.sim.resolved_terrain,
+                &mut fixture.sim.overlay_grid,
+                &mut fixture.sim.power_states,
+                &fixture.sim.trigger_runtime,
+                id,
+                head,
+                &fixture.rules,
+                Some(&fixture.registry),
+            );
             fixture
                 .sim
                 .substrate

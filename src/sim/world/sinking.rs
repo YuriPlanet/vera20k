@@ -16,6 +16,7 @@ use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::{ground_surface_z_at, position_world_coord};
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -241,7 +242,27 @@ impl Simulation {
         // Chrono Warp's sink leaves the hull marked, so it takes the marked
         // arm. Both rejoin the changed-coordinate/OpenTopped tail, not a
         // separate raw-Z setter. Native execution: naval_sink_tick.json.
-        self.foot_set_location_marked(id, coord, rules, registry);
+        foot_set_location_marked(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            coord,
+            rules,
+            registry,
+        );
         if coord.z.wrapping_sub(floor) < -400 {
             // Unit736500/Aircraft414E15 call their actual RecordKill(NULL)
             // callback before UnInit. A fatal-receiver ship already recorded
@@ -339,7 +360,27 @@ impl Simulation {
         coord.x = coord.x.wrapping_add(3 * dx);
         coord.y = coord.y.wrapping_add(3 * dy);
         coord.z = coord.z.wrapping_sub(9);
-        self.foot_set_location_marked(id, coord, rules, registry);
+        foot_set_location_marked(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            coord,
+            rules,
+            registry,
+        );
         let floor = ground_surface_z_at(
             [coord.x, coord.y],
             on_bridge,

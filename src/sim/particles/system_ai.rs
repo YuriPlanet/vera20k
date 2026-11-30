@@ -21,6 +21,7 @@ use super::spark::{
 };
 use super::spark_world::{SparkCollisionWorld, SparkWorldError};
 use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::particles::ParticleSystemStore;
 #[cfg(all(test, tests_sim_p_s))]
 use crate::sim::projectile::ProjectileStore;
 #[cfg(all(test, tests_sim_p_s))]
@@ -273,15 +274,18 @@ pub(super) fn move_in_place(
 /// an unmarked Fire one, takes a copy, and the system is found again after
 /// it.
 pub(super) fn next_marked_child(
-    sim: &mut Simulation,
+    particle_systems: &mut ParticleSystemStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
     rules: &RuleSet,
     system: u64,
     index: &mut usize,
 ) -> Option<super::Particle> {
-    let frame = sim.session.binary_frame();
+    let frame = binary_frame;
     while *index > 0 {
-        let sys = sim.substrate.particle_systems.get_mut(system)?;
-        let terrain = sim.resolved_terrain.as_ref();
+        let sys = particle_systems.get_mut(system)?;
+        let terrain = resolved_terrain;
         while *index > 0
             && let Some(p) = sys.particles.get_mut(*index - 1)
         {
@@ -302,14 +306,12 @@ pub(super) fn next_marked_child(
         }
         move_dispatch(
             &mut p,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.session.binary_frame(),
+            resolved_terrain,
+            shared_cell_dummy,
+            binary_frame,
             rules,
         );
-        sim.substrate
-            .particle_systems
-            .commit_particle_tick(system, *index, p);
+        particle_systems.commit_particle_tick(system, *index, p);
     }
     None
 }

@@ -43,6 +43,8 @@ use crate::sim::world::cost_of;
 use crate::sim::world::encode_selected_production_record;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::lifecycle::raise_factory_building_limbo;
+use crate::sim::world::lifecycle::restore_factory_building_limbo;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// An admitted HouseAbandon4FAA10 keeps this registry identity through
@@ -1435,7 +1437,7 @@ pub(in crate::sim) fn detach_building_production(
         else {
             continue;
         };
-        let prior = sim.raise_factory_building_limbo(building);
+        let prior = raise_factory_building_limbo(&mut sim.substrate.entities, building);
         let selection = sim
             .interner
             .object_type_in_category(type_id, category.object_category(), rules)
@@ -1479,7 +1481,7 @@ pub(in crate::sim) fn detach_building_production(
                 effects,
             );
         }
-        sim.restore_factory_building_limbo(building, prior);
+        restore_factory_building_limbo(&mut sim.substrate.entities, building, prior);
     }
 }
 

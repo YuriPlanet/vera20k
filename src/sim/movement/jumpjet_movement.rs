@@ -657,41 +657,47 @@ impl Simulation {
         reinstall_jumpjet_runtime(&mut self.substrate.entities, id, runtime);
         Some(result)
     }
+}
 
-    /// Foot Limbo's first Limbo calls ILocomotion `+0x9C(0)` (`0x004DB324`):
-    /// Jumpjet's [`JumpjetRuntime::mark_all_occupation_bits_remove`]. For an
-    /// infantryman that is what clears his sub-cell: Infantry Mark clears none
-    /// (`0x0047EAFE`).
-    pub(crate) fn release_jumpjet_occupation_before_foot_limbo(&mut self, id: u64, ares: bool) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.lifecycle.in_limbo() {
-            return;
-        }
-        let eligible = entity.locomotor.as_ref().is_some_and(|locomotor| {
-            locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
-        });
-        if !eligible {
-            return;
-        }
-        let current = super::ground_pose::position_world_coord(&entity.position);
-        let Some(mut runtime) = installed_jumpjet_runtime(&self.substrate.entities, id) else {
-            return;
-        };
-        runtime.mark_all_occupation_bits_remove(current, |head| {
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                id,
-                head,
-                false,
-                ares,
-            );
-        });
-        reinstall_jumpjet_runtime(&mut self.substrate.entities, id, runtime);
+/// Foot Limbo's first Limbo calls ILocomotion `+0x9C(0)` (`0x004DB324`):
+/// Jumpjet's [`JumpjetRuntime::mark_all_occupation_bits_remove`]. For an
+/// infantryman that is what clears his sub-cell: Infantry Mark clears none
+/// (`0x0047EAFE`).
+pub(crate) fn release_jumpjet_occupation_before_foot_limbo(
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    ares: bool,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if entity.lifecycle.in_limbo() {
+        return;
     }
+    let eligible = entity.locomotor.as_ref().is_some_and(|locomotor| {
+        locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+    });
+    if !eligible {
+        return;
+    }
+    let current = super::ground_pose::position_world_coord(&entity.position);
+    let Some(mut runtime) = installed_jumpjet_runtime(&substrate.entities, id) else {
+        return;
+    };
+    runtime.mark_all_occupation_bits_remove(current, |head| {
+        Simulation::object_raw_receiver_at(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
+            id,
+            head,
+            false,
+            ares,
+        );
+    });
+    reinstall_jumpjet_runtime(&mut substrate.entities, id, runtime);
 }
 
 /// Run one Jumpjet order on a live owner over the world's grids, on a

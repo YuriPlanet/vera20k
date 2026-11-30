@@ -11,24 +11,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 
-impl Simulation {
-    pub(crate) fn recalculate_track_cell(
-        &mut self,
-        coord: (u16, u16),
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        recalculate_track_cell(
-            self.playfield_bounds(),
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            coord,
-            registry,
-        )
-    }
-}
+impl Simulation {}
 
 pub(crate) fn recalculate_track_cell(
     playfield_bounds: Option<PlayfieldBounds>,

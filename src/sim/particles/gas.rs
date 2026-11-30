@@ -194,7 +194,15 @@ pub(super) fn tick_system(
         return;
     };
     let mut index = count;
-    while let Some(p) = super::system_ai::next_marked_child(sim, rules, system, &mut index) {
+    while let Some(p) = super::system_ai::next_marked_child(
+        &mut sim.substrate.particle_systems,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        rules,
+        system,
+        &mut index,
+    ) {
         let pt = rules.particle_type(p.type_id);
         if let Some(next) = pt.next_particle {
             let coords = offset(p.coords, pt.next_particle_offset);

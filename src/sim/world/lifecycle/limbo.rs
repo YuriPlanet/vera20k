@@ -14,11 +14,13 @@ use super::LifecycleTestEvent;
 use super::{ConcealOutcome, LifecycleOutput, UninitContext};
 use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_limbo;
 use crate::sim::movement::foot_stop_driver;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::radar_jammer::remove_radar_jammer;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
 use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
@@ -74,27 +76,36 @@ impl Simulation {
     pub fn object_conceal(&mut self, stable_id: u64) -> ConcealOutcome {
         self.object_conceal_with_context(stable_id, UninitContext::default())
     }
+}
 
-    /// BuildingDetach44EE7F/44EEC8 temporarily excludes only this building
-    /// while the held type queries FindFactory and HouseAbandon runs: raise
-    /// its InLimbo byte, answering the old one, which
-    /// [`Self::restore_factory_building_limbo`] puts back after the
-    /// synchronous callbacks. No stored producer binding.
-    pub(crate) fn raise_factory_building_limbo(&mut self, stable_id: u64) -> Option<bool> {
-        let entity = self.substrate.entities.get_mut(stable_id)?;
-        Some(std::mem::replace(&mut entity.lifecycle.in_limbo, true))
+/// BuildingDetach44EE7F/44EEC8 temporarily excludes only this building
+/// while the held type queries FindFactory and HouseAbandon runs: raise
+/// its InLimbo byte, answering the old one, which
+/// [`restore_factory_building_limbo`] puts back after the
+/// synchronous callbacks. No stored producer binding.
+pub(crate) fn raise_factory_building_limbo(
+    entities: &mut EntityStore,
+    stable_id: u64,
+) -> Option<bool> {
+    let entity = entities.get_mut(stable_id)?;
+    Some(std::mem::replace(&mut entity.lifecycle.in_limbo, true))
+}
+
+/// The end of [`raise_factory_building_limbo`]: the building, if
+/// it still exists, gets back the byte it had.
+pub(crate) fn restore_factory_building_limbo(
+    entities: &mut EntityStore,
+    stable_id: u64,
+    prior: Option<bool>,
+) {
+    if let Some(prior) = prior
+        && let Some(entity) = entities.get_mut(stable_id)
+    {
+        entity.lifecycle.in_limbo = prior;
     }
+}
 
-    /// The end of [`Self::raise_factory_building_limbo`]: the building, if
-    /// it still exists, gets back the byte it had.
-    pub(crate) fn restore_factory_building_limbo(&mut self, stable_id: u64, prior: Option<bool>) {
-        if let Some(prior) = prior
-            && let Some(entity) = self.substrate.entities.get_mut(stable_id)
-        {
-            entity.lifecycle.in_limbo = prior;
-        }
-    }
-
+impl Simulation {
     pub(super) fn object_conceal_with_context(
         &mut self,
         stable_id: u64,
@@ -628,7 +639,15 @@ impl Simulation {
         // the entry admission across Stop_Driver's synchronous callbacks.
         // Native Hover5171C0 itself has no InLimbo gate and retains its head.
         if first_foot_limbo {
-            self.locomotor_mark_all_occupation_bits(stable_id, false, rules.ares_form());
+            locomotor_mark_all_occupation_bits(
+                &mut self.substrate,
+                &mut self.lifecycle_test_events,
+                &self.path_grid,
+                &self.resolved_terrain,
+                stable_id,
+                false,
+                rules.ares_form(),
+            );
         }
         // FootClass::Limbo (0x004DB260) then Locks the locomotor (+0xB0) on
         // the first Limbo, so a boarded or stored man keeps no Walk

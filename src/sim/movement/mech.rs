@@ -12,6 +12,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::track_host::leave_crate_pickup;
+use crate::sim::movement::walk_host::run_walk_boundary;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::ObjectSubstrate;
@@ -239,7 +240,27 @@ impl Simulation {
             crate::util::native_trig::facing_step_world_xy([current.x, current.y], facing, speed);
         let step = DriveCoord { x, y, z: current.z };
         if super::foot_path::coord_cell(current) != super::foot_path::coord_cell(step) {
-            self.run_walk_boundary(id, step, rules, registry);
+            run_walk_boundary(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                step,
+                rules,
+                registry,
+            );
         } else {
             let marked = self.substrate.replace_foot_marked_byte(id, false);
             ground_pose::foot_set_location(

@@ -6,6 +6,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::house_state::{AresSpyVeterancy, HouseState};
 use crate::sim::intern::InternedId;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::power_system::PowerState;
 use crate::sim::spy_infiltration::{AresInfiltrationArms, InfiltrationEffect};
 use crate::sim::superweapon::SuperWeaponInstance;
@@ -316,7 +317,22 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64) -> bool {
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::Object { id: building }));
     let at = sim.substrate.entities.get(building).unwrap().position;
-    sim.foot_set_location_marked(
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         saboteur,
         DriveCoord {
             x: i32::from(at.rx()) * 256 + 128,

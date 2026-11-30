@@ -2911,7 +2911,29 @@ pub(super) fn emit_admitted_fire(
         weapon,
         prism_support_count,
     );
-    super::electric_bolt::fired(world, rules, snap.stable_id, snap.target, weapon);
+    super::electric_bolt::fired(
+        &mut world.substrate,
+        &world.interner,
+        &mut world.terrain_objects,
+        &mut world.main_rng,
+        &mut world.native_unique_ids,
+        &world.house_alliances,
+        &mut world.lifecycle_outputs,
+        &mut world.lifecycle_test_events,
+        &mut world.projectiles,
+        &mut world.waves,
+        &world.effect_anims,
+        world.resolved_terrain.as_ref(),
+        &world.shared_cell_dummy,
+        world.overlay_grid.as_ref(),
+        world.smudge_grid.as_ref(),
+        &mut world.alpha_shapes,
+        world.session.binary_frame(),
+        rules,
+        snap.stable_id,
+        snap.target,
+        weapon,
+    );
     super::radiation_beam::fired(
         &world.substrate.entities,
         &world.interner,

@@ -7,6 +7,7 @@ use crate::map::map_file::MapFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::rng::SimRng;
 use crate::sim::trigger_runtime::events::has_occurred;
 use crate::sim::trigger_runtime::events::register_live_trigger_event;
@@ -262,7 +263,26 @@ fn retail_no_dock_crash_springs_41_before_record_kill() {
         .set_country_for_test(Some(owner));
     // Supplied airborne idle-entry boundary; the separate game replay uses
     // ordinary Move from the ground to reach this no-dock caller naturally.
-    sim.set_object_height(
+    set_object_height(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.building_upgrade_art_names,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         aircraft,
         object.flight_level(rules.general.flight_level),
         &rules,
@@ -330,7 +350,31 @@ fn live_crash_with_attacker_keeps_both_41_visits() {
     let (mut sim, rules, _overlays, houses) = event_ingress_fixture();
     let victim = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (15, 15));
     let attacker = spawn_event_ingress_unit(&mut sim, &rules, houses[1], (17, 15));
-    sim.set_object_height(victim, 512, &rules, &mut FrameEffects::default());
+    set_object_height(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.building_upgrade_art_names,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        victim,
+        512,
+        &rules,
+        &mut FrameEffects::default(),
+    );
     install_event_ingress_map(
         &mut sim,
         &rules,
@@ -376,7 +420,31 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
         assert!(!rules.object("TAGUNIT").unwrap().crashable);
         // Supplied shared-Foot boundary: C4 on this non-Crashable Unit
         // reaches UnInit, rather than an Aircraft's nested dead-HP Crash.
-        sim.set_object_height(victim, 512, &rules, &mut FrameEffects::default());
+        set_object_height(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            victim,
+            512,
+            &rules,
+            &mut FrameEffects::default(),
+        );
         install_event_ingress_map(
             &mut sim,
             &rules,

@@ -72,6 +72,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::force_track;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::end_admitted_piggyback;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::production::unit_in_contact_war_factory;
@@ -518,7 +519,15 @@ impl Simulation {
             }
             return;
         }
-        self.locomotor_mark_all_occupation_bits(target, false, rules.ares_form());
+        locomotor_mark_all_occupation_bits(
+            &mut self.substrate,
+            &mut self.lifecycle_test_events,
+            &self.path_grid,
+            &self.resolved_terrain,
+            target,
+            false,
+            rules.ares_form(),
+        );
         let _ = force_track(
             self.playfield_bounds(),
             self.playfield_size_height(),

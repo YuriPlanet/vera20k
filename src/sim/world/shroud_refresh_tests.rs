@@ -1055,8 +1055,27 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
     assert_eq!(discovery(&sim, resident), json!([0, 0, 0]));
     assert!(sim.dirty_cells.radar().is_empty());
 
-    let ((), calls) =
-        trace_reveal_calls(|| sim.reveal_entire_map(Some(player), UninitContext::default()));
+    let ((), calls) = trace_reveal_calls(|| {
+        reveal_entire_map(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            Some(player),
+            UninitContext::default(),
+        )
+    });
 
     for &(rx, ry) in &walk {
         assert!(sim.fog.is_cell_revealed(player, rx, ry), "{rx},{ry}");

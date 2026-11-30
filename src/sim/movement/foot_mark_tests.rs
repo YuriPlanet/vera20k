@@ -80,7 +80,26 @@ fn a_tethered_foot_marks_before_radio13_and_changes_its_list_after_the_receiver(
     let mut sim = tethered_infantry();
     let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
-    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        None
+    ));
     assert_eq!(
         radio::take_test_trace(),
         vec![RadioTestEvent::ObjectMarkRefresh {
@@ -187,7 +206,26 @@ fn a_refused_mark_and_a_null_first_contact_do_not_emit_radio13() {
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(true);
-    assert!(!sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
+    assert!(!foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        None
+    ));
     assert!(radio::take_transmit_log().is_empty());
 
     let actor = sim.substrate.entities.get_mut(1).unwrap();
@@ -195,7 +233,26 @@ fn a_refused_mark_and_a_null_first_contact_do_not_emit_radio13() {
     actor.seldom.radio_contacts.set_capacity(2);
     assert_eq!(actor.seldom.radio_contacts.remove(2), Some(0));
     actor.seldom.radio_contacts.set_slot(1, 2);
-    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        None
+    ));
     assert!(radio::take_transmit_log().is_empty());
     assert!(radio::take_test_trace().is_empty());
     assert_eq!(
@@ -245,14 +302,52 @@ fn mark_writes_the_unit_and_aircraft_raw_bits_and_never_an_infantrymans() {
         (EntityCategory::Infantry, LocomotorKind::Walk, 0x00),
     ] {
         let mut sim = fixture(category, kind);
-        sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None);
+        foot_mark_put(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            1,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            None,
+        );
         assert!(sim.substrate.occupancy.contains_entity(4, 4, 1));
         assert_eq!(
             sim.substrate.raw_cell_occupation.ground_bits(4, 4),
             expected_bits,
             "{category:?}"
         );
-        sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None);
+        foot_mark_put(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            1,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            None,
+        );
         assert_eq!(
             sim.substrate
                 .occupancy
@@ -285,7 +380,26 @@ fn an_airborne_fly_object_is_marked_without_joining_its_cell() {
         .unwrap()
         .position
         .set_exact_z_leptons_for_test(Some(600));
-    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        None
+    ));
     assert!(
         sim.substrate
             .entities
@@ -339,7 +453,26 @@ fn a_cruising_jumpjet_clears_the_deck_bit_on_remove_and_joins_nothing_on_put() {
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(4, 4), 0);
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0x20);
 
-    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        None
+    ));
     assert!(
         sim.substrate
             .entities
@@ -363,7 +496,26 @@ fn a_limbo_object_is_refused() {
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(true);
-    assert!(!sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
+    assert!(!foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        None
+    ));
     assert!(
         !sim.substrate
             .entities
@@ -387,7 +539,26 @@ fn a_location_outside_the_map_is_marked_without_a_cell() {
         .collect();
     *sim.resolved_terrain =
         Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(4, 4, cells));
-    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        None
+    ));
     assert!(
         sim.substrate
             .entities
@@ -413,7 +584,26 @@ fn a_list_walk_passes_through_a_listed_landed_jumpjet() {
             .insert(actor(id, EntityCategory::Unit, kind));
     }
     for id in 1..=3 {
-        assert!(sim.foot_mark_put(id, crate::rules::ruleset::RuleSet::empty_for_test(), None));
+        assert!(foot_mark_put(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            id,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            None
+        ));
     }
     assert!(sim.substrate.occupancy.contains_entity(4, 4, 2));
     let next = |sim: &Simulation, id| {
@@ -436,7 +626,26 @@ fn a_list_walk_passes_through_a_listed_landed_jumpjet() {
 #[test]
 fn a_listed_landed_jumpjet_units_mark_writes_its_vehicle_bit() {
     let mut sim = fixture(EntityCategory::Unit, LocomotorKind::Jumpjet);
-    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        None
+    ));
     assert!(sim.substrate.occupancy.contains_entity(4, 4, 1));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0x20);
 }
@@ -449,14 +658,66 @@ fn a_listed_landed_jumpjet_units_mark_writes_its_vehicle_bit() {
 fn the_query_pair_puts_back_the_mark_it_dropped() {
     let mut sim = fixture(EntityCategory::Unit, LocomotorKind::Drive);
     let rules = crate::rules::ruleset::RuleSet::empty_for_test();
-    assert!(sim.foot_mark_put(1, &rules, None));
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        &rules,
+        None
+    ));
     let listed = sim.substrate.occupancy.contains_entity(4, 4, 1);
     let bits = sim.substrate.raw_cell_occupation.ground_bits(4, 4);
     assert!(listed && bits != 0);
     let before = sim.state_hash();
-    let marked = sim.foot_mark_query_lift(1, &rules, None);
+    let marked = foot_mark_query_lift(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        1,
+        &rules,
+        None,
+    );
     let answer = sim.substrate.occupancy.contains_entity(4, 4, 1);
-    sim.foot_mark_query_restore(1, &rules, None, marked);
+    foot_mark_query_restore(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        &rules,
+        None,
+        marked,
+    );
     assert!(!answer, "the question is asked with the mark dropped");
     assert_eq!(
         sim.state_hash(),
@@ -479,8 +740,41 @@ fn the_query_pair_of_an_unmarkable_object_changes_nothing() {
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(true);
-    let marked = sim.foot_mark_query_lift(1, &rules, None);
+    let marked = foot_mark_query_lift(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        1,
+        &rules,
+        None,
+    );
     assert!(!marked);
-    sim.foot_mark_query_restore(1, &rules, None, marked);
+    foot_mark_query_restore(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        1,
+        &rules,
+        None,
+        marked,
+    );
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
 }

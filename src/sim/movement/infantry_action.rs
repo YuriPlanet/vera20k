@@ -42,6 +42,8 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_path::foot_can_reach_navigation_cell;
+use crate::sim::movement::ground_pose::set_object_height;
+use crate::sim::movement::ground_pose::set_object_z;
 use crate::sim::movement::walk_path::infantry_stop_driver;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -1392,14 +1394,58 @@ impl Simulation {
         if let Some(z) = deck_z {
             // SetHeight at 0x00522B7D uses a relative lift. A fixed deck is
             // absolute and an ordinary crash may still have OnBridge clear.
-            self.set_object_z(id, z, rules, Some(rules.overlay_registry()));
+            set_object_z(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                z,
+                rules,
+                Some(rules.overlay_registry()),
+            );
         } else {
             let height = if high_bridge {
                 crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
             } else {
                 0
             };
-            self.set_object_height(id, height, rules, effects);
+            set_object_height(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.building_upgrade_art_names,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                height,
+                rules,
+                effects,
+            );
         }
         let answer = infantry_do_action(
             self.playfield_bounds(),

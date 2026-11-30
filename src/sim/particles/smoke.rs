@@ -102,7 +102,15 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     //62EDE0 freezes the reverse walk's initial index: newly appended children
     //wait for their next AI visit; parent removal follows both births/fades.
     let mut index = count;
-    while let Some(p) = super::system_ai::next_marked_child(sim, rules, id, &mut index) {
+    while let Some(p) = super::system_ai::next_marked_child(
+        &mut sim.substrate.particle_systems,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        rules,
+        id,
+        &mut index,
+    ) {
         let pt = rules.particle_type(p.type_id);
         if let Some(next) = pt.next_particle {
             let radius = pt.radius >> 3;

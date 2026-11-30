@@ -624,45 +624,53 @@ impl Simulation {
     ///
     /// This is a point-in-time copy: a consumer iterating it CANNOT observe an
     /// object registered or unregistered during its own pass. For native
-    /// same-pass membership semantics use [`Self::next_live_object`].
+    /// same-pass membership semantics use [`next_live_object`].
     pub fn live_object_order_snapshot(&self) -> Vec<u64> {
         self.substrate.logic.snapshot()
     }
+}
 
-    /// The next object of a forward pass over the active-object order
-    /// (`walk` holds where the pass stands), which RE-READS the live length
-    /// at each call.
-    ///
-    /// Consequences (the native scheduler contract):
-    /// - An object the pass tail-appends via `register_live_object` comes
-    ///   later in the SAME pass (the length grows before the cursor reaches it).
-    /// - A compacting `unregister_live_object` shifts successors left while the
-    ///   cursor still advances by one, so the object pulled into the just-
-    ///   processed slot is skipped this pass. There is no index repair.
-    /// - Each member is visited at most once per pass; the index only advances.
-    ///
-    /// The pass must tolerate an id whose entity is absent: there is no item
-    /// guard here. `uninit` always conceals before freeing the store
-    /// slot, so the order never references a removed entity in practice.
-    #[inline]
-    pub(crate) fn next_live_object(&self, walk: &mut LiveObjectWalk) -> Option<u64> {
-        let logic = self.substrate.logic.as_slice();
-        let id = *logic.get(walk.next)?;
-        // VERA-only (sim-scale, results unchanged): the records of a
-        // large battle do not fit the cache, so ask for the one a few
-        // slots on now and its turn finds it loaded (`util::prefetch`).
-        if let Some(&ahead) = logic.get(walk.next + WARM_AHEAD) {
-            self.substrate.entities.warm(ahead);
-        }
-        walk.next += 1;
-        Some(id)
+/// The next object of a forward pass over the active-object order
+/// (`walk` holds where the pass stands), which RE-READS the live length
+/// at each call.
+///
+/// Consequences (the native scheduler contract):
+/// - An object the pass tail-appends via `register_live_object` comes
+///   later in the SAME pass (the length grows before the cursor reaches it).
+/// - A compacting `unregister_live_object` shifts successors left while the
+///   cursor still advances by one, so the object pulled into the just-
+///   processed slot is skipped this pass. There is no index repair.
+/// - Each member is visited at most once per pass; the index only advances.
+///
+/// The pass must tolerate an id whose entity is absent: there is no item
+/// guard here. `uninit` always conceals before freeing the store
+/// slot, so the order never references a removed entity in practice.
+#[inline]
+pub(crate) fn next_live_object(
+    logic_vector: &crate::sim::world::LogicVector,
+    entities: &crate::sim::entity_store::EntityStore,
+    walk: &mut LiveObjectWalk,
+) -> Option<u64> {
+    let logic = logic_vector.as_slice();
+    let id = *logic.get(walk.next)?;
+    // VERA-only (sim-scale, results unchanged): the records of a
+    // large battle do not fit the cache, so ask for the one a few
+    // slots on now and its turn finds it loaded (`util::prefetch`).
+    if let Some(&ahead) = logic.get(walk.next + WARM_AHEAD) {
+        entities.warm(ahead);
     }
+    walk.next += 1;
+    Some(id)
+}
 
-    /// A pass of [`Self::next_live_object`] that runs `body` for each object.
+impl Simulation {
+    /// A pass of [`next_live_object`] that runs `body` for each object.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn for_each_live_object<F: FnMut(&mut Simulation, u64)>(&mut self, mut body: F) {
         let mut walk = LiveObjectWalk::default();
-        while let Some(id) = self.next_live_object(&mut walk) {
+        while let Some(id) =
+            next_live_object(&self.substrate.logic, &self.substrate.entities, &mut walk)
+        {
             let _draw_context = crate::sim::rng::observe_logic_object(id);
             body(self, id);
         }
@@ -670,7 +678,7 @@ impl Simulation {
 }
 
 /// Where a forward pass over the active-object order stands
-/// ([`Simulation::next_live_object`]): the slot it visits next.
+/// ([`next_live_object`]): the slot it visits next.
 #[derive(Default)]
 pub(crate) struct LiveObjectWalk {
     next: usize,

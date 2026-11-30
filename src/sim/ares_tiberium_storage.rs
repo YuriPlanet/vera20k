@@ -45,6 +45,8 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
+use crate::sim::ares_tiberium::ares_tiberium_batch_ready;
+use crate::sim::ares_tiberium::finish_ares_tiberium_batch;
 use crate::sim::economy::Economy;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
@@ -775,12 +777,27 @@ impl Simulation {
             self.playfield_size_height(),
             self.resolved_terrain.as_ref(),
         );
-        if !self.ares_tiberium_batch_ready() {
+        if !ares_tiberium_batch_ready(self.resolved_terrain.as_ref(), self.overlay_grid.as_ref()) {
             return;
         }
         let mut placed = Vec::new();
         let result = self.ares_refinery_spill_cells(removed, grid, location, rules, &mut placed);
-        self.finish_ares_tiberium_batch(rules, &placed, result);
+        finish_ares_tiberium_batch(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.dirty_cells,
+            rules,
+            &placed,
+            result,
+        );
     }
 
     /// [`Self::ares_destroy_refinery_storage`]'s placements: one tiberium of

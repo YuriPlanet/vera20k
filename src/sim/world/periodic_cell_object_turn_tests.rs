@@ -1,5 +1,6 @@
 //! Periodic59's position relative to the existing locomotor/Arrival owners.
 use super::*;
+use crate::sim::movement::ground_pose::set_object_z;
 use crate::sim::trigger_runtime::classify_map_triggers;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::trigger_runtime::clear_tag_dispatch_trace_for_test;
@@ -65,7 +66,27 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
     // separately establishes natural construction, liftoff and hover.
     sim.advance_live_object_turn(actor, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
-    sim.set_object_z(actor, 200, &rules, Some(&registry));
+    set_object_z(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        actor,
+        200,
+        &rules,
+        Some(&registry),
+    );
     sim.session.set_binary_frame_for_test(16);
     clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
     sim.advance_live_object_turn(actor, &rules, &mut techno_ai::ObjectAiCtx::default())

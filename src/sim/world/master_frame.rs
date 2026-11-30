@@ -36,6 +36,7 @@ use crate::sim::world::lifecycle::trace_lifecycle_for_test;
 use crate::sim::world::network_commands::network_command_queues;
 use crate::sim::world::planning::prune_invalid_planning_nodes;
 use crate::sim::world::planning::publish_planning_commands;
+use crate::sim::world::shroud_refresh::tick_fog_regrowth;
 use crate::sim::world::shroud_refresh::tick_shroud_growth;
 use crate::sim::world::sim_frame_upkeep::refresh_fog;
 use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
@@ -53,6 +54,7 @@ use crate::sim::world::sim_object_admission::debug_assert_lifecycle_consistent;
 #[cfg(debug_assertions)]
 use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 use crate::sim::world::sim_state_access::note_revision;
+use crate::sim::world::terrain_deformation::finish_terrain_dent;
 
 /// One named step of the master frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -457,7 +459,32 @@ impl Simulation {
                 // Logic55B29A/55B2AD: consume prior pending conceal at the signed
                 // pre-increment native frame boundary, before ore, Teams and live objects.
                 self.tick_pending_shroud_conceal(UninitContext::new(rules).with_effects(effects));
-                self.tick_fog_regrowth(UninitContext::new(rules).with_effects(effects));
+                tick_fog_regrowth(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.display,
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.substrate.anims,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.terrain_objects,
+                    &mut self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &mut self.native_allocated_cell_cursor,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    UninitContext::new(rules).with_effects(effects),
+                );
             }
             FrameStep::Lighting => tick_scenario_lighting_transition(
                 &mut self.session,
@@ -760,7 +787,34 @@ impl Simulation {
             FrameStep::CrateRegen => {
                 // Firestorm's pending terrain dent (Firestorm 2.0 0x51EA50)
                 // runs in this slot of its LogicClass::AI.
-                self.finish_terrain_dent(rules, effects);
+                finish_terrain_dent(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.building_upgrade_art_names,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.lighting_sources,
+                    &mut self.houses,
+                    &mut self.zone_grid,
+                    &mut self.path_grid,
+                    &mut self.structure_navigation_cells,
+                    &mut self.resolved_terrain,
+                    &mut self.dynamic_terrain_cells,
+                    &mut self.terrain_dent,
+                    self.bridge_state.as_ref(),
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    rules,
+                    effects,
+                );
                 // Called between `AlphaShapeClass::PurgeDisabled` and the
                 // Tactical, Factory and House callbacks, on the
                 // pre-increment frame counter this tick's steps have all

@@ -4,6 +4,8 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::world::Simulation;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -248,7 +250,15 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             None,
         );
         assert!(sim.foot_mark_remove_for_test(mcv, rules, None));
-        sim.locomotor_mark_all_occupation_bits(mcv, false, rules.ares_form());
+        locomotor_mark_all_occupation_bits(
+            &mut sim.substrate,
+            &mut sim.lifecycle_test_events,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            mcv,
+            false,
+            rules.ares_form(),
+        );
         let lifted = crate::sim::build_site::can_place_building_at(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
@@ -270,8 +280,35 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             None,
             None,
         );
-        sim.locomotor_mark_all_occupation_bits(mcv, true, rules.ares_form());
-        assert!(sim.foot_mark_put(mcv, rules, None));
+        locomotor_mark_all_occupation_bits(
+            &mut sim.substrate,
+            &mut sim.lifecycle_test_events,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            mcv,
+            true,
+            rules.ares_form(),
+        );
+        assert!(foot_mark_put(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            mcv,
+            rules,
+            None
+        ));
         assert_eq!(read, lifted, "frame {frame}");
         assert!(lifted, "frame {frame}: the arena admits the yard");
     }

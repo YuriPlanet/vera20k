@@ -14,20 +14,37 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::corner_heights::{self, CornerCells, CornerGrid, FinalCell, FinalTiles};
 use crate::map::entities::EntityCategory;
 use crate::map::playfield::size_diamond_contains;
+use crate::map::resolved_terrain::DynamicTerrainCells;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
+use crate::sim::bridge_state::BridgeRuntimeState;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::publish_cell_lighting_levels;
+use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::{TerrainObjectState, TerrainObjectStore};
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 #[cfg(all(test, tests_sim_world_t_z))]
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::sim_navigation_rebuild::publish_recalculated_cells;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -306,9 +323,9 @@ impl Simulation {
     /// Firestorm's dent (Firestorm 2.0 0x51E950, force 0). With all eight
     /// neighbours of `cell` in bounds, one Scenario `Random_Pick(0, 3)` draw
     /// picks a corner of the cell, which sinks a level at once; the other
-    /// three sink five frames later ([`Self::finish_terrain_dent`]). A
+    /// three sink five frames later ([`finish_terrain_dent`]). A
     /// `warhead` with VERA's `DeformRadius=` or `DeformDepth=` digs its
-    /// crater instead ([`Self::dig_crater`]). Returns whether the dent took,
+    /// crater instead ([`dig_crater`]). Returns whether the dent took,
     /// which rewrites cells even where a corner stayed at its floor.
     pub(crate) fn dent_terrain(
         &mut self,
@@ -344,9 +361,67 @@ impl Simulation {
             )
         });
         if radius > 0 || depth > 1 {
-            return self.dig_crater(cell, mask, radius, depth, rules, effects);
+            return dig_crater(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.building_upgrade_art_names,
+                &self.terrain_objects,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.lighting_sources,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.dynamic_terrain_cells,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                cell,
+                mask,
+                radius,
+                depth,
+                rules,
+                effects,
+            );
         }
-        if !self.lower_terrain_corners(cell, mask, rules, effects) {
+        if !lower_terrain_corners(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.building_upgrade_art_names,
+            &self.terrain_objects,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.lighting_sources,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.dynamic_terrain_cells,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            cell,
+            mask,
+            rules,
+            effects,
+        ) {
             return false;
         }
         *self.terrain_dent = Some(PendingTerrainDent {
@@ -356,20 +431,72 @@ impl Simulation {
         });
         true
     }
+}
 
-    /// Firestorm 2.0 0x51EA50, each frame from `LogicClass::AI` (0x507060),
-    /// where gamemd updates its crate timers: on the frame the last dent
-    /// named, lower the rest of its cell, force 0, and empty the slot.
-    pub(crate) fn finish_terrain_dent(&mut self, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
-        let Some(dent) = self
-            .terrain_dent
-            .filter(|dent| dent.frame == self.session.binary_frame())
-        else {
-            return;
-        };
-        self.lower_terrain_corners(dent.cell, u32::from(dent.mask), rules, effects);
-        *self.terrain_dent = None;
-    }
+/// Firestorm 2.0 0x51EA50, each frame from `LogicClass::AI` (0x507060),
+/// where gamemd updates its crate timers: on the frame the last dent
+/// named, lower the rest of its cell, force 0, and empty the slot.
+pub(crate) fn finish_terrain_dent(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    dynamic_terrain_cells: &mut DynamicTerrainCells,
+    terrain_dent_slot: &mut Option<crate::sim::world::terrain_deformation::PendingTerrainDent>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(dent) = terrain_dent_slot.filter(|dent| dent.frame == session.binary_frame()) else {
+        return;
+    };
+    lower_terrain_corners(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        session,
+        fog,
+        lifecycle_test_events,
+        lighting_sources,
+        houses,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        dynamic_terrain_cells,
+        bridge_state,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        triggers,
+        dent.cell,
+        u32::from(dent.mask),
+        rules,
+        effects,
+    );
+    *terrain_dent_slot = None;
 }
 
 /// Fold the pending dent into the world hash; nothing while the slot is
@@ -412,209 +539,341 @@ fn live_corner_cells<'w>(
     Some((cells, tiles))
 }
 
-impl Simulation {
-    /// Firestorm 2.0 0x5F9AB0 lowering `mask`'s corners of `cell` (bits
-    /// `NW=0, NE=1, SE=2, SW=3`) with force 0: a corner grid of the cells
-    /// within [`DENT_WINDOW`] (0x5F8500), one adjustment that rolls the
-    /// whole call back when a corner it must move cannot, and on success
-    /// every touched cell of the window rewritten (0x5F8D30,
-    /// [`Self::stamp_terrain_dent`]), whether its shape changed or not.
-    fn lower_terrain_corners(
-        &mut self,
-        cell: (i16, i16),
-        mask: u32,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let finals = {
-            let Some((cells, tiles)) = live_corner_cells(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                false,
-            ) else {
-                return false;
-            };
-            let (origin, stride) = window(cell, DENT_WINDOW);
-            let mut corners = CornerGrid::build(&cells, origin, stride, corner_heights(rules));
-            if !corners.apply_or_discard(-1, i32::from(cell.0), i32::from(cell.1), mask) {
-                return false;
-            }
-            corners.finalize(&cells, window_cells(origin, stride), tiles)
+/// Firestorm 2.0 0x5F9AB0 lowering `mask`'s corners of `cell` (bits
+/// `NW=0, NE=1, SE=2, SW=3`) with force 0: a corner grid of the cells
+/// within [`DENT_WINDOW`] (0x5F8500), one adjustment that rolls the
+/// whole call back when a corner it must move cannot, and on success
+/// every touched cell of the window rewritten (0x5F8D30,
+/// [`stamp_terrain_dent`]), whether its shape changed or not.
+fn lower_terrain_corners(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    dynamic_terrain_cells: &mut DynamicTerrainCells,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    cell: (i16, i16),
+    mask: u32,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let finals = {
+        let Some((cells, tiles)) = live_corner_cells(
+            playfield_bounds,
+            playfield_size_height,
+            &substrate.occupancy,
+            &substrate.entities,
+            terrain_objects,
+            resolved_terrain.as_ref(),
+            overlay_grid.as_ref(),
+            false,
+        ) else {
+            return false;
         };
-        self.stamp_terrain_dent(&finals, rules, effects);
-        true
-    }
-
-    /// VERA's wider or deeper crater (`DeformRadius=`, `DeformDepth=`), made
-    /// of Firestorm's lowerings (Firestorm 2.0 0x5F9AB0) over one corner grid
-    /// of [`CRATER_WINDOW`] cells: first the hit cell's dent, both steps at
-    /// once, then level by level each cell within `(radius + 1/2) * (depth -
-    /// k + 1) / depth` cells of the hit lowers its corners not yet `k` levels
-    /// below where they started. Each lowering is all or nothing, so the
-    /// crater bends around ground it cannot move, under the crater's wider
-    /// editable test ([`LiveCornerCells::crater`]); the touched cells are
-    /// rewritten once at the end. Returns whether any was.
-    fn dig_crater(
-        &mut self,
-        cell: (i16, i16),
-        first: u32,
-        radius: i32,
-        depth: i32,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let finals = {
-            let Some((cells, tiles)) = live_corner_cells(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                true,
-            ) else {
-                return false;
-            };
-            let (cx, cy) = (i32::from(cell.0), i32::from(cell.1));
-            let (origin, stride) = window(cell, CRATER_WINDOW);
-            let mut corners = CornerGrid::build(&cells, origin, stride, corner_heights(rules));
-            let start = corners.clone();
-            if corners.apply_or_discard(-1, cx, cy, first) {
-                corners.apply_or_discard(-1, cx, cy, first ^ 0xF);
-            }
-            // The crater's cells row by row, those within radius + 1/2 cells
-            // of the hit, with their squared distance from it. The half cell
-            // gives the rim straight edges instead of a lone cell sticking
-            // out on each axis.
-            let area: Vec<_> = (cy - radius..=cy + radius)
-                .flat_map(|y| (cx - radius..=cx + radius).map(move |x| (x, y)))
-                .map(|(x, y)| (x, y, (x - cx).pow(2) + (y - cy).pow(2)))
-                .filter(|&(_, _, d2)| 4 * d2 <= (2 * radius + 1).pow(2))
-                .collect();
-            for level in 1..=depth {
-                // Twice the level's reach, times depth.
-                let reach = (2 * radius + 1) * (depth - level + 1);
-                for &(x, y, d2) in &area {
-                    if 4 * d2 * depth * depth > reach * reach {
-                        continue;
-                    }
-                    let floor = start
-                        .cell_heights(x, y)
-                        .map(|height| height - level * corner_heights::LEVEL);
-                    let now = corners.cell_heights(x, y);
-                    let mask = (0..4)
-                        .filter(|&i| now[i] > floor[i])
-                        .fold(0, |mask, i| mask | 1 << i);
-                    if mask != 0 {
-                        corners.apply_or_discard(-1, x, y, mask);
-                    }
-                }
-            }
-            corners.finalize(&cells, window_cells(origin, stride), tiles)
-        };
-        if finals.is_empty() {
+        let (origin, stride) = window(cell, DENT_WINDOW);
+        let mut corners = CornerGrid::build(&cells, origin, stride, corner_heights(rules));
+        if !corners.apply_or_discard(-1, i32::from(cell.0), i32::from(cell.1), mask) {
             return false;
         }
-        self.stamp_terrain_dent(&finals, rules, effects);
-        true
-    }
+        corners.finalize(&cells, window_cells(origin, stride), tiles)
+    };
+    stamp_terrain_dent(
+        playfield_bounds,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        session,
+        fog,
+        lifecycle_test_events,
+        lighting_sources,
+        houses,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        dynamic_terrain_cells,
+        bridge_state,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        triggers,
+        &finals,
+        rules,
+        effects,
+    );
+    true
+}
 
-    /// What Firestorm's finalize (Firestorm 2.0 0x5F8D30) does to each cell
-    /// it rewrites, through VERA's owners: the cell's smudge goes over its
-    /// whole footprint (as `Map588AC0`), the cell takes its Level, slope and
-    /// clear or ramp tile, and each object on its list is set back on the
-    /// ground (`Set_Height_AGL(0)` after its Mark), the blast's dead too.
-    /// Only vehicles and soldiers can be on a cell Firestorm rewrites; a
-    /// building or aircraft VERA's crater digs under, dead, keeps its height
-    /// while its death plays out. VERA then smooths the LAT and ramps around
-    /// the stamped cells, as cliff collapse does, and publishes their
-    /// lighting, navigation, radar and saved terrain.
-    fn stamp_terrain_dent(
-        &mut self,
-        finals: &[FinalCell],
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if finals.is_empty() {
-            return;
-        }
-        let feet: Vec<u64> = finals
-            .iter()
-            .filter_map(|f| self.substrate.occupancy.get(f.x as u16, f.y as u16))
-            .flat_map(|cell| cell.iter_layer(MovementLayer::Ground))
-            .map(|occupant| occupant.entity_id)
-            .filter(|&id| self.substrate.entities.get(id).is_some_and(is_foot))
-            .collect();
-        if let (Some(grid), Some(terrain)) =
-            (self.smudge_grid.as_mut(), self.resolved_terrain.as_ref())
-        {
-            for f in finals {
-                // A smudge whose type is gone has nothing to clear.
-                let _ = grid.clear_footprint_identity_at(
-                    (f.x as i16, f.y as i16),
-                    &rules.smudge_types,
-                    terrain,
-                    |identity, at, changed| {
-                        if changed && matches!(identity, NativeCellIdentity::Real(_)) {
-                            self.dirty_cells.mark_cell((at.0 as u16, at.1 as u16));
-                        }
-                    },
-                );
-            }
-        }
-        Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
-        let Some(terrain) = self.resolved_terrain.as_mut() else {
-            return;
+/// VERA's wider or deeper crater (`DeformRadius=`, `DeformDepth=`), made
+/// of Firestorm's lowerings (Firestorm 2.0 0x5F9AB0) over one corner grid
+/// of [`CRATER_WINDOW`] cells: first the hit cell's dent, both steps at
+/// once, then level by level each cell within `(radius + 1/2) * (depth -
+/// k + 1) / depth` cells of the hit lowers its corners not yet `k` levels
+/// below where they started. Each lowering is all or nothing, so the
+/// crater bends around ground it cannot move, under the crater's wider
+/// editable test ([`LiveCornerCells::crater`]); the touched cells are
+/// rewritten once at the end. Returns whether any was.
+fn dig_crater(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    dynamic_terrain_cells: &mut DynamicTerrainCells,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    cell: (i16, i16),
+    first: u32,
+    radius: i32,
+    depth: i32,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let finals = {
+        let Some((cells, tiles)) = live_corner_cells(
+            playfield_bounds,
+            playfield_size_height,
+            &substrate.occupancy,
+            &substrate.entities,
+            terrain_objects,
+            resolved_terrain.as_ref(),
+            overlay_grid.as_ref(),
+            true,
+        ) else {
+            return false;
         };
-        let changed = terrain.stamp_deformation(finals);
-        publish_cell_lighting_levels(
-            &mut self.lighting_sources,
-            self.resolved_terrain.as_ref(),
-            changed.iter().copied(),
-        );
-        // Every stamped tile is a passable Clear or ramp tile, as the
-        // Morphable land it replaced: zones stay, the path view republishes.
-        publish_recalculated_cells(
-            self.playfield_bounds(),
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            self.resolved_terrain.as_ref(),
-            self.bridge_state.as_ref(),
-            self.overlay_grid.as_ref(),
+        let (cx, cy) = (i32::from(cell.0), i32::from(cell.1));
+        let (origin, stride) = window(cell, CRATER_WINDOW);
+        let mut corners = CornerGrid::build(&cells, origin, stride, corner_heights(rules));
+        let start = corners.clone();
+        if corners.apply_or_discard(-1, cx, cy, first) {
+            corners.apply_or_discard(-1, cx, cy, first ^ 0xF);
+        }
+        // The crater's cells row by row, those within radius + 1/2 cells
+        // of the hit, with their squared distance from it. The half cell
+        // gives the rim straight edges instead of a lone cell sticking
+        // out on each axis.
+        let area: Vec<_> = (cy - radius..=cy + radius)
+            .flat_map(|y| (cx - radius..=cx + radius).map(move |x| (x, y)))
+            .map(|(x, y)| (x, y, (x - cx).pow(2) + (y - cy).pow(2)))
+            .filter(|&(_, _, d2)| 4 * d2 <= (2 * radius + 1).pow(2))
+            .collect();
+        for level in 1..=depth {
+            // Twice the level's reach, times depth.
+            let reach = (2 * radius + 1) * (depth - level + 1);
+            for &(x, y, d2) in &area {
+                if 4 * d2 * depth * depth > reach * reach {
+                    continue;
+                }
+                let floor = start
+                    .cell_heights(x, y)
+                    .map(|height| height - level * corner_heights::LEVEL);
+                let now = corners.cell_heights(x, y);
+                let mask = (0..4)
+                    .filter(|&i| now[i] > floor[i])
+                    .fold(0, |mask, i| mask | 1 << i);
+                if mask != 0 {
+                    corners.apply_or_discard(-1, x, y, mask);
+                }
+            }
+        }
+        corners.finalize(&cells, window_cells(origin, stride), tiles)
+    };
+    if finals.is_empty() {
+        return false;
+    }
+    stamp_terrain_dent(
+        playfield_bounds,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        session,
+        fog,
+        lifecycle_test_events,
+        lighting_sources,
+        houses,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        dynamic_terrain_cells,
+        bridge_state,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        triggers,
+        &finals,
+        rules,
+        effects,
+    );
+    true
+}
+
+/// What Firestorm's finalize (Firestorm 2.0 0x5F8D30) does to each cell
+/// it rewrites, through VERA's owners: the cell's smudge goes over its
+/// whole footprint (as `Map588AC0`), the cell takes its Level, slope and
+/// clear or ramp tile, and each object on its list is set back on the
+/// ground (`Set_Height_AGL(0)` after its Mark), the blast's dead too.
+/// Only vehicles and soldiers can be on a cell Firestorm rewrites; a
+/// building or aircraft VERA's crater digs under, dead, keeps its height
+/// while its death plays out. VERA then smooths the LAT and ramps around
+/// the stamped cells, as cliff collapse does, and publishes their
+/// lighting, navigation, radar and saved terrain.
+fn stamp_terrain_dent(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    dynamic_terrain_cells: &mut DynamicTerrainCells,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    finals: &[FinalCell],
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    if finals.is_empty() {
+        return;
+    }
+    let feet: Vec<u64> = finals
+        .iter()
+        .filter_map(|f| substrate.occupancy.get(f.x as u16, f.y as u16))
+        .flat_map(|cell| cell.iter_layer(MovementLayer::Ground))
+        .map(|occupant| occupant.entity_id)
+        .filter(|&id| substrate.entities.get(id).is_some_and(is_foot))
+        .collect();
+    if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain.as_ref()) {
+        for f in finals {
+            // A smudge whose type is gone has nothing to clear.
+            let _ = grid.clear_footprint_identity_at(
+                (f.x as i16, f.y as i16),
+                &rules.smudge_types,
+                terrain,
+                |identity, at, changed| {
+                    if changed && matches!(identity, NativeCellIdentity::Real(_)) {
+                        dirty_cells.mark_cell((at.0 as u16, at.1 as u16));
+                    }
+                },
+            );
+        }
+    }
+    Simulation::flush_smudge_dirty(&mut *smudge_grid_slot, &mut *dirty_cells);
+    let Some(terrain) = resolved_terrain.as_mut() else {
+        return;
+    };
+    let changed = terrain.stamp_deformation(finals);
+    publish_cell_lighting_levels(
+        &mut *lighting_sources,
+        resolved_terrain.as_ref(),
+        changed.iter().copied(),
+    );
+    // Every stamped tile is a passable Clear or ramp tile, as the
+    // Morphable land it replaced: zones stay, the path view republishes.
+    publish_recalculated_cells(
+        playfield_bounds,
+        &substrate.entities,
+        interner,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        &mut *structure_navigation_cells,
+        resolved_terrain.as_ref(),
+        bridge_state,
+        overlay_grid.as_ref(),
+        rules,
+        &changed,
+    );
+    for &coord in &changed {
+        dirty_cells.mark_radar([coord]);
+        dirty_cells.mark_tactical_once(coord);
+    }
+    let terrain = resolved_terrain.as_ref().expect("dented terrain");
+    for &(x, y) in &changed {
+        if let Some(cell) = terrain.cell(x, y) {
+            dynamic_terrain_cells.record(cell);
+        }
+    }
+    for id in feet {
+        set_object_height(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            bridge_state,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+            id,
+            0,
             rules,
-            &changed,
+            effects,
         );
-        for &coord in &changed {
-            self.dirty_cells.mark_radar([coord]);
-            self.dirty_cells.mark_tactical_once(coord);
-        }
-        let terrain = self.resolved_terrain.as_ref().expect("dented terrain");
-        for &(x, y) in &changed {
-            if let Some(cell) = terrain.cell(x, y) {
-                self.dynamic_terrain_cells.record(cell);
-            }
-        }
-        for id in feet {
-            self.set_object_height(id, 0, rules, effects);
-            let level = self.substrate.entities.get(id).and_then(|entity| {
-                let terrain = self.resolved_terrain.as_ref()?;
-                let cell = terrain.cell(entity.position.rx(), entity.position.ry())?;
-                Some((cell.level, entity.on_bridge()))
-            });
-            if let (Some((level, on_bridge)), Some(entity)) =
-                (level, self.substrate.entities.get_mut(id))
-            {
-                entity.position.store_cell_level(level, on_bridge);
-            }
+        let level = substrate.entities.get(id).and_then(|entity| {
+            let terrain = resolved_terrain.as_ref()?;
+            let cell = terrain.cell(entity.position.rx(), entity.position.ry())?;
+            Some((cell.level, entity.on_bridge()))
+        });
+        if let (Some((level, on_bridge)), Some(entity)) = (level, substrate.entities.get_mut(id)) {
+            entity.position.store_cell_level(level, on_bridge);
         }
     }
 }
@@ -727,13 +986,67 @@ mod tests {
             })
         );
         sim.session.set_binary_frame_for_test(104);
-        sim.finish_terrain_dent(&rules, effects);
+        finish_terrain_dent(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.terrain_dent,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            effects,
+        );
         assert_eq!(
             level_slope(sim.resolved_terrain.as_ref(), 5, 5),
             (3, 9 + corner as u8)
         );
         sim.session.set_binary_frame_for_test(105);
-        sim.finish_terrain_dent(&rules, effects);
+        finish_terrain_dent(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.terrain_dent,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            effects,
+        );
         assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 5), (3, 0));
         assert_eq!(level_slope(sim.resolved_terrain.as_ref(), 5, 4), (3, 4));
         assert_eq!(*sim.terrain_dent, None);
@@ -849,7 +1162,34 @@ mod tests {
         sim.session.set_binary_frame_for_test(0);
         assert!(sim.dent_terrain((5, 5), &rules, None, effects));
         sim.session.set_binary_frame_for_test(SECOND_STEP_FRAMES);
-        sim.finish_terrain_dent(&rules, effects);
+        finish_terrain_dent(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.terrain_dent,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            effects,
+        );
         assert_eq!(
             level_slope(sim.resolved_terrain.as_ref(), 5, 5),
             (GROUND as i8 - 1, 0)
@@ -892,7 +1232,34 @@ mod tests {
         // The second step would pull the locked corner down too, so it
         // leaves the ground as it is.
         sim.session.set_binary_frame_for_test(SECOND_STEP_FRAMES);
-        sim.finish_terrain_dent(&rules, effects);
+        finish_terrain_dent(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.building_upgrade_art_names,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.lighting_sources,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.terrain_dent,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            effects,
+        );
         assert_eq!(*sim.terrain_dent, None);
         assert_eq!(
             level_slope(sim.resolved_terrain.as_ref(), 5, 5),
