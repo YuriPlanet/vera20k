@@ -75,7 +75,7 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::frame_effects::client_world;
+use crate::sim::world::client_world;
 
 /// The loop-handle owner of a techno's turret rotation sound
 /// (`TechnoClass+0x488`). A tag bit keeps it apart from the object's own sound
@@ -217,17 +217,19 @@ pub(crate) fn visit_turret_rotate_sound(
                 owner: turret_rotate_sound_owner(id),
             });
             effects.flush_sound(
-                client_world(
-                    session,
-                    interner,
-                    houses,
-                    alliances,
-                    fog,
-                    terrain,
-                    &*entities,
-                    &*sounds,
-                    super_weapons,
-                ),
+                || {
+                    client_world(
+                        session,
+                        interner,
+                        houses,
+                        alliances,
+                        fog,
+                        terrain,
+                        &*entities,
+                        &*sounds,
+                        super_weapons,
+                    )
+                },
                 rules,
             );
             if let Some(entity) = entities.get_mut(id) {
@@ -257,26 +259,7 @@ pub(crate) fn visit_turret_rotate_sound(
         world,
     });
     effects.flush_sound(
-        client_world(
-            session,
-            interner,
-            houses,
-            alliances,
-            fog,
-            terrain,
-            &*entities,
-            &*sounds,
-            super_weapons,
-        ),
-        rules,
-    );
-    if let Some(sound_id) = sound_id {
-        sounds.emit(SimSoundEvent::AnimationStarted {
-            anim_id: owner,
-            sound_id,
-            world,
-        });
-        effects.flush_sound(
+        || {
             client_world(
                 session,
                 interner,
@@ -287,7 +270,30 @@ pub(crate) fn visit_turret_rotate_sound(
                 &*entities,
                 &*sounds,
                 super_weapons,
-            ),
+            )
+        },
+        rules,
+    );
+    if let Some(sound_id) = sound_id {
+        sounds.emit(SimSoundEvent::AnimationStarted {
+            anim_id: owner,
+            sound_id,
+            world,
+        });
+        effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }
@@ -322,17 +328,19 @@ pub(crate) fn turret_rotate_sound_limbo(
         owner: turret_rotate_sound_owner(id),
     });
     effects.flush_sound(
-        client_world(
-            session,
-            interner,
-            houses,
-            alliances,
-            fog,
-            terrain,
-            &substrate.entities,
-            &*sounds,
-            super_weapons,
-        ),
+        || {
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                &substrate.entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
         rules,
     );
     if let Some(entity) = substrate.entities.get_mut(id) {

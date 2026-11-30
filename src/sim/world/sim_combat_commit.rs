@@ -41,8 +41,8 @@ use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::particles::spawn::maintain_damage_smoke_after_receive;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
+use crate::sim::world::client_world;
 use crate::sim::world::damage_consequences::commit_work_pending;
-use crate::sim::world::frame_effects::client_world;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_object_admission::admit_wave;
@@ -1296,17 +1296,19 @@ pub(crate) fn submit_under_attack_warning(
     );
     if building_warning || session.current_house() == Some(event.owner) {
         effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }

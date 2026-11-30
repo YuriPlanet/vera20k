@@ -298,7 +298,7 @@ impl Simulation {
             context.rules(),
         );
         let rules = context.rules();
-        context.effects().flush_sound(self.client_world(), rules);
+        context.effects().flush_sound(|| self.client_world(), rules);
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
             &mut self.lifecycle_test_events,

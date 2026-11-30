@@ -616,14 +616,15 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
                 if matches!(event, SimSoundEvent::AnimationStopped { anim_id, .. }
                     if *anim_id == ambient_sound_owner(self.id))
                 {
-                    // ObjectLimbo5F4D79..5F4DD3 stops +3C at its own call,
-                    // before +50 detaches.
-                    assert!(
-                        !sim.sound_events().iter().any(|event| matches!(
-                            event,
-                            SimSoundEvent::ObjectSoundDetached { .. }
-                        )),
-                        "the stop is delivered before the detach is reached"
+                    // ObjectLimbo5F4D79..5F4DD3: the cell is gone when the
+                    // synchronous audio consumer hears the stop (Live/Logic
+                    // and Display are not in the client's view).
+                    assert_eq!(
+                        sim.resolved_terrain()
+                            .and_then(|terrain| terrain.cell(5, 6))
+                            .map(|cell| cell.terrain_object_occupation),
+                        Some(None),
+                        "the cell is removed before the stop"
                     );
                     self.stopped.set(true);
                 }
@@ -639,6 +640,14 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
         delivered: Default::default(),
         stopped: Default::default(),
     };
+    let holds_tree = |world: &Simulation| {
+        world
+            .resolved_terrain
+            .as_ref()
+            .and_then(|terrain| terrain.cell(5, 6))
+            .is_some_and(|cell| cell.terrain_object_occupation.is_some())
+    };
+    assert!(holds_tree(&sim));
     let mut direct = boundary();
     assert!(
         sim.retire_non_entity_object(
@@ -655,6 +664,7 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
         "installed hierarchy must exercise local repair"
     );
     let warhead_ref = restored.intern("AP");
+    assert!(holds_tree(&restored));
     let mut lethal = boundary();
     restored.commit_noncombat_aoe_receivers(
         &loaded_rules,

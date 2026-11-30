@@ -104,8 +104,8 @@ use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::client_world;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::frame_effects::client_world;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation, UninitContext};
 
@@ -565,7 +565,7 @@ impl Simulation {
                 coordinate,
                 flags: 0,
             });
-            context.effects().flush_sound(self.client_world(), rules);
+            context.effects().flush_sound(|| self.client_world(), rules);
         }
         if self
             .substrate
@@ -1833,17 +1833,19 @@ pub(crate) fn remove_cargo_passenger(
             flags: 0,
         });
         effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                &*houses,
-                alliances,
-                fog,
-                terrain,
-                &substrate.entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    &*houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &substrate.entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }

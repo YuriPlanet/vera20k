@@ -314,7 +314,7 @@ impl Simulation {
                     rules.sound_name(sound_id),
                     entry_world,
                 ));
-                context.effects().flush_sound(self.client_world(), rules);
+                context.effects().flush_sound(|| self.client_world(), rules);
             }
         }
         // Infantry51986A / Unit73A0A5: the actor's refund comes first.
@@ -390,7 +390,7 @@ impl Simulation {
                         z: coordinate.z,
                     },
                 ));
-                context.effects().flush_sound(self.client_world(), rules);
+                context.effects().flush_sound(|| self.client_world(), rules);
             }
             //5198CE gates the animation switch on the existing Active3
             //instance, not on the presence of a SpecialAnim declaration.

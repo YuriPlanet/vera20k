@@ -48,7 +48,7 @@ mod disk_laser_tests;
 pub(crate) mod entry_test_fixture;
 mod fork;
 mod frame_channel;
-pub(crate) mod frame_effects;
+mod frame_effects;
 pub(crate) mod gated;
 mod ice;
 mod idle_sleep;

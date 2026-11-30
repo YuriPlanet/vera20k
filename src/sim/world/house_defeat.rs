@@ -102,8 +102,8 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::client_world;
 use crate::sim::world::follow_ups::has_world_follow_ups;
-use crate::sim::world::frame_effects::client_world;
 use crate::sim::world::shroud_refresh::reveal_entire_map;
 use crate::sim::world::shroud_refresh::update_initial_house_sight;
 use crate::sim::world::sim_frame_upkeep::update_house_anger_and_activation;
@@ -382,7 +382,7 @@ impl Simulation {
                     if let Some(consumed) = frame_effects.prefix_effects_consumer() {
                         self.trigger_effects.consume(consumed);
                     }
-                    frame_effects.flush_sound(self.client_world(), rules);
+                    frame_effects.flush_sound(|| self.client_world(), rules);
                     if !frame_effects.outcome_wait_complete(owner, kind) {
                         return Err(HouseOutcomeCursor {
                             index,
@@ -729,7 +729,7 @@ impl Simulation {
             // Radar setter then delivers it before RadarOn and the local EVA.
             // Executable controls: spatial_oracle/planning_local_defeat.
             let rules = context.rules();
-            context.effects().flush_sound(self.client_world(), rules);
+            context.effects().flush_sound(|| self.client_world(), rules);
             let commit = context
                 .effects()
                 .leave_local_planning(self.client_world(), rules);
@@ -1142,17 +1142,19 @@ fn publish_accepted_house_outcome(
     sounds.emit(SimSoundEvent::MatchOutcome { owner, kind });
     //752700 is reached synchronously before the Flag call returns.
     effects.flush_sound(
-        client_world(
-            &*session,
-            interner,
-            houses,
-            alliances,
-            fog,
-            terrain,
-            entities,
-            &*sounds,
-            super_weapons,
-        ),
+        || {
+            client_world(
+                &*session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
         rules,
     );
 }

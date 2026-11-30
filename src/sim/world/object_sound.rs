@@ -73,7 +73,7 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::frame_effects::client_world;
+use crate::sim::world::client_world;
 use crate::sim::world::trigger_camera::trigger_waypoint_location;
 
 /// The handle tags. They keep these owners apart from each other, from the
@@ -170,17 +170,19 @@ pub(crate) fn object_ai_sounds(
             world,
         });
         effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }
@@ -194,17 +196,19 @@ pub(crate) fn object_ai_sounds(
             },
         );
         effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }
@@ -277,17 +281,19 @@ pub(crate) fn trigger_play_sound_at_random_waypoint(
             },
         );
         effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }
@@ -363,17 +369,19 @@ pub(crate) fn trigger_play_sound_at_waypoint(
             sound,
         );
         effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                &*entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
         return true;
@@ -388,17 +396,19 @@ pub(crate) fn trigger_play_sound_at_waypoint(
             },
         );
         effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                &*entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }
@@ -483,17 +493,19 @@ pub(crate) fn trigger_stop_sound_at_waypoint(
     // Original detach completes before the next action or Object AI can
     // submit a new sound on the same handle/coordinate in this frame.
     effects.flush_sound(
-        client_world(
-            session,
-            interner,
-            houses,
-            alliances,
-            fog,
-            terrain,
-            &*entities,
-            &*sounds,
-            super_weapons,
-        ),
+        || {
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                &*entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
         rules,
     );
     true

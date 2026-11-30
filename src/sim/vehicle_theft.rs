@@ -430,7 +430,7 @@ impl Simulation {
                     coordinate,
                     flags: 0,
                 });
-            context.effects().flush_sound(self.client_world(), rules);
+            context.effects().flush_sound(|| self.client_world(), rules);
         }
         let captor = self
             .substrate

@@ -47,7 +47,7 @@ use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::frame_effects::client_world;
+use crate::sim::world::client_world;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
@@ -1025,17 +1025,19 @@ pub(crate) fn infantry_idle_comment(
     );
     sounds.emit(event);
     effects.flush_sound(
-        client_world(
-            session,
-            interner,
-            houses,
-            alliances,
-            fog,
-            terrain,
-            entities,
-            &*sounds,
-            super_weapons,
-        ),
+        || {
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
         rules,
     );
 }

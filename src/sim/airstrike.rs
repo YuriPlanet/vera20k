@@ -25,8 +25,8 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::client_world;
 use crate::sim::world::effective_shared_cell_dummy;
-use crate::sim::world::frame_effects::client_world;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -472,17 +472,19 @@ fn airstrike_sound(
             &entity.position,
         ));
         effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }

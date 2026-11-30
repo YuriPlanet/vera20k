@@ -791,15 +791,30 @@ fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw()
     struct Playback {
         delivered: Cell<usize>,
         sounds: RefCell<Vec<String>>,
+        /// Every cue in delivery order, the victim Tag48's own as "Tag48".
+        order: RefCell<Vec<String>>,
         draws_before_play: [usize; 3],
     }
     impl SoundBoundary for Playback {
         fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
             let owner = sim.interner().get("Americans").unwrap();
             for event in &events[self.delivered.get()..] {
+                if let SimSoundEvent::VocCentered { sound_id } = event
+                    && sound_id.name_in(rules) == "TagCue"
+                {
+                    assert_eq!(
+                        sim.houses()[&owner].economy().credits(),
+                        75,
+                        "victim Tag48 follows refund"
+                    );
+                    self.order.borrow_mut().push("Tag48".into());
+                }
                 let SimSoundEvent::VocAt { sound_id, .. } = event else {
                     continue;
                 };
+                self.order
+                    .borrow_mut()
+                    .push(sound_id.name_in(rules).to_string());
                 let grinder = sound_id.name_in(rules) == "GrinderGrinding";
                 assert_eq!(
                     crate::sim::rng::traced_draw_count(),
@@ -850,7 +865,7 @@ fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw()
         [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n\
         [Triggers]\nOWNER=Americans,<none>,Owner,0,1,1,1,0\nDONE=Americans,<none>,Done,0,1,1,1,0\n\
         [Events]\nOWNER=1,1,0,1\nDONE=1,48,0,0\n\
-        [Actions]\nOWNER=1,14,0,8997,0,0,0,0,A\nDONE=1,28,0,8,0,0,0,0,A\n\
+        [Actions]\nOWNER=1,14,0,8997,0,0,0,0,A\nDONE=2,28,0,8,0,0,0,0,A,19,0,0,0,0,0,0,A\n\
         [Tags]\nOWNER_TAG=0,Owner,OWNER\nDONE_TAG=0,Done,DONE\n",
     )
     .unwrap();
@@ -859,13 +874,18 @@ fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw()
         &map.ini,
         RulePolicy::stock_campaign(),
     );
+    // DONE's second action plays sound 0 (Execute6DD8B0 case19), so the
+    // client sees where the victim's Tag48 ran among the cues.
+    let cues = crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n0=TagCue\n[TagCue]\nSounds=fixture.wav\n",
+    ));
     initialize_trigger_definitions(
         &sim.session,
         &mut sim.trigger_runtime,
         &map,
         &teams,
         None,
-        None,
+        Some(&cues),
         None,
     );
     classify_map_triggers(
@@ -900,6 +920,7 @@ fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw()
     let mut playback = Playback {
         delivered: Cell::new(0),
         sounds: RefCell::new(Vec::new()),
+        order: RefCell::new(Vec::new()),
         draws_before_play: [1, 2, 2],
     };
     let (eaten, draws) = crate::sim::rng::trace_draws(|| {
@@ -913,6 +934,11 @@ fn arrival_callbacks_precede_refund_and_each_flush_precedes_the_next_list_draw()
     assert!(eaten);
     assert_eq!(draws.len(), 2, "the two death-list draws, and no other");
     assert_eq!(*playback.sounds.borrow(), [voice, die, "GrinderGrinding"]);
+    assert_eq!(
+        *playback.order.borrow(),
+        [voice, die, "Tag48", "GrinderGrinding"],
+        "victim Tag48 follows refund and precedes EnterGrinderSound"
+    );
     assert_eq!(sim.main_rng.logical_state(), expected.logical_state());
     let owner = sim.interner.get("Americans").unwrap();
     assert_eq!(

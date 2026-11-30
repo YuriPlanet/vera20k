@@ -620,9 +620,22 @@ fn assert_retail_wall_fire_profile(
 fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     use crate::sim::world::FrameEffects;
 
+    /// The resolved cell's wall attributes, which Cell480CB0's destroy
+    /// recalculates (`recalculate_runtime_cell`).
+    type WallCell = (u8, u8, Option<u8>, bool);
+    fn wall_cell(terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>) -> WallCell {
+        let cell = terrain.and_then(|terrain| terrain.cell(43, 82)).unwrap();
+        (
+            cell.land_type,
+            cell.zone_type,
+            cell.overlay_zone_type,
+            cell.overlay_blocks,
+        )
+    }
     struct CueBoundary {
         delivered: std::cell::Cell<usize>,
         crushed: std::cell::Cell<usize>,
+        walled: std::cell::Cell<Option<WallCell>>,
     }
     impl crate::sim::world::SoundBoundary for CueBoundary {
         fn consume(
@@ -638,6 +651,11 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
                 {
                     assert_eq!((*rx, *ry), (43, 82));
                     assert_eq!(sound_id.name_in(rules), "WallCrushBlack");
+                    assert_eq!(
+                        Some(wall_cell(sim.resolved_terrain())),
+                        self.walled.get(),
+                        "7509E0 playback boundary precedes Cell480CB0"
+                    );
                     assert_eq!(
                         sim.entities()
                             .get(1376)
@@ -659,6 +677,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
     let mut cue = CueBoundary {
         delivered: std::cell::Cell::new(0),
         crushed: std::cell::Cell::new(0),
+        walled: std::cell::Cell::new(None),
     };
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -733,6 +752,8 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
             .overlay_id,
         Some(wall)
     );
+    let walled = wall_cell(sim.resolved_terrain.as_ref());
+    cue.walled.set(Some(walled));
     sim.per_cell_process(
         id,
         crate::sim::movement::PerCellReason::Arrival,
@@ -741,6 +762,11 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
         &mut FrameEffects::for_sound(&mut cue),
     )
     .unwrap();
+    assert_ne!(
+        wall_cell(sim.resolved_terrain.as_ref()),
+        walled,
+        "the destroy rewrites the cell the cue read"
+    );
     assert_eq!(
         cue.crushed.get(),
         1,

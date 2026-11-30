@@ -55,11 +55,11 @@ use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::apply_wall_damage;
 use crate::sim::world::cell_overlay;
+use crate::sim::world::client_world;
 use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::each_represented_player_map;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
-use crate::sim::world::frame_effects::client_world;
 use crate::sim::world::house_return_cell;
 use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::lifecycle::leave_techno_discovery;
@@ -885,17 +885,19 @@ fn unit_per_cell_overlay_crush(
         //draw Main RNG during cue admission/playback; queuing alone would
         //defer it across this native boundary.
         effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                resolved_terrain.as_ref(),
-                &*entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    resolved_terrain.as_ref(),
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }
@@ -1434,7 +1436,7 @@ impl Simulation {
                     ))
                 }) {
                     self.sound_events.emit(event);
-                    effects.flush_sound(self.client_world(), rules);
+                    effects.flush_sound(|| self.client_world(), rules);
                 }
                 if let Some(cell) = entry_cell {
                     bridge_state_changed |=

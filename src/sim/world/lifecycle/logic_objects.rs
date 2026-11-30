@@ -954,7 +954,7 @@ impl Simulation {
                 context.rules(),
             );
             let rules = context.rules();
-            context.effects().flush_sound(self.client_world(), rules);
+            context.effects().flush_sound(|| self.client_world(), rules);
             unregister_logic_object(
                 &mut self.substrate,
                 &mut self.terrain_objects,

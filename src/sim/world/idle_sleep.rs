@@ -286,7 +286,7 @@ impl Simulation {
         // What every turn ends with for the world, at this slot as before:
         // the sound prefix (`FootClass::AI`'s edge sounds) and the commit
         // that publishes pending overlay Recalcs and smudge dirt.
-        effects.flush_sound(self.client_world(), rules);
+        effects.flush_sound(|| self.client_world(), rules);
         let _ = self.commit_no_fire(rules, effects);
         SleepVisit::Counted
     }

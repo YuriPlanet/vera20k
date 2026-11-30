@@ -8,7 +8,7 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
-use crate::sim::world::frame_effects::client_world;
+use crate::sim::world::client_world;
 use crate::{
     map::entities::EntityCategory,
     rules::ruleset::RuleSet,

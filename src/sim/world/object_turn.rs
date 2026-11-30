@@ -31,9 +31,9 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::client_world;
 use crate::sim::world::crash::aircraft_crash_smoke;
 use crate::sim::world::follow_ups::has_world_follow_ups;
-use crate::sim::world::frame_effects::client_world;
 use crate::sim::world::idle_sleep::sleep_after_turn;
 use crate::sim::world::lifecycle::lose_projectile_targets;
 use crate::sim::world::playfield_membership::promote_balloon_playfield_membership_before_process;
@@ -1204,17 +1204,19 @@ fn foot_edge_sounds(
     // and Unit's subsequent hull lowering. Finish PlayAt/Release first.
     if let Some(entity) = substrate.entities.get(stable_id) {
         effects.update_looping_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                &substrate.entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &substrate.entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
             stable_id,
             crate::sim::world::Simulation::movement_sound_world(entity),

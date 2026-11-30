@@ -77,7 +77,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::frame_effects::client_world;
+use crate::sim::world::client_world;
 
 /// `TechnoClass+0x140` stage, `+0x144` value, `+0x4B8` report latch.
 #[derive(
@@ -501,6 +501,7 @@ pub(crate) fn unit_fire_update_tail(
 
 impl crate::sim::world::Simulation {
     /// `IncreaseGattlingStage(ticks)` on one techno, with its report.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn gattling_increase(
         &mut self,
         id: u64,
@@ -575,17 +576,19 @@ pub(crate) fn gattling_increase(
             // Source: tools/input_oracle/gattling_loop.json.
             sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopStop { owner });
             frame_effects.flush_sound(
-                client_world(
-                    session,
-                    interner,
-                    houses,
-                    alliances,
-                    fog,
-                    terrain,
-                    &*entities,
-                    &*sounds,
-                    super_weapons,
-                ),
+                || {
+                    client_world(
+                        session,
+                        interner,
+                        houses,
+                        alliances,
+                        fog,
+                        terrain,
+                        &*entities,
+                        &*sounds,
+                        super_weapons,
+                    )
+                },
                 rules,
             );
         },
@@ -605,17 +608,19 @@ pub(crate) fn gattling_increase(
             world,
         });
         frame_effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                &*entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     }
@@ -623,6 +628,7 @@ pub(crate) fn gattling_increase(
 
 impl crate::sim::world::Simulation {
     /// `UpdateGattlingStage(ticks)` on one techno.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn gattling_update(
         &mut self,
         id: u64,
@@ -680,17 +686,19 @@ pub(crate) fn gattling_update(
             owner: gattling_sound_owner(id),
         });
         frame_effects.flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                &*entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     });
@@ -749,17 +757,19 @@ pub(crate) fn gattling_limbo(
         });
         let rules = context.rules();
         context.effects().flush_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                &*entities,
-                &*sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
     });

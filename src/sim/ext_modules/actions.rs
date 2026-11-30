@@ -1781,7 +1781,7 @@ impl Run<'_, '_, '_, '_> {
                 );
                 self.ctx
                     .frame_effects
-                    .flush_sound(self.sim.client_world(), self.ctx.rules);
+                    .flush_sound(|| self.sim.client_world(), self.ctx.rules);
                 return Ok(0);
             }
             Operands::Trigger | Operands::Tag => {

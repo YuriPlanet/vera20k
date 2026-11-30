@@ -646,26 +646,37 @@ impl<'a> FrameEffects<'a> {
 
     /// Stop/Release must complete at their native call sites before a later
     /// Main draw or object visit. The consumer also delivers earlier sound
-    /// facts first, preserving the existing ordered producer channel.
-    pub(crate) fn flush_sound(&mut self, world: ClientWorld<'_>, rules: &RuleSet) {
+    /// facts first, preserving the existing ordered producer channel. The
+    /// view is built only for a frame with a sound boundary: most object
+    /// turns flush with none (headless, sim-bench, the server).
+    pub(crate) fn flush_sound<'w>(
+        &mut self,
+        world: impl FnOnce() -> ClientWorld<'w>,
+        rules: &RuleSet,
+    ) {
         if let Some(sound) = self.sound() {
-            let events = world.sound_events();
-            sound.consume(world, rules, events);
-            assert_eq!(sound.delivered(), events.len());
+            Self::deliver_sound(sound, world(), rules);
         }
+    }
+
+    fn deliver_sound(sound: &mut dyn SoundBoundary, world: ClientWorld<'_>, rules: &RuleSet) {
+        let events = world.sound_events();
+        sound.consume(world, rules, events);
+        assert_eq!(sound.delivered(), events.len());
     }
 
     /// Finish preceding PlayAt/Stop/Release operations before the native
     /// positional update; neither the coordinate nor callback is retained.
-    pub(crate) fn update_looping_sound(
+    pub(crate) fn update_looping_sound<'w>(
         &mut self,
-        world: ClientWorld<'_>,
+        world: impl FnOnce() -> ClientWorld<'w>,
         rules: &RuleSet,
         owner: u64,
         at: crate::sim::anim_class::AnimWorldCoord,
     ) {
-        self.flush_sound(world, rules);
         if let Some(sound) = self.sound() {
+            let world = world();
+            Self::deliver_sound(&mut *sound, world, rules);
             sound.update_looping_sound(world, owner, at);
         }
     }

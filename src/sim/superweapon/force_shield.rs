@@ -62,7 +62,7 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::frame_effects::client_world;
+use crate::sim::world::client_world;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{FrameEffects, SimSoundEvent};
 
@@ -157,17 +157,19 @@ pub(crate) fn launch(
             world: crate::sim::anim_class::AnimWorldCoord { x, y, z },
         });
         frame_effects.flush_sound(
-            client_world(
-                session,
-                &*interner,
-                houses,
-                alliances,
-                fog,
-                resolved_terrain.as_ref(),
-                &substrate.entities,
-                &*sounds,
-                &*super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    &*interner,
+                    houses,
+                    alliances,
+                    fog,
+                    resolved_terrain.as_ref(),
+                    &substrate.entities,
+                    &*sounds,
+                    &*super_weapons,
+                )
+            },
             rules,
         );
     }

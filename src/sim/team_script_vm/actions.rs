@@ -753,7 +753,7 @@ impl Simulation {
                     .emit(crate::sim::world::SimSoundEvent::VocCenteredIndex {
                         index: action.argument,
                     });
-                frame_effects.flush_sound(self.client_world(), rules);
+                frame_effects.flush_sound(|| self.client_world(), rules);
                 if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
                     team.advance_pending = true;
                 }

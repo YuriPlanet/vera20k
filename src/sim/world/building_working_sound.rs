@@ -42,7 +42,7 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::frame_effects::client_world;
+use crate::sim::world::client_world;
 
 /// The tag keeps this handle apart from the object's own sound handle (bare
 /// id) and from the other owner families (`1 << 58` to `1 << 62`).
@@ -87,17 +87,19 @@ pub(super) fn update_building_working_sound(
     };
     if object.working_sound.is_some() || object.not_working_sound.is_some() {
         effects.update_looping_sound(
-            client_world(
-                session,
-                interner,
-                houses,
-                alliances,
-                fog,
-                terrain,
-                entities,
-                sounds,
-                super_weapons,
-            ),
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    sounds,
+                    super_weapons,
+                )
+            },
             rules,
             working_sound_owner(id),
             crate::sim::world::Simulation::movement_sound_world(entity),
@@ -147,17 +149,19 @@ pub(super) fn building_working_sound_edge(
         });
     }
     effects.flush_sound(
-        client_world(
-            session,
-            interner,
-            houses,
-            alliances,
-            fog,
-            terrain,
-            entities,
-            &*sounds,
-            super_weapons,
-        ),
+        || {
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
         rules,
     );
 }
