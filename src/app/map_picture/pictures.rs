@@ -178,6 +178,14 @@ fn want(pictures: &mut MapPictures, request: MapPictureRequest) {
     {
         return;
     }
+    #[cfg(target_os = "android")]
+    if pictures
+        .pending
+        .as_ref()
+        .is_some_and(|(pending, _)| pending.sha256 == request.sha256)
+    {
+        return;
+    }
     pictures.wanted = Some(request);
     #[cfg(target_os = "android")]
     {
@@ -221,7 +229,7 @@ fn start(
     let executable = std::env::current_exe().context("find VERA20k's executable")?;
     let mut command = std::process::Command::new(executable);
     command
-        .args(request.run_args(mod_args))
+        .args(request.run_args(mod_args, crate::util::ra2_launch::enabled()))
         // The developer sandbox would start a different map at start-up.
         .env_remove("RA2_QUICKPLAY")
         .stdin(std::process::Stdio::null())
@@ -312,8 +320,9 @@ fn end(mut child: std::process::Child) {
 ///
 /// A wanted picture is handed to the helper process, which runs the hidden
 /// map-picture run and writes the PNG the menus read. Each call starts at most
-/// one helper and otherwise watches for the file, so the menus stay responsive
-/// and a helper that dies is timed out like a desktop run.
+/// one helper and otherwise watches for the file, so the menus stay
+/// responsive. A helper that ends without the file fails its map at the next
+/// call, and one that hangs is timed out like a desktop run.
 #[cfg(target_os = "android")]
 pub(crate) fn poll_helper(
     platform: &crate::app::PlatformState,
@@ -323,39 +332,39 @@ pub(crate) fn poll_helper(
     let wanted = persistence.hd_map_previews(platform.capture_choices())
         && frontend.screen == GameScreen::MainMenu;
     if !wanted {
-        frontend.map_pictures.wanted = None;
+        // A helper already started finishes in its own process, within its
+        // time limit, and the next one waits for its end; its map is asked
+        // for again when next shown.
+        let pictures = &mut frontend.map_pictures;
+        pictures.wanted = None;
+        pictures.pending = None;
         return None;
     }
-    // A helper already drawing: a PNG where it will write means it finished.
-    let pending = frontend
-        .map_pictures
-        .pending
-        .as_ref()
-        .map(|(request, started)| {
-            (
-                request.sha256.clone(),
-                request.map.clone(),
-                request.output.clone(),
-                started.elapsed(),
-            )
-        });
-    if let Some((sha256, map, output, elapsed)) = pending {
-        let drawn = output.exists();
-        if drawn || elapsed >= RUN_TIMEOUT {
-            frontend.map_pictures.pending = None;
-            if drawn {
-                log::info!("The helper drew the picture of {map}");
-                if frontend
-                    .skirmish_preview_texture
-                    .as_ref()
-                    .is_some_and(|texture| texture.hd_setting && texture.hd_picture.is_none())
-                {
-                    frontend.skirmish_preview_texture = None;
-                }
-            } else {
-                log::warn!("The helper did not draw the map picture {sha256}");
-                frontend.map_pictures.failed.insert(sha256);
+    // A helper already drawing: a PNG where it writes means it drew it, and
+    // a helper done with its request and no PNG means it could not.
+    if let Some((request, started)) = &frontend.map_pictures.pending {
+        // The end first: a helper that has ended wrote its PNG before.
+        let ended = super::helper_done_with_request();
+        let drawn = request.output.exists();
+        if !drawn && !ended && started.elapsed() < RUN_TIMEOUT {
+            return Some(Instant::now() + POLL_INTERVAL);
+        }
+        let (request, _) = frontend.map_pictures.pending.take()?;
+        if drawn {
+            log::info!("The helper drew the picture of {}", request.map);
+            if frontend
+                .skirmish_preview_texture
+                .as_ref()
+                .is_some_and(|texture| texture.hd_setting && texture.hd_picture.is_none())
+            {
+                frontend.skirmish_preview_texture = None;
             }
+        } else {
+            log::warn!(
+                "The helper did not draw the map picture {} (logs/map-picture.log has why)",
+                request.sha256
+            );
+            frontend.map_pictures.failed.insert(request.sha256);
         }
         return Some(Instant::now() + POLL_INTERVAL);
     }

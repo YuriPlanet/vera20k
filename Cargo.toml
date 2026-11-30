@@ -80,13 +80,11 @@ default = ["dev-overlays"]
 phobos = ["vera20k-core/phobos"]
 # VERA20K's own first-party extension capability; VeraX-gated chains read it.
 verax = ["vera20k-core/verax"]
-# Android only (docs/android.md#hd-map-previews). Every other build has both
-# whatever its features; on Android the app library turns them on and the
-# map-picture helper, which runs no module and draws no text, leaves them off.
-# Neither enters the network build (`network_build::add_features`).
-# The Wasm engine the mod's and map's modules run on (Wasmtime).
-wasm-engine = ["vera20k-wasm-ext/engine"]
-# The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font lacks.
+# The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font
+# lacks. Android only (docs/android.md#hd-map-previews): every other build has
+# them whatever its features; on Android the app library turns this on and the
+# map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
+# enter the network build (`network_build::add_features`).
 ui-fonts = []
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
@@ -126,9 +124,8 @@ tests-ui = []
 # The GPU-free engine. Its dev features follow this package's.
 vera20k-core = { path = "src" }
 vera20k-gui = { path = "gui" }
-# Wasm module load checks for `asset wasm-*` (RFC 0001). The engine comes from
-# the core's dependency, or on Android from `wasm-engine`.
-vera20k-wasm-ext = { path = "wasm-ext", default-features = false }
+# Wasm module load checks for `asset wasm-*` (RFC 0001).
+vera20k-wasm-ext = { path = "wasm-ext" }
 
 # Background HTTPS lobby I/O; verified TLS is independent of simulation.
 base64 = "0.22"

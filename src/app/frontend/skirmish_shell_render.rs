@@ -545,9 +545,10 @@ fn render_skirmish_shell_with_atlas(
         .and_then(|index| state.frontend.scenario_catalog.shell_maps().get(index));
     // Read the picture's run here, while only the catalog is borrowed: the
     // page paints and mutates its own state before the text is collected.
-    let hd_picture_pending = preview::selected_record_file_name(&state.frontend).is_some_and(|name| {
-        crate::app::map_picture::drawing_map(&state.frontend.map_pictures, name)
-    });
+    let hd_picture_pending =
+        preview::selected_record_file_name(&state.frontend).is_some_and(|name| {
+            crate::app::map_picture::drawing_map(&state.frontend.map_pictures, name)
+        });
     // The waiting line's rect, at the top of the preview box; its plate goes in
     // with the markers, the text later with the other shell text.
     let hd_status_rect = hd_picture_pending.then(|| {

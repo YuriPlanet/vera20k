@@ -683,7 +683,11 @@ impl App {
                         backends,
                         crate::app::persistence::startup_backend::starting,
                     ),
-                    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                    #[cfg(not(all(
+                        feature = "wasm",
+                        target_arch = "wasm32",
+                        target_os = "unknown"
+                    )))]
                     None => GpuContext::new_offscreen(
                         host.headless_size()
                             .unwrap_or((window_width, window_height)),
@@ -731,9 +735,7 @@ impl App {
         let quickplay_allowed = replay_retail_directory.is_none();
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let pending = (
-            window
-                .clone()
-                .expect("the browser always has a window"),
+            window.clone().expect("the browser always has a window"),
             GpuContext::new_browser(
                 window.clone().expect("the browser always has a window"),
                 host.event_loop()

@@ -1,9 +1,7 @@
 //! Process-local platform lifecycle and frame-pacing state.
 
-use std::sync::Arc;
-
 use winit::dpi::PhysicalSize;
-use winit::window::{UserAttentionType, Window};
+use winit::window::UserAttentionType;
 
 use super::PlatformWindow;
 

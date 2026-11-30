@@ -224,7 +224,10 @@ pub(crate) fn key(
 
 /// The wheel while the enlarged preview shows, which nothing takes. True
 /// while it shows.
-pub(crate) fn wheel(window: &crate::app::state::PlatformWindow, frontend: &mut FrontendState) -> bool {
+pub(crate) fn wheel(
+    window: &crate::app::state::PlatformWindow,
+    frontend: &mut FrontendState,
+) -> bool {
     input(window, frontend, None)
 }
 

@@ -34,8 +34,8 @@ fn main() {
 /// source inputs (`network_build::add_source`), never paths on the build
 /// machine, retail data, credentials or timestamps, and every enabled Cargo
 /// feature but the test groups, the browser's thread pool and the Android
-/// library's Wasm engine and fonts (`network_build::add_features`). The same
-/// source and features therefore give the same hash on every platform.
+/// library's fallback fonts (`network_build::add_features`). The same source
+/// and features therefore give the same hash on every platform.
 fn multiplayer_build_identity() {
     use std::path::{Path, PathBuf};
     fn sources(directory: &Path, files: &mut Vec<PathBuf>) {

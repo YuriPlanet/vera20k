@@ -63,7 +63,7 @@ impl RunHost for HeadlessRun {
 pub fn run_map_picture_helper() -> Result<()> {
     map_picture::hold_helper_lock();
     map_picture::watch_lifetime();
-    let args = map_picture::read_request_file(Path::new(map_picture::HELPER_REQUEST))?;
+    let args = map_picture::take_request_file(Path::new(map_picture::HELPER_REQUEST))?;
     // What the desktop's `main` and `entry::run` do with a run's arguments:
     // the edition before any configuration loads, then the mod.
     let refs: Vec<_> = args.iter().map(OsString::as_os_str).collect();

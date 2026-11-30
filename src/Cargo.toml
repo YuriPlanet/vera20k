@@ -126,10 +126,8 @@ tests-util = []
 [dependencies]
 # Shared authenticated datagram codec used by the standalone relay.
 vera20k-relay-protocol = { path = "../services/relay-protocol" }
-# Wasm extension modules (docs/rfcs/0001-wasm-extension-modules.md). Their
-# engine comes from the table below, or on Android from the client's
-# `wasm-engine`.
-vera20k-wasm-ext = { path = "../wasm-ext", default-features = false }
+# Wasm extension modules (docs/rfcs/0001-wasm-extension-modules.md).
+vera20k-wasm-ext = { path = "../wasm-ext" }
 glam = { workspace = true }
 # Fixed-point arithmetic for simulation positions and other fixed-width mechanisms.
 # Native floating-point mechanisms document their numeric contract at their owner.
@@ -205,15 +203,6 @@ wasm-bindgen = { version = "0.2", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-# Every build but Android's runs modules on the Wasm engine, whatever its
-# features: wasm-ext's default. On Android the app library turns it on through
-# the client's `wasm-engine`, and the map-picture helper, which runs no module,
-# leaves it off (docs/android.md#hd-map-previews). Named as the default, not as
-# `engine`, so `-p vera20k-core` resolves wasm-ext as `--workspace` does, which
-# builds that crate with its defaults.
-[target.'cfg(not(target_os = "android"))'.dependencies]
-vera20k-wasm-ext = { path = "../wasm-ext" }
 
 # Not used by core's own code. `cargo test --workspace` resolves these shared
 # crates with the client's features; listing those features here gives

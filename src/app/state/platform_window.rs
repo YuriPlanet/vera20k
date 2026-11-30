@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use winit::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
+use winit::dpi::{PhysicalSize, Position, Size};
 use winit::monitor::MonitorHandle;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
@@ -65,6 +65,7 @@ impl PlatformWindow {
         }
     }
 
+    #[cfg(windows)]
     pub(crate) fn as_winit(&self) -> Option<&Arc<Window>> {
         self.winit()
     }
@@ -111,11 +112,7 @@ impl PlatformWindow {
         }
     }
 
-    pub(crate) fn set_ime_cursor_area(
-        &self,
-        position: impl Into<Position>,
-        size: impl Into<Size>,
-    ) {
+    pub(crate) fn set_ime_cursor_area(&self, position: impl Into<Position>, size: impl Into<Size>) {
         if let Some(window) = self.winit() {
             window.set_ime_cursor_area(position.into(), size.into());
         }
@@ -133,28 +130,10 @@ impl PlatformWindow {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn set_cursor(&self, cursor: impl Into<winit::window::Cursor>) {
         if let Some(window) = self.winit() {
             window.set_cursor(cursor);
-        }
-    }
-
-    pub(crate) fn outer_size(&self) -> PhysicalSize<u32> {
-        match self {
-            Self::Winit(window) => window.outer_size(),
-            Self::Headless(size) => *size,
-        }
-    }
-
-    pub(crate) fn set_outer_position(&self, position: impl Into<Position>) {
-        if let Some(window) = self.winit() {
-            window.set_outer_position(position);
-        }
-    }
-
-    pub(crate) fn set_maximized(&self, maximized: bool) {
-        if let Some(window) = self.winit() {
-            window.set_maximized(maximized);
         }
     }
 
@@ -166,7 +145,7 @@ impl PlatformWindow {
 
     pub(crate) fn set_cursor_position(
         &self,
-        position: PhysicalPosition<f64>,
+        position: impl Into<Position>,
     ) -> Result<(), winit::error::ExternalError> {
         match self.winit() {
             Some(window) => window.set_cursor_position(position),
@@ -200,12 +179,11 @@ impl PlatformWindow {
     }
 
     /// The native window handle, where a real window provides one.
+    #[cfg(windows)]
     pub(crate) fn window_handle(
         &self,
-    ) -> Result<
-        winit::raw_window_handle::WindowHandle<'_>,
-        winit::raw_window_handle::HandleError,
-    > {
+    ) -> Result<winit::raw_window_handle::WindowHandle<'_>, winit::raw_window_handle::HandleError>
+    {
         use winit::raw_window_handle::{HandleError, HasWindowHandle};
 
         match self.winit() {

@@ -42,7 +42,8 @@ const FLAG: &str = "--map-picture";
 /// Android: where the menus leave a request for the `:mappic` helper,
 /// relative to the app's folder, which both processes take as their working
 /// directory (`entry::adopt_android_data_dir`): the arguments a desktop run is
-/// started with ([`MapPictureRequest::run_args`]), one to a line.
+/// started with ([`MapPictureRequest::run_args`]), one to a line. The helper
+/// deletes it once it holds its lock ([`take_request_file`]).
 pub(crate) const HELPER_REQUEST: &str = "tmp/mappic-request";
 /// Android: the lock a helper holds until its process ends
 /// ([`hold_helper_lock`]).
@@ -141,7 +142,8 @@ pub(crate) fn start_helper(request: &MapPictureRequest, mod_args: &[OsString]) -
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
-    write_request_file(path, &request.run_args(mod_args))?;
+    let ra2 = crate::util::ra2_launch::enabled();
+    write_request_file(path, &request.run_args(mod_args, ra2))?;
     ensure!(
         crate::util::mappic::start(),
         "the map-picture helper could not be started"
@@ -166,9 +168,19 @@ fn write_request_file(path: &Path, args: &[OsString]) -> Result<()> {
     std::fs::write(path, text).with_context(|| format!("write {}", path.display()))
 }
 
-/// The arguments the menus left for the helper ([`write_request_file`]).
-pub(crate) fn read_request_file(path: &Path) -> Result<Vec<OsString>> {
+/// Take the arguments the menus left for the helper ([`write_request_file`]):
+/// read them and delete the file, so the menus can tell this helper's end
+/// ([`helper_done_with_request`]). The helper holds its lock first.
+pub(crate) fn take_request_file(path: &Path) -> Result<Vec<OsString>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    if let Err(error) = std::fs::remove_file(path) {
+        // The menus then see this helper's end only by its picture or their
+        // time limit.
+        log::warn!(
+            "The map-picture helper cannot take {}: {error}",
+            path.display()
+        );
+    }
     Ok(text.lines().map(OsString::from).collect())
 }
 
@@ -184,12 +196,19 @@ pub(crate) fn hold_helper_lock() {
     }
 }
 
-/// Android: whether no helper process lives, so a start makes a fresh one
-/// ([`hold_helper_lock`]).
+/// Android: whether the helper started for the last request is over, with or
+/// without a picture: it took the request ([`take_request_file`]) while it
+/// held its lock, and the lock is free again.
 #[cfg_attr(
     not(target_os = "android"),
     expect(dead_code, reason = "only Android has the map-picture helper")
 )]
+pub(crate) fn helper_done_with_request() -> bool {
+    !Path::new(HELPER_REQUEST).exists() && helper_ended()
+}
+
+/// Android: whether no helper process lives, so a start makes a fresh one
+/// ([`hold_helper_lock`]).
 pub(crate) fn helper_ended() -> bool {
     match open_helper_lock() {
         Ok(file) => !matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
@@ -331,12 +350,13 @@ impl MapPictureRequest {
 
     /// The whole run the menus start: its own arguments, by which it is known
     /// ([`is_invocation`]), then the switch that gives it the game's mod
-    /// (`Mods::child_args`), which start-up takes out first, and the game's
-    /// edition: RA2 Mode reads other rules and theaters.
-    pub(crate) fn run_args(&self, mod_args: &[OsString]) -> Vec<OsString> {
+    /// (`Mods::child_args`), which start-up takes out first, and with `ra2`
+    /// the game's edition (`util::ra2_launch::enabled`): RA2 Mode reads other
+    /// rules and theaters.
+    pub(crate) fn run_args(&self, mod_args: &[OsString], ra2: bool) -> Vec<OsString> {
         let mut args = self.args();
         args.extend_from_slice(mod_args);
-        if crate::util::ra2_launch::enabled() {
+        if ra2 {
             args.push("-ra2".into());
         }
         args
@@ -472,12 +492,10 @@ mod tests {
             prepared_mod: Some(prepared.clone()),
             ..menus.clone()
         };
-        crate::util::ra2_launch::set_override(true);
-        let args = asked.run_args(&["--mod".into(), "Big Mod".into()]);
-        crate::util::ra2_launch::clear_override();
+        let args = asked.run_args(&["--mod".into(), "Big Mod".into()], true);
         write_request_file(&path, &args).unwrap();
 
-        let read = read_request_file(&path).unwrap();
+        let read = take_request_file(&path).unwrap();
         assert!(read.iter().any(|arg| arg == "-ra2"), "RA2 Mode was lost");
         let (switch, rest) = crate::app::mods::take_switch(read).unwrap();
         let mut request = parse_args(rest).unwrap();
@@ -489,6 +507,26 @@ mod tests {
             })
         );
         assert_eq!(request, menus);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// The helper deletes the request it takes: a request gone and the lock
+    /// free is how the menus tell a helper that ended without a picture from
+    /// one not started yet.
+    #[test]
+    fn the_helper_takes_its_request() {
+        let folder =
+            std::env::temp_dir().join(format!("vera20k-mappic-take-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("mappic-request");
+        let args = vec![OsString::from(FLAG), OsString::from("a.map")];
+        write_request_file(&path, &args).unwrap();
+
+        assert_eq!(take_request_file(&path).unwrap(), args);
+        assert!(
+            !path.exists(),
+            "the request stayed for the menus to wait on"
+        );
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

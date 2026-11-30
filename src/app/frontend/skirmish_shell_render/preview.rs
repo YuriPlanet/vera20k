@@ -434,14 +434,10 @@ pub(super) fn ensure_random_map_setup_preview_texture(
     true
 }
 
-/// The map the preview shows: while Choose Map shows, its highlighted map
-/// (the loop callback `0x005E66F0` reloads the preview for every new
-/// highlight and restores the session's map afterwards); otherwise the
-/// committed one.
 /// The file name of the record the preview box belongs to: what
 /// [`crate::app::map_picture::picture_for_map`] asks the picture for. The
-/// chooser's selection when it is up, the setup page's otherwise, and both
-/// through the same index [`picture_for_map`] takes.
+/// chooser's selection when it is up, the setup page's otherwise, both
+/// through the same index ([`preview_map_idx`]).
 pub(super) fn selected_record_file_name(frontend: &FrontendState) -> Option<&str> {
     let index = preview_map_idx(frontend)?;
     frontend
@@ -451,6 +447,10 @@ pub(super) fn selected_record_file_name(frontend: &FrontendState) -> Option<&str
         .map(|record| record.file_name.as_str())
 }
 
+/// The map the preview shows: while Choose Map shows, its highlighted map
+/// (the loop callback `0x005E66F0` reloads the preview for every new
+/// highlight and restores the session's map afterwards); otherwise the
+/// committed one.
 pub(super) fn preview_map_idx(frontend: &FrontendState) -> Option<usize> {
     let shell = &frontend.skirmish_shell_state;
     let chooser = shell

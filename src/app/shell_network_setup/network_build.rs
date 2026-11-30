@@ -18,9 +18,9 @@ use std::io::BufRead;
 ///   in the same order. A launcher seats a threaded browser package and a
 ///   desktop build of the package's other features in one room, and every
 ///   network start compares this hash (`StartupAgreement`);
-/// - `wasm-engine` and `ui-fonts`, which the Android app library turns on and
-///   only its map-picture helper, which never plays, leaves off: every other
-///   build has the engine and the fonts whatever its features
+/// - `ui-fonts`, which the Android app library turns on and only its
+///   map-picture helper, which never plays, leaves off: every other build has
+///   the fallback fonts whatever its features
 ///   (docs/android.md#hd-map-previews), so an APK meets a desktop build.
 pub fn add_features(
     input: &mut Vec<u8>,
@@ -34,9 +34,7 @@ pub fn add_features(
                 && !name.starts_with("CARGO_FEATURE_TESTS_")
                 && !matches!(
                     name.as_str(),
-                    "CARGO_FEATURE_WASM_THREADS"
-                        | "CARGO_FEATURE_WASM_ENGINE"
-                        | "CARGO_FEATURE_UI_FONTS"
+                    "CARGO_FEATURE_WASM_THREADS" | "CARGO_FEATURE_UI_FONTS"
                 )
         })
         .collect();
@@ -120,24 +118,20 @@ fn the_thread_pool_and_the_test_groups_add_no_feature() {
     );
 }
 
-/// The Android app library names the Wasm engine and the fallback fonts that a
-/// desktop build always has, and adds what a desktop build of its other
-/// features does; its dev chord still counts.
+/// The Android app library names the fallback fonts that a desktop build
+/// always has, and adds what a desktop build of its other features does; its
+/// dev chord still counts.
 #[test]
-fn the_android_libraries_engine_and_fonts_add_no_feature() {
+fn the_android_librarys_fonts_add_no_feature() {
     let add = |variables: &[&str]| {
         let mut input = Vec::new();
         add_features(&mut input, variables.iter().map(|name| name.to_string()));
         input
     };
-    let android = add(&["CARGO_FEATURE_WASM_ENGINE", "CARGO_FEATURE_UI_FONTS"]);
+    let android = add(&["CARGO_FEATURE_UI_FONTS"]);
     assert_eq!(android, add(&[]));
     assert_ne!(
-        add(&[
-            "CARGO_FEATURE_WASM_ENGINE",
-            "CARGO_FEATURE_UI_FONTS",
-            "CARGO_FEATURE_DEV_OVERLAYS",
-        ]),
+        add(&["CARGO_FEATURE_UI_FONTS", "CARGO_FEATURE_DEV_OVERLAYS"]),
         android
     );
 }

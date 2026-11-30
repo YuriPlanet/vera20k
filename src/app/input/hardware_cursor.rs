@@ -241,12 +241,20 @@ fn prepare_image(
 }
 
 #[cfg(target_os = "macos")]
-fn make_image(_event_loop: Option<&ActiveEventLoop>, image: &OsCursorImage, backing: f64) -> Option<Image> {
+fn make_image(
+    _event_loop: Option<&ActiveEventLoop>,
+    image: &OsCursorImage,
+    backing: f64,
+) -> Option<Image> {
     Image::new(image, backing)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn make_image(event_loop: Option<&ActiveEventLoop>, image: &OsCursorImage, _backing: f64) -> Option<Image> {
+fn make_image(
+    event_loop: Option<&ActiveEventLoop>,
+    image: &OsCursorImage,
+    _backing: f64,
+) -> Option<Image> {
     let source = Image::from_rgba(
         image.rgba.clone(),
         image.width,

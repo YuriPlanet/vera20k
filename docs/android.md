@@ -18,7 +18,7 @@ Everything Android-specific lives in `android/`: it is both the
 | Path | What it is |
 |---|---|
 | `android/lib_main/` | The `vera20k-android` cdylib (`libvera20k_android.so`): `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity, the Wi-Fi binding and the map-picture start — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. `build.rs` links `-Wl,--wrap=pthread_create`, which raises the game's threads to an 8 MiB stack. |
-| `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` and `wasm-engine` off, so it neither embeds the fallback fonts nor carries Wasmtime, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
+| `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` off, so it does not embed the fallback fonts, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
 | `android/app/` | The only Gradle module: `VeraActivity`, `hasCode="true"`. |
 | `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker and reads the selected tree through Android's `ContentResolver`. |
 | `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths and atomic publication of the completed copy. Its filesystem tests run on the JVM. |
@@ -67,8 +67,7 @@ cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
   --profile shipping -p vera20k-android --no-default-features
 
 # 1b. The map-picture helper library, in a Cargo run of its own: in one with
-#     the game's library it would get that library's fallback fonts and Wasm
-#     engine, which are most of its size.
+#     the game's library it would get that library's 27 MB of fallback fonts.
 cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
   --profile shipping -p vera20k-mappic
 
@@ -151,22 +150,27 @@ therefore lives in a process of its own.
    window, and the process is killed when it finishes so the next picture starts
    from a clean map.
 4. The menus poll for the PNG (`app::map_picture::pictures::poll_helper`) and
-   drop the cached thumbnail when it lands. A helper that dies is timed out like
-   a desktop run, and the map is remembered as failed. While the request is in
-   flight the preview box says `VERA:MapPictureRendering` ("Rendering the HD map
-   picture..."), in the shell's yellow on a half-transparent plate.
+   drop the cached thumbnail when it lands. The helper deletes the request once
+   it holds its lock (`map_picture::take_request_file`), so one that ends
+   without a picture is noticed on the next poll
+   (`map_picture::helper_done_with_request`), and one that hangs is timed out
+   like a desktop run; either way the map is remembered as failed. A helper
+   still drawing when a match starts or HD Map Previews is unticked finishes in
+   its own process: the menus stop waiting for it, and the next helper starts
+   once it has ended. While the request is in flight the preview box says
+   `VERA:MapPictureRendering` ("Rendering the HD map picture..."), in the
+   shell's yellow on a half-transparent plate.
 
-The helper is a second copy of the client, so what it does not need is compiled
-out. Each piece is a Cargo feature only Android builds read: every other build
-has it whatever its features, and the game's library turns both on
-(`android/lib_main/Cargo.toml`). Neither enters the network build check.
+The helper is a second copy of the client, so it leaves out the Noto/Unifont
+fallback fonts (27.3 MB) with the `ui-fonts` feature; its start markers' digits
+come from retail GAME.FNT. Only Android builds read the feature: every other
+build has the fonts whatever its features, and the game's library turns it on
+(`android/lib_main/Cargo.toml`). It does not enter the network build check. The
+helper keeps the Wasm engine: the run loads a map's and a mod's Wasm modules
+as a match does, and cannot load such a map without them.
 
-| Feature | Off in the helper | Saves |
-|---|---|---|
-| `ui-fonts` | No Noto/Unifont fallback data; the loading screen's text still comes from retail GAME.FNT | 27.3 MB |
-| `wasm-engine` | `wasm-ext`'s `engine` feature off: `native_stub` answers module loads instead of Wasmtime; the hidden run loads no module | 12.2 MB |
-
-Measured on arm64 with `--profile fast`: `libvera20k_android.so` 118.11 MB,
+Measured on arm64 with `--profile fast`, with the helper then also leaving out
+the Wasm engine (12.2 MB): `libvera20k_android.so` 118.11 MB,
 `libvera20k_mappic.so` 77.00 MB, APK 149.32 MB. On the Pad 2 Pro the map list
 filled `MapPreviews` with pictures (`Wrote the 1152x352 picture of
 XTerritor.MAP in 6.3s`), the helper exited with `The map-picture helper

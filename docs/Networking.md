@@ -998,10 +998,10 @@ the package version and `VERA20K_NETWORK_BUILD` joined by `:`, must be equal. bu
 into `VERA20K_NETWORK_BUILD` the files under `src/` and `services/relay-protocol/src`, the
 manifests, `Cargo.lock` and `build.rs`, by path and content with CRLF line endings counted as
 LF, and every enabled Cargo feature but the test groups, the browser's thread pool
-(`wasm-threads`) and the Android app library's `wasm-engine` and `ui-fonts`, which do not
-change how the game plays (`network_build::add_features`): every other build has the Wasm
-engine and the fallback fonts whatever its features, and only the Android map-picture helper,
-which never plays, goes without ([Android](android.md#hd-map-previews)). One
+(`wasm-threads`) and the Android app library's `ui-fonts`, which do not change how the game
+plays (`network_build::add_features`): every other build has the fallback fonts whatever its
+features, and only the Android map-picture helper, which never plays, goes without
+([Android](android.md#hd-map-previews)). One
 commit built with the same features therefore matches on every platform, and any other
 difference keeps games apart: a default build (`dev-overlays`) never meets a
 `--no-default-features` release, APK or browser package, and a `--lan` browser package does
