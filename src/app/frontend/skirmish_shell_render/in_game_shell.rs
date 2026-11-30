@@ -889,23 +889,15 @@ pub(super) fn render_shell_frame(
             overlay.smooth_art,
         );
     }
-    for (draw, buffer) in texts.iter().zip(&text_buffers) {
-        if let Some((buffer, count)) = buffer.as_ref().filter(|_| window_raster.is_none()) {
-            let x = draw.scissor.x.min(shell_width);
-            let y = draw.scissor.y.min(shell_height);
-            let w = draw.scissor.w.min(shell_width - x);
-            let h = draw.scissor.h.min(shell_height - y);
-            if w == 0 || h == 0 {
-                continue;
-            }
-            pass.set_scissor_rect(x, y, w, h);
-            batch.draw_with_buffer_passthrough(
-                &mut pass,
-                renderer.bit_font.atlas(),
-                buffer,
-                *count,
-            );
-        }
+    if window_raster.is_none() {
+        crate::render::shell_text::draw_clipped(
+            &mut pass,
+            batch,
+            renderer.bit_font.atlas(),
+            &texts,
+            &text_buffers,
+            (shell_width, shell_height),
+        );
     }
     pass.set_scissor_rect(0, 0, shell_width, shell_height);
     if let (Some((buffer, count)), Some(atlas), None) =
@@ -919,23 +911,15 @@ pub(super) fn render_shell_frame(
             overlay.smooth_art,
         );
     }
-    for (draw, buffer) in overlay.texts.iter().zip(&overlay_text_buffers) {
-        if let Some((buffer, count)) = buffer.as_ref().filter(|_| window_raster.is_none()) {
-            let x = draw.scissor.x.min(shell_width);
-            let y = draw.scissor.y.min(shell_height);
-            let w = draw.scissor.w.min(shell_width - x);
-            let h = draw.scissor.h.min(shell_height - y);
-            if w == 0 || h == 0 {
-                continue;
-            }
-            pass.set_scissor_rect(x, y, w, h);
-            batch.draw_with_buffer_passthrough(
-                &mut pass,
-                renderer.bit_font.atlas(),
-                buffer,
-                *count,
-            );
-        }
+    if window_raster.is_none() {
+        crate::render::shell_text::draw_clipped(
+            &mut pass,
+            batch,
+            renderer.bit_font.atlas(),
+            &overlay.texts,
+            &overlay_text_buffers,
+            (shell_width, shell_height),
+        );
     }
     if let (Some(buffers), Some(atlas)) = (&zoom_buffers, control_atlas) {
         pass.set_scissor_rect(0, 0, shell_width, shell_height);
