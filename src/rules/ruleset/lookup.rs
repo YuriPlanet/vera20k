@@ -851,6 +851,16 @@ impl RuleSet {
         self.ares || self.builtin_emp
     }
 
+    /// At least one projected type requires an operator in this scenario.
+    #[inline]
+    pub fn operators_enabled(&self) -> bool {
+        self.builtin_operator
+    }
+
+    pub(crate) fn prism_forwarding_enabled(&self) -> bool {
+        self.ares || self.builtin_prism_forwarding
+    }
+
     /// Whether Phobos plays in this game: its Rules layers or map hold a key
     /// of a Phobos piece that runs in every build, or the build has the
     /// `phobos` feature (`rules::phobos_switch`). Sim and presentation read

@@ -420,7 +420,7 @@ impl crate::sim::world::Simulation {
         // Ares InfantryClass_UpdatePanic1004CC80 (hook5200B3): a
         // Deactivated infantryman only counts its fear down, even Fearless,
         // and takes none of the stance, refill or Scatter work.
-        if ares && actor.deactivated.is_offline() {
+        if actor.deactivated.is_offline() && self.uses_extended_deactivation(actor, rules) {
             if let Some(infantry) = self
                 .substrate
                 .entities

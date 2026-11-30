@@ -237,12 +237,12 @@ impl Simulation {
             return;
         }
         let owner = entity.owner();
-        if let Some(category) = self
-            .object_type(entity.type_ref(), rules)
-            .and_then(crate::sim::production::factory_category_for_building)
+        if let Some(kind) = self.entity_object_type(entity, rules)
+            && let Some(category) = crate::sim::production::factory_category_for_building(kind)
         {
+            let include_defenses = kind.driver_rules().requires_operator();
             crate::sim::production::update_factory_queue(
-                self, rules, owner, category, effects, false,
+                self, rules, owner, category, effects, include_defenses,
             );
         }
     }

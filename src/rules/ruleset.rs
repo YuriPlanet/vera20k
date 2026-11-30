@@ -977,6 +977,8 @@ pub struct RuleSet {
     builtin_generic_attach_effects: bool,
     /// A retained warhead has a nonzero EMP duration.
     builtin_emp: bool,
+    /// At least one projected TechnoType has a retained Operator requirement.
+    builtin_operator: bool,
     /// A building has explicitly enabled `Refinery.UseStorage`.
     builtin_tiberium_storage: bool,
     /// Whether Phobos plays in this game, decided once from its Rules

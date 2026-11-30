@@ -94,14 +94,11 @@ pub(in crate::app::input) enum AresDeactivatedAction {
     None,
 }
 
-/// Ares hooks at the head of each class What_Action over an object (Unit
-/// `0x73FD5A`, Infantry `0x51E440`, Aircraft `0x417CCB`, Building
-/// `0x447218`; Ares.dll `1004CF50`, `1004CC30`, `1004CB00`, `1004CB70`):
-/// a Deactivated `actor` answers `TechnoExt::GetDeactivatedAction @
-/// 10044AD0` alone, None when it is not Deactivated. Detonate over itself as
-/// the lone selection when its bomb may be set off ([`self_detonates`]),
-/// Select over an allied (`HouseClass::IsAlliedWith`) selectable object,
-/// else 0. None without Ares.
+/// P1 What_Action over an object for Unit 0x73FD5A -> 0x1004DBC0,
+/// Infantry 0x51E440 -> 0x1004D8A0, Aircraft 0x417CCB -> 0x1004D770,
+/// Building 0x447218 -> 0x1004D7E0 calls GetDeactivatedAction 0x100455B0.
+/// A lone selected actor may detonate its bomb. The other answers are
+/// Select for an allied selectable object and 0 for any other target.
 pub(in crate::app::input) fn ares_deactivated_action(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
@@ -109,13 +106,10 @@ pub(in crate::app::input) fn ares_deactivated_action(
     actor: u64,
     target: u64,
 ) -> Option<AresDeactivatedAction> {
-    if !rules.ares() {
-        return None;
-    }
     let actor = sim
         .entities()
         .get(actor)
-        .filter(|actor| actor.deactivated.is_offline())?;
+        .filter(|actor| sim.deactivation_blocks_manual_input(actor, rules))?;
     Some(if self_detonates(sim, rules, selected, target) {
         AresDeactivatedAction::Detonate
     } else if sim.entities().get(target).is_some_and(|target| {
@@ -135,7 +129,6 @@ pub(in crate::app::input) fn ares_deactivated_action(
 /// `0x00692655`), which is [`ares_deactivated_action`] over an object and 0
 /// over a Cell (`Simulation::cell_move_action`). Detonate is the caller's;
 /// the other two reach [`left_release`], so no object receives an order.
-/// None without Ares.
 pub(super) fn ares_deactivated_selection_click(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
@@ -144,7 +137,7 @@ pub(super) fn ares_deactivated_selection_click(
     cell: (u16, u16),
 ) -> Option<Result<LeftRelease, u64>> {
     use crate::app::input::cursor::ActionDistanceTarget;
-    if !rules.ares() {
+    if !rules.ares() && !rules.operators_enabled() {
         return None;
     }
     let target = hover.map_or(ActionDistanceTarget::CellCentre(cell.0, cell.1), |target| {
@@ -160,7 +153,7 @@ pub(super) fn ares_deactivated_selection_click(
         return sim
             .entities()
             .get(best)
-            .is_some_and(|best| best.deactivated.is_offline())
+            .is_some_and(|best| sim.deactivation_blocks_manual_input(best, rules))
             .then_some(Ok(LeftRelease::Nothing));
     };
     Some(
@@ -222,15 +215,12 @@ pub(in crate::app::input) fn self_click_command(
     {
         return None;
     }
-    // Ares hooks 0x73FD5A, 0x51E440, 0x417CCB and 0x447218 answer a
-    // Deactivated object's What_Action over itself with GetDeactivatedAction
-    // 10044AD0 (Detonate or Select), never Self, so it neither deploys nor
-    // repacks.
-    if rules.ares()
-        && sim
-            .entities()
-            .get(target.stable_id)
-            .is_some_and(|entity| entity.deactivated.is_offline())
+    // The same What_Action prefix returns Detonate or Select over itself,
+    // before the Self action which would deploy or repack this object.
+    if sim
+        .entities()
+        .get(target.stable_id)
+        .is_some_and(|entity| sim.deactivation_blocks_manual_input(entity, rules))
     {
         return None;
     }

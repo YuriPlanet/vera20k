@@ -920,8 +920,8 @@ pub fn ready_object_factory(
     };
     let power = if rules.ares_form() {
         FactoryPower::Online
-    } else if rules.toggle_power_allowed() {
-        FactoryPower::ManualSwitch
+    } else if rules.toggle_power_allowed() || rules.operators_enabled() {
+        FactoryPower::BuiltinReady
     } else {
         FactoryPower::Any
     };
@@ -971,7 +971,7 @@ pub fn find_factory(
 enum FactoryPower {
     Any,
     Online,
-    ManualSwitch,
+    BuiltinReady,
 }
 
 impl FactoryPower {
@@ -1165,10 +1165,14 @@ fn scan_factories<'a>(
             }
             //10020E73..10020E92 preserves offline availability separately
             // from an earlier online candidate; it cannot downgrade one.
-            if (ares
-                && require_online
+            let operator_offline = building_type.driver_rules().requires_operator()
+                && building.deactivated.is_offline();
+            if (ares && require_online
                 && (!building.building_online() || building.deactivated.is_offline()))
-                || (power == FactoryPower::ManualSwitch && building.ares_toggled_off())
+                || (power != FactoryPower::Any && operator_offline)
+                || (power == FactoryPower::BuiltinReady
+                    && rules.toggle_power_allowed()
+                    && building.ares_toggled_off())
             {
                 if !matches!(
                     candidate,

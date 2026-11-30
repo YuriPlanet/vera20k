@@ -402,3 +402,19 @@ fn built_at_overrides_explicit_only_and_an_offline_tail_does_not_hide_an_online_
         FactorySearch::Online(1)
     );
 }
+
+/// P1 FindFactory 0x5F7900 -> 0x10042580 -> 0x100217C0; the online
+/// query reads the factory's Deactivated latch at 0x10021905.
+#[test]
+fn builtin_operator_disables_online_search_without_losing_the_factory() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let (mut sim, rules, owner) = fixture("Operator=_ANY_", "", 1);
+    assert!(!rules.ares());
+    factory(&mut sim, &rules, 1, "YARD");
+    let target = rules.object("TARGET").unwrap();
+    assert_eq!(find_factory(&sim, &rules, owner, target, true, true, false), Some(1));
+    sim.techno_deactivate(1, &rules, &mut crate::sim::world::FrameEffects::default());
+    assert!(sim.entities().get(1).unwrap().building_online());
+    assert_eq!(find_factory(&sim, &rules, owner, target, true, true, false), None);
+    assert_eq!(find_factory(&sim, &rules, owner, target, true, false, false), Some(1));
+}

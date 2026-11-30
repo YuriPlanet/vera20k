@@ -520,10 +520,15 @@ fn eject_head_passenger(
                 passenger.passenger_role_mut().clear_transporter();
             }
             sim.queue_order_mission(pax_id, MissionType::Move, rules);
-            // Ares UnitClass_Mi_Unload_Decactivated1004CF80 (hook73DBF9): a
-            // Deactivated passenger's locomotor is powered off, and an
-            // unpowered one only reaches its placement cell.
-            let dest = if rules.ares_form() {
+            // P1 0x73DBF9 -> 0x1004DBF0 replays the destination setter.
+            // It powers off a Deactivated passenger's locomotor first, and
+            // substitutes the placement cell if the locomotor is unpowered.
+            let dest = if sim
+                .substrate
+                .entities
+                .get(pax_id)
+                .is_some_and(|passenger| sim.uses_extended_deactivation(passenger, rules))
+            {
                 if sim
                     .substrate
                     .entities

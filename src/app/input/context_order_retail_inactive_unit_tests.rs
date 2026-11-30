@@ -280,7 +280,7 @@ fn ares_deactivated_robot_tank_only_selects_and_takes_no_click() {
         sim.cell_move_action(viewer, robot, (18, 18), query, rules),
         Ok(crate::sim::world::MoveAction::None)
     );
-    assert!(sim.click_order_receivers(&[robot, own], true) == [own]);
+    assert!(sim.click_order_receivers(&[robot, own], rules) == [own]);
 }
 
 /// SelectBestObjectForAction (0x005353D0) ranks an EMPed object 1 (vt+0x37C),
@@ -328,6 +328,47 @@ fn ares_deactivated_cursor_owner_decides_the_release_for_the_selection() {
         .unwrap()
         .set_emp_remaining_for_test(30);
     assert_eq!(release(&sim, None), None, "the engineer owns the cursor");
+}
+
+/// P1 0x73FD5A -> 0x1004DBC0 and 0x4D74EC -> 0x1004D830 both
+/// consume the offline byte of an unstaffed Operator in the retail scene.
+#[test]
+fn builtin_operator_blocks_object_cursor_and_click_after_its_ai_turn() {
+    use crate::app::types::HoverTargetKind::{EnemyUnit, FriendlyUnit};
+    use crate::rules::ini_parser::IniFile;
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let patch = IniFile::from_str("[MTNK]\nOperator=E1\nPassengers=1\nSizeLimit=1\n");
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
+        "Hills.mmx", &patch,
+    ) else {
+        return;
+    };
+    let rules = &retail.rules;
+    assert!(!rules.ares());
+    let registry = rules.overlay_registry();
+    let mut sim = arena(rules);
+    sim.spawn_object("GAPOWR", "Americans", 5, 5, 0, rules).unwrap();
+    sim.spawn_object("NAPOWR", "Russians", 24, 24, 0, rules).unwrap();
+    let tank = sim.spawn_object("MTNK", "Americans", 16, 16, 0, rules).unwrap();
+    let enemy = sim.spawn_object("E1", "Russians", 17, 16, 0, rules).unwrap();
+    let ally = sim.spawn_object("E1", "Americans", 16, 17, 0, rules).unwrap();
+    let hover_ally = HoverTargetKindWithId { kind: FriendlyUnit, stable_id: ally };
+    let enemy_cursor = |sim: &Simulation| {
+        hover_cursor(sim, rules, registry, tank, enemy, EnemyUnit, OrderModifier::ForceFire)
+    };
+    assert_ne!(enemy_cursor(&sim), Some(CursorId::Default));
+    sim.advance_tick(&[], Some(rules), None, Some(registry), 67);
+    assert!(sim.entities().get(tank).unwrap().deactivated.is_offline());
+    assert_eq!(enemy_cursor(&sim), Some(CursorId::Default));
+    assert_eq!(
+        hover_cursor(&sim, rules, registry, tank, ally, FriendlyUnit, OrderModifier::Normal),
+        Some(CursorId::Select)
+    );
+    assert_eq!(
+        ares_deactivated_selection_click(&sim, rules, &[tank], Some(&hover_ally), (16, 17)),
+        Some(Ok(LeftRelease::Select))
+    );
 }
 
 /// A tank being warped out (Temporal, vt+0x1D4) answers 0 over an enemy

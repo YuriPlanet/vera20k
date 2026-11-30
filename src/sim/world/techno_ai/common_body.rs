@@ -529,10 +529,9 @@ pub(super) fn techno_common_steps(
     // phase and the animation check for every AttachEffect on this object.
     #[cfg(feature = "phobos")]
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
-    if rules.ares() {
-        sim.update_ares_operator_operability(id, rules, effects);
-    }
-    if rules.emp_enabled() {
+    let operator_managed = rules.operators_enabled()
+        && sim.update_ares_operator_operability(id, rules, effects);
+    if rules.emp_enabled() && !operator_managed {
         // Installed6F9E50 ->1004B320 owns delayed Building reactivation before
         //the stock head. EMP expiry itself must not invent a future-power sweep.
         sim.update_ares_emp_operability(id, rules, effects);
@@ -540,6 +539,7 @@ pub(super) fn techno_common_steps(
     // Ares1004B320 stops a deactivated Unit's driving. A configured EMP
     // victim can also reach this slot when the rest of Ares is off.
     if rules.ares()
+        || operator_managed
         || (rules.emp_enabled()
             && sim
                 .substrate

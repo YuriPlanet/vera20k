@@ -534,21 +534,19 @@ impl Simulation {
     /// queues the mission and sets the target, which the next frozen AI frame
     /// drops (`Simulation::temporal_ai_prologue`); the queued mission waits.
     ///
-    /// With `ares` a Deactivated (`+0x1C8`) object is refused as well: Foot
-    /// ClickedAction_Object and _Cell (hooks `0x004D74EC`, `0x004D7D58`;
-    /// Ares.dll `1004CBC0`, `1004CBA0`), Building Active_Click_With_Cell
-    /// (`0x004436F7`, `1004CB30`) and Building ClickedAction_Object's
-    /// Deactivated arm (`0x00443414`, `10016F60`), which consumes the click.
-    /// The one action they let through, Detonate, is sent by the self-click
-    /// producer, which reads the whole selection.
-    /// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
-    pub fn click_order_receivers(&self, selection: &[u64], ares: bool) -> Vec<u64> {
+    /// P1 also refuses a Deactivated (`+0x1C8`) receiver in Foot's object
+    /// `0x4D74EC -> 0x1004D830` and cell `0x4D7D58 -> 0x1004D810`
+    /// clicks, and Building's object `0x443414 -> 0x10017610` and cell
+    /// `0x4436F7 -> 0x1004D7A0` clicks. Detonate passes their gate through
+    /// the self-click producer, which reads the whole selection.
+    pub fn click_order_receivers(&self, selection: &[u64], rules: &RuleSet) -> Vec<u64> {
         selection
             .iter()
             .copied()
             .filter(|&id| {
                 !self.substrate.entities.get(id).is_some_and(|entity| {
-                    entity.berserk.is_active() || (ares && entity.deactivated.is_offline())
+                    entity.berserk.is_active()
+                        || self.deactivation_blocks_manual_input(entity, rules)
                 })
             })
             .collect()
@@ -783,8 +781,7 @@ impl Simulation {
     /// key is held, when the Verses of the weapon it would pick is above 0
     /// for the target's armor (`0x0051E739`). Infantry ClickedAction
     /// (`0x0051F190`) turns Heal into Attack. None goes on with the stock
-    /// rows; the infantryman itself takes the stock self arm at `0x0051E748`,
-    /// which VERA does not port.
+    /// rows; the infantryman itself takes the self arm at `0x0051E748`.
     pub fn ares_infantry_heal_action(
         &self,
         actor_id: u64,

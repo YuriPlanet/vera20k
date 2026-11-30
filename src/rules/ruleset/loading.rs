@@ -263,6 +263,7 @@ impl RuleSet {
         }
         for (category, name, driver) in processed.driver_states() {
             if let Some(handle) = rules.object_category_index.get(category, name) {
+                rules.builtin_operator |= driver.requires_operator();
                 rules.object_list[handle.0 as usize].bind_driver_rules(driver);
             }
         }
@@ -2111,6 +2112,7 @@ impl RuleSet {
             builtin_attach_effects: false,
             builtin_generic_attach_effects: false,
             builtin_emp: false,
+            builtin_operator: false,
             builtin_tiberium_storage: false,
             phobos: false,
             reads_ares_way: false,

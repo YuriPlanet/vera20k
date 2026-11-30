@@ -279,7 +279,7 @@ pub(crate) fn try_queue_context_order(
         // `CurrentObjects`: DetermineAction and the gates that read the
         // selection's size see every selected object. Orders go only to the
         // objects whose ClickedAction can still send one.
-        let selected_ids = sim.click_order_receivers(&current_objects, resources.rules.ares());
+        let selected_ids = sim.click_order_receivers(&current_objects, &resources.rules);
 
         let mut selected_units: Vec<u64> = Vec::new();
 
@@ -300,6 +300,13 @@ pub(crate) fn try_queue_context_order(
             .filter(|_| modifier == OrderModifier::Shift && !selected_ids.is_empty())
             .and_then(|(object, target)| {
                 let owner = cursor_owner(sim, &resources.rules, &current_objects, object)?;
+                // The class's P1 Deactivated What_Action prefix wins before
+                // the stock Shift key row, even in a mixed selection.
+                if sim.entities().get(owner).is_some_and(|actor| {
+                    sim.deactivation_blocks_manual_input(actor, &resources.rules)
+                }) {
+                    return None;
+                }
                 object_key_action_with(
                     sim,
                     &control,

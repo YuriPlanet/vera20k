@@ -616,11 +616,10 @@ impl crate::sim::world::Simulation {
         {
             return Ok(false);
         }
-        // Ares 3.0 TeleportLocomotionClass_ILocomotion_MoveTo_Deactivated
-        // (1005D3E0, hook 0x71810D), first: a deactivated owner, or one whose
-        // locomotor is powered off, refuses too. Then the owner's vt+0x37C
-        // (`0x0071810D`), its vt+0x380 and the warp bytes.
-        let ares_refuses = rules.ares_form()
+        // P1 0x71810D -> 0x1005E1B0 rejects a deactivated owner or an
+        // unpowered locomotor at 0x71820F. The admitted path still checks
+        // the owner's vt+0x37C and vt+0x380 and the warp bytes.
+        let ares_refuses = self.uses_extended_deactivation(actor, rules)
             && (actor.deactivated.is_offline()
                 || !actor
                     .locomotor

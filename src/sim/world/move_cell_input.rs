@@ -150,11 +150,10 @@ impl Simulation {
             .entities
             .get(id)
             .ok_or("What_Action receiver disappeared")?;
-        // Ares hooks at the head of each class What_Action over a Cell (Unit
-        // `0x007404B9`, Infantry `0x0051F808`, Aircraft `0x00417F83`, Building
-        // `0x00447548`; Ares.dll `1004CF30`, `1004CC10`, `1004CAE0`,
-        // `1004CB50`): a Deactivated (`+0x1C8`) object answers 0.
-        if rules.ares() && entity.deactivated.is_offline() {
+        // P1 What_Action over a Cell answers 0 if +0x1C8 is set:
+        // Unit 0x7404B9 -> 0x1004DBA0, Infantry 0x51F808 -> 0x1004D880,
+        // Aircraft 0x417F83 -> 0x1004D750, Building 0x447548 -> 0x1004D7C0.
+        if self.deactivation_blocks_manual_input(entity, rules) {
             return Ok(MoveAction::None);
         }
         if entity.category() == EntityCategory::Structure {

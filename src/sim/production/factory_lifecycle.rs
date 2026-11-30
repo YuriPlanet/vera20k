@@ -1081,13 +1081,13 @@ pub(in crate::sim) fn update_factory_queue(
     owner: InternedId,
     category: ProductionCategory,
     effects: &mut FrameEffects<'_>,
-    manual_power_change: bool,
+    include_defenses: bool,
 ) {
     // Ares 3.0p1 HouseClass_Update_Factories_Queues
     // (0x00509140 -> 0x10025C20) first refreshes BuildCat::Combat alongside
-    // BuildingType/DontCare. Built-in manual power transitions follow both
-    // queues while ordinary construction-yard changes keep their stock path.
-    if (rules.ares_form() || manual_power_change) && category == ProductionCategory::Building {
+    // BuildingType/DontCare. Manual power and Operator transitions also
+    // refresh both queues when configured independently of Ares.
+    if (rules.ares_form() || include_defenses) && category == ProductionCategory::Building {
         update_factory_queue(
             sim,
             rules,

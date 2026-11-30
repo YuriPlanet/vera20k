@@ -345,7 +345,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">476 项 · 476 项已核</span>
+<span class="category-count">477 项 · 477 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -826,13 +826,14 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-043"><code>[AircraftType]</code>：SHP 飞机的坠毁</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-not-supported-006"><code>[InfantryType]</code>：自定义死亡动画与产生的步兵</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-not-supported-030"><code>[TechnoType]</code>：自定义受伤粒子列表</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-058"><code>[TechnoType]</code>：操作者</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">20 项 · 20 项已核</span>
+<span class="category-count">19 项 · 19 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -845,7 +846,6 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-022"><code>[Side]</code>：侧栏文字颜色</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-028">疯狂伊文进入回收厂</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-038"><code>[Weapon]</code>：手动引爆伊文炸弹</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-058"><code>[TechnoType]</code>：操作者</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-061"><code>[TechnoType]</code>：变形后的状态</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-062"><code>[Weapon]</code>：超空间监狱与 <code>Abductor</code></a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-063"><code>[BuildingType]</code>：光棱塔递光辅助武器</a></li>
@@ -1409,7 +1409,7 @@
 <summary>操作者</summary>
 <ul>
 <li><code>[TechnoType]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-031"><code>Operator</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：操作者与超武供给）</li>
-<li><code>[TechnoType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-058"><code>Operator</code></a>（<span class="status-label kind-partial">部分实现</span>：[TechnoType]：操作者）</li>
+<li><code>[TechnoType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-058"><code>Operator</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[TechnoType]：操作者）</li>
 <li class="index-reference"><code>[BuildingType]►</code><a href="#ares-entry-partially-supported-058"><code>InfantryAbsorb=yes</code></a>（<span class="reference-label">关联条件</span>：[TechnoType]：操作者）</li>
 <li class="index-reference"><code>[BuildingType]►</code><a href="#ares-entry-partially-supported-058"><code>UnitAbsorb=yes</code></a>（<span class="reference-label">关联条件</span>：[TechnoType]：操作者）</li>
 </ul>
@@ -16339,6 +16339,31 @@ RadialIndicatorRadius=6
 及<a href="../../src/sim/particles/spawn.rs">粒子生成处理</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-partially-supported-058"></a></p>
+<h3 id="technotype-59" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[TechnoType]</code>：操作者</h3>
+<p><strong><code>[TechnoType]►Operator=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> Operator 从 <code>0x1003EFFB</code> 至 <code>0x1003F005</code> 读取。Techno 更新钩 <code>0x006F9E50</code> 到 <code>0x1004BF80</code>，对自身格的正常在线建筑，<code>0x1004C0AA</code> 至 <code>0x1004C0E2</code> 继续进入 <code>0x1004C121</code> 的 IsOperated <code>0x10045FB0</code>。缺员时 <code>0x1004C138</code> 到 Deactivate，<code>0x1004DA97</code> 置 +<code>0x1C8</code>。普通建筑 CanFire 由 <code>0x00447FD4</code> 进入 <code>0x006FC0B0</code>，<code>0x006FC117</code> 至 <code>0x006FC11F</code> 用这字节拒绝开火。</p>
+<p><strong>VERA 现状</strong> 配置 Operator 的对象默认使用同一套停用与恢复流程。在线建筑缺员时拒绝开火和工厂、超武供给，补齐乘员后按供电及 EMP 条件恢复。移动对象的鼠标动作、接令、卸载和超时空移动均读取实际停用状态。</p>
+<p>对应源码 <a href="../../src/sim/powered_unit.rs" title="src/sim/powered_unit.rs">powered_unit.rs 第 396 行</a> · <a href="../../src/sim/combat/fire_error_world.rs" title="src/sim/combat/fire_error_world.rs">fire_error_world.rs 第 280 行</a> · <a href="../../src/sim/combat/fire_error.rs" title="src/sim/combat/fire_error.rs">fire_error.rs 第 947 行</a> · <a href="../../src/sim/vehicle_theft.rs" title="src/sim/vehicle_theft.rs">vehicle_theft.rs 第 460 行</a> · <a href="../../src/sim/world/techno_ai/ares_prism_forwarding.rs" title="src/sim/world/techno_ai/ares_prism_forwarding.rs">ares_prism_forwarding.rs 第 600 行</a> · <a href="../../src/sim/superweapon/mod.rs" title="src/sim/superweapon/mod.rs">mod.rs 第 2678 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[TechnoType]►Operator=</code></strong>（步兵或载具类型列表，或 <code>_ANY_</code>；默认无）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>Operator</code> 键址引用 <code>0x1003EFFB</code>，读取调用 <code>0x1003F005</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p>对象需要搭载指定操作者才能正常工作。需设置 <code>Passengers=1</code> 或更高、<code>SizeLimit=1</code> 或更高；建筑还需设置 <code>InfantryAbsorb=yes</code> 或 <code>UnitAbsorb=yes</code>。缺少操作者的建筑不能开火，但发电、生产、超武、反部署和雷达等其他功能不受影响。说明书建议不要让 AI 建造需要操作者的单位。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>操作者登载时，载具或建筑的剩余容量须足够，操作者的 <code>Size</code> 也不能超过 <code>SizeLimit</code>。
+VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判定没有检查操作者；
+光棱塔递光和超武供给会检查操作者。
+见<a href="https://ares-developers.github.io/Ares-docs/new/operator.html">官方操作者说明</a>、
+<a href="../../src/sim/powered_unit.rs">操作者更新</a>、<a href="../../src/sim/combat/fire_error_world.rs">开火判定</a>
+和<a href="../../src/sim/world/techno_ai/ares_prism_forwarding.rs">光棱塔递光</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-partially-supported-024"></a></p>
@@ -16666,31 +16691,6 @@ VERA 直接使用指定色盘的颜色，
 <p>VERA 支持对步兵和载具执行此操作：单独选中带炸弹的对象，再点击该对象自身。不能通过点选建筑或飞机手动引爆其身上的炸弹。
 见<a href="https://ares-developers.github.io/Ares-docs/new/weapons/ivanbombs.html">官方炸弹说明</a>
 及<a href="../../src/app/input/context_order/self_click.rs">点选自身的处理</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-partially-supported-058"></a></p>
-<h3 id="technotype-59" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[TechnoType]</code>：操作者</h3>
-<p><strong><code>[TechnoType]►Operator=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> Operator 从 <code>0x1003EFFB</code> 至 <code>0x1003F005</code> 读取。Techno 更新钩 <code>0x006F9E50</code> 到 <code>0x1004BF80</code>，对自身格的正常在线建筑，<code>0x1004C0AA</code> 至 <code>0x1004C0E2</code> 继续进入 <code>0x1004C121</code> 的 IsOperated <code>0x10045FB0</code>。缺员时 <code>0x1004C138</code> 到 Deactivate，<code>0x1004DA97</code> 置 +<code>0x1C8</code>。普通建筑 CanFire 由 <code>0x00447FD4</code> 进入 <code>0x006FC0B0</code>，<code>0x006FC117</code> 至 <code>0x006FC11F</code> 用这字节拒绝开火。</p>
-<p><strong>VERA现状</strong> VERA 普通发射也消费停用位，但当前 Operator 更新主动排除建筑，只会因缺员停用可移动对象。光棱转发与超武供给有其独立的操作者检查。</p>
-<p>对应源码 <a href="../../src/sim/powered_unit.rs" title="src/sim/powered_unit.rs">powered_unit.rs 第 396 行</a> · <a href="../../src/sim/combat/fire_error_world.rs" title="src/sim/combat/fire_error_world.rs">fire_error_world.rs 第 280 行</a> · <a href="../../src/sim/combat/fire_error.rs" title="src/sim/combat/fire_error.rs">fire_error.rs 第 947 行</a> · <a href="../../src/sim/vehicle_theft.rs" title="src/sim/vehicle_theft.rs">vehicle_theft.rs 第 460 行</a> · <a href="../../src/sim/world/techno_ai/ares_prism_forwarding.rs" title="src/sim/world/techno_ai/ares_prism_forwarding.rs">ares_prism_forwarding.rs 第 600 行</a> · <a href="../../src/sim/superweapon/mod.rs" title="src/sim/superweapon/mod.rs">mod.rs 第 2678 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[TechnoType]►Operator=</code></strong>（步兵或载具类型列表，或 <code>_ANY_</code>；默认无）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>Operator</code> 键址引用 <code>0x1003EFFB</code>，读取调用 <code>0x1003F005</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p>对象需要搭载指定操作者才能正常工作。需设置 <code>Passengers=1</code> 或更高、<code>SizeLimit=1</code> 或更高；建筑还需设置 <code>InfantryAbsorb=yes</code> 或 <code>UnitAbsorb=yes</code>。缺少操作者的建筑不能开火，但发电、生产、超武、反部署和雷达等其他功能不受影响。说明书建议不要让 AI 建造需要操作者的单位。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>操作者登载时，载具或建筑的剩余容量须足够，操作者的 <code>Size</code> 也不能超过 <code>SizeLimit</code>。
-VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判定没有检查操作者；
-光棱塔递光和超武供给会检查操作者。
-见<a href="https://ares-developers.github.io/Ares-docs/new/operator.html">官方操作者说明</a>、
-<a href="../../src/sim/powered_unit.rs">操作者更新</a>、<a href="../../src/sim/combat/fire_error_world.rs">开火判定</a>
-和<a href="../../src/sim/world/techno_ai/ares_prism_forwarding.rs">光棱塔递光</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-partially-supported-061"></a></p>
