@@ -17,6 +17,7 @@ use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::particles::spawn::spawn_effect_particle_system;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
@@ -246,7 +247,23 @@ fn retail_birth_fields_match_native_exact_flh() {
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(initial_id));
         let stable_before = sim.next_stable_object_id();
         electric_bolt::fired(
-            &mut sim,
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.main_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_outputs,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.effect_anims,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            sim.session.binary_frame(),
             &rules,
             source,
             TargetKind::Entity(target),
@@ -355,7 +372,21 @@ fn direct_bolt_uses_explicit_weapon_source_and_existing_rng_constructor() {
     let expected = &row["bolts"][0];
     let from = coord(&expected["source"]);
     electric_bolt::create(
-        &mut sim,
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.main_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.effect_anims,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        sim.session.binary_frame(),
         &rules,
         source,
         crate::sim::projectile::ProjectileTarget::Entity(target),
@@ -1044,7 +1075,23 @@ fn a_tesla_tank_bolt_names_its_firer_and_follows_its_flh() {
         .spawn_object("MTNK", "Americans", 13, 10, 0, &rules)
         .expect("MTNK spawns");
     electric_bolt::fired(
-        &mut sim,
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.main_rng,
+        &mut sim.native_unique_ids,
+        &sim.house_alliances,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.effect_anims,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        sim.session.binary_frame(),
         &rules,
         tank,
         TargetKind::Entity(target),
@@ -1147,7 +1194,23 @@ fn a_match_presents_the_retail_bolt_sparks_but_not_a_spark_with_a_warhead() {
             .unwrap();
         let unique = next_native_runtime_id(&mut sim.native_unique_ids);
         electric_bolt::fired(
-            &mut sim,
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.main_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_outputs,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.effect_anims,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            sim.session.binary_frame(),
             rules,
             tank,
             TargetKind::Entity(target),
@@ -1199,7 +1262,19 @@ fn a_presentation_spark_changes_no_state_hash_and_takes_no_scenario_draw() {
         sim
     };
     let (mut sparked, mut plain) = (world(), world());
-    sparked.spawn_effect_particle_system(
+    spawn_effect_particle_system(
+        &mut sparked.substrate,
+        &sparked.interner,
+        &mut sparked.terrain_objects,
+        &mut sparked.native_unique_ids,
+        &mut sparked.lifecycle_test_events,
+        &mut sparked.projectiles,
+        &mut sparked.waves,
+        &sparked.effect_anims,
+        sparked.resolved_terrain.as_ref(),
+        &sparked.shared_cell_dummy,
+        sparked.smudge_grid.as_ref(),
+        &mut sparked.alpha_shapes,
         rules.ps_type_id_by_name("SparkSys").unwrap(),
         glam::IVec3::new(13 * 256 + 128, 10 * 256 + 128, 0),
         None,
@@ -1262,7 +1337,21 @@ fn ares_bolt_keys_choose_colors_and_spark_system() {
         sim.lifecycle_outputs.clear_for_test();
         let before = sim.particle_systems().len();
         electric_bolt::create(
-            &mut sim,
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.main_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_outputs,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.effect_anims,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            sim.session.binary_frame(),
             &rules,
             source,
             crate::sim::projectile::ProjectileTarget::Entity(target),

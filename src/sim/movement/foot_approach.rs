@@ -29,6 +29,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::estimate_zone_cost;
 use crate::sim::movement::ground_pose::object_distance_to;
@@ -40,11 +41,17 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::owner_is_human;
 use crate::util::direction::cell_delta_unchecked;
@@ -1076,8 +1083,28 @@ impl Simulation {
                     continue;
                 }
                 let mut candidate = radial;
-                let mut admitted =
-                    self.approach_admits(id, candidate, close_range, rules, registry)?;
+                let mut admitted = approach_admits(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.houses,
+                    &mut self.zone_grid,
+                    &mut self.path_grid,
+                    &self.structure_navigation_cells,
+                    &mut self.resolved_terrain,
+                    &mut self.overlay_grid,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    id,
+                    candidate,
+                    close_range,
+                    rules,
+                    registry,
+                )?;
                 //4D642D..6437: an infantryman goes on to the next candidate
                 // without the neighbour walk.
                 if !admitted && category != EntityCategory::Infantry {
@@ -1104,7 +1131,22 @@ impl Simulation {
                             close_range.then_some(own),
                             rules,
                             registry,
-                        )? && self.approach_admits(
+                        )? && approach_admits(
+                            self.playfield_bounds(),
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &self.fog,
+                            &mut self.lifecycle_test_events,
+                            &mut self.houses,
+                            &mut self.zone_grid,
+                            &mut self.path_grid,
+                            &self.structure_navigation_cells,
+                            &mut self.resolved_terrain,
+                            &mut self.overlay_grid,
+                            &mut self.power_states,
+                            &self.trigger_runtime,
                             id,
                             candidate,
                             close_range,
@@ -1483,57 +1525,88 @@ fn approach_accepts(
         }))
 }
 
-impl Simulation {
-    /// [`Self::approach_cell_is_clear`] for an Approach candidate. A
-    /// CloseRange= mover is picked up around it: Mark(UP) and Mark(DOWN)
-    /// (vt+0x124(0) and vt+0x124(1), `0x004D62C0..0x004D637D` and
-    /// `0x004D6586..0x004D664D`).
-    fn approach_admits(
-        &mut self,
-        id: u64,
-        candidate: (i16, i16),
-        close_range: bool,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Result<bool, String> {
-        if close_range {
-            foot_mark_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
-                id,
-                rules,
-                registry,
-            );
-        }
-        let cells = NativeCellQuery::canonical(
-            self.resolved_terrain
-                .as_ref()
-                .ok_or("Approach requires map cells")?,
-        );
-        let clear = approach_cell_is_clear(
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.interner,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+/// [`Self::approach_cell_is_clear`] for an Approach candidate. A
+/// CloseRange= mover is picked up around it: Mark(UP) and Mark(DOWN)
+/// (vt+0x124(0) and vt+0x124(1), `0x004D62C0..0x004D637D` and
+/// `0x004D6586..0x004D664D`).
+fn approach_admits(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    candidate: (i16, i16),
+    close_range: bool,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<bool, String> {
+    if close_range {
+        foot_mark_remove(
+            playfield_bounds,
+            &mut *substrate,
+            interner,
+            &mut *lifecycle_test_events,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            structure_navigation_cells,
+            &mut *resolved_terrain,
+            &mut *overlay_grid,
             id,
-            candidate,
             rules,
-            &cells,
+            registry,
         );
-        if close_range {
-            self.foot_mark_put(id, rules, registry);
-        }
-        clear
     }
+    let cells = NativeCellQuery::canonical(
+        resolved_terrain
+            .as_ref()
+            .ok_or("Approach requires map cells")?,
+    );
+    let clear = approach_cell_is_clear(
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        interner,
+        zone_grid_slot.as_ref(),
+        resolved_terrain.as_ref(),
+        overlay_grid.as_ref(),
+        id,
+        candidate,
+        rules,
+        &cells,
+    );
+    if close_range {
+        foot_mark_put(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            power_states,
+            triggers,
+            id,
+            rules,
+            registry,
+        );
+    }
+    clear
 }
 
 fn approach_cell_is_clear(

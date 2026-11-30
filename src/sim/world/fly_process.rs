@@ -47,6 +47,7 @@ use crate::sim::hunter_seeker::ares_hunter_seeker_update_target;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::movement::coord_cell;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose;
 use crate::sim::rng::SimRng;
@@ -531,7 +532,26 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())
         {
-            self.foot_mark_put(id, rules, registry);
+            foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                registry,
+            );
         }
     }
 }

@@ -9,6 +9,7 @@ use super::{GattlingState, UnitFireOutcome};
 use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::gattling::gattling_stop_sale_loop;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::rng::SimRng;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -725,8 +726,27 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
     let arrival = crate::sim::movement::ground_pose::position_world_coord(
         &spin.sim.substrate.entities.get(hover).unwrap().position,
     );
-    spin.sim
-        .foot_set_location_marked(spin.tank, arrival, &spin.rules, None);
+    foot_set_location_marked(
+        spin.sim.playfield_bounds(),
+        spin.sim.object_placement_scope_depth(),
+        &mut spin.sim.substrate,
+        &spin.sim.interner,
+        &spin.sim.session,
+        &spin.sim.fog,
+        &mut spin.sim.lifecycle_test_events,
+        &mut spin.sim.houses,
+        &mut spin.sim.zone_grid,
+        &mut spin.sim.path_grid,
+        &spin.sim.structure_navigation_cells,
+        &mut spin.sim.resolved_terrain,
+        &mut spin.sim.overlay_grid,
+        &mut spin.sim.power_states,
+        &spin.sim.trigger_runtime,
+        spin.tank,
+        arrival,
+        &spin.rules,
+        None,
+    );
     {
         let tank = spin.sim.substrate.entities.get_mut(spin.tank).unwrap();
         tank.gattling = GattlingState::from_fields(2, 600, true);

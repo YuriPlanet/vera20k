@@ -2,14 +2,29 @@
 //! walk_step owns the paid numeric approach; this owner supplies synchronous
 //! Mark/PerCell placement before the pass tail.
 use super::ground_pose;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::mech::mech_crush_ahead;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
 use crate::sim::movement::walk_path::walk_stop_moving;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::{
     components::DriveCoord,
     world::{FrameEffects, Simulation},
@@ -109,96 +124,120 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    /// Walk75C117..75C1AE relinks current XYZ while retaining the paid head
-    /// and Foot path entry. This corridor does not invoke PerCell.
-    pub(crate) fn run_walk_boundary(
-        &mut self,
-        id: u64,
-        coord: DriveCoord,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        let Some(old_cell) = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|e| (e.position.rx(), e.position.ry()))
-        else {
-            return;
-        };
-        foot_mark_remove(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            id,
-            rules,
-            registry,
-        );
-        //75C12E: SetLocation (vt+0x1B4).
-        ground_pose::foot_set_location(
-            &mut self.substrate.entities,
-            id,
-            coord,
-            rules,
-            &self.interner,
-        );
-        let Some(e) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        let cell = (e.position.rx(), e.position.ry());
-        // Recalc may replace the canonical PathGrid. Read its current cell
-        // flags after REMOVE, then SetHeight samples current resolved terrain.
-        let update = super::movement_bridge::resolve_cell_transition_bridge_state(
-            &mut e.position,
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            old_cell,
-            cell,
-            e.on_bridge.get(),
-        );
-        super::movement_bridge::apply_bridge_layer_state(
-            &mut e.locomotor,
-            &mut e.on_bridge,
-            update,
-        );
-        let on_bridge = e.on_bridge();
-        e.position.set_height(
-            on_bridge,
-            0,
-            self.resolved_terrain.as_ref(),
-            self.path_grid.as_deref(),
-        );
-        // OccupancyGrid is a list projection, not an independent subcell
-        // reservation chooser. The current coordinate supplies its slot.
-        if e.locomotor
-            .as_ref()
-            .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk)
-        {
-            e.seldom
-                .sub_cell
-                .hold(crate::sim::cell_kernel::infantry_preferred_spot(
-                    crate::sim::cell_kernel::CellQueryPoint {
-                        x: coord.x,
-                        y: coord.y,
-                    },
-                ));
-            e.navigation.path_runtime_mut().clear_blockage();
-        }
-        self.foot_mark_put(id, rules, registry);
-        //75C1EA: the boundary placement tail clears +68A after Mark(PUT).
-        //This is not the post-PerCell dead/limbo/falling exit at75C1F1.
-        if let Some(e) = self.substrate.entities.get_mut(id) {
-            e.navigation.path_runtime_mut().clear_scold_latch();
-        }
+/// Walk75C117..75C1AE relinks current XYZ while retaining the paid head
+/// and Foot path entry. This corridor does not invoke PerCell.
+pub(crate) fn run_walk_boundary(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    coord: DriveCoord,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let Some(old_cell) = substrate
+        .entities
+        .get(id)
+        .map(|e| (e.position.rx(), e.position.ry()))
+    else {
+        return;
+    };
+    foot_mark_remove(
+        playfield_bounds,
+        &mut *substrate,
+        interner,
+        &mut *lifecycle_test_events,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        structure_navigation_cells,
+        &mut *resolved_terrain,
+        &mut *overlay_grid,
+        id,
+        rules,
+        registry,
+    );
+    //75C12E: SetLocation (vt+0x1B4).
+    ground_pose::foot_set_location(&mut substrate.entities, id, coord, rules, interner);
+    let Some(e) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    let cell = (e.position.rx(), e.position.ry());
+    // Recalc may replace the canonical PathGrid. Read its current cell
+    // flags after REMOVE, then SetHeight samples current resolved terrain.
+    let update = super::movement_bridge::resolve_cell_transition_bridge_state(
+        &mut e.position,
+        path_grid_slot.as_deref(),
+        resolved_terrain.as_ref(),
+        old_cell,
+        cell,
+        e.on_bridge.get(),
+    );
+    super::movement_bridge::apply_bridge_layer_state(&mut e.locomotor, &mut e.on_bridge, update);
+    let on_bridge = e.on_bridge();
+    e.position.set_height(
+        on_bridge,
+        0,
+        resolved_terrain.as_ref(),
+        path_grid_slot.as_deref(),
+    );
+    // OccupancyGrid is a list projection, not an independent subcell
+    // reservation chooser. The current coordinate supplies its slot.
+    if e.locomotor
+        .as_ref()
+        .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk)
+    {
+        e.seldom
+            .sub_cell
+            .hold(crate::sim::cell_kernel::infantry_preferred_spot(
+                crate::sim::cell_kernel::CellQueryPoint {
+                    x: coord.x,
+                    y: coord.y,
+                },
+            ));
+        e.navigation.path_runtime_mut().clear_blockage();
     }
+    foot_mark_put(
+        playfield_bounds,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        session,
+        fog,
+        lifecycle_test_events,
+        houses,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        overlay_grid,
+        power_states,
+        triggers,
+        id,
+        rules,
+        registry,
+    );
+    //75C1EA: the boundary placement tail clears +68A after Mark(PUT).
+    //This is not the post-PerCell dead/limbo/falling exit at75C1F1.
+    if let Some(e) = substrate.entities.get_mut(id) {
+        e.navigation.path_runtime_mut().clear_scold_latch();
+    }
+}
 
+impl Simulation {
     pub(crate) fn run_completed_walk_step(
         &mut self,
         id: u64,
@@ -341,7 +380,26 @@ impl Simulation {
                     cause,
                 })?;
         }
-        self.foot_mark_put(id, rules, registry);
+        foot_mark_put(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            rules,
+            registry,
+        );
         //75BF77 follows the final Mark(PUT). The earlier post-PerCell exits
         //jump to75C1F1 and must retain the byte on a surviving object.
         if let Some(e) = self.substrate.entities.get_mut(id) {

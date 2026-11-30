@@ -192,6 +192,7 @@ pub(crate) use track_host::force_track;
 pub(crate) use track_path::unit_setter_receiver;
 pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
 pub(crate) use tunnel_process::tunnel_move_to;
+pub(crate) use walk_host::run_walk_boundary;
 pub(crate) use walk_path::infantry_stop_driver;
 pub(crate) use walk_path::walk_stop_moving;
 

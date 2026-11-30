@@ -51,6 +51,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::foot_path::{FindPathResult, coord_cell};
@@ -65,14 +66,20 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::facing16_from_delta;
@@ -372,7 +379,26 @@ impl Simulation {
         {
             return Ok(out);
         }
-        self.hover_process_tail(id, rules, effects);
+        hover_process_tail(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            rules,
+            effects,
+        );
         Ok(out)
     }
 
@@ -451,7 +477,28 @@ impl Simulation {
             }
         }
         if speed > 0 {
-            self.hover_step(id, start.z, speed, rules, registry);
+            hover_step(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                start.z,
+                speed,
+                rules,
+                registry,
+            );
         }
         Ok(true)
     }
@@ -568,157 +615,252 @@ impl Simulation {
         }
         Ok(Arrival::Step)
     }
+}
 
-    /// The XY step 0x00514746..0x00514973 along the steering facing.
-    fn hover_step(
-        &mut self,
-        id: u64,
-        z: i32,
-        speed: i32,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        let frame = self.session.binary_frame();
-        let Some(location) = hover_location(&self.substrate.entities, id) else {
-            return;
-        };
-        //514775..5147DF: the first moving frame releases the Location's
-        //claim; +6B6 then keeps AddContent from marking until arrival.
-        let release = self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.foot_occupation_enabled() && runtime(entity).is_some_and(|h| h.head.is_some())
-        });
-        if release {
-            Self::track_raw_mark_at(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                id,
-                location,
-                false,
-                rules.ares_form(),
-            );
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.foot_occupation_enabled.suspend();
-                entity.navigation.path_runtime_mut().clear_blockage();
-            }
-        }
-        let Some(facing) =
-            self::hover(&self.substrate.entities, id).map(|hover| hover.facing.current(frame))
-        else {
-            return;
-        };
-        let [x, y] =
-            crate::util::native_trig::facing_step_world_xy([location.x, location.y], facing, speed);
-        let next = DriveCoord { x, y, z };
-        if coord_cell(next) == coord_cell(location) {
-            //5149F7..514A1E: SetCoords and SetZ with +74 cleared, so without
-            //a Mark; VERA's SetCoords never marks.
-            super::super::ground_pose::foot_set_location(
-                &mut self.substrate.entities,
-                id,
-                next,
-                rules,
-                &self.interner,
-            );
-            return;
-        }
-        //5148DF..514973: Mark(REMOVE), SetCoords, SetZ, the bridge byte from
-        //the new cell and the height, Mark(PUT).
-        foot_mark_remove(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+/// The XY step 0x00514746..0x00514973 along the steering facing.
+fn hover_step(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    z: i32,
+    speed: i32,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let frame = session.binary_frame();
+    let Some(location) = hover_location(&substrate.entities, id) else {
+        return;
+    };
+    //514775..5147DF: the first moving frame releases the Location's
+    //claim; +6B6 then keeps AddContent from marking until arrival.
+    let release = substrate.entities.get(id).is_some_and(|entity| {
+        entity.foot_occupation_enabled() && runtime(entity).is_some_and(|h| h.head.is_some())
+    });
+    if release {
+        Simulation::track_raw_mark_at(
+            &mut *substrate,
+            &*path_grid_slot,
+            &*resolved_terrain,
             id,
-            rules,
-            registry,
+            location,
+            false,
+            rules.ares_form(),
         );
+        if let Some(entity) = substrate.entities.get_mut(id) {
+            entity.foot_occupation_enabled.suspend();
+            entity.navigation.path_runtime_mut().clear_blockage();
+        }
+    }
+    let Some(facing) =
+        self::hover(&substrate.entities, id).map(|hover| hover.facing.current(frame))
+    else {
+        return;
+    };
+    let [x, y] =
+        crate::util::native_trig::facing_step_world_xy([location.x, location.y], facing, speed);
+    let next = DriveCoord { x, y, z };
+    if coord_cell(next) == coord_cell(location) {
+        //5149F7..514A1E: SetCoords and SetZ with +74 cleared, so without
+        //a Mark; VERA's SetCoords never marks.
         super::super::ground_pose::foot_set_location(
-            &mut self.substrate.entities,
+            &mut substrate.entities,
             id,
             next,
             rules,
-            &self.interner,
+            interner,
         );
-        let terrain = self.resolved_terrain.as_ref();
-        if let (Some(terrain), Some(entity)) = (terrain, self.substrate.entities.get(id)) {
-            let cells = NativeCellQuery::canonical(terrain);
-            let entered = cells.lookup_world(x, y);
-            let structural = cells.flags(entered) & 0x100 != 0;
-            let height = super::super::air_movement::current_fly_height(entity, Some(terrain));
-            let reaches_deck = ground_pose::corrected_deck_z(terrain, entered)
-                .map_or(height >= BRIDGE_DECK_HEIGHT_LEPTONS, |deck| next.z >= deck);
-            let on_bridge = structural && (entity.on_bridge() || reaches_deck);
-            let level = cells.ground_fields(entered).0;
-            let deck = terrain.corrected_high_bridge_deck_at(entered);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.on_bridge.store(on_bridge);
-                entity
-                    .position
-                    .store_cell_level_on_deck(level, on_bridge, deck);
-            }
-        }
-        self.foot_mark_put(id, rules, registry);
+        return;
     }
-
-    /// Process 0x00514A21..0x00514C12: the altitude controller and the
-    /// Shove tail and the water DropAsBomb gate.
-    fn hover_process_tail(&mut self, id: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
-        Self::hover_altitude(
-            &self.session,
-            &mut self.substrate,
-            &self.resolved_terrain,
-            id,
-            rules,
-        );
-        self.hover_spin_tail(id, rules, effects);
-    }
-
-    /// Original Process suffix514AD0..514C12, after altitude adjustment.
-    fn hover_spin_tail(&mut self, id: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
-        //514AD0..514AD5: an object not spinning on entry skips the entire
-        // tail, including water admission. Power_Off516BF0 starts the spin.
-        let was_spinning = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(runtime)
-            .is_some_and(|hover| hover.shove_turning);
-        Self::hover_shove(
-            &self.session,
-            &mut self.substrate,
-            &self.resolved_terrain,
-            id,
-        );
-        //514B49..514C0C: when this spin ends, water below floor+104 drops
-        //the Foot as a bomb. Startup513AE0 initializes A8F1C0=104;
-        //this is a positive threshold, not one level below the surface.
-        let drop = was_spinning
-            && self.substrate.entities.get(id).is_some_and(|entity| {
-                runtime(entity).is_some_and(|h| !h.shove_turning)
-                    && self.resolved_terrain.as_ref().is_some_and(|terrain| {
-                        let cells = NativeCellQuery::canonical(terrain);
-                        let at = ground_pose::position_world_coord(&entity.position);
-                        let cell = cells.lookup_world(at.x, at.y);
-                        cells.land_type(cell) == 2
-                            && ground_pose::query_ground_height(&cells, at).is_ok_and(|floor| {
-                                at.z < floor.wrapping_add(GROUND_LEVEL_HEIGHT_LEPTONS)
-                            })
-                    })
-            });
-        if drop {
-            self.drop_as_bomb(
-                id,
-                crate::sim::world::UninitContext::new(rules).with_effects(effects),
-            );
+    //5148DF..514973: Mark(REMOVE), SetCoords, SetZ, the bridge byte from
+    //the new cell and the height, Mark(PUT).
+    foot_mark_remove(
+        playfield_bounds,
+        &mut *substrate,
+        interner,
+        &mut *lifecycle_test_events,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        structure_navigation_cells,
+        &mut *resolved_terrain,
+        &mut *overlay_grid,
+        id,
+        rules,
+        registry,
+    );
+    super::super::ground_pose::foot_set_location(
+        &mut substrate.entities,
+        id,
+        next,
+        rules,
+        interner,
+    );
+    let terrain = resolved_terrain.as_ref();
+    if let (Some(terrain), Some(entity)) = (terrain, substrate.entities.get(id)) {
+        let cells = NativeCellQuery::canonical(terrain);
+        let entered = cells.lookup_world(x, y);
+        let structural = cells.flags(entered) & 0x100 != 0;
+        let height = super::super::air_movement::current_fly_height(entity, Some(terrain));
+        let reaches_deck = ground_pose::corrected_deck_z(terrain, entered)
+            .map_or(height >= BRIDGE_DECK_HEIGHT_LEPTONS, |deck| next.z >= deck);
+        let on_bridge = structural && (entity.on_bridge() || reaches_deck);
+        let level = cells.ground_fields(entered).0;
+        let deck = terrain.corrected_high_bridge_deck_at(entered);
+        if let Some(entity) = substrate.entities.get_mut(id) {
+            entity.on_bridge.store(on_bridge);
+            entity
+                .position
+                .store_cell_level_on_deck(level, on_bridge, deck);
         }
     }
+    foot_mark_put(
+        playfield_bounds,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        session,
+        fog,
+        lifecycle_test_events,
+        houses,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        overlay_grid,
+        power_states,
+        triggers,
+        id,
+        rules,
+        registry,
+    );
+}
 
+/// Process 0x00514A21..0x00514C12: the altitude controller and the
+/// Shove tail and the water DropAsBomb gate.
+fn hover_process_tail(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    Simulation::hover_altitude(session, &mut *substrate, &*resolved_terrain, id, rules);
+    hover_spin_tail(
+        playfield_bounds,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        session,
+        fog,
+        lifecycle_test_events,
+        houses,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        overlay_grid,
+        power_states,
+        triggers,
+        id,
+        rules,
+        effects,
+    );
+}
+
+/// Original Process suffix514AD0..514C12, after altitude adjustment.
+fn hover_spin_tail(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    //514AD0..514AD5: an object not spinning on entry skips the entire
+    // tail, including water admission. Power_Off516BF0 starts the spin.
+    let was_spinning = substrate
+        .entities
+        .get(id)
+        .and_then(runtime)
+        .is_some_and(|hover| hover.shove_turning);
+    Simulation::hover_shove(session, &mut *substrate, &*resolved_terrain, id);
+    //514B49..514C0C: when this spin ends, water below floor+104 drops
+    //the Foot as a bomb. Startup513AE0 initializes A8F1C0=104;
+    //this is a positive threshold, not one level below the surface.
+    let drop = was_spinning
+        && substrate.entities.get(id).is_some_and(|entity| {
+            runtime(entity).is_some_and(|h| !h.shove_turning)
+                && resolved_terrain.as_ref().is_some_and(|terrain| {
+                    let cells = NativeCellQuery::canonical(terrain);
+                    let at = ground_pose::position_world_coord(&entity.position);
+                    let cell = cells.lookup_world(at.x, at.y);
+                    cells.land_type(cell) == 2
+                        && ground_pose::query_ground_height(&cells, at).is_ok_and(|floor| {
+                            at.z < floor.wrapping_add(GROUND_LEVEL_HEIGHT_LEPTONS)
+                        })
+                })
+        });
+    if drop {
+        drop_as_bomb(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            power_states,
+            triggers,
+            id,
+            crate::sim::world::UninitContext::new(rules).with_effects(effects),
+        );
+    }
+}
+
+impl Simulation {
     fn hover_shove(
         session: &ScenarioSession,
         substrate: &mut ObjectSubstrate,
@@ -1737,7 +1879,28 @@ mod tests {
 
         // Facing 0 at a cell's speed steps north out of (10, 10), at the
         // deck's height.
-        sim.hover_step(1, 9 * 104, 256, &rules, None);
+        hover_step(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            1,
+            9 * 104,
+            256,
+            &rules,
+            None,
+        );
 
         let entity = sim.substrate.entities.get(1).unwrap();
         assert_eq!((entity.position.rx(), entity.position.ry()), (10, 9));
@@ -1780,7 +1943,26 @@ mod tests {
             hover.shove_steps = input["steps"].as_i64().unwrap_or(2) as i32;
             entity.locomotor = Some(loco);
             sim.substrate.entities.insert(entity);
-            sim.hover_spin_tail(1, &rules, &mut FrameEffects::default());
+            hover_spin_tail(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.houses,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                1,
+                &rules,
+                &mut FrameEffects::default(),
+            );
             let entity = sim.substrate.entities.get(1).unwrap();
             assert_eq!(
                 entity.was_dropped_as_bomb(),

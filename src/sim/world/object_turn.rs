@@ -8,6 +8,7 @@ use super::{Simulation, techno_ai};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::carryall::carryall_carry_cargo;
 use crate::sim::aircraft::emit_aircraft_trailer;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
@@ -15,9 +16,11 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_motion_active;
 use crate::sim::intern::StringInterner;
 use crate::sim::limpet::wrap_drone_stage;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
+use crate::sim::movement::run_walk_boundary;
 use crate::sim::movement::teleport_movement::teleport_warp_out;
 use crate::sim::movement::{self, teleport_movement};
 use crate::sim::occupancy::OccupancyGrid;
@@ -33,6 +36,7 @@ use crate::sim::world::shroud_refresh::refresh_high_flying_sight_before_process;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::sim_object_admission::next_live_object;
 use crate::sim::world::steady_ai::mark_resting_after_pass;
 use crate::sim::world::techno_ai::batched_scan_objects;
 use crate::sim::world::techno_ai::batched_scans;
@@ -602,7 +606,26 @@ impl Simulation {
         }
         sim.process_teleport(stable_id, rules, ctx);
         if teleport_relocating {
-            sim.foot_mark_put(stable_id, rules, overlay_registry);
+            foot_mark_put(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.houses,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                stable_id,
+                rules,
+                overlay_registry,
+            );
         }
         // Teleport Process's warp step (`0x007192F0`), after the relocation.
         // Its `vt+0x480(NULL, 1)` is the owner's class setter
@@ -1057,7 +1080,27 @@ impl Simulation {
                 sim.run_completed_walk_step(id, head, rules, overlay_registry, effects)?;
         }
         if let Some((id, coord)) = pending_movement.take_walk_boundary() {
-            sim.run_walk_boundary(id, coord, rules, overlay_registry);
+            run_walk_boundary(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.houses,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                coord,
+                rules,
+                overlay_registry,
+            );
             pending_movement.record_track_movement(1);
         }
 
@@ -1302,14 +1345,25 @@ impl Simulation {
         // visits find their types through handles (VERA-only, answers
         // unchanged).
         self.interner.cover_types(rules);
-        let walked = self.try_for_each_live_object::<super::FrameAdvanceError>(|sim, stable_id| {
+        // A failed visit stops the pass before the next object; the writes
+        // of the visits before it remain (this is not a rollback).
+        let mut walked = Ok(());
+        let mut walk = super::sim_object_admission::LiveObjectWalk::default();
+        while let Some(stable_id) =
+            next_live_object(&self.substrate.logic, &self.substrate.entities, &mut walk)
+        {
+            #[cfg(any(test, feature = "test-support"))]
+            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
             // The slot's visit, and everything it calls, draws from its
             // object's own stream (`world::turn_streams`).
-            enter_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
-            let visited = visit_live_object(sim, stable_id, rules, &mut object_ctx, &mut outcome);
-            leave_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
-            visited
-        });
+            enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+            let visited = visit_live_object(self, stable_id, rules, &mut object_ctx, &mut outcome);
+            leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+            if let Err(error) = visited {
+                walked = Err(error);
+                break;
+            }
+        }
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();
         self.civilian_house_memo.end();
@@ -2034,7 +2088,26 @@ impl Simulation {
                 rules,
             );
             // Aircraft415136..415184, the last block of AircraftClass::AI.
-            sim.carryall_carry_cargo(stable_id, rules, overlay_registry);
+            carryall_carry_cargo(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.houses,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                stable_id,
+                rules,
+                overlay_registry,
+            );
         }
         Ok(outcome)
     }

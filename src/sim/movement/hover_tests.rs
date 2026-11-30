@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 
 /// Original5171C0/514D10/744210 over the oracle's supplied scene. Native
 /// execution records full32-bit raw words; the Rust raw-occupation owner
@@ -94,7 +95,11 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
             sim.mapgen_rng.state(),
         );
 
-        sim.locomotor_mark_all_occupation_bits(
+        locomotor_mark_all_occupation_bits(
+            &mut sim.substrate,
+            &mut sim.lifecycle_test_events,
+            &sim.path_grid,
+            &sim.resolved_terrain,
             1,
             int(&input["mode"]) != 0,
             crate::rules::ruleset::RuleSet::empty_for_test().ares_form(),

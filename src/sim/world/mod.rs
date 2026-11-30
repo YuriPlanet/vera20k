@@ -599,7 +599,7 @@ pub(crate) use fly_orders::fly_power_off;
 pub(crate) use fly_orders::fly_stop_moving;
 pub(crate) use follow_ups::has_world_follow_ups;
 pub(crate) use follow_ups::{
-    DiscoveryFollowUp, DiscoveryFollowUps, SelfDestructTail, LocomotorFollowUp, LocomotorFollowUps,
+    DiscoveryFollowUp, DiscoveryFollowUps, LocomotorFollowUp, LocomotorFollowUps, SelfDestructTail,
 };
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_power_outage;
@@ -655,6 +655,7 @@ pub(crate) use selection_voice::deploy_voice_request;
 #[cfg(test)]
 pub(crate) use selection_voice::selection_voice_request;
 pub(crate) use shroud_refresh::admit_alliance_sight;
+pub(crate) use shroud_refresh::allocated_map_cells;
 pub(crate) use shroud_refresh::apply_reveal_map_cell;
 pub(crate) use shroud_refresh::close_alliance_walks;
 pub(crate) use shroud_refresh::deselect_over_player_shroud;
@@ -663,6 +664,7 @@ pub(crate) use shroud_refresh::fog_viewers;
 pub(crate) use shroud_refresh::grow_shroud;
 pub(crate) use shroud_refresh::human_player_client_set;
 pub(crate) use shroud_refresh::initialize_scenario_sight;
+pub(crate) use shroud_refresh::next_allocated_map_cell_of;
 pub(crate) use shroud_refresh::open_alliance_walks;
 pub(crate) use shroud_refresh::refresh_object_sight;
 pub(crate) use shroud_refresh::refresh_object_sight_border;
@@ -672,6 +674,7 @@ pub(crate) use shroud_refresh::release_alliance_sight;
 pub(crate) use shroud_refresh::release_object_sight_with_context;
 pub(crate) use shroud_refresh::represented_player_maps;
 pub(crate) use shroud_refresh::rereveal_sight_to_current_house;
+pub(crate) use shroud_refresh::reset_shroud_for_owner;
 pub(crate) use shroud_refresh::reveal_area;
 pub(crate) use shroud_refresh::reveal_notifies_viewer;
 pub(crate) use shroud_refresh::reveal_sight_to_current_house;
@@ -716,6 +719,7 @@ pub(crate) use sim_map_services::map_size_diamond;
 pub(crate) use sim_map_services::place_smudge_request;
 #[cfg(test)]
 pub(crate) use sim_map_services::prepare_fog_view_for;
+pub(crate) use sim_map_services::publish_tiberium_cells;
 #[cfg(test)]
 pub(crate) use sim_map_services::tick_scenario_lighting_transition;
 pub(crate) use sim_navigation_rebuild::StructureNavigationCells;
@@ -1208,8 +1212,12 @@ pub struct Simulation {
     /// or hashed. Terrain/query/input clones do not share its mutable state.
     #[serde(skip)]
     native_local_cell_cursor: Forked<Option<crate::map::resolved_terrain::NativeLocalCellCursor>>,
+    /// The shared allocated-cell Reset/Next cursor (`0x00578350` /
+    /// `0x00578290`): each walk over the allocated cells
+    /// (`allocated_map_cells`) steps it, a cell's work may move it, and a
+    /// nested walk overwrites it. Scratch, not saved or hashed.
     #[serde(skip)]
-    native_allocated_cell_cursor:
+    pub(in crate::sim) native_allocated_cell_cursor:
         Forked<Option<crate::map::resolved_terrain::NativeAllocatedCellCursor>>,
     /// Serialized value authority for allocated real CellClass bridge bits.
     /// The derived terrain grid is skipped; load installs its pristine map

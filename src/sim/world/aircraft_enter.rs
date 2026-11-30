@@ -11,7 +11,9 @@ use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::{air_movement, ground_pose};
 use crate::sim::radio::{self, RadioMessage, RadioResponse};
@@ -243,7 +245,22 @@ impl EnterHost for WorldEnter<'_> {
             y: here.y.wrapping_add(step(target.y, here.y)),
             z: here.z,
         };
-        self.sim.foot_set_location_marked(
+        foot_set_location_marked(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.session,
+            &self.sim.fog,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.houses,
+            &mut self.sim.zone_grid,
+            &mut self.sim.path_grid,
+            &self.sim.structure_navigation_cells,
+            &mut self.sim.resolved_terrain,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.power_states,
+            &self.sim.trigger_runtime,
             self.id,
             next,
             self.rules,
@@ -342,8 +359,26 @@ impl EnterHost for WorldEnter<'_> {
                 Some(self.rules.overlay_registry()),
                 &mut self.effects,
             );
-            self.sim
-                .foot_mark_put(self.id, self.rules, Some(self.rules.overlay_registry()));
+            foot_mark_put(
+                self.sim.playfield_bounds(),
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &self.sim.session,
+                &self.sim.fog,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.houses,
+                &mut self.sim.zone_grid,
+                &mut self.sim.path_grid,
+                &self.sim.structure_navigation_cells,
+                &mut self.sim.resolved_terrain,
+                &mut self.sim.overlay_grid,
+                &mut self.sim.power_states,
+                &self.sim.trigger_runtime,
+                self.id,
+                self.rules,
+                Some(self.rules.overlay_registry()),
+            );
         } else {
             let airfield = aircraft_nearest_friendly_airfield_cell(
                 self.sim.playfield_bounds(),

@@ -25,6 +25,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_approach::object_crushable_by_unit;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::tube_movement::track_tube_head;
@@ -1079,10 +1080,29 @@ impl Simulation {
         if let Some(marked) = saved_marked {
             self.substrate.replace_foot_marked_byte(id, marked);
         }
-        if crossing {
-            self.foot_mark_put_observed(id, rules, registry, &mut |sim, id| {
-                observe(sim, id, TrackWorldEvent::MarkPut)
-            });
+        if crossing
+            && foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                registry,
+            )
+        {
+            observe(self, id, TrackWorldEvent::MarkPut);
         }
         if let Some(target) = pre_entry_cell {
             // Drive4B1999..4B1A58, after Mark(DOWN)4B1993 and before

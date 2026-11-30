@@ -7,6 +7,7 @@ use super::*;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::test_grid;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::production::ProductionCategory;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::cell_receiver_tests::{test_playfield_bounds, test_terrain_cell};
@@ -778,7 +779,26 @@ fn the_genetic_mutator_target_matches_native() {
                     .get_mut(id)
                     .unwrap()
                     .set_on_bridge(true);
-                assert!(sim.foot_mark_put(id, &rules, None));
+                assert!(foot_mark_put(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.houses,
+                    &mut sim.zone_grid,
+                    &mut sim.path_grid,
+                    &sim.structure_navigation_cells,
+                    &mut sim.resolved_terrain,
+                    &mut sim.overlay_grid,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    id,
+                    &rules,
+                    None
+                ));
             }
             if extra["limbo"].as_bool().unwrap_or(false) {
                 sim.techno_limbo(id);
@@ -1372,7 +1392,26 @@ fn the_psychic_dominator_target_matches_native() {
                     .get_mut(id)
                     .unwrap()
                     .set_on_bridge(true);
-                assert!(sim.foot_mark_put(id, &rules, None));
+                assert!(foot_mark_put(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.houses,
+                    &mut sim.zone_grid,
+                    &mut sim.path_grid,
+                    &sim.structure_navigation_cells,
+                    &mut sim.resolved_terrain,
+                    &mut sim.overlay_grid,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    id,
+                    &rules,
+                    None
+                ));
             }
             if fact("limbo") {
                 sim.techno_limbo(id);

@@ -3,32 +3,13 @@
 //! cells in bridge theaters. Unsupported constructors remain an explicit
 //! runtime Recalc gap; the caller retains the preceding list/raw writes.
 
-use super::{Simulation, navigation::NavigationCaches};
+use super::navigation::NavigationCaches;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
-
-impl Simulation {
-    pub(crate) fn recalculate_track_cell(
-        &mut self,
-        coord: (u16, u16),
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        recalculate_track_cell(
-            self.playfield_bounds(),
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            coord,
-            registry,
-        )
-    }
-}
 
 pub(crate) fn recalculate_track_cell(
     playfield_bounds: Option<PlayfieldBounds>,

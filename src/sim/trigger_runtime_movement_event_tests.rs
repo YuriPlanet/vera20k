@@ -9,6 +9,7 @@ use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::team_script_vm::{
     TeamScriptAction, TeamScriptDefinition, TeamScriptMember, TeamTaskForceDefinition,
     TeamTaskForceEntry, TeamTypeDefinition,
@@ -1038,7 +1039,22 @@ fn an_infantryman_entering_a_bio_reactor_raises_its_entered_by_event() {
         Some(reactor)
     );
     // A supplied arrival on the reactor's cell through the shared Foot writer.
-    sim.foot_set_location_marked(
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         infantry,
         DriveCoord {
             x: 16 * 256 + 128,
@@ -1095,7 +1111,22 @@ fn arrive_at_building(
         .unwrap()
         .navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(building)));
-    sim.foot_set_location_marked(
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         infantry,
         DriveCoord {
             x: i32::from(rx) * 256 + 128,

@@ -14,6 +14,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::docking::bunker_install::BunkerState;
 use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::house_state::HouseState;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::team_script_vm::team_can_add;
@@ -1705,7 +1706,27 @@ fn a_full_bio_reactor_takes_an_arriving_contact() {
         Some(reactor)
     );
     absorb(&mut sim, &rules, reactor, 5);
-    sim.foot_set_location_marked(foot, cell_centre(16, 10), &rules, None);
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        foot,
+        cell_centre(16, 10),
+        &rules,
+        None,
+    );
 
     sim.per_cell_process(
         foot,
@@ -1758,7 +1779,27 @@ fn a_unit_absorber_takes_a_unit_arriving_on_its_foundation() {
         entity(&sim, tank).mission.effective(),
         MissionId::from_known(MissionType::Enter)
     );
-    sim.foot_set_location_marked(tank, cell_centre(16, 10), &rules, None);
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        tank,
+        cell_centre(16, 10),
+        &rules,
+        None,
+    );
 
     sim.per_cell_process(
         tank,

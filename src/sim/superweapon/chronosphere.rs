@@ -56,6 +56,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::force_track;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -567,7 +568,15 @@ fn arm_chrono_warp(
     let [x, y, z] = deck_coords(sim.resolved_terrain.as_ref(), (cx as u16, cy as u16));
     let mut destination = DriveCoord { x, y, z };
     if category == EntityCategory::Unit {
-        sim.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
+        locomotor_mark_all_occupation_bits(
+            &mut sim.substrate,
+            &mut sim.lifecycle_test_events,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            id,
+            false,
+            rules.ares_form(),
+        );
         let _ = force_track(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
@@ -1560,7 +1569,15 @@ fn ares_arm_chrono_warp(
     };
     destination.z =
         super::cell_grid::bridge_adjusted_z(sim.resolved_terrain.as_ref(), cx, cy, destination.z);
-    sim.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
+    locomotor_mark_all_occupation_bits(
+        &mut sim.substrate,
+        &mut sim.lifecycle_test_events,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        id,
+        false,
+        rules.ares_form(),
+    );
     let _ = force_track(
         sim.playfield_bounds(),
         sim.playfield_size_height(),

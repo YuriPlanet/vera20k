@@ -8,6 +8,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+use crate::sim::movement::foot_mark::foot_mark_put;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::bomb_attach_for_test;
 #[cfg(any(test, feature = "test-support"))]
@@ -181,7 +182,26 @@ fn place(sim: &mut Simulation, rules: &RuleSet, id: u64, (x, y): (i32, i32)) {
         rules,
         &sim.interner,
     );
-    assert!(sim.foot_mark_put(id, rules, None));
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        id,
+        rules,
+        None
+    ));
     if infantry {
         assert!(crate::sim::world::Simulation::object_raw_receiver_at(
             &mut sim.substrate,

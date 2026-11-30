@@ -28,6 +28,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::{NativePlayerIdentity, ScenarioSession};
+use crate::sim::spy_infiltration::infiltrate_building;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameChannel;
@@ -3464,7 +3465,29 @@ impl Simulation {
                 .get(infantry_id)
                 .map(|infantry| infantry.owner())
             {
-                self.infiltrate_building(building_id, owner, rules);
+                infiltrate_building(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &mut self.native_allocated_cell_cursor,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &mut self.super_weapons,
+                    &self.trigger_runtime,
+                    building_id,
+                    owner,
+                    rules,
+                );
                 // Wasm module `SpiedBy` (stock 2) on the building, the spy
                 // as `other`, before the spy leaves (`ext_modules::events`).
                 self.raise_module_infiltration_event(

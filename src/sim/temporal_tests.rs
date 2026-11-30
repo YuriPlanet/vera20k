@@ -10,6 +10,7 @@ use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::run_walk_boundary;
 use crate::sim::radar_jammer::update_ares_radar_jammer;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::building_operational_state;
@@ -2883,7 +2884,27 @@ fn a_warped_building_cannot_be_captured() {
             .unwrap()
             .walk_destination()
             .expect("Capture command installed its native building coordinate");
-        sim.run_walk_boundary(engineer, head, &rules, None);
+        run_walk_boundary(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            &mut sim.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            engineer,
+            head,
+            &rules,
+            None,
+        );
         sim.substrate
             .entities
             .get_mut(engineer)

@@ -5,6 +5,7 @@
 use super::LocomotorShotTarget;
 use crate::rules::{ini_parser::IniFile, locomotor_type::LocomotorKind, ruleset::RuleSet};
 use crate::sim::components::NavTargetRef;
+use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::world::intern_rule_type_ids;
@@ -236,7 +237,26 @@ fn magnetron_aircraft_hit_and_release_match_original_composition() {
         );
         scene.assert_state(&row["after_hit"], &format!("{name} hit"));
         if let Some(height) = row["input"]["release_height"].as_i64() {
-            scene.sim.set_object_height(
+            set_object_height(
+                scene.sim.playfield_bounds(),
+                scene.sim.object_placement_scope_depth(),
+                &mut scene.sim.substrate,
+                &scene.sim.interner,
+                &scene.sim.building_upgrade_art_names,
+                &scene.sim.session,
+                &scene.sim.fog,
+                &mut scene.sim.lifecycle_test_events,
+                &mut scene.sim.houses,
+                &mut scene.sim.zone_grid,
+                &mut scene.sim.path_grid,
+                &mut scene.sim.structure_navigation_cells,
+                &mut scene.sim.resolved_terrain,
+                scene.sim.bridge_state.as_ref(),
+                &mut scene.sim.overlay_grid,
+                &mut scene.sim.smudge_grid,
+                &mut scene.sim.dirty_cells,
+                &mut scene.sim.power_states,
+                &scene.sim.trigger_runtime,
                 scene.victim,
                 height as i32,
                 &rules,

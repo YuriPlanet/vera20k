@@ -962,17 +962,15 @@ pub(crate) fn visit_without_target(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let holds_target = |world: &Simulation, id: u64| {
-        world
-            .substrate
-            .entities
+    let holds_target = |entities: &EntityStore, id: u64| {
+        entities
             .get(id)
             .is_some_and(|actor| shot_target(actor, None).is_some())
     };
     match *visit {
         FireVisit::UnitTarget(id) => {
             if unit_fire_visit_admitted(&world.substrate.entities, id) {
-                if holds_target(world, id) {
+                if holds_target(&world.substrate.entities, id) {
                     return false;
                 }
                 unit_fire_tail(world, id, None, None, rules, effects);
@@ -980,7 +978,7 @@ pub(crate) fn visit_without_target(
             true
         }
         FireVisit::InfantryTarget(id) => {
-            if holds_target(world, id) {
+            if holds_target(&world.substrate.entities, id) {
                 return false;
             }
             infantry_fire_without_target(&mut world.substrate.entities, id);
@@ -2913,7 +2911,29 @@ pub(super) fn emit_admitted_fire(
         weapon,
         prism_support_count,
     );
-    super::electric_bolt::fired(world, rules, snap.stable_id, snap.target, weapon);
+    super::electric_bolt::fired(
+        &mut world.substrate,
+        &world.interner,
+        &mut world.terrain_objects,
+        &mut world.main_rng,
+        &mut world.native_unique_ids,
+        &world.house_alliances,
+        &mut world.lifecycle_outputs,
+        &mut world.lifecycle_test_events,
+        &mut world.projectiles,
+        &mut world.waves,
+        &world.effect_anims,
+        world.resolved_terrain.as_ref(),
+        &world.shared_cell_dummy,
+        world.overlay_grid.as_ref(),
+        world.smudge_grid.as_ref(),
+        &mut world.alpha_shapes,
+        world.session.binary_frame(),
+        rules,
+        snap.stable_id,
+        snap.target,
+        weapon,
+    );
     super::radiation_beam::fired(
         &world.substrate.entities,
         &world.interner,

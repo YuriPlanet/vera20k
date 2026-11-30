@@ -391,7 +391,7 @@ impl Simulation {
     } // bridge collapse/debris/explosion
     /// Particle/smoke/gas/fire lifetime/offset/dir/insert draws: Scenario's,
     /// or while presentation particles are made or run
-    /// (`Simulation::present_particles`), their own stream, so the shared one
+    /// (`crate::sim::particles::spawn::begin_presenting_particles`), their own stream, so the shared one
     /// stays as the other games have it.
     #[cfg(test)]
     pub(crate) fn particle_rng(&mut self) -> &mut SimRng {
@@ -401,7 +401,7 @@ impl Simulation {
 
 /// Particle/smoke/gas/fire lifetime/offset/dir/insert draws: Scenario's,
 /// or while presentation particles are made or run
-/// (`Simulation::present_particles`), their own stream, so the shared one
+/// (`crate::sim::particles::spawn::begin_presenting_particles`), their own stream, so the shared one
 /// stays as the other games have it.
 pub(crate) fn particle_rng<'w>(
     particle_systems: &'w mut ParticleSystemStore,
