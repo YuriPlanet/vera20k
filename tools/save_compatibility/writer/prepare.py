@@ -17,7 +17,7 @@ def git(*args):
 def main():
     commits = {
         git("rev-parse", f"{tag}^{{commit}}"): tag
-        for tag in ("v0.3.8", "v0.3.9", "v0.4.0")
+        for tag in ("v0.3.8", "v0.3.9", "v0.4.0", "v0.4.3")
     }
     commits["eb05f451e965337534a68d631a2217a242271b36"] = "main-eb05f451e"
     commits["41f140f93db4d28dcc5b8f4f4a839593bf8de787"] = "main-41f140f93"
@@ -39,6 +39,7 @@ def main():
     commits["c3609b58aea0f0e261252dc89e6ec78c287073b8"] = "main-c3609b58a"
     commits["a17a144ca3b40bedcb8b615a982f9f3b4a9c3d1b"] = "main-a17a144ca"
     commits["1ec2905bba884f3accd844957f916f60e585cf72"] = "npatch-1ec2905bba"
+    commits["91a672bbb1532e356378546b066d19b8ae75acca"] = "main-91a672bbb"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")
