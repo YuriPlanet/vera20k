@@ -600,6 +600,24 @@ fn render_skirmish_shell_with_atlas(
     );
     let selected_entry = preview::preview_map_idx(&state.frontend)
         .and_then(|index| state.frontend.scenario_catalog.shell_maps().get(index));
+    // Read the picture's run here, while only the catalog is borrowed: the
+    // page paints and mutates its own state before the text is collected.
+    let hd_picture_pending =
+        preview::selected_record_file_name(&state.frontend).is_some_and(|name| {
+            crate::app::map_picture::drawing_map(&state.frontend.map_pictures, name)
+        });
+    // The waiting line's rect, at the top of the preview box; its plate goes in
+    // with the markers, the text later with the other shell text.
+    let hd_status_rect = hd_picture_pending.then(|| {
+        let scale = layout.scale.factor();
+        let inset = (6.0 * scale).round() as i32;
+        RectPx::new(
+            preview_rect.x + inset,
+            preview_rect.y + inset,
+            (preview_rect.w - 2 * inset).max(1),
+            (22.0 * scale).round() as i32,
+        )
+    });
     // A generated preview carries its red squares (0x00641140) and also gets
     // the numbered markers from the last Generate's header: the setup dialog
     // paints them (0x00596ACD), and selecting the sentinel copies the header
@@ -658,6 +676,23 @@ fn render_skirmish_shell_with_atlas(
             .create_instance_buffer(&state.renderer.gpu, &[*instance])
     });
     let mut marker_instances = Vec::new();
+    // A dark plate behind the waiting line: the shell's yellow over bright map
+    // art needs one, and it sits under the line but over the picture.
+    if let (true, Some(rect), Some(pixel)) = (
+        !sliding && !message_box_up,
+        hd_status_rect,
+        atlas.white_pixel,
+    ) {
+        let pad = (4.0 * layout.scale.factor()).round() as i32;
+        marker_instances.push(crate::render::shell_paint::quad(
+            [(rect.x - pad) as f32, (rect.y - pad) as f32],
+            [(rect.w + 2 * pad) as f32, (rect.h + 2 * pad) as f32],
+            (pixel.uv_origin, pixel.uv_size),
+            [0.0, 0.0, 0.0],
+            0.55,
+            0.00035,
+        ));
+    }
     let mut marker_label_instances = Vec::new();
     if draw_start_marker_overlays {
         let (positions, scale) = (&projected_start_positions, layout.scale);
@@ -987,6 +1022,24 @@ fn render_skirmish_shell_with_atlas(
     }
     if let Some(draw) = validation_draw.as_mut() {
         draw.push_texts(&mut shell_draws, false);
+    }
+    // The picture's own run draws out of sight, so the page says what it waits
+    // for: one line at the top of the preview box while that map's request is
+    // outstanding, gone as soon as the picture arrives or times out.
+    if !sliding
+        && !message_box_up
+        && let Some(at) = hd_status_rect
+    {
+        shell_draws.push(crate::render::shell_text::draw_in_rect_scaled(
+            &state.renderer.bit_font,
+            &crate::i18n::tr("VERA:MapPictureRendering"),
+            crate::render::shell_text::TextRect::of(at),
+            [1.0, 1.0, 0.0],
+            crate::ui::shell::geom::ShellAlign::V_CENTER,
+            [1.0, 1.0],
+            0.00030,
+            layout.scale.factor(),
+        ));
     }
     let marker_label_buffer = state
         .renderer

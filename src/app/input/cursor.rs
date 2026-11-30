@@ -2565,7 +2565,7 @@ fn apply_cursor_confinement_impl(platform: &mut PlatformState, verbose: bool) {
     // reliable form of the same thing.
     #[cfg(target_os = "windows")]
     {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use raw_window_handle::RawWindowHandle;
         use std::ffi::c_void;
         use windows_sys::Win32::Foundation::{POINT, RECT};
         use windows_sys::Win32::Graphics::Gdi::ClientToScreen;

@@ -1675,7 +1675,7 @@ impl ApplicationHandler for App {
             }
         };
         let result = Self::initialize(
-            event_loop,
+            super::initialize::WindowHost::Loop(event_loop),
             capture_dimensions,
             self.startup_options,
             self.spawn_request.is_some() || self.replay_request.is_some(),
@@ -2845,11 +2845,22 @@ impl ApplicationHandler for App {
                 },
                 |state| crate::app::shell_wol::login_info::poll(&mut state.frontend),
                 |state| {
-                    crate::app::map_picture::poll(
-                        &state.platform,
-                        &mut state.frontend,
-                        &state.persistence,
-                    )
+                    #[cfg(target_os = "android")]
+                    {
+                        crate::app::map_picture::poll_helper(
+                            &state.platform,
+                            &mut state.frontend,
+                            &state.persistence,
+                        )
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        crate::app::map_picture::poll(
+                            &state.platform,
+                            &mut state.frontend,
+                            &state.persistence,
+                        )
+                    }
                 },
                 |state| {
                     crate::app::mods::poll(

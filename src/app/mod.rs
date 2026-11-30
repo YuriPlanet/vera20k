@@ -70,6 +70,10 @@ mod game_data_check;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod graphics_lost;
 mod handler;
+mod headless;
+#[cfg(target_os = "android")]
+pub use headless::run_map_picture_helper;
+pub(crate) use headless::RunHost;
 mod hidden_run;
 mod in_game;
 mod initialize;

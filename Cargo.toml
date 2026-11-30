@@ -13,7 +13,7 @@ publish = false
 # asset tools and the game binary). The core manifest sits in `src/`, so rustc
 # still names every source file `src/...`.
 [workspace]
-members = ["src", "gui", "services/relay-protocol", "services/relay", "android", "wasm-ext"]
+members = ["src", "gui", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic", "wasm-ext"]
 # Module SDK examples build for wasm32 in their own workspace.
 exclude = ["sdk"]
 # Plain `cargo build`/`cargo test --lib` cover both crates.
@@ -80,6 +80,12 @@ default = ["dev-overlays"]
 phobos = ["vera20k-core/phobos"]
 # VERA20K's own first-party extension capability; VeraX-gated chains read it.
 verax = ["vera20k-core/verax"]
+# The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font
+# lacks. Android only (docs/android.md#hd-map-previews): every other build has
+# them whatever its features; on Android the app library turns this on and the
+# map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
+# enter the network build (`network_build::add_features`).
+ui-fonts = []
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
 # rely on it (literal Ctrl+Shift+M/N quicksave/quickload).

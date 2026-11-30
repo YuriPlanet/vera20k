@@ -261,7 +261,7 @@ impl App {
     /// pictures must each follow a finished tick.
     pub(super) fn service_match_runtime(
         state: &mut AppState,
-        event_loop: &ActiveEventLoop,
+        run: &dyn crate::app::RunHost,
         simulation_allowed: bool,
         catch_up_allowed: bool,
         wait_for_tick: bool,
@@ -270,7 +270,7 @@ impl App {
         let cost = crate::app::spawn_frame_cost::begin(&state.frontend.external_progress);
         let result = Self::service_match_runtime_pass(
             state,
-            event_loop,
+            run,
             simulation_allowed,
             catch_up_allowed,
             wait_for_tick,
@@ -281,7 +281,7 @@ impl App {
 
     fn service_match_runtime_pass(
         state: &mut AppState,
-        event_loop: &ActiveEventLoop,
+        run: &dyn crate::app::RunHost,
         simulation_allowed: bool,
         catch_up_allowed: bool,
         wait_for_tick: bool,
@@ -354,7 +354,7 @@ impl App {
                     runtime.simulation.session().binary_frame(),
                 )
             });
-            let pass = Self::service_match_runtime_once(state, event_loop, simulation_allowed);
+            let pass = Self::service_match_runtime_once(state, run, simulation_allowed);
             result.main_tick_admitted |= pass.main_tick_admitted;
             result.screen_shake_offset = pass.screen_shake_offset;
             result.quit_requested |= pass.quit_requested;
@@ -451,7 +451,7 @@ impl App {
     /// repeats Logic inside a suspended frame or draws intermediate worlds.
     fn service_match_runtime_once(
         state: &mut AppState,
-        event_loop: &ActiveEventLoop,
+        run: &dyn crate::app::RunHost,
         simulation_allowed: bool,
     ) -> RuntimeServiceResult {
         // A tick the simulation thread ran since the last pass ends here,
@@ -712,7 +712,10 @@ impl App {
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 if state.frontend.external_launch {
                     Self::finish_browser_external_launch(state, None);
-                    Self::poll_browser_exit(state, event_loop);
+                    // The browser's frames always come from winit's loop.
+                    if let Some(event_loop) = run.event_loop() {
+                        Self::poll_browser_exit(state, event_loop);
+                    }
                     return RuntimeServiceResult {
                         quit_requested: true,
                         main_tick_admitted,
@@ -730,7 +733,7 @@ impl App {
                         ..Default::default()
                     };
                 }
-                event_loop.exit();
+                run.exit();
                 return RuntimeServiceResult {
                     quit_requested: true,
                     main_tick_admitted,
@@ -1095,7 +1098,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         persistence: &PersistenceState,
-        event_loop: &ActiveEventLoop,
+        run: &dyn crate::app::RunHost,
         battlefield_drawn: bool,
     ) {
         let status_screen_drawn = std::mem::take(&mut frontend.status_screen_drawn);
@@ -1139,7 +1142,7 @@ impl App {
             frontend,
             match_state,
             persistence,
-            event_loop,
+            run,
             arrow,
         );
     }
@@ -1147,7 +1150,7 @@ impl App {
     /// Dispatch rendering based on current GameScreen state.
     pub(super) fn render_frame(
         state: &mut AppState,
-        event_loop: &ActiveEventLoop,
+        run: &dyn crate::app::RunHost,
         mut shell_capture: Option<&mut crate::app::diagnostics::shell_capture::ShellCaptureSession>,
         mut hidden_run: Option<&mut crate::app::hidden_run::HiddenRun>,
         pass: FramePass,
@@ -1325,7 +1328,7 @@ impl App {
             .is_some_and(|capture| capture.observes_every_frame());
         let runtime_pass = Self::service_match_runtime(
             state,
-            event_loop,
+            run,
             hidden_run.is_none() && !shell_capture_owns_simulation,
             catch_up_allowed,
             shell_capture.is_some() || hidden_run.is_some(),
@@ -1512,7 +1515,7 @@ impl App {
                 &state.renderer.gpu,
                 &state.frontend.shell_first_paint_slide,
             )?;
-            event_loop.exit();
+            run.exit();
             return Ok(FrameRenderOutcome::Unavailable);
         }
 
@@ -2206,7 +2209,7 @@ impl App {
             &mut state.frontend,
             &state.match_state,
             &state.persistence,
-            event_loop,
+            run,
             game_render_output.is_some(),
         );
 
@@ -2645,7 +2648,7 @@ impl App {
                     )?
             };
             if capture_terminal {
-                event_loop.exit();
+                run.exit();
             }
         }
         if let Some(pending_screenshot) = pending_retail_screenshot {
