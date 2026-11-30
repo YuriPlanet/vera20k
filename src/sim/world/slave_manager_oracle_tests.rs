@@ -423,7 +423,7 @@ fn place_slave(
             });
         }
     }
-    entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
+    *entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
     id
 }
 

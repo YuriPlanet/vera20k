@@ -3460,7 +3460,7 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
         }
         if gates["slave_owner"] == true {
-            sim.entity_mut_for_test(engineer).unwrap().seldom.slave =
+            *sim.entity_mut_for_test(engineer).unwrap().seldom.slave =
                 crate::sim::slave_manager::SlaveLink::for_test(Some(hover.stable_id), vec![]);
         }
         if let Some(native_slots) = gates["spawn_slots"].as_array() {

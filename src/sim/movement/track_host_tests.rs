@@ -3104,7 +3104,7 @@ fn the_unit_guard_pick_follows_house_iq_team_and_type() {
         let unit = sim.substrate.entities.get_mut(id).unwrap();
         match link {
             "slave" => {
-                unit.seldom.slave =
+                *unit.seldom.slave =
                     crate::sim::slave_manager::SlaveLink::for_test(Some(id + 1), vec![]);
             }
             "slave_manager" => {

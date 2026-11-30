@@ -553,7 +553,7 @@ fn gsi_04_07_should_retaliate_world_refusals() {
     // `0x007087EB`: a slave (SlaveOwner `+0x2DC`). GetFireError's T2
     // refuses a slave as well, so this outcome does not isolate the gate.
     let (mut sim, rules) = tank(false);
-    sim.substrate
+    *sim.substrate
         .entities
         .get_mut(GATE_VICTIM)
         .unwrap()

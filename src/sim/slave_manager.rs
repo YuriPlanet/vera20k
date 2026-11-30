@@ -352,6 +352,14 @@ pub struct SlaveLink {
     cargo: Vec<CargoBale>,
 }
 
+impl crate::util::sparse::SparseDefault for SlaveLink {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<SlaveLink> =
+            std::sync::LazyLock::new(SlaveLink::default);
+        &DEFAULT
+    }
+}
+
 impl SlaveLink {
     /// SlaveOwner: the master whose manager holds this slave.
     pub fn owner(&self) -> Option<u64> {
@@ -2361,6 +2369,29 @@ impl crate::sim::world::ObjectSubstrate {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_slave_link_avoids_default_storage_and_roundtrips() {
+        let mut link = crate::util::sparse::Sparse::<SlaveLink>::default();
+        assert!(!link.is_stored());
+        assert_eq!(
+            crate::util::save_codec::serialize(&link).unwrap(),
+            crate::util::save_codec::serialize(&SlaveLink::default()).unwrap()
+        );
+
+        *link = SlaveLink::for_test(Some(7), Vec::new());
+        assert!(link.is_stored());
+        let bytes = crate::util::save_codec::serialize(&link).unwrap();
+        let loaded: crate::util::sparse::Sparse<SlaveLink> =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(loaded.is_stored());
+        assert_eq!(*loaded, *link);
+        assert_eq!(
+            crate::util::save_codec::layout::describe::<crate::util::sparse::Sparse<SlaveLink>>()
+                .unwrap(),
+            crate::util::save_codec::layout::describe::<SlaveLink>().unwrap()
+        );
+    }
 
     #[test]
     fn slave_unlimbo_uses_shared_priority_and_preserves_facing_on_refusal() {

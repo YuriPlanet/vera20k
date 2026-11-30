@@ -951,7 +951,7 @@ pub struct Seldom {
     /// this slave (`TechnoClass+0x2DC`), and the Storage (`+0x33C`) of any
     /// object without a `miner`, written only by `sim::slave_manager`.
     #[serde(default)]
-    pub slave: crate::sim::slave_manager::SlaveLink,
+    pub slave: Sparse<crate::sim::slave_manager::SlaveLink>,
     /// The Foot's MegaMission order, the attack-move (`FootClass +0x5C4..+0x5D1`),
     /// owned by `sim::mission::mega_mission`.
     #[serde(default)]
@@ -2658,7 +2658,7 @@ impl GameEntity {
                 weapon_burst: Default::default(),
                 tesla_charger: Default::default(),
                 runtime_bridge_transition: Default::default(),
-                slave: Default::default(),
+                slave: Sparse::default(),
                 mega_mission: Default::default(),
                 disguise: Some(DisguiseRuntime::new(construction_frame)),
                 spawn_owner_id: Default::default(),

@@ -509,7 +509,7 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
             value: 25,
         }];
         if slave {
-            entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
             let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
             miner.set_cargo_for_test(cargo);
@@ -533,7 +533,7 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         // Same presentation/value/amount; only the native slot differs.
         cargo[0].tiberium_type = TiberiumTypeId(0);
         if slave {
-            entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
             entity.miner.as_mut().unwrap().set_cargo_for_test(cargo);
         }
@@ -570,7 +570,7 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
             })
             .into_iter()
             .collect();
-        slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), cargo);
+        *slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), cargo);
         sim.substrate.entities.insert(slave);
     }
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -634,7 +634,7 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     assert_ne!(changed_order.state_hash(), source_hash);
 
     let mut changed_owner = restored;
-    changed_owner
+    *changed_owner
         .substrate
         .entities
         .get_mut(2)

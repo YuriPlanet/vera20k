@@ -178,7 +178,7 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     .unwrap()
                     .cargo()
                     .to_vec();
-                scene
+                *scene
                     .sim
                     .substrate
                     .entities
