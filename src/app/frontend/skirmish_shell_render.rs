@@ -5,7 +5,6 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::renderer_state::RendererState;
 
 mod chrome;
 mod controls;
@@ -1186,18 +1185,16 @@ fn render_skirmish_shell_with_atlas(
             *count,
         );
     }
-    draw_scissored_text(
+    let target = state.renderer.render_size(&state.frontend.screen);
+    crate::render::shell_text::draw_clipped(
         &mut pass,
-        &state.renderer,
+        &state.renderer.batch_renderer,
+        state.renderer.bit_font.atlas(),
         &shell_draws,
         &scissored_text_buffers,
+        target,
     );
-    pass.set_scissor_rect(
-        0,
-        0,
-        state.renderer.render_width(&state.frontend.screen),
-        state.renderer.render_height(&state.frontend.screen),
-    );
+    pass.set_scissor_rect(0, 0, target.0, target.1);
     if let Some((buffer, count)) = dropdown_buffer.as_ref() {
         state.renderer.batch_renderer.draw_chrome(
             &mut pass,
@@ -1207,19 +1204,16 @@ fn render_skirmish_shell_with_atlas(
             smooth_art,
         );
     }
-    draw_scissored_text(
+    crate::render::shell_text::draw_clipped(
         &mut pass,
-        &state.renderer,
+        &state.renderer.batch_renderer,
+        state.renderer.bit_font.atlas(),
         &dropdown_text_draws,
         &dropdown_text_buffers,
+        target,
     );
     // Reset scissor to full render so any subsequent draws / passes aren't clipped.
-    pass.set_scissor_rect(
-        0,
-        0,
-        state.renderer.render_width(&state.frontend.screen),
-        state.renderer.render_height(&state.frontend.screen),
-    );
+    pass.set_scissor_rect(0, 0, target.0, target.1);
     if let Some(buffers) = zoom_buffers.as_ref() {
         draw_zoom(
             &mut pass,
@@ -1239,32 +1233,6 @@ fn render_skirmish_shell_with_atlas(
     drop(pass);
 
     Ok(action)
-}
-
-/// Each draw under its own scissor; the caller resets the scissor after.
-fn draw_scissored_text<'a>(
-    pass: &mut wgpu::RenderPass<'a>,
-    renderer: &'a RendererState,
-    draws: &[ShellTextDraw],
-    buffers: &'a [Option<(wgpu::Buffer, u32)>],
-) {
-    for (draw, buf) in draws.iter().zip(buffers) {
-        let Some((buffer, count)) = buf.as_ref() else {
-            continue;
-        };
-        pass.set_scissor_rect(
-            draw.scissor.x,
-            draw.scissor.y,
-            draw.scissor.w,
-            draw.scissor.h,
-        );
-        renderer.batch_renderer.draw_with_buffer_passthrough(
-            pass,
-            renderer.bit_font.atlas(),
-            buffer,
-            *count,
-        );
-    }
 }
 
 fn clear_shell_target(encoder: &mut wgpu::CommandEncoder, target: ShellRenderTarget<'_>) {

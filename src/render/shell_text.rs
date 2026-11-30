@@ -9,7 +9,7 @@
 //! [`ShellAlign::PANEL_FACE`] squeezes onto one line on the art it labels,
 //! which is narrower than its rect.
 
-use crate::render::batch::SpriteInstance;
+use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::bit_font::{BitFont, Fit, LineSpan, TextRaster};
 use crate::render::shell_text_reveal::PathAReveal;
 use crate::ui::shell::geom::{RIGHT_PANEL_FACE_W, RectPx, ShellAlign};
@@ -38,13 +38,46 @@ impl ScissorRect {
             h: height as u32,
         }
     }
+
+    /// This clip cut to a `width` x `height` render target; `None` when
+    /// nothing of it is left. wgpu refuses a scissor that leaves its target,
+    /// so text laid out past the screen's edge is cut there.
+    pub fn within(self, width: u32, height: u32) -> Option<Self> {
+        let x = self.x.min(width);
+        let y = self.y.min(height);
+        let w = self.w.min(width - x);
+        let h = self.h.min(height - y);
+        (w > 0 && h > 0).then_some(Self { x, y, w, h })
+    }
 }
 
 /// Output of `draw_in_rect_scaled`: sprite instances plus the scissor the caller
-/// must set on its render pass before drawing them.
+/// must set on its render pass before drawing them ([`draw_clipped`]).
 pub struct ShellTextDraw {
     pub instances: Vec<SpriteInstance>,
     pub scissor: ScissorRect,
+}
+
+/// Each of `texts` from `font`, its instances in the same place of `buffers`
+/// ([`BatchRenderer::create_instance_buffer`]), under its own scissor cut to
+/// the `width` x `height` target the pass draws on. The pass keeps the last
+/// scissor.
+pub fn draw_clipped<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    batch: &'a BatchRenderer,
+    font: &'a BatchTexture,
+    texts: &[ShellTextDraw],
+    buffers: &'a [Option<(wgpu::Buffer, u32)>],
+    (width, height): (u32, u32),
+) {
+    for (text, buffer) in texts.iter().zip(buffers) {
+        let (Some((buffer, count)), Some(clip)) = (buffer, text.scissor.within(width, height))
+        else {
+            continue;
+        };
+        pass.set_scissor_rect(clip.x, clip.y, clip.w, clip.h);
+        batch.draw_with_buffer_passthrough(pass, font, buffer, *count);
+    }
 }
 
 /// Pixel rect input to `draw_in_rect_scaled` -- width/height in screen pixels.
@@ -928,6 +961,113 @@ mod tests {
                 assert_eq!([two.size[0] / 2.0, two.size[1] / 2.0], one.size);
             }
         }
+    }
+
+    /// The clip of a menu text that crashed a player's game: 699 pixels from
+    /// x 339 end 238 past an 800x600 screen's right edge.
+    const PAST_THE_EDGE: ScissorRect = ScissorRect {
+        x: 339,
+        y: 153,
+        w: 699,
+        h: 35,
+    };
+
+    #[test]
+    fn a_clip_past_the_target_is_cut_at_its_edge() {
+        let cut = |clip: ScissorRect| clip.within(800, 600).map(|c| (c.x, c.y, c.w, c.h));
+        assert_eq!(cut(PAST_THE_EDGE), Some((339, 153, 461, 35)));
+        let beyond = ScissorRect {
+            x: 800,
+            ..PAST_THE_EDGE
+        };
+        assert_eq!(cut(beyond), None);
+    }
+
+    /// wgpu refuses a scissor that leaves its target, which the game treats
+    /// as fatal: the text draws what of it is on the screen instead.
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn a_text_past_the_target_draws_its_on_screen_part() {
+        use crate::render::batch::DepthAxis;
+        use crate::render::terrain_draw_gpu_tests::Gpu;
+        use wgpu::util::DeviceExt;
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let gpu = Gpu::new();
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        let batch = BatchRenderer::new_with_device(device, queue, FORMAT);
+        batch.update_camera_on_queue(queue, 800.0, 600.0, 0.0, 0.0, 1.0, DepthAxis::NONE);
+        let white = batch.create_texture_on_device(device, queue, &[255; 4], 1, 1, None);
+        // A white square inside the clip, by the screen's right edge.
+        let square = SpriteInstance {
+            position: [780.0, 160.0],
+            size: [10.0, 10.0],
+            uv_size: [1.0, 1.0],
+            tint: [1.0; 3],
+            alpha: 1.0,
+            ..Default::default()
+        };
+        let text = ShellTextDraw {
+            instances: vec![square],
+            scissor: PAST_THE_EDGE,
+        };
+        let buffers = [Some((
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::bytes_of(&square),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            1,
+        ))];
+        let color = gpu.target([800, 600], FORMAT);
+        let depth = gpu.target([800, 600], wgpu::TextureFormat::Depth32Float);
+        let (color_view, depth_view) = (
+            color.create_view(&Default::default()),
+            depth.create_view(&Default::default()),
+        );
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let texts = std::slice::from_ref(&text);
+        draw_clipped(&mut pass, &batch, &white, texts, &buffers, (800, 600));
+        drop(pass);
+        let readback = crate::render::frame_readback::PendingTextureReadback::encode(
+            device,
+            &mut encoder,
+            &color,
+            FORMAT,
+            800,
+            600,
+        )
+        .unwrap();
+        let submission = queue.submit([encoder.finish()]);
+        let error = crate::render::gpu::block_on(validation.pop());
+        assert!(error.is_none(), "{error:?}");
+        let pixels = readback
+            .finish(device, submission, std::time::Duration::from_secs(20))
+            .unwrap();
+        assert_eq!(&pixels[(165 * 800 + 785) * 4..][..4], [255; 4]);
     }
 
     fn assert_same_scissor(one: &ScissorRect, two: &ScissorRect) {

@@ -413,18 +413,6 @@ fn build_native_loading_text_draw(
     }
 }
 
-fn clamp_loading_scissor(
-    scissor: ScissorRect,
-    render_width: u32,
-    render_height: u32,
-) -> Option<ScissorRect> {
-    let x = scissor.x.min(render_width);
-    let y = scissor.y.min(render_height);
-    let w = scissor.w.min(render_width.saturating_sub(x));
-    let h = scissor.h.min(render_height.saturating_sub(y));
-    (w > 0 && h > 0).then_some(ScissorRect { x, y, w, h })
-}
-
 /// VERA: whether `scale` fits the authored screen into a window wider than
 /// 4:3, which has room for the player's own picture.
 pub(super) fn is_wide(scale: ShellScale) -> bool {
@@ -927,8 +915,10 @@ fn encode_native_loading_plan(
             let Some((buffer, count)) = text_buffer.as_ref() else {
                 continue;
             };
-            let Some(scissor) =
-                clamp_loading_scissor(draw.text.scissor, gpu.config.width, gpu.config.height)
+            let Some(scissor) = draw
+                .text
+                .scissor
+                .within(gpu.config.width, gpu.config.height)
             else {
                 continue;
             };
