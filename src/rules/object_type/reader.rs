@@ -816,7 +816,9 @@ impl ObjectType {
                 && section.read_bool("SmallVisceroid", false),
             large_visceroid: category == ObjectCategory::Vehicle
                 && section.read_bool("LargeVisceroid", false),
-            tiberium_heal: ares_way && section.read_bool("TiberiumHeal", false),
+            tiberium_heal: crate::rules::ares_switch::not_ares_read(|| {
+                section.read_bool("TiberiumHeal", false)
+            }),
             deploy_to_land: section.read_bool("DeployToLand", false),
             airport_bound: section.read_bool("AirportBound", false),
             fighter: section.read_bool("Fighter", false),

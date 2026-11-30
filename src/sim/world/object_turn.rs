@@ -1117,11 +1117,12 @@ impl Simulation {
             return Ok(outcome);
         }
 
-        // Ares 3.0 10014BA0 (hook 0x4DA53E) burns a live Foot standing in
+        // P1 FootClass_Update (0x4DA53E -> 0x100151B0) burns a live Foot in
         // an active firestorm wall, then heals one in tiberium, right after
         // FootAI's TechnoAI call; the hook then replays 4DA53E..548's
         // Object+90 reload, so a burnt Foot returns here.
-        if (rules.ares() || sim.ares_firestorm.any_active())
+        let heals_on_tiberium = rules.ares_tiberium_globals().heal_enabled();
+        if (rules.ares() || sim.ares_firestorm.any_active() || heals_on_tiberium)
             && !tube_active_at_entry
             && sim.substrate.entities.get(stable_id).is_some_and(|entity| {
                 matches!(
@@ -1136,7 +1137,7 @@ impl Simulation {
                 overlay_registry,
                 &mut object_ctx.effects,
             );
-            if rules.ares() {
+            if heals_on_tiberium {
                 sim.ares_foot_tiberium_heal(stable_id, rules);
             }
             if sim

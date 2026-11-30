@@ -350,6 +350,8 @@ impl RulesPassProcessor {
                 self.resolve_existing_type_from(section, key, family)
             });
             self.ares_global_controls.tiberium = tiberium;
+        } else if let Some(general) = pass.section("General") {
+            self.ares_global_controls.tiberium.read_heal_enabled(general);
         }
         // Phobos `AttachEffectTypeClass::LoadFromINI`'s `Read<true>` type
         // factories run before this pass's type bodies, so a WeaponType or

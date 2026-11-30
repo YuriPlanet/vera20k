@@ -511,3 +511,64 @@ fn ordinary_default_passive_false_does_not_accept_a_chain() {
     );
     assert_eq!(entity.navigation.path_replay().cursor(), 0);
 }
+
+/// P1 0x100514D0/0x100514F0 choose the delay and repair step, and
+/// 0x10015334..0x1001534B apply them in the production Foot update.
+#[test]
+fn mineral_healing_uses_its_override_or_native_fallback_without_ares() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::sim::miner::ResourceType;
+    use crate::sim::tiberium::test_support::{
+        flat_terrain, place_tiberium_on_map, tiberium_rules_text,
+    };
+
+    let minerals = tiberium_rules_text().replace(
+        "[Cruentus]\n",
+        "[Cruentus]\nHeal.Delay=0.25\nHeal.UStep=11\n",
+    );
+    let input = IniFile::from_str(&format!(
+        "[General]\nTiberiumHealEnabled=yes\nTiberiumHeal=0.125\nRepairStep=8\n\
+         [VehicleTypes]\n0=HEALER\n[HEALER]\nStrength=300\nTiberiumHeal=yes\n{minerals}"
+    ));
+    let rules = RuleSet::from_processed_rules(
+        &RulesLayerStack::new(input)
+            .with_ares_keys_off(true)
+            .process()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!rules.ares_form());
+    let mut sim = Simulation::new();
+    sim.resolved_terrain = Some(flat_terrain(16, 16));
+    place_tiberium_on_map(&mut sim, (5, 5), ResourceType::Ore, 6);
+    place_tiberium_on_map(&mut sim, (8, 8), ResourceType::Gem, 6);
+    let type_ref = sim.intern("HEALER");
+    let owner = sim.intern("Americans");
+    for (id, rx, ry) in [(1, 5, 5), (2, 8, 8)] {
+        let mut unit = GameEntity::test_default_of_category(
+            id,
+            "HEALER",
+            "Americans",
+            rx,
+            ry,
+            EntityCategory::Unit,
+        );
+        unit.set_type_ref_for_test(type_ref);
+        unit.set_owner_for_test(owner);
+        unit.lifecycle.set_object_alive_for_test(true);
+        unit.lifecycle.set_in_limbo_for_test(false);
+        unit.health.set_for_test(100);
+        sim.substrate.entities.insert(unit);
+    }
+    for (frame, expected) in [(112, [108, 100]), (225, [108, 111])] {
+        sim.session.set_binary_frame_for_test(frame);
+        for (id, health) in [1, 2].into_iter().zip(expected) {
+            sim.advance_live_object_turn(id, &rules, &mut techno_ai::ObjectAiCtx::default())
+                .unwrap();
+            assert_eq!(
+                sim.substrate.entities.get(id).unwrap().health.current(),
+                health
+            );
+        }
+    }
+}

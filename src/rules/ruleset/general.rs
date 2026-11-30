@@ -1498,10 +1498,10 @@ pub struct GeneralRules {
     /// that serviced a contact (`0x0044C92F`).
     pub reload_rate: f64,
 
-    // -- Tiberium heal and transmogrify (read by gamemd, consumed by Ares) --
+    // -- Tiberium heal and transmogrify --
     /// `[General] TiberiumHeal=` (`RulesClass::TiberiumHeal`), minutes:
     /// constructor 1/60 (`0x3F91111111111111`), ReadDouble over the current
-    /// value at `0x0066E6D2`. Ares' Foot heal (`10014BA0`) is its consumer.
+    /// value at `0x0066E6D2`. P1 Foot AI (0x4DA53E -> 0x100151B0) reads it.
     pub tiberium_heal_minutes: f64,
     /// `[General] TiberiumTransmogrify=` (`Rules+0x1688`), ReadInt over the
     /// current value at `0x00670F62`. gamemd's constructor leaves it unset;
@@ -3242,13 +3242,9 @@ impl GeneralRules {
             infantry_repair_step: defaults.infantry_repair_step,
             infantry_repair_rate: defaults.infantry_repair_rate,
             reload_rate: general.read_double("ReloadRate", defaults.reload_rate),
-            // Only Ares reads these back; Rules read the stock way keep the
-            // constructor's values.
-            tiberium_heal_minutes: if crate::rules::ares_switch::ares_way() {
+            tiberium_heal_minutes: crate::rules::ares_switch::not_ares_read(|| {
                 general.read_double("TiberiumHeal", defaults.tiberium_heal_minutes)
-            } else {
-                defaults.tiberium_heal_minutes
-            },
+            }),
             tiberium_transmogrify: if crate::rules::ares_switch::ares_way() {
                 general.read_int("TiberiumTransmogrify", defaults.tiberium_transmogrify)
             } else {

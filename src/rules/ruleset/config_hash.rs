@@ -1692,6 +1692,24 @@ impl RuleSet {
             )
                 .hash(&mut hasher);
         }
+        if self.ares_tiberium_globals().heal_enabled() {
+            b"tiberium-healing-v1".hash(&mut hasher);
+            (
+                self.general.tiberium_heal_minutes.to_bits(),
+                self.general.repair_step,
+                self.general.infantry_repair_step,
+            )
+                .hash(&mut hasher);
+            for tiberium in self.tiberium_types.types() {
+                tiberium.ares().hash(&mut hasher);
+            }
+            self.object_list
+                .iter()
+                .filter(|object| object.tiberium_heal)
+                .map(|object| (object.category, object.id.to_ascii_uppercase()))
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
         // Ares TiberiumExt and the TechnoTypeExt tiberium/harvester keys keep
         // retained reads. Defaults leave the stock hash unchanged.
         if self.ares {

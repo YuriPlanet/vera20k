@@ -1001,6 +1001,8 @@ impl RulesPassProcessor {
                         self.resolve_existing_type_from(&section, key, RulesTypeFamily::Warhead)
                     });
                     self.tiberiums[index].tiberium_ext = ext;
+                } else {
+                    self.tiberiums[index].tiberium_ext.read_heal_fields(&section);
                 }
             }
         }
