@@ -1268,7 +1268,9 @@ impl Simulation {
                 // 4C6F5A..4C6F96: a Unit or Aircraft with a Building in the
                 // cell of its coordinate takes On_Sold(-1). Ares makes the
                 // player's SellUnit click send it (hook 0x6929FC); a game
-                // without Ares keeps the building-only receiver.
+                // without Ares keeps the building-only receiver. VERA also
+                // asks the SellUnit cursor's type test of that Building and
+                // the unit (`production::player_unit_sale_type_admits`).
                 if rules.ares()
                     && matches!(
                         entity.category(),
@@ -1280,7 +1282,7 @@ impl Simulation {
                         entity,
                         self.resolved_terrain.as_ref(),
                     );
-                    let on_building = u16::try_from(at.x.div_euclid(256))
+                    let building = u16::try_from(at.x.div_euclid(256))
                         .ok()
                         .zip(u16::try_from(at.y.div_euclid(256)).ok())
                         .and_then(|(rx, ry)| {
@@ -1289,17 +1291,23 @@ impl Simulation {
                                 ry,
                                 crate::sim::movement::locomotor::MovementLayer::Ground,
                             )
-                        })
-                        .is_some();
+                        });
                     return CommandRefusal::Other.unless(
-                        on_building
-                            && production::foot_on_sold(
-                                self,
+                        building.is_some_and(|building| {
+                            production::player_unit_sale_type_admits(
+                                &self.substrate.entities,
+                                &self.interner,
                                 rules,
                                 *entity_id,
-                                crate::sim::world::UninitContext::new(rules)
-                                    .with_effects(frame_effects),
-                            ),
+                                building,
+                            )
+                        }) && production::foot_on_sold(
+                            self,
+                            rules,
+                            *entity_id,
+                            crate::sim::world::UninitContext::new(rules)
+                                .with_effects(frame_effects),
+                        ),
                     );
                 }
                 // `command_house_allowed` above still owns the native

@@ -305,25 +305,7 @@ pub fn foot_can_be_sold(
     let Some(depot_id) = entity.seldom.radio_contacts.slot(0) else {
         return false;
     };
-    let Some(depot) = entities
-        .get(depot_id)
-        .filter(|depot| depot.category() == EntityCategory::Structure)
-    else {
-        return false;
-    };
-    let (Some(object), Some(depot_type)) = (
-        interner.object_type(entity.type_ref(), rules),
-        interner.object_type(depot.type_ref(), rules),
-    ) else {
-        return false;
-    };
-    if !depot_type
-        .building_type_ext()
-        .unit_sell(depot_type.unit_repair)
-        || object
-            .techno_combat()
-            .unsellable(rules.ares_general().units_unsellable())
-    {
+    if !player_unit_sale_type_admits(entities, interner, rules, id, depot_id) {
         return false;
     }
     let terrain = resolved_terrain;
@@ -340,6 +322,47 @@ pub fn foot_can_be_sold(
     let at = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
     crate::util::native_x87::distance_3d_leptons([at.x, at.y, at.z], [dock.x, dock.y, dock.z])
         < 0x80
+}
+
+/// The SellUnit cursor's type test ([`foot_can_be_sold`] of its radio
+/// contact), which VERA also asks at the SELL receiver's unit arm of the
+/// Building in the object's cell: that building is a Building
+/// (`0x004D9EA4..0x004D9EAE`) whose type sells units, and the object's type
+/// is not Unsellable (Ares 3.0 FootClass_CanBeSold_SellUnit 10048FD0, hook
+/// 0x4D9EBD, resuming at `0x004D9EC9`: `UnitSell.Get(UnitRepair)` and
+/// `Unsellable.Get([General] UnitsUnsellable)`). The native receiver
+/// (`EventClass::Execute 0x004C6F5A..0x004C6F96`) sells an alive own Unit or
+/// Aircraft whose coordinate's cell holds any Building (Map `0x00565730`,
+/// `CellClass::Cell_Building 0x0047C520`) and asks neither type, so a SELL
+/// that skipped the cursor (a replayed or synchronized record, a delegated
+/// FullControl command) could sell an `Unsellable` unit, or a harvester or
+/// aircraft on a building that sells no units. The receiver does not ask the
+/// radio contact and the distance to the dock again: they can change between
+/// the click and the event.
+pub fn player_unit_sale_type_admits(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+    building_id: u64,
+) -> bool {
+    let (Some(object), Some(building_type)) = (
+        entities
+            .get(id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules)),
+        entities
+            .get(building_id)
+            .filter(|building| building.category() == EntityCategory::Structure)
+            .and_then(|building| interner.object_type(building.type_ref(), rules)),
+    ) else {
+        return false;
+    };
+    building_type
+        .building_type_ext()
+        .unit_sell(building_type.unit_repair)
+        && !object
+            .techno_combat()
+            .unsellable(rules.ares_general().units_unsellable())
 }
 
 /// Who orders a sale; `BuildingClass::Sell_Back @ 0x00447110` reads its

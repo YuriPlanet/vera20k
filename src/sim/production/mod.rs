@@ -71,7 +71,8 @@ pub(crate) use self::production_sell::sell_back;
 pub use self::production_sell::sell_building_now_for_test;
 pub use self::production_sell::sell_stage_zero;
 pub use self::production_sell::{
-    SellOrder, can_sell_building, player_sell_type_admits, techno_refund,
+    SellOrder, can_sell_building, player_sell_type_admits, player_unit_sale_type_admits,
+    techno_refund,
 };
 pub(crate) use self::production_sell::{
     archive_less_sale, sell_after_owner_change, sell_complete, sell_stage_one,

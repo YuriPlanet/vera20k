@@ -45,7 +45,10 @@ first in the PerCellProcess Grinding arm (`building_entry::foot_per_cell_eaten`)
   `world_commands`) calls On_Sold (`0x004D9F70`, `production::foot_on_sold`,
   shared with the depot's computer sale) when a building stands in the
   unit's cell: `EVA_UnitSold` and `SellSound` for the owner's player, the
-  refund, Stun, Limbo, UnInit.
+  refund, Stun, Limbo, UnInit. No Ares hook lands in that arm, which asks
+  neither type; VERA also asks the cursor's type test of that building and
+  the unit there (`production::player_unit_sale_type_admits`), but not the
+  radio contact or the distance, which can change before the event runs.
 
 ## Produced cash
 

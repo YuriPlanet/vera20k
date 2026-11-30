@@ -135,3 +135,34 @@ fn the_sell_event_sells_a_unit_standing_on_a_building() {
         assert_eq!(alive, !sold);
     }
 }
+
+/// The SELL event refuses a unit the SellUnit cursor never offers, though a
+/// building stands in its cell: on a depot that does not sell units, and an
+/// `Unsellable` unit. The unit stays and its owner gets no money.
+#[test]
+fn the_sell_event_refuses_a_unit_the_sell_cursor_never_offers() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for (depot, tank) in [
+        ("UnitRepair=yes\nUnitSell=no", ""),
+        ("UnitRepair=yes", "Unsellable=yes"),
+    ] {
+        let (mut sim, rules, tank_id) = scene(depot, tank, "", 0);
+        let owner = sim.interner.get("Americans").unwrap();
+        let before = sim.houses[&owner].economy().credits();
+        assert!(
+            !sim.apply_command(
+                "Americans",
+                &Command::SellBuilding { entity_id: tank_id },
+                Some(&rules)
+            ),
+            "{depot:?} {tank:?}"
+        );
+        assert_eq!(sim.houses[&owner].economy().credits(), before);
+        assert!(
+            sim.substrate
+                .entities
+                .get(tank_id)
+                .is_some_and(|entity| entity.lifecycle.object_alive())
+        );
+    }
+}
