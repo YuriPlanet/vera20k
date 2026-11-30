@@ -1107,29 +1107,27 @@ impl AssetManager {
                     .then(|| name.to_owned()),
             })
         };
-        // The browser build picks the same winner through a read its archive
-        // does not keep: a borrowed one kept the whole bag for the page's
-        // life, only to learn where it lies.
+        // The browser build picks the same winner without reading a MIX
+        // member: a read only to learn where the bag lies grew wasm memory,
+        // which never shrinks, by the whole bag. An entry that cannot be
+        // read is told when the pair loads (`load_reread_audio_pair`).
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let select = |name: &str| {
-            let file = self
-                .resolve_file_unkept_with_limit(name, None)
-                .expect("unbounded asset resolution cannot exceed a read limit")?;
-            Some(match file {
-                UnkeptAssetFile::Loose(file) => SelectedAudioFile {
-                    source_archive: file.entry().source_archive.to_owned(),
-                    entry_id: file.entry().entry_id,
+            if let Some(loose) = self.loose_asset(name)
+                && loose.bytes().is_some()
+            {
+                return Some(SelectedAudioFile {
+                    source_archive: loose.source_name.clone(),
+                    entry_id: mix_hash(name),
                     loose_name: Some(name.to_owned()),
-                },
-                UnkeptAssetFile::Mix {
-                    source_archive,
-                    entry_id,
-                    ..
-                } => SelectedAudioFile {
-                    source_archive: source_archive.to_owned(),
-                    entry_id,
-                    loose_name: None,
-                },
+                });
+            }
+            let (named, entry_id) = self.lookup_asset_entry(name)?;
+            named.archive.get_reread_by_id(entry_id)?;
+            Some(SelectedAudioFile {
+                source_archive: named.name.clone(),
+                entry_id,
+                loose_name: None,
             })
         };
         // Installed hook4011C0 -> Audio_Load1005ADD0: audio, ares, audio01..99.
@@ -1194,12 +1192,13 @@ impl AssetManager {
             .get_reread_by_id(selected.entry_id)
     }
 
-    /// The browser build's pair of [`Self::load_audio_index`], with the same
-    /// sources and the same outcomes: the index read once and parsed, the
-    /// bag read a piece at a time for its length and SHA-256 (the identity
-    /// the desktop hashes from the whole bag), then a sample at a time as
-    /// sounds decode. An error names a file that cannot be read, as
-    /// `missing` does there; `Ok(None)` is an index that does not parse.
+    /// The browser build's [`load_audio_index_pair`] of a selected pair, with
+    /// the same sources and the same outcomes: the index read once and
+    /// parsed, the bag read a piece at a time for its length and SHA-256 (the
+    /// identity the desktop hashes from the whole bag), then a sample at a
+    /// time as sounds decode. An error names a file that cannot be read, as
+    /// `missing` does in [`Self::load_audio_index`], or is that pair's
+    /// `ParseError` for an index that does not parse.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     fn load_reread_audio_pair(
         &self,
@@ -1207,7 +1206,7 @@ impl AssetManager {
         bag: &SelectedAudioFile,
         layout_ares: bool,
         missing: impl Fn(&SelectedAudioFile) -> AssetError,
-    ) -> Result<Option<(AudioIndex, AudioIndexSources)>, AssetError> {
+    ) -> Result<LoadedAudioIndex, AssetError> {
         let idx_bytes = self
             .selected_audio_reread(idx)
             .and_then(|file| file.read())
@@ -1238,7 +1237,15 @@ impl AssetManager {
         } else {
             AudioIndex::from_idx_reread(&idx_bytes, bag_file)
         };
-        Ok(index.map(|index| (index, sources)))
+        let index = index.ok_or_else(|| AssetError::ParseError {
+            format: "audio.idx".to_owned(),
+            detail: format!("unsupported or truncated index from {}", idx.source_archive),
+        })?;
+        Ok(LoadedAudioIndex {
+            index,
+            sources,
+            additional_sources: Vec::new(),
+        })
     }
 
     /// Load the startup-selected catalog. Call only when launch policy
@@ -1269,24 +1276,9 @@ impl AssetManager {
             }
             // The browser build's: as `load_audio_index_pair`, the bag not held.
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-            {
-                let Some((index, sources)) =
-                    self.load_reread_audio_pair(idx, bag, false, &missing)?
-                else {
-                    return Err(AssetError::ParseError {
-                        format: "audio.idx".to_owned(),
-                        detail: format!(
-                            "unsupported or truncated index from {}",
-                            idx.source_archive
-                        ),
-                    });
-                };
-                return Ok(Some(LoadedAudioIndex {
-                    index,
-                    sources,
-                    additional_sources: Vec::new(),
-                }));
-            }
+            return self
+                .load_reread_audio_pair(idx, bag, false, &missing)
+                .map(Some);
         }
         {
             let mut indexes = Vec::new();
@@ -1298,18 +1290,16 @@ impl AssetManager {
                 // The browser build's: the same pair and outcomes, the bag
                 // not held (`load_reread_audio_pair`).
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-                {
-                    match self.load_reread_audio_pair(idx, bag, true, &missing) {
-                        Ok(Some((index, pair_sources))) => {
-                            sources.push(pair_sources);
-                            indexes.push(index);
-                        }
-                        Ok(None) => log::warn!(
-                            "Ares audio pair skipped: malformed index from {}",
-                            idx.source_archive
-                        ),
-                        Err(error) => log::warn!("Ares audio pair skipped: {error}"),
+                match self.load_reread_audio_pair(idx, bag, true, &missing) {
+                    Ok(loaded) => {
+                        sources.push(loaded.sources);
+                        indexes.push(loaded.index);
                     }
+                    Err(AssetError::ParseError { .. }) => log::warn!(
+                        "Ares audio pair skipped: malformed index from {}",
+                        idx.source_archive
+                    ),
+                    Err(error) => log::warn!("Ares audio pair skipped: {error}"),
                 }
                 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 {
