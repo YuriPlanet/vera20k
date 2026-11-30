@@ -212,12 +212,19 @@ fn new_wave(
     let rows = crate::ui::shell::geom::right_panel_rects(width, height)
         .tile_count
         .max(1) as u32;
-    let page = frontend.wol.as_ref().and_then(|visit| match kind {
-        ShellSlideKind::WolWelcome => Some(&crate::ui::wol_shell::WOL_WELCOME_PAGE),
-        ShellSlideKind::WolLogin => Some(visit.login()?.policy.page_spec()),
-        ShellSlideKind::WolLobby => Some(visit.lobby()?.ui.page_spec()),
-        _ => None,
-    });
+    let page = match kind {
+        // Ares's campaign list shows Load, which the column counts
+        // (`0x0060A180` counts the visible buttons).
+        ShellSlideKind::Campaign => (frontend.campaign.as_ref())
+            .and_then(|campaign| campaign.menu().list())
+            .map(|_| &crate::ui::campaign_shell::ares_list::PAGE),
+        _ => frontend.wol.as_ref().and_then(|visit| match kind {
+            ShellSlideKind::WolWelcome => Some(&crate::ui::wol_shell::WOL_WELCOME_PAGE),
+            ShellSlideKind::WolLogin => Some(visit.login()?.policy.page_spec()),
+            ShellSlideKind::WolLobby => Some(visit.lobby()?.ui.page_spec()),
+            _ => None,
+        }),
+    };
     let mut column = kind.column(rows, page);
     if kind == ShellSlideKind::Options
         && let Some(dialog) = frontend.options_dialog.as_ref()

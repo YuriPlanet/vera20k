@@ -89,10 +89,28 @@ pub(crate) fn build_overlay_presentation(
     theater_iso_palette: Option<&Palette>,
     theater_unit_palette: Option<&Palette>,
     theater_tiberium_palette: Option<&Palette>,
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    match_types: Option<&std::collections::HashSet<String>>,
 ) -> OverlayPresentationAssets {
     let overlay_registry = rules.overlay_registry();
     let art_registry = rules.art();
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let rubble_arts: Vec<_> = rules.building_rubble_arts().cloned().collect();
+    // The browser build's: every SHP rubble, as on the desktop, and the
+    // picture rubble of the building types this match fields alone
+    // (`sprite_atlas_demand::match_object_types`: the map's, and every type
+    // a playing country owns or those deploy into). The overlay and bridge
+    // atlases decode and keep each picture one, whole building shadows
+    // among them, and every civilian and tech building of the rules and the
+    // other sides' bases is most of them. Neither atlas grows, so another
+    // type's rubble would draw nothing; no match makes one (a building is
+    // on the map or a playing house builds it).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let rubble_arts: Vec<_> = rules
+        .building_rubble_arts_by_type()
+        .filter(|(id, art)| crate::render::sprite_atlas_demand::keeps_rubble(id, art, match_types))
+        .map(|(_, art)| art.clone())
+        .collect();
 
     // Every registered type is named: a cell draws whichever identity it holds,
     // whether the map authored it or the simulation wrote it after load.
@@ -138,6 +156,11 @@ pub(crate) fn build_overlay_presentation(
             art_registry,
         );
 
+    // The browser build's rubble shadow stencils, read by the overlay atlas
+    // beside its rubble frames for the bridge atlas, so each rubble picture
+    // is decoded once.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let mut rubble_shadows = Vec::new();
     let atlas: Option<OverlayAtlas> = theater_palette.as_ref().and_then(|theater_pal| {
         // If no unit palette, fall back to theater palette for everything.
         let unit_pal: &Palette = unit_palette.as_ref().unwrap_or(theater_pal);
@@ -158,6 +181,8 @@ pub(crate) fn build_overlay_presentation(
             rules,
             Some(&rules.smudge_types),
             &rubble_arts,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            &mut rubble_shadows,
         )
     });
 
@@ -176,6 +201,8 @@ pub(crate) fn build_overlay_presentation(
             overlay_registry,
             rules.art(),
             &rubble_arts,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            std::mem::take(&mut rubble_shadows),
         )
     });
 

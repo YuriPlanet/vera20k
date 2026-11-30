@@ -13,6 +13,7 @@ use crate::sim::movement;
 use crate::sim::movement::DriveLocomotionRuntime;
 use crate::sim::movement::locomotion::LocomotorRuntimePayload;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::movement::track_host::force_track;
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
@@ -200,13 +201,19 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
             .unwrap()
             .store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(9, 8, 731)));
         if forced {
-            assert!(sim.force_track(
+            assert!(force_track(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
                 1,
                 0x47,
                 DriveCoord::cell(9, 8, 731),
                 crate::rules::ruleset::RuleSet::empty_for_test(),
-                None,
-                &mut crate::sim::world::FrameEffects::default()
+                None
             ));
         }
 
@@ -296,13 +303,19 @@ fn reusing_active_drive_keeps_complete_instance_including_forced_track() {
     let (mut sim, _) = fixture();
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     activate_drive(entity);
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord::cell(9, 8, 731),
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     let before = owned_state(entity);

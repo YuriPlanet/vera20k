@@ -10,6 +10,8 @@ use crate::sim::world::{FrameEffects, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{LifecycleOutput, UninitContext};
+use crate::sim::movement::infantry_stop_driver;
+use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -97,11 +99,19 @@ impl Simulation {
                     stable_id,
                     context.effects(),
                 );
-                crate::sim::radio::broadcast_break(
-                    self,
+                crate::sim::radio::broadcast_object_message(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
                     stable_id,
+                    crate::sim::radio::RadioMessage::Break,
                     context.rules(),
-                    context.effects(),
                 );
             }
             EntityCategory::Structure => {
@@ -118,14 +128,21 @@ impl Simulation {
                         .and_then(|entity| entity.seldom.radio_contacts.slot(slot))
                         .filter(|&contact| !allied_with(self, contact))
                     {
-                        crate::sim::radio::transmit(
-                            self,
+                        crate::sim::radio::transmit_object_message(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.house_alliances,
+                            &self.houses,
+                            &self.ares_tunnels,
+                            &self.terrain_objects,
+                            self.resolved_terrain.as_ref(),
+                            self.session.binary_frame(),
+                            &mut self.lifecycle_test_events,
                             stable_id,
                             contact,
                             crate::sim::radio::RadioMessage::Break,
                             crate::sim::radio::RadioPayload::default(),
                             context.rules(),
-                            context.effects(),
                         );
                     }
                 }
@@ -144,14 +161,21 @@ impl Simulation {
                     .and_then(|entity| entity.seldom.radio_contacts.slot(0))
                     .filter(|&contact| all || !allied_with(self, contact))
                 {
-                    crate::sim::radio::transmit(
-                        self,
+                    crate::sim::radio::transmit_object_message(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.house_alliances,
+                        &self.houses,
+                        &self.ares_tunnels,
+                        &self.terrain_objects,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        &mut self.lifecycle_test_events,
                         stable_id,
                         contact,
                         crate::sim::radio::RadioMessage::Break,
                         crate::sim::radio::RadioPayload::default(),
                         context.rules(),
-                        context.effects(),
                     );
                 }
             }
@@ -352,31 +376,72 @@ impl Simulation {
         };
         let category = entity.category();
         debug_assert!(category.is_foot());
-        self.assign_null_destination(
-            stable_id,
-            context.rules,
-            context.registry(),
-            context.effects(),
-        );
+        self.assign_null_destination(stable_id, context.rules, context.effects());
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.clear_live_path_head();
         }
         if category == EntityCategory::Infantry {
-            if let Err(cause) = self.infantry_stop_driver(
+            let answer = infantry_stop_driver(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
                 stable_id,
                 context.rules(),
-                context.registry(),
-                context.effects(),
-            ) {
+            );
+            self.apply_locomotor_follow_ups(context.rules, context.effects());
+            if let Err(cause) = answer {
                 log::debug!("infantry {stable_id} Stun Stop_Driver: {cause}");
             }
-        } else if let Err(cause) = self.locomotor_stop_moving(
-            stable_id,
-            context.rules,
-            context.registry(),
-            context.effects(),
-        ) {
-            log::debug!("{stable_id} Stun Stop_Driver: {cause}");
+        } else {
+            let answer = locomotor_stop_moving(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                stable_id,
+                context.rules,
+            );
+            self.apply_locomotor_follow_ups(context.rules, context.effects());
+            if let Err(cause) = answer {
+                log::debug!("{stable_id} Stun Stop_Driver: {cause}");
+            }
         }
         self.techno_stun(stable_id, context);
     }
@@ -422,16 +487,24 @@ impl Simulation {
                 context.rules.npatch_fixes(),
             );
         }
-        self.assign_null_destination(
-            stable_id,
-            context.rules,
-            context.registry(),
-            context.effects(),
-        );
+        self.assign_null_destination(stable_id, context.rules, context.effects());
         if !self.substrate.entities.contains(stable_id) {
             return;
         }
-        crate::sim::radio::broadcast_break(self, stable_id, context.rules(), context.effects());
+        crate::sim::radio::broadcast_object_message(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
+            stable_id,
+            crate::sim::radio::RadioMessage::Break,
+            context.rules(),
+        );
         // `0x006FCD6B..0x006FCD79`: a lifted Foot keeps its spawns, their
         // targets and its listeners. The `+0x14 & 4` test only guards the
         // Foot-only `+0x6AD` read; every other object runs the block.

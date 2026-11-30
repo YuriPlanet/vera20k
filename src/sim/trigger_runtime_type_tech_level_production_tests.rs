@@ -376,6 +376,7 @@ fn retail_all05_type_tech_level_recheck_cancels_paid_harrier_and_unlocks_black_e
             &mut runtime.simulation.production,
             &runtime.simulation.session,
             &runtime.simulation.debug_tools,
+            &runtime.simulation.ext_modules,
             &mut runtime.simulation.houses,
         );
     }

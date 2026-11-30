@@ -544,7 +544,7 @@ impl Simulation {
                 if let Some(link) = self.substrate.temporal_link_mut(attacker) {
                     link.warp_remaining = warp;
                 }
-                self.temporal_warp_start_notice(target, rules, registry, effects);
+                self.temporal_warp_start_notice(target, rules, effects);
             }
             Some(head) => {
                 // 0x0071B0D1..0x0071B0E4: insert right after the head.
@@ -620,7 +620,6 @@ impl Simulation {
         &mut self,
         target: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(target) else {
@@ -663,7 +662,7 @@ impl Simulation {
             },
         };
         if notify_house {
-            self.notify_house_under_attack(event, rules, registry, effects);
+            self.notify_house_under_attack(event, rules, effects);
             return;
         }
         // Temporal71B04C/71B05F's harvester branch calls radar/EVA directly, with
@@ -1026,7 +1025,25 @@ impl Simulation {
             );
             // 0x0071A9EE..0x0071AA15: a Tank Bunker releases its occupant
             // (`0x004593A0`) after the synchronous Cargo destructors.
-            crate::sim::docking::bunker_link::release_sell_destroy(self, target, rules, effects);
+            crate::sim::docking::bunker_link::release_sell_destroy(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_tunnels,
+                self.session.binary_frame(),
+                target,
+                rules,
+            );
+            self.apply_locomotor_follow_ups(rules, effects);
         }
         // 0x0071AA90: the erased object's own bunker link (`+0x2E4`) names a
         // building — `BuildingClass::ClearBunker @ 0x00459470`, ahead of
@@ -1045,7 +1062,7 @@ impl Simulation {
                 .get(bunker)
                 .is_some_and(|building| building.category() == EntityCategory::Structure)
         {
-            crate::sim::docking::bunker_link::clear_bunker(self, bunker, rules, effects);
+            crate::sim::docking::bunker_link::clear_bunker(self, bunker, rules);
         }
         // 0x0071AA95..0x0071AAA7: an erased master's slaves pass to the
         // attacker's house (FreeSlaves, no supplied house). Its UnInit and
@@ -1829,7 +1846,7 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.navigation.nav_com().is_some());
         if clears_destination {
-            self.assign_null_destination(id, rules, registry, &mut ctx.effects);
+            self.assign_null_destination(id, rules, &mut ctx.effects);
         }
         true
     }

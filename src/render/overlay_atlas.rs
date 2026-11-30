@@ -520,6 +520,11 @@ struct RenderedOverlay {
 ///
 /// Loads SHP sprites for each unique overlay type and packs into a GPU texture.
 /// Returns None if no overlays can be rendered.
+// The browser build hands the overlay atlas's rubble shadows over in a crate type.
+#[cfg_attr(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    allow(private_interfaces)
+)]
 pub fn build_overlay_atlas(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -536,6 +541,8 @@ pub fn build_overlay_atlas(
     rules: &RuleSet,
     smudge_types: Option<&crate::rules::smudge_type::SmudgeTypeRegistry>,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
     build_overlay_atlas_on_device(
         &gpu.device,
@@ -554,6 +561,8 @@ pub fn build_overlay_atlas(
         rules,
         smudge_types,
         rubble_arts,
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        rubble_shadows,
     )
 }
 
@@ -576,6 +585,8 @@ pub(crate) fn build_overlay_atlas_on_device(
     rules: &RuleSet,
     smudge_types: Option<&crate::rules::smudge_type::SmudgeTypeRegistry>,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
     let tiberium_types = &rules.tiberium_types;
     let crate_rules = &rules.crate_rules;
@@ -887,6 +898,12 @@ pub(crate) fn build_overlay_atlas_on_device(
         );
     }
 
+    // The browser build lets the overlay, terrain and smudge pictures go
+    // before the rubble pictures are decoded: wasm memory never shrinks, and
+    // this cache otherwise lives on through the pack.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    drop(pictures);
+
     // --- Building rubble ---
     // `CellClass::DrawOverlay_Body @ 0x0047F6A0`'s IsRubble arm blits the
     // destroyed type's own image frame through the cell's ordinary Convert, so
@@ -896,8 +913,26 @@ pub(crate) fn build_overlay_atlas_on_device(
     // decoded side by side.
     let mut rubble_pictures =
         crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let mut shadow_keys = HashSet::new();
     for art in rubble_arts {
         let picture = rubble_pictures.next().flatten();
+        // The browser build takes each art's rubble shadow stencil for the
+        // bridge atlas from the same decode (`bridge_atlas::build_bridge_atlas`),
+        // which otherwise decodes every rubble picture again: its index plane
+        // only, the stencil's RGBA being drawn from it, and only for the first
+        // art of a file and frame, the only one the bridge atlas draws.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        rubble_shadows.push(
+            picture
+                .as_ref()
+                .filter(|_| shadow_keys.insert((art.shp.as_str(), art.shadow_frame)))
+                .and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)))
+                .map(|mut frame| {
+                    frame.sprite.rgba = Vec::new();
+                    frame
+                }),
+        );
         let key = rubble_key(&art.shp, art.body_frame);
         if rubble_loaded.contains(&key) {
             continue;
@@ -1353,6 +1388,7 @@ pub fn compute_overlay_radar_colors(
     // VERA-only (docs/picture-model-art.md): a declared picture, the type's
     // own or its CellAnim's where that is the source, gives each frame the
     // mean colour of its drawn pixels in place of the SHP header's.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let picture_colors = |section: &str, decl: &art_data::PictureDecl| {
         art_registry
             .find_picture(section, decl, theater_name, |file| {
@@ -1362,6 +1398,30 @@ pub fn compute_overlay_radar_colors(
                 // Frame by frame as the file is read, so no picture is too
                 // large to colour the radar.
                 let mut stream = crate::assets::picture_file::FrameStream::new(bytes).ok()?;
+                let mut colors = Vec::new();
+                for frame in 0..=u8::MAX {
+                    let Some(Ok(rgba)) = stream.next_frame() else {
+                        break;
+                    };
+                    if let Some(rgb) = crate::assets::picture_file::mean_color(rgba) {
+                        colors.push((frame, rgb));
+                    }
+                }
+                Some(colors)
+            })
+    };
+    // The browser build's: each picture read for its colours alone, not kept
+    // by its archive in wasm memory, which never shrinks.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let picture_colors = |section: &str, decl: &art_data::PictureDecl| {
+        art_registry
+            .find_picture(section, decl, theater_name, |file| {
+                asset_manager.get_shared(file)
+            })
+            .and_then(|(_, bytes)| {
+                // Frame by frame as the file is read, so no picture is too
+                // large to colour the radar.
+                let mut stream = crate::assets::picture_file::FrameStream::new(&bytes).ok()?;
                 let mut colors = Vec::new();
                 for frame in 0..=u8::MAX {
                     let Some(Ok(rgba)) = stream.next_frame() else {

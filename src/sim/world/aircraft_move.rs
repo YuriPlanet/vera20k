@@ -13,6 +13,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::{ground_pose, motion_query, nav_target_coordinate};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -28,6 +29,7 @@ use crate::sim::world::aircraft_fire_location::aircraft_cell_free_for_landing;
 use crate::sim::world::aircraft_fire_location::aircraft_nav_claims;
 use crate::sim::world::aircraft_fire_location::fire_location_center;
 use crate::sim::world::fly_landing::foot_land_zone_clear;
+use crate::sim::world::fly_orders::aircraft_locomotor_move_to;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 
 #[cfg(test)] // shared by test groups
@@ -420,8 +422,24 @@ impl move_mission::MoveHost for WorldMove<'_> {
             Some((self.rules, &self.sim.interner)),
         )
         .expect("live aircraft NavCom coordinate");
-        self.sim
-            .aircraft_locomotor_move_to(self.id, coord, self.rules);
+        aircraft_locomotor_move_to(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.sound_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            &self.sim.path_grid,
+            &self.sim.resolved_terrain,
+            self.sim.overlay_grid.as_ref(),
+            self.id,
+            coord,
+            self.rules,
+        );
     }
 
     fn is_moving(&mut self) -> bool {
@@ -557,8 +575,24 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
             nav,
         )
         .expect("live aircraft NavCom coordinate");
-        self.sim
-            .aircraft_locomotor_move_to(self.id, coord, self.rules);
+        aircraft_locomotor_move_to(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.sound_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            &self.sim.path_grid,
+            &self.sim.resolved_terrain,
+            self.sim.overlay_grid.as_ref(),
+            self.id,
+            coord,
+            self.rules,
+        );
     }
 
     fn land_zone_clear(&mut self) -> bool {
@@ -631,18 +665,22 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
 
     fn mark(&mut self, down: bool) {
         if down {
-            self.sim.foot_mark_put(
-                self.id,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-                &mut self.effects,
-            );
+            self.sim
+                .foot_mark_put(self.id, self.rules, Some(self.rules.overlay_registry()));
         } else {
-            self.sim.foot_mark_remove(
+            foot_mark_remove(
+                self.sim.playfield_bounds(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.zone_grid,
+                &mut self.sim.path_grid,
+                &self.sim.structure_navigation_cells,
+                &mut self.sim.resolved_terrain,
+                &mut self.sim.overlay_grid,
                 self.id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
-                &mut self.effects,
             );
         }
     }

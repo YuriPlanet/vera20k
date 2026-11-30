@@ -207,6 +207,20 @@ fn pause_control(
     events(server, client, &bytes, now_ms).remove(0)
 }
 
+fn speed_control(
+    server: &mut RelayServer,
+    client: &mut ClientSession,
+    id: u64,
+    frames_per_second: u16,
+    now_ms: u64,
+) -> OrderEvent {
+    let mut bytes = Vec::new();
+    client
+        .control_ordering_speed(id, frames_per_second, &mut bytes)
+        .unwrap();
+    events(server, client, &bytes, now_ms).remove(0)
+}
+
 fn pace_report(
     server: &mut RelayServer,
     client: &mut ClientSession,
@@ -998,6 +1012,93 @@ fn a_pause_holds_the_wait_before_speeding_up() {
     assert_eq!(ordering(&server).pace.rate, 30);
     server.advance_clock(150_000, unix(150_000));
     assert_eq!(ordering(&server).pace.rate, 45);
+}
+
+/// VERA (README "Speed"): a player's game speed waits until every player's
+/// game reads it, then appends one entry naming them and runs the clock at
+/// it; their next change waits out the cooldown. Each refusal says why, and
+/// so does every retry of it.
+#[test]
+fn a_game_speed_waits_for_every_player_and_its_cooldown() {
+    let key = SecretKey::new([73; 32]);
+    let (mut server, mut first, mut second) = paced_room(&key);
+    assert!(matches!(
+        speed_control(&mut server, &mut first, 0, 0, 500),
+        OrderEvent::SpeedStatus {
+            supported_sources: 1,
+            request_id: 0,
+            refused: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        speed_control(&mut server, &mut first, 1, 30, 500),
+        OrderEvent::SpeedStatus {
+            refused: Some(SpeedRefusal::Unavailable),
+            ..
+        }
+    ));
+    assert_eq!(
+        ordering(&server).pace.ceiling,
+        45,
+        "the second game reads none"
+    );
+    speed_control(&mut server, &mut second, 0, 0, 500);
+    assert!(matches!(
+        speed_control(&mut server, &mut first, 2, 30, 600),
+        OrderEvent::SpeedStatus {
+            supported_sources: 3,
+            request_id: 2,
+            refused: None,
+            ..
+        }
+    ));
+    let pace = &ordering(&server).pace;
+    assert_eq!((pace.ceiling, pace.rate), (30, 30));
+    let changed = 600 + SPEED_COOLDOWN_MS;
+    for now_ms in [changed - 1, changed] {
+        assert!(matches!(
+            speed_control(&mut server, &mut first, 3, 45, now_ms),
+            OrderEvent::SpeedStatus {
+                request_id: 3,
+                refused: Some(SpeedRefusal::Cooldown),
+                ..
+            }
+        ));
+    }
+    assert_eq!(ordering(&server).pace.ceiling, 30);
+    speed_control(&mut server, &mut first, 4, 45, changed);
+    assert_eq!(ordering(&server).pace.ceiling, 45);
+    let speeds: Vec<_> = server
+        .rooms
+        .get_mut(&[5; 16])
+        .and_then(|room| room.ordering.as_mut())
+        .unwrap()
+        .full_history()
+        .into_iter()
+        .filter(|record| record[0] == SPEED_EVENT)
+        .map(|record| (u16::from_le_bytes([record[13], record[14]]), record[15]))
+        .collect();
+    assert_eq!(speeds, [(30, 0), (45, 0)]);
+}
+
+/// VERA (README "Speed"): once a player sets a game speed, pacing raises
+/// the clock back to it and no faster.
+#[test]
+fn pacing_raises_the_clock_no_faster_than_the_game_speed_set() {
+    use OrderPace::*;
+    let key = SecretKey::new([73; 32]);
+    let (mut server, mut first, mut second) = paced_room(&key);
+    for peer in [&mut first, &mut second] {
+        speed_control(&mut server, peer, 0, 0, 500);
+    }
+    speed_control(&mut server, &mut first, 1, 30, 500);
+    for peer in [&mut first, &mut second] {
+        pace_report(&mut server, peer, KeepingUp, 30, 1000);
+    }
+    server.advance_clock(1000, unix(1000));
+    server.advance_clock(40_000, unix(40_000));
+    assert_eq!(ordering(&server).pace.rate, 30);
 }
 
 #[test]

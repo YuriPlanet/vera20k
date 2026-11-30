@@ -692,17 +692,18 @@ impl NativeScene {
             }
             "cancel_destination" => {
                 self.sim
-                    .set_unit_null_destination(self.unit, &self.rules, None, &mut effects);
+                    .set_unit_null_destination(self.unit, &self.rules, &mut effects);
             }
             "idle_event_calls" => {
-                crate::sim::radio::broadcast_break(
+                crate::sim::radio::broadcast(
                     &mut self.sim,
                     self.unit,
+                    crate::sim::radio::RadioMessage::Break,
                     &self.rules,
                     &mut effects,
                 );
                 self.sim
-                    .set_unit_null_destination(self.unit, &self.rules, None, &mut effects);
+                    .set_unit_null_destination(self.unit, &self.rules, &mut effects);
                 self.sim
                     .assign_target_represented(self.unit, None, &self.rules, &mut effects)
                     .unwrap();

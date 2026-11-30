@@ -282,6 +282,7 @@ pub(crate) fn enqueue_selected<'k>(
                     &sim.interner,
                     &sim.houses,
                     &sim.power_states,
+                    sim.production.live_rules(),
                     rules,
                     held,
                 )
@@ -450,6 +451,7 @@ pub(super) fn start_active_production(
         &sim.interner,
         &sim.houses,
         &sim.power_states,
+        sim.production.live_rules(),
         rules,
         owner_id,
         obj,
@@ -1343,6 +1345,7 @@ pub(in crate::sim) fn update_factory_queue(
                         &sim.interner,
                         &sim.houses,
                         &sim.power_states,
+                        sim.production.live_rules(),
                         rules,
                         held,
                     )
@@ -1482,24 +1485,39 @@ pub(in crate::sim) fn detach_building_production(
 
 /// The global FactoryAI charge sweep55B66A runs after all live-object
 /// callbacks and before the late House strip recheck/command tail.
+///
+/// VERA-only instant production follows the sweep: the trainer's Instant
+/// Build for its house, then each house a Wasm module gave
+/// `InstantProduction` (RFC 0001 appendix 7.5), in house array order.
 pub(in crate::sim) fn step_factories(
     production: &mut ProductionState,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     houses: &mut Houses,
 ) {
     #[cfg(not(feature = "debug-tools"))]
     let _ = debug_tools;
-    production
-        .edit_factories()
-        .step_all(&mut *houses, session.binary_frame());
+    let frame = session.binary_frame();
+    production.edit_factories().step_all(&mut *houses, frame);
     #[cfg(feature = "debug-tools")]
     if let Some(owner) = trainer_owner(debug_tools)
         && debug_flags_for(session, debug_tools, &*houses, owner).instant_build
     {
+        production.edit_factories().complete_now(
+            &mut *houses,
+            frame,
+            owner,
+            super::factory::ALL_FACTORY_KINDS,
+        );
+    }
+    for (index, kinds) in ext_modules.instant_production() {
+        let Some(owner) = houses.order().get(index).copied() else {
+            continue;
+        };
         production
             .edit_factories()
-            .debug_complete(&mut *houses, session.binary_frame(), owner);
+            .complete_now(&mut *houses, frame, owner, kinds);
     }
 }
 
@@ -1622,7 +1640,15 @@ pub(in crate::sim) fn refresh_factory_rates_for_house(
         .filter(|(_, factory)| factory.owner() == owner)
         .map(|(holder, factory)| {
             let time = factory.object().map_or(0, |held| {
-                held_time_to_build(entities, interner, houses, power_states, rules, held)
+                held_time_to_build(
+                    entities,
+                    interner,
+                    houses,
+                    power_states,
+                    production.live_rules(),
+                    rules,
+                    held,
+                )
             });
             (holder, time)
         })

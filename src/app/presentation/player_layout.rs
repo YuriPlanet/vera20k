@@ -106,6 +106,11 @@ pub(crate) fn rebuild(
         .flatten();
     let mut layouts =
         MatchLayoutFile::from_layers(presentation.mod_layout_ini.as_ref(), player.as_ref());
+    // The browser's touch HUD plays under its own layout (`app::mobile_hud`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    if let Some(hud) = crate::app::mobile_hud::layout(platform) {
+        layouts = hud;
+    }
     // A button's command is one the keyboard file or the command bar names.
     layouts.check_commands(|name| {
         crate::app::presentation::layout_parts::command_named(name).is_some()

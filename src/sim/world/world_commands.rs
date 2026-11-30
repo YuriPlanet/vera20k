@@ -832,7 +832,20 @@ impl Simulation {
                 // Event6 sends BREAK to every sparse contact (vt28065ACE0
                 // at4C75E0), before NULL destination4C75ED/target4C75F8.
                 // Unlike MEGAMISSION it never clears Foot pending-entry+500.
-                crate::sim::radio::broadcast_break(self, *entity_id, rules, frame_effects);
+                crate::sim::radio::broadcast_object_message(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
+                    *entity_id,
+                    crate::sim::radio::RadioMessage::Break,
+                    rules,
+                );
                 // `0x004C75ED`: the class setter's null destination, which
                 // reaches the active locomotor's Stop_Moving (a Teleport's
                 // drops only an armed warp, a moving Jumpjet's re-targets the
@@ -844,7 +857,7 @@ impl Simulation {
                 // TarCom skips the Stop (`0x004D9672`). Building455D50 clears
                 // an eligible rally ArchiveTarget without touching Foot NavCom;
                 // its native matrix is factory_destination.json.
-                self.assign_null_destination(*entity_id, rules, overlay_registry, frame_effects);
+                self.assign_null_destination(*entity_id, rules, frame_effects);
                 // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
                 // destination4C75ED, including the Infantry class effects.
                 let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
@@ -875,12 +888,7 @@ impl Simulation {
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.balloon_hover);
                 if balloon {
-                    self.assign_null_destination(
-                        *entity_id,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    );
+                    self.assign_null_destination(*entity_id, rules, frame_effects);
                     let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
                 }
                 // `0x004C762A..0x004C7634`: a spawner's manager drops its
@@ -1270,7 +1278,9 @@ impl Simulation {
                 // 4C6F5A..4C6F96: a Unit or Aircraft with a Building in the
                 // cell of its coordinate takes On_Sold(-1). Ares makes the
                 // player's SellUnit click send it (hook 0x6929FC); a game
-                // without Ares keeps the building-only receiver.
+                // without Ares keeps the building-only receiver. VERA also
+                // asks the SellUnit cursor's type test of that Building and
+                // the unit (`production::player_unit_sale_type_admits`).
                 if rules.ares()
                     && matches!(
                         entity.category(),
@@ -1282,7 +1292,7 @@ impl Simulation {
                         entity,
                         self.resolved_terrain.as_ref(),
                     );
-                    let on_building = u16::try_from(at.x.div_euclid(256))
+                    let building = u16::try_from(at.x.div_euclid(256))
                         .ok()
                         .zip(u16::try_from(at.y.div_euclid(256)).ok())
                         .and_then(|(rx, ry)| {
@@ -1291,17 +1301,23 @@ impl Simulation {
                                 ry,
                                 crate::sim::movement::locomotor::MovementLayer::Ground,
                             )
-                        })
-                        .is_some();
+                        });
                     return CommandRefusal::Other.unless(
-                        on_building
-                            && production::foot_on_sold(
-                                self,
+                        building.is_some_and(|building| {
+                            production::player_unit_sale_type_admits(
+                                &self.substrate.entities,
+                                &self.interner,
                                 rules,
                                 *entity_id,
-                                crate::sim::world::UninitContext::new(rules)
-                                    .with_effects(frame_effects),
-                            ),
+                                building,
+                            )
+                        }) && production::foot_on_sold(
+                            self,
+                            rules,
+                            *entity_id,
+                            crate::sim::world::UninitContext::new(rules)
+                                .with_effects(frame_effects),
+                        ),
                     );
                 }
                 // `command_house_allowed` above still owns the native
@@ -1403,9 +1419,21 @@ impl Simulation {
             // Reaching the ordinary EventClass-shaped tail must not apply one.
             Command::SetGameSpeed { .. } => Err(CommandRefusal::Other),
             // 0x0D (type 13, `0x004C794B`) stores the setting at the
-            // EventClass tail, before any House check.
+            // EventClass tail, before any House check; then its House, if
+            // any, gets its line (`0x004C7954..0x004C79EF`).
             Command::LiveGameSpeed { speed } => {
-                CommandRefusal::Other.unless(self.session.apply_in_game_speed(*speed))
+                if !self.session.apply_in_game_speed(*speed) {
+                    return Err(CommandRefusal::Other);
+                }
+                if let Some(house) = self
+                    .interner
+                    .key_id(command_owner)
+                    .filter(|house| self.houses.contains_key(house))
+                {
+                    self.sound_events
+                        .emit(crate::sim::world::SimSoundEvent::GameSpeedChanged { house });
+                }
+                Ok(())
             }
             Command::Cheer => {
                 let Some(owner) = self.interner.key_id(command_owner) else {

@@ -35,8 +35,10 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::retask::queue_order_mission;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_mark::foot_pick_up;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -712,7 +714,26 @@ fn eject_head_passenger(
                     .get(pax_id)
                     .is_some_and(|passenger| passenger.deactivated.is_offline())
                 {
-                    sim.locomotor_power_off(pax_id, rules, Some(rules.overlay_registry()), effects);
+                    locomotor_power_off(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.lifecycle_test_events,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.zone_grid.as_ref(),
+                        sim.path_grid.as_deref(),
+                        &sim.resolved_terrain,
+                        sim.overlay_grid.as_ref(),
+                        pax_id,
+                        rules,
+                    );
+                    sim.apply_locomotor_follow_ups(rules, effects);
                 }
                 let powered = sim.substrate.entities.get(pax_id).and_then(|passenger| {
                     let cells = sim
@@ -1635,9 +1656,22 @@ pub(crate) fn mission_unload(
             } else if is_carryall(&sim.substrate.entities, &sim.interner, id, rules) {
                 // `0x004154E7..0x00415500`: a Carryall sets its cargo down
                 // between its Mark(UP) and Mark(DOWN).
-                sim.foot_mark_remove(id, rules, overlay_registry, effects);
+                foot_mark_remove(
+                    sim.playfield_bounds(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.zone_grid,
+                    &mut sim.path_grid,
+                    &sim.structure_navigation_cells,
+                    &mut sim.resolved_terrain,
+                    &mut sim.overlay_grid,
+                    id,
+                    rules,
+                    overlay_registry,
+                );
                 sim.carryall_unload(id, rules, overlay_registry, effects);
-                sim.foot_mark_put(id, rules, overlay_registry, effects);
+                sim.foot_mark_put(id, rules, overlay_registry);
             } else {
                 let ejected = eject_from_aircraft(sim, rules, overlay_registry, id, effects);
                 // `0x00415544..0x00415548`: one that left is no Carryall's
@@ -1890,22 +1924,36 @@ fn eject_from_aircraft(
             // `0x00415C27..0x00415C3F`: HELLO to the passenger, and on ROGER
             // UNLOAD (9) to the first contact, whose Techno arm (`0x006F4C6F`)
             // tethers both ends until the passenger's first cell step.
-            if crate::sim::radio::transmit(
-                sim,
+            if crate::sim::radio::transmit_object_message(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.ares_tunnels,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &mut sim.lifecycle_test_events,
                 aircraft_id,
                 pax_id,
                 crate::sim::radio::RadioMessage::Hello,
                 crate::sim::radio::RadioPayload::default(),
                 rules,
-                effects,
             ) == crate::sim::radio::RadioResponse::Roger
             {
-                crate::sim::radio::transmit_to_contact(
-                    sim,
+                crate::sim::radio::transmit_object_message_to_contact(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.ares_tunnels,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    &mut sim.lifecycle_test_events,
                     aircraft_id,
                     crate::sim::radio::RadioMessage::TetherBack,
                     rules,
-                    effects,
                 );
             }
             Ok(())
@@ -1915,14 +1963,7 @@ fn eject_from_aircraft(
     .is_ok();
     // `0x00415565`: and goes back once the ejector returns.
     if picked_up {
-        sim.foot_place_down(
-            aircraft_id,
-            rules,
-            overlay_registry,
-            &mut |_, _| {},
-            effects,
-            true,
-        );
+        sim.foot_place_down(aircraft_id, rules, overlay_registry, &mut |_, _| {}, true);
     }
     passenger.filter(|_| ejected)
 }

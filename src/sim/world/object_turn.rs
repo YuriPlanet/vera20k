@@ -15,6 +15,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_motion_active;
 use crate::sim::intern::StringInterner;
 use crate::sim::limpet::wrap_drone_stage;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::teleport_movement::teleport_warp_out;
@@ -575,7 +576,20 @@ impl Simulation {
             // infantryman's sub-cell bit stays: his Mark reaches no receiver,
             // and the window calls none of its own.
             // ChronoOut plays at the old Location (`0x0071962C`).
-            sim.foot_mark_remove(stable_id, rules, overlay_registry, &mut ctx.effects);
+            foot_mark_remove(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.lifecycle_test_events,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                stable_id,
+                rules,
+                overlay_registry,
+            );
             Self::teleport_warp_sound(
                 &mut sim.interner,
                 &sim.substrate,
@@ -588,7 +602,7 @@ impl Simulation {
         }
         sim.process_teleport(stable_id, rules, ctx);
         if teleport_relocating {
-            sim.foot_mark_put(stable_id, rules, overlay_registry, &mut ctx.effects);
+            sim.foot_mark_put(stable_id, rules, overlay_registry);
         }
         // Teleport Process's warp step (`0x007192F0`), after the relocation.
         // Its `vt+0x480(NULL, 1)` is the owner's class setter
@@ -596,7 +610,7 @@ impl Simulation {
         // Teleport's own Stop_Moving through Foot's null arm.
         if teleport_reached {
             // 0x007197B4: vt+0x480(NULL, 1) before Stop_Moving.
-            sim.assign_null_destination(stable_id, rules, overlay_registry, &mut ctx.effects);
+            sim.assign_null_destination(stable_id, rules, &mut ctx.effects);
         }
         if teleport_relocating {
             // 0x00719710: ChronoIn at the new Location.
@@ -643,7 +657,7 @@ impl Simulation {
             // 0x0071973C: vt+0x480(NULL, 1). A Teleporter still in radio
             // contact gets a Drive here, which the FootClass::AI tail ends
             // again.
-            sim.assign_null_destination(stable_id, rules, overlay_registry, &mut ctx.effects);
+            sim.assign_null_destination(stable_id, rules, &mut ctx.effects);
             // 0x00719742..0x00719791: the arrival WarpOut at the Location.
             teleport_warp_out(
                 sim.object_placement_scope_depth(),
@@ -1043,7 +1057,7 @@ impl Simulation {
                 sim.run_completed_walk_step(id, head, rules, overlay_registry, effects)?;
         }
         if let Some((id, coord)) = pending_movement.take_walk_boundary() {
-            sim.run_walk_boundary(id, coord, rules, overlay_registry, effects);
+            sim.run_walk_boundary(id, coord, rules, overlay_registry);
             pending_movement.record_track_movement(1);
         }
 
@@ -2020,7 +2034,7 @@ impl Simulation {
                 rules,
             );
             // Aircraft415136..415184, the last block of AircraftClass::AI.
-            sim.carryall_carry_cargo(stable_id, rules, overlay_registry, &mut object_ctx.effects);
+            sim.carryall_carry_cargo(stable_id, rules, overlay_registry);
         }
         Ok(outcome)
     }

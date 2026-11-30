@@ -1153,6 +1153,28 @@ impl UiTree {
 
     /// Takes away every node a source's module made (module disabled or
     /// unloaded). The map's `[VeraUI]` parts stay: they are its layout's.
+    /// Whether `event` is a player input the module of `source` answers
+    /// (RFC 0001 0.3.0, `client_send_order`'s input orders): a `Click` on
+    /// one of its nodes (for the mod also the engine's and its
+    /// `veraui.ini` parts), or a `MapClick` while it captures map clicks.
+    pub(crate) fn module_input(&self, source: Source, event: &ClientEvent) -> bool {
+        match event.kind {
+            client_event::CLICK => {
+                let serial = (event.reference & PAYLOAD) as u64;
+                self.table
+                    .borrow()
+                    .records
+                    .get(&serial)
+                    .is_some_and(|record| match source {
+                        Source::Mod => record.owner != Owner::Map,
+                        Source::Map => record.owner == Owner::Map,
+                    })
+            }
+            client_event::MAP_CLICK => self.capture[source as usize],
+            _ => false,
+        }
+    }
+
     pub(crate) fn remove_source(&mut self, gui: &mut Gui, source: Source) {
         self.attached += 1;
         gui.remove_origin(module_origin(source));

@@ -85,6 +85,31 @@ impl TheaterTileBlocks {
         Self { blocks }
     }
 
+    /// The browser build's [`Self::build`], `load` handing each TMP over in
+    /// storage of its own (`AssetManager::get_shared`), dropped once its
+    /// block is read: a borrow would have its archive keep every TMP of the
+    /// theater in wasm memory, which never shrinks.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn build_shared<T: std::ops::Deref<Target = [u8]>>(
+        lookup: &TilesetLookup,
+        mut load: impl FnMut(&str) -> Option<T>,
+    ) -> Self {
+        let mut blocks = HashMap::new();
+        for tile_id in 0..lookup.len() {
+            let Some(filename) = lookup.filename(tile_id as i32) else {
+                continue;
+            };
+            let Some(bytes) = load(filename) else {
+                continue;
+            };
+            let Ok(tmp) = TmpFile::from_bytes(&bytes) else {
+                continue;
+            };
+            blocks.insert(tile_id as i32, tile_block_from_tmp(&tmp));
+        }
+        Self { blocks }
+    }
+
     /// The first tile of the theater's cliff set (`CliffSet=`, the
     /// generator's 40 cliff pieces) whose TMP the lookup names but which did
     /// not load or parse. The cliff passes read each piece's template, so a

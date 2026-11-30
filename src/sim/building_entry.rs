@@ -87,7 +87,9 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose::object_get_coords;
-use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
+#[cfg(all(test, tests_sim_a_b))]
+use crate::sim::radio::transmit;
+use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::house_absorbers;
@@ -556,14 +558,21 @@ impl Simulation {
         );
         let mut candidates = Vec::with_capacity(absorbers.len());
         for &absorber in absorbers.iter().rev() {
-            let roger = transmit(
-                self,
+            let roger = crate::sim::radio::transmit_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
                 id,
                 absorber,
-                RadioMessage::CanEnter,
-                RadioPayload::default(),
+                crate::sim::radio::RadioMessage::CanEnter,
+                crate::sim::radio::RadioPayload::default(),
                 rules,
-                effects,
             ) == RadioResponse::Roger;
             let distance = match (
                 self.substrate.entities.get(id),
@@ -832,14 +841,21 @@ impl Simulation {
             rules,
             effects,
         );
-        transmit(
-            self,
+        crate::sim::radio::transmit_object_message(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
             id,
             best,
             RadioMessage::Hello,
             RadioPayload::default(),
             rules,
-            effects,
         );
         let now = self.session.binary_frame();
         let _ = mission_queue_exact(

@@ -82,6 +82,20 @@ pub(crate) struct TouchOutput {
     /// this much so the map follows the fingers. The caller divides by the
     /// current zoom to reach world pixels. `None` outside a two-finger pan.
     pub pan: Option<(f32, f32)>,
+    /// The touch HUD's long press, the finger resting where it landed: the
+    /// caller shows what is under it or starts the select box there
+    /// ([`TouchMouseMapper::begin_held_box`]). Never without the HUD.
+    #[cfg_attr(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        expect(dead_code, reason = "only the browser touch HUD reads it")
+    )]
+    pub held: bool,
+    /// The touch HUD's tap: a lone finger's quick release that clicked.
+    #[cfg_attr(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        expect(dead_code, reason = "only the browser touch HUD reads it")
+    )]
+    pub tapped: bool,
 }
 
 impl TouchOutput {
@@ -109,6 +123,9 @@ enum Gesture {
     Drag,
     /// Two-finger camera pan; `last` is the previous centroid.
     Pan { last: PhysicalPosition<f64> },
+    /// The touch HUD's long press, waiting for the caller: it shows what is
+    /// under the finger, or turns the press into the select box.
+    Held,
     /// A long-press right click fired; the touch's remaining events are
     /// consumed.
     Done,
@@ -130,6 +147,12 @@ pub(crate) struct TouchMouseMapper {
     /// must not fire the context button. Cleared on the next fresh touch or
     /// when it turns into a select drag.
     suppress_tap: bool,
+    /// The browser touch HUD is on for this touch: a long press is
+    /// [`TouchOutput::held`] instead of the right button, and a tap reports
+    /// [`TouchOutput::tapped`]. Off everywhere else.
+    hud: bool,
+    /// A long press first noticed at its release, reported with it.
+    held_at_release: bool,
 }
 
 impl TouchMouseMapper {
@@ -140,6 +163,75 @@ impl TouchMouseMapper {
             origin: PhysicalPosition::new(0.0, 0.0),
             started: None,
             suppress_tap: false,
+            hud: false,
+            held_at_release: false,
+        }
+    }
+
+    /// Whether the next touch plays the browser touch HUD's gestures; the
+    /// caller sets it as that finger lands.
+    #[cfg_attr(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        expect(dead_code, reason = "only the browser touch HUD sets it")
+    )]
+    pub(crate) fn set_touch_hud(&mut self, hud: bool) {
+        self.hud = hud;
+    }
+
+    /// The touch HUD's long press on empty ground draws the select box from
+    /// where the finger landed: press the left button there, as a drag does.
+    /// Anything else ends the press ([`Self::end_held`]).
+    #[cfg_attr(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        expect(dead_code, reason = "only the browser touch HUD sets it")
+    )]
+    pub(crate) fn begin_held_box(&mut self, device_id: DeviceId) -> TouchSynthetics {
+        if self.gesture != Gesture::Held {
+            return none();
+        }
+        self.gesture = Gesture::Drag;
+        [
+            Some(Self::cursor_at(device_id, self.origin)),
+            Some(WindowEvent::MouseInput {
+                device_id,
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+            }),
+            None,
+        ]
+    }
+
+    /// The touch HUD's long press of a finger that has not moved at all: no
+    /// touch event comes while it rests, so the caller asks each frame. Returns
+    /// where the finger landed once the press is long enough, as
+    /// [`TouchOutput::held`] does.
+    #[cfg_attr(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        expect(dead_code, reason = "only the browser touch HUD sets it")
+    )]
+    pub(crate) fn poll_held(&mut self, now: Instant) -> Option<PhysicalPosition<f64>> {
+        let due = self.hud
+            && self.gesture == Gesture::Pending
+            && !self.suppress_tap
+            && self.tracked() == 1
+            && self
+                .started
+                .is_some_and(|start| now.duration_since(start) >= LONG_PRESS);
+        due.then(|| {
+            self.gesture = Gesture::Held;
+            self.origin
+        })
+    }
+
+    /// The touch HUD's long press was answered otherwise: the rest of the
+    /// touch does nothing.
+    #[cfg_attr(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        expect(dead_code, reason = "only the browser touch HUD sets it")
+    )]
+    pub(crate) fn end_held(&mut self) {
+        if self.gesture == Gesture::Held {
+            self.gesture = Gesture::Done;
         }
     }
 
@@ -147,6 +239,7 @@ impl TouchMouseMapper {
     /// contact is cancelled, or the window loses focus with fingers down — and
     /// a phantom finger would turn every later tap into a second finger.
     pub(crate) fn reset(&mut self) {
+        self.held_at_release = false;
         self.fingers = [None; MAX_FINGERS];
         self.gesture = Gesture::Pending;
         self.origin = PhysicalPosition::new(0.0, 0.0);
@@ -180,7 +273,21 @@ impl TouchMouseMapper {
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 let events = self.on_finger_up(touch, now, scale);
                 self.finger_remove(touch.id);
-                TouchOutput::events(events)
+                let held = std::mem::take(&mut self.held_at_release);
+                let tapped = self.hud
+                    && matches!(
+                        events[2],
+                        Some(WindowEvent::MouseInput {
+                            button: MouseButton::Left,
+                            state: ElementState::Released,
+                            ..
+                        })
+                    );
+                TouchOutput {
+                    held,
+                    tapped,
+                    ..TouchOutput::events(events)
+                }
             }
         }
     }
@@ -297,7 +404,7 @@ impl TouchMouseMapper {
                     ElementState::Released,
                     MouseButton::Left,
                 )),
-                Gesture::Pending | Gesture::Pan { .. } | Gesture::Done => None,
+                Gesture::Pending | Gesture::Pan { .. } | Gesture::Held | Gesture::Done => None,
             };
             let centroid = self.centroid();
             self.gesture = Gesture::Pan { last: centroid };
@@ -315,13 +422,26 @@ impl TouchMouseMapper {
             return TouchOutput::default();
         }
         match self.gesture {
-            Gesture::Done => TouchOutput::default(),
+            Gesture::Done | Gesture::Held => TouchOutput::default(),
             Gesture::Pending => {
                 let threshold = drag_threshold(scale);
                 let held = !self.suppress_tap
                     && self
                         .started
                         .is_some_and(|start| now.duration_since(start) >= LONG_PRESS);
+                if held && distance(touch.location, self.origin) <= threshold && self.hud {
+                    // The touch HUD's long press: the caller decides.
+                    self.gesture = Gesture::Held;
+                    return TouchOutput {
+                        events: [
+                            Some(Self::cursor_at(touch.device_id, self.origin)),
+                            None,
+                            None,
+                        ],
+                        held: true,
+                        ..TouchOutput::default()
+                    };
+                }
                 if held && distance(touch.location, self.origin) <= threshold {
                     // Long press: fire the context click right away.
                     self.gesture = Gesture::Done;
@@ -357,6 +477,7 @@ impl TouchMouseMapper {
                 TouchOutput {
                     events: [Some(Self::cursor_at(touch.device_id, centroid)), None, None],
                     pan: Some(((last.x - centroid.x) as f32, (last.y - centroid.y) as f32)),
+                    ..TouchOutput::default()
                 }
             }
         }
@@ -369,6 +490,10 @@ impl TouchMouseMapper {
         let remaining = self.tracked() - 1;
         match self.gesture {
             Gesture::Done => none(),
+            Gesture::Held => {
+                self.gesture = Gesture::Done;
+                none()
+            }
             Gesture::Pending => {
                 // Read the start before clearing it: the fallback below needs
                 // the real hold time.
@@ -384,6 +509,15 @@ impl TouchMouseMapper {
                 let threshold = drag_threshold(scale);
                 let held = now.duration_since(start) >= LONG_PRESS;
                 let still = distance(touch.location, self.origin) <= threshold;
+                if held && still && self.hud {
+                    // The touch HUD's long press, noticed only as it lifts.
+                    self.held_at_release = true;
+                    return [
+                        Some(Self::cursor_at(touch.device_id, self.origin)),
+                        None,
+                        None,
+                    ];
+                }
                 let button = if held && still {
                     // Long-press fallback for coarse event delivery: the live
                     // check in the move handler usually fires first.

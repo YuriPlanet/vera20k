@@ -44,6 +44,11 @@ const NET_ID_UNITS: usize = 0xC8;
 /// the capacity is ours: a device name is at most `\\.\DISPLAY` plus a few
 /// digits, and 64 leaves room for a backend that names screens differently.
 const DISPLAY_CAPACITY: usize = 64;
+
+/// Destination units `[VERA] AudioOutput=`'s ReadString copies into. A VERA key:
+/// cpal prints a device as `host:id`, a WASAPI endpoint as
+/// `wasapi:{0.0.0.00000000}.{guid}` (62 bytes); 256 leaves room for longer ids.
+const AUDIO_OUTPUT_CAPACITY: usize = 256;
 const SCREEN_SIZE_UNSET: i32 = -1;
 const DEFAULT_SCREEN_WIDTH: i32 = 800;
 const DEFAULT_SCREEN_HEIGHT: i32 = 600;
@@ -356,6 +361,11 @@ pub(crate) struct RetailOptionsProfile {
     /// stays here and opens on the system's choice, like [`Self::zoom`]'s
     /// unknown steps.
     pub(crate) display: crate::ui::main_menu_dialogs::options::DisplayTarget,
+    /// `[VERA] AudioOutput=`: the output device the player picked in Options,
+    /// as cpal names it; empty follows the system default. A device unplugged
+    /// now stays here and plays on the default until it is back
+    /// (`audio::output_health`).
+    pub(crate) audio_output: String,
     /// `[VERA] DetailedEvaText=`: VERA-only accessibility text. When on, the
     /// app posts a line naming the unit or building behind EVA lines whose
     /// voice never names it. Client presentation only: no sim, audio, state
@@ -492,6 +502,7 @@ impl Default for RetailOptionsProfile {
             online_name: String::new(),
             online_locale: 0,
             display: crate::ui::main_menu_dialogs::options::DisplayTarget::Auto,
+            audio_output: String::new(),
             detailed_eva_text: false,
             convenience_help: false,
             building_production_queue: false,
@@ -514,7 +525,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 51],
+    pub(crate) vera: [(&'static str, String); 52],
 }
 
 impl RetailOptionsLoad {
@@ -863,6 +874,9 @@ impl RetailOptionsProfile {
                 self.display =
                     crate::ui::main_menu_dialogs::options::DisplayTarget::from_ini_value(value);
             }
+            if let Some(value) = vera.read_name("AudioOutput", AUDIO_OUTPUT_CAPACITY) {
+                self.audio_output = value.to_owned();
+            }
         }
     }
 
@@ -986,6 +1000,7 @@ impl RetailOptionsProfile {
                 ),
                 ("HouseColorStrength", self.house_color_strength.to_string()),
                 ("Display", self.display.ini_value().to_owned()),
+                ("AudioOutput", self.audio_output.clone()),
                 ("LockCursor", format_bool(self.lock_cursor).to_string()),
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
@@ -2127,6 +2142,24 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert_eq!(
             load_snapshot(&startup, &auto).retained_profile.display,
             DisplayTarget::Auto
+        );
+        // The picked audio output comes back by its id; blank follows the
+        // system default.
+        let id = "wasapi:{0.0.0.00000000}.{714675b0-811f-40ca-88b2-19e4cfed530b}";
+        let picked = RetailOptionsProfile {
+            audio_output: id.to_owned(),
+            ..RetailOptionsProfile::default()
+        }
+        .transform_settings(b"[Video]\r\nScreenWidth=800\r\n");
+        assert_eq!(
+            load_snapshot(&startup, &picked)
+                .retained_profile
+                .audio_output,
+            id
+        );
+        assert_eq!(
+            load_snapshot(&startup, &auto).retained_profile.audio_output,
+            ""
         );
     }
 

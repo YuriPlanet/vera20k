@@ -45,7 +45,10 @@ first in the PerCellProcess Grinding arm (`building_entry::foot_per_cell_eaten`)
   `world_commands`) calls On_Sold (`0x004D9F70`, `production::foot_on_sold`,
   shared with the depot's computer sale) when a building stands in the
   unit's cell: `EVA_UnitSold` and `SellSound` for the owner's player, the
-  refund, Stun, Limbo, UnInit.
+  refund, Stun, Limbo, UnInit. No Ares hook lands in that arm, which asks
+  neither type; VERA also asks the cursor's type test of that building and
+  the unit there (`production::player_unit_sale_type_admits`), but not the
+  radio contact or the distance, which can change before the event runs.
 
 ## Produced cash
 
@@ -97,7 +100,7 @@ from the types the captor cannot build yet.
 |---|---|---|---|
 | `0x5198AD` | `100498D0` | InfantryClass_UpdatePosition_EnteredGrinder | ported: `reverse_engineering` |
 | `0x73A1BC` | `1004C460` | UnitClass_UpdatePosition_EnteredGrinder | ported: `reverse_engineering` |
-| `0x4D9EBD` | `10048FD0` | FootClass_CanBeSold_SellUnit | ported: `production::foot_can_be_sold` |
+| `0x4D9EBD` | `10048FD0` | FootClass_CanBeSold_SellUnit | ported: `production::player_unit_sale_type_admits` (asked by `foot_can_be_sold` and the SELL receiver) |
 | `0x4D9EE1` | `1005CA30` | FootClass_CanBeSold_Dock | ported: `production::foot_can_be_sold` |
 | `0x6929FC` | `10057E70` | DisplayClass_ChooseAction_CanSell | ported: Unit/Aircraft arm; the building arm is the stock answer |
 | `0x43FD2C` | `100146E0` | BuildingClass_Update_ProduceCash | ported: `credit_income::produce_cash_step` |

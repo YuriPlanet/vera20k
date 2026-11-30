@@ -1022,6 +1022,7 @@ fn human_mobile_completion_retains_identity_until_next_frame_place() {
                 &mut sim.production,
                 &sim.session,
                 &sim.debug_tools,
+                &sim.ext_modules,
                 &mut sim.houses,
             );
 
@@ -1862,6 +1863,7 @@ fn build_time_inputs_read_owner_power_and_matching_factories() {
             &sim.interner,
             &sim.houses,
             &sim.power_states,
+            sim.production.live_rules(),
             &rules,
             owner,
             obj,
@@ -1931,6 +1933,7 @@ fn wall_build_time_inputs_carry_the_wall_coefficient() {
         &sim.interner,
         &sim.houses,
         &sim.power_states,
+        sim.production.live_rules(),
         &rules,
         americans,
         wall,
@@ -1947,6 +1950,7 @@ fn wall_build_time_inputs_carry_the_wall_coefficient() {
             &sim.interner,
             &sim.houses,
             &sim.power_states,
+            sim.production.live_rules(),
             &rules,
             americans,
             tower

@@ -55,6 +55,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::force_track;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -560,14 +561,28 @@ fn arm_chrono_warp(
             .get(bunker)
             .is_some_and(|building| building.category() == EntityCategory::Structure)
     {
-        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules, frame_effects);
+        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules);
     }
     let (cx, cy) = warp.destination_cell;
     let [x, y, z] = deck_coords(sim.resolved_terrain.as_ref(), (cx as u16, cy as u16));
     let mut destination = DriveCoord { x, y, z };
     if category == EntityCategory::Unit {
         sim.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
-        let _ = sim.force_track(id, -1, destination, rules, overlay_registry, frame_effects);
+        let _ = force_track(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            id,
+            -1,
+            destination,
+            rules,
+            overlay_registry,
+        );
+        sim.apply_locomotor_follow_ups(rules, frame_effects);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
             &sim.path_grid,
@@ -635,7 +650,20 @@ fn arm_chrono_warp(
         destination,
         frame,
     ));
-    crate::sim::radio::broadcast_break(sim, id, rules, frame_effects);
+    crate::sim::radio::broadcast_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
+        id,
+        crate::sim::radio::RadioMessage::Break,
+        rules,
+    );
     // `0x006CCC67`: the Super's owner, credited if the warp sinks the object.
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.seldom.drop_credit.credit_warp(warp.owner);
@@ -1093,7 +1121,7 @@ fn ares_chronoport(
             .get(bunker)
             .is_some_and(|building| building.category() == EntityCategory::Structure)
     {
-        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules, frame_effects);
+        crate::sim::docking::bunker_link::clear_bunker(sim, bunker, rules);
     } else if category == EntityCategory::Structure
         && sim
             .substrate
@@ -1102,13 +1130,44 @@ fn ares_chronoport(
             .is_some_and(|building| building.bunker.occupant().is_some())
     {
         // `pBunker->UnloadBunker(); pBunker->EmptyBunker();`
-        crate::sim::docking::bunker_link::release_sell_destroy(sim, id, rules, frame_effects);
+        crate::sim::docking::bunker_link::release_sell_destroy(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            id,
+            rules,
+        );
+        sim.apply_locomotor_follow_ups(rules, frame_effects);
         crate::sim::docking::bunker_link::release_normal(sim, id, rules, frame_effects);
     }
     if category == EntityCategory::Structure {
         // SendToEachLink(RequestRedraw) only redraws; SendToEachLink
         // (NotifyUnlink) is the OVER_OUT to every contact.
-        crate::sim::radio::broadcast_break(sim, id, rules, frame_effects);
+        crate::sim::radio::broadcast_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Break,
+            rules,
+        );
     }
     if chrono.kill_cargo {
         let context = crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
@@ -1502,7 +1561,21 @@ fn ares_arm_chrono_warp(
     destination.z =
         super::cell_grid::bridge_adjusted_z(sim.resolved_terrain.as_ref(), cx, cy, destination.z);
     sim.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
-    let _ = sim.force_track(id, -1, here, rules, overlay_registry, frame_effects);
+    let _ = force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        id,
+        -1,
+        here,
+        rules,
+        overlay_registry,
+    );
+    sim.apply_locomotor_follow_ups(rules, frame_effects);
     Simulation::object_raw_receiver_at(
         &mut sim.substrate,
         &sim.path_grid,
@@ -1538,7 +1611,20 @@ fn ares_arm_chrono_warp(
         destination,
         frame,
     ));
-    crate::sim::radio::broadcast_break(sim, id, rules, frame_effects);
+    crate::sim::radio::broadcast_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
+        id,
+        crate::sim::radio::RadioMessage::Break,
+        rules,
+    );
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.seldom.drop_credit.credit_warp(warp.owner);
     }

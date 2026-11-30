@@ -2025,3 +2025,73 @@ fn a_section_of_only_veras_drawing_keys_is_no_art_body() {
     assert!(art.get("SIZED").is_none());
     assert_eq!(art.picture_size("SIZED"), Some([30, 20]));
 }
+
+/// A mod's own art written for the original SHPs takes the game folder's
+/// pictures for the sections whose SHP no archive holds, and only those: a
+/// section whose SHP is found, or that declares its own picture, keeps its
+/// art, and a section only the game folder has comes in as a drawing-only
+/// one the simulation never finds.
+#[test]
+fn a_mods_art_takes_the_game_folders_pictures_where_no_shp_is_found() {
+    let game_folder = IniFile::from_str(
+        "[GACNST]\nFoundation=4x4\nPicture=GACNST.webp\nPictureSize=284,226\n\
+         [GAPOWR]\nPicture=GAPOWR.webp\n\
+         [NAPOWR]\nPicture=NAPOWR.webp\n\
+         [GTGCAN]\nPicture=GTGCAN.webp\n\
+         [ONLYPIC]\nPicture=ONLYPIC.webp\n\
+         [NATH]\nNewTheater=yes\nPicture=NATH.webp\n",
+    );
+    let mod_art = IniFile::from_str(
+        "[GACNST]\nFoundation=4x4\n\
+         [GAPOWR]\nFoundation=2x2\n\
+         [NAPOWR]\nPicture=MODPOWR.webp\n\
+         [GTGCAN]\nImage=GTGCANX\n\
+         [NATH]\nNewTheater=yes\n",
+    );
+    let mut art = ArtRegistry::from_ini(&mod_art);
+    let present = ["GAPOWR.SHP", "NUTH.SHP"];
+    let pictures = [
+        "GACNST.webp",
+        "GAPOWR.webp",
+        "NAPOWR.webp",
+        "GTGCAN.webp",
+        "ONLYPIC.webp",
+        "NATH.webp",
+    ];
+    let mut asked = Vec::new();
+    let adopted = art.adopt_game_folder_pictures(&game_folder, "urb", "URBAN", |file| {
+        asked.push(file.to_owned());
+        present.contains(&file) || pictures.contains(&file)
+    });
+    assert_eq!(adopted, ["GACNST", "GTGCAN", "ONLYPIC"]);
+    let (section, decl) = art.resolve_declared_picture("GACNST", "").unwrap();
+    assert_eq!(
+        (section, decl.file.as_str(), decl.size),
+        ("GACNST", "GACNST.webp", Some([284, 226]))
+    );
+    assert_eq!(art.picture_size("GACNST"), Some([284, 226]));
+    // The SHP is found: the mod's art draws it.
+    assert!(!art.declares_picture("GAPOWR"));
+    // Its own picture stays.
+    assert_eq!(
+        art.resolve_declared_picture("NAPOWR", "").unwrap().1.file,
+        "MODPOWR.webp"
+    );
+    // The SHP looked for is the mod art's Image=, with the G retry.
+    assert!(asked.iter().any(|name| name == "GTGCANX.SHP"));
+    assert!(asked.iter().any(|name| name == "GGGCANX.SHP"));
+    // NewTheater looks for the theater's letter first.
+    assert!(!art.declares_picture("NATH"));
+    // A section only the game folder has draws, but is no art section.
+    assert!(art.declares_picture("ONLYPIC"));
+    assert!(art.get("ONLYPIC").is_none());
+
+    // A picture the game's archives do not hold is not taken: the section
+    // keeps drawing what it drew before, not a missing file.
+    let mut art = ArtRegistry::from_ini(&mod_art);
+    let adopted = art.adopt_game_folder_pictures(&game_folder, "urb", "URBAN", |file| {
+        present.contains(&file) || file == "GTGCAN.webp"
+    });
+    assert_eq!(adopted, ["GTGCAN"]);
+    assert!(!art.declares_picture("GACNST"));
+}

@@ -1,21 +1,25 @@
 //! What the world's producers leave for the world, and the world's
 //! application of it: the anims' follow-ups
-//! ([`crate::sim::anim_class::AnimFollowUp`], held by the `AnimStore`) and
-//! the discoveries' ([`DiscoveryFollowUp`], held by
-//! [`DiscoveryFollowUps`]).
+//! ([`crate::sim::anim_class::AnimFollowUp`], held by the `AnimStore`), the
+//! discoveries' ([`DiscoveryFollowUp`], held by [`DiscoveryFollowUps`]) and
+//! the locomotors' stops and head commits' ([`LocomotorFollowUp`], held by
+//! [`LocomotorFollowUps`]).
 
 use std::collections::VecDeque;
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimFollowUp;
+use crate::sim::components::NavTargetRef;
 use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
 use crate::sim::anim_class::AnimStore;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::movement::DestinationTiming;
+use crate::sim::movement::locomotor::LocomotorState;
 
 /// What a new discovery leaves for the world when its caller is the sight
-/// walk's cell notification or a Foot's cell entry
+/// walk's cell notification, a Foot's cell entry or a Foot's Place_Down
 /// ([`super::lifecycle::leave_techno_discovery`]); a caller holding the
 /// whole world runs it at once ([`Simulation::discover_techno`]). gamemd
 /// runs both inside DiscoveredBy (`TechnoClass 0x006F4960`, Building
@@ -152,6 +156,238 @@ impl Simulation {
             .into_iter()
             .rev()
             {
+                pending.push_front(nested);
+            }
+        }
+    }
+}
+
+/// What a locomotor leaves for the world ([`LocomotorFollowUps`]): where
+/// gamemd's `Stop_Moving` (ILocomotion `+0x48`) reaches damage or the
+/// aircraft setter, the Fly, Jumpjet and Tunnel stops' self-destruct and
+/// Fly's re-target, and the tails that follow a stop in Foot's null
+/// destination and Fly's Power_Off; and the crate pickup a head commit asks
+/// for ([`LocomotorFollowUp::PickupCrate`]). Every function holding the world
+/// applies them right after its call into such a chain returns
+/// ([`Simulation::apply_locomotor_follow_ups`]), before it reads the owner
+/// again: a unit its stop destroys is dead when the caller looks.
+/// Sim-scale deviation: gamemd runs each inside its stop; here what the
+/// chain does after the stop on its way out runs first. Foot's null
+/// destination and Fly's Power_Off leave their own tails behind the stop's
+/// follow-ups, so they keep their order; the other callers do nothing after
+/// the stop, except on the owners the residuals below name. Walk's pending
+/// deploy waits only while a Wasm module decides `DeployAllowed` (VERA's own
+/// feature, asked with the world); without one it runs in the stop.
+/// - RESIDUAL: a Tunnel infantryman whose accepted action at Health 0
+///   re-enters Stop_Driver (`0x0051DAF0`, its Can_Enter_Cell call and second
+///   stop) finishes Do_Action before his stop's self-destruct. Mods only:
+///   retail gives no infantry a Tunnel locomotor.
+/// - RESIDUAL: a teleporting Unit (`Teleporter=`) with a Jumpjet or Tunnel
+///   locomotor active at its pad takes its arm's reassign, mission and
+///   Enter before its stop's follow-up. Retail data can give one: the
+///   Magnetron's `LocomotorBeam` (`IsLocomotor=yes`, Jumpjet) on a Chrono
+///   Miner still lifted and moving, whose landing search then fails. Not
+///   traced to a mission that reaches the arm; the miner still dies when
+///   the world call that reached it returns.
+/// - RESIDUAL: a train car with a Jumpjet or Tunnel locomotor active lets
+///   the cars after it stop before its stop's follow-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocomotorFollowUp {
+    /// `ReceiveDamage` of the owner's own Health with `C4Warhead=`, ignoring
+    /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
+    /// write on the owner's locomotor, if it still has one.
+    SelfDestruct { id: u64, then: SelfDestructTail },
+    /// Fly's re-target (`0x004CD0F7`, `0x004CD124`) through the aircraft's
+    /// class setter (vt+0x480, [`Simulation::assign_aircraft_destination`]),
+    /// for an owner still stored.
+    AircraftDestination {
+        id: u64,
+        target: Option<NavTargetRef>,
+    },
+    /// The rest of Foot's null destination after its stop
+    /// ([`crate::sim::movement::navcom::foot_null_destination`]): NavCom cleared again
+    /// (`0x004D96BC`), so a re-target's NavCom does not survive, and the
+    /// timer tail (`0x004D96C2..0x004D9707`).
+    FootNullTail { id: u64 },
+    /// The rest of Fly's Power_Off after its stop
+    /// ([`crate::sim::world::fly_orders::fly_power_off`]): the fall counter cleared and the
+    /// base flag write (`0x0055A910`), after the re-target's Move_To, which
+    /// refuses an unpowered owner.
+    PowerOffTail { id: u64 },
+    /// Walk's pending deploy (Stop callback `0x00521B40`) while a Wasm
+    /// module decides `DeployAllowed`: the unforced Do_Action(Deploy) the
+    /// module is asked about first ([`Simulation::infantry_request_deploy`]),
+    /// for an owner still stored. The callback has dropped the pending byte.
+    PendingDeploy { id: u64 },
+    /// `CellClass::PickupCrate` (`0x00481A00`) for Foot `id` at `cell`, which
+    /// held a crate when a head commit took its step there
+    /// ([`crate::sim::movement::track_host::leave_crate_pickup`]): Drive and Ship's Force_Track
+    /// (`0x004B0D1B`, `0x006A03EB`), Drive's finalize tail (`0x004B46E6`, Ship
+    /// `0x006A3D15`), Walk's FindSubCellDest (`0x0075C56C`) and Mech's head
+    /// (`0x005B1894`). The pickup reads the cell and the owner again.
+    /// Sim-scale deviation: gamemd picks the crate up inside the commit and a
+    /// false answer drops the head; here the head stays. So a Unit crate's
+    /// vehicle lands beside the cell its picker already holds instead of on
+    /// it (`0x0048231E`), or, boxed in with no free cell nearby, the crate
+    /// pays money instead (`0x00482454`); a crate Tag that kills the picker
+    /// does so after its step; a bunker's sell release picks up after it
+    /// clears both links and breaks the contact. The crate's effects land
+    /// when the host's world caller returns, in the same frame.
+    PickupCrate { id: u64, cell: (i16, i16) },
+}
+
+/// What a stop's self-destruct writes on the owner's locomotor after the
+/// damage ([`LocomotorFollowUp::SelfDestruct`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelfDestructTail {
+    /// Fly loses its destination (`0x004CD273`).
+    FlyDestination,
+    /// Jumpjet loses its destination (`0x0054B6BC`).
+    JumpjetDestination,
+    /// Tunnel's Destination is nulled (`0x00728C00`).
+    TunnelDestination,
+}
+
+impl SelfDestructTail {
+    fn apply(self, locomotor: &mut LocomotorState) {
+        match self {
+            Self::FlyDestination => {
+                if let Some(fly) = locomotor.fly_runtime_mut() {
+                    fly.clear_destination();
+                }
+            }
+            Self::JumpjetDestination => {
+                if let Some(jumpjet) = locomotor.jumpjet_runtime_mut() {
+                    jumpjet.clear_failed_stop_destination();
+                }
+            }
+            Self::TunnelDestination => {
+                if let Some(tunnel) = locomotor.tunnel_runtime_mut() {
+                    tunnel.set_destination(crate::sim::movement::tunnel_movement::NULL_COORD);
+                }
+            }
+        }
+    }
+}
+
+/// What the locomotors left for the world ([`LocomotorFollowUp`]), in the
+/// order they were left. Never saved, compared or hashed: the caller that
+/// called into a chain that leaves them applies them before it goes on.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LocomotorFollowUps(Vec<LocomotorFollowUp>);
+
+impl LocomotorFollowUps {
+    /// Leave `follow_up` for the world.
+    pub(crate) fn push(&mut self, follow_up: LocomotorFollowUp) {
+        self.0.push(follow_up);
+    }
+
+    /// How many wait: compared around a call, whether it left any.
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether any waits.
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn take(&mut self) -> Vec<LocomotorFollowUp> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl Simulation {
+    /// Apply what the locomotors left for the world ([`LocomotorFollowUp`]), in
+    /// order: every function holding the world calls this right after each
+    /// call into a chain that leaves them. What applying one leaves applies
+    /// right after it and before the next, as gamemd nests it in that one's
+    /// call.
+    #[inline]
+    pub(crate) fn apply_locomotor_follow_ups(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        if !self.substrate.locomotor_follow_ups.is_empty() {
+            self.apply_left_locomotor_follow_ups(rules, frame_effects);
+        }
+    }
+
+    #[cold]
+    fn apply_left_locomotor_follow_ups(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let mut pending = VecDeque::from(self.substrate.locomotor_follow_ups.take());
+        while let Some(follow_up) = pending.pop_front() {
+            match follow_up {
+                LocomotorFollowUp::SelfDestruct { id, then } => {
+                    self.receive_own_health_c4(
+                        id,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    );
+                    // The owner as the damage left it.
+                    if let Some(locomotor) = self
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|entity| entity.locomotor.as_mut())
+                    {
+                        then.apply(locomotor);
+                    }
+                }
+                LocomotorFollowUp::AircraftDestination { id, target } => {
+                    if self.substrate.entities.contains(id) {
+                        self.assign_aircraft_destination(id, target, rules, frame_effects);
+                    }
+                }
+                LocomotorFollowUp::FootNullTail { id } => {
+                    let timing = DestinationTiming::from_rules(self.session.binary_frame(), rules);
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        let note = entity.note_names();
+                        entity.navigation.store_nav_com(None, note);
+                        timing.accept(entity);
+                    }
+                }
+                LocomotorFollowUp::PowerOffTail { id } => {
+                    if let Some(locomotor) = self
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|entity| entity.locomotor.as_mut())
+                    {
+                        if let Some(fly) = locomotor.fly_runtime_mut() {
+                            fly.clear_fall();
+                        }
+                        locomotor.power_off();
+                    }
+                }
+                LocomotorFollowUp::PendingDeploy { id } => {
+                    if self.substrate.entities.contains(id)
+                        && let Err(cause) =
+                            self.infantry_request_deploy(id, false, rules, frame_effects)
+                    {
+                        log::debug!("infantry {id} pending deploy: {cause}");
+                    }
+                }
+                LocomotorFollowUp::PickupCrate { id, cell } => {
+                    let _ = crate::sim::crates::pickup_crate(
+                        self,
+                        rules,
+                        rules.overlay_registry(),
+                        cell,
+                        id,
+                        frame_effects,
+                    );
+                }
+            }
+            for nested in self.substrate.locomotor_follow_ups.take().into_iter().rev() {
                 pending.push_front(nested);
             }
         }

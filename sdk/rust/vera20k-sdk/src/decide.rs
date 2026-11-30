@@ -201,7 +201,9 @@ decision!(
     /// `ProductionAllowed` (appendix 4.5): 1 allows, 0 disallows the type
     /// to the house until the next frame's request; the sidebar and the AI
     /// read that answer. `native` is the engine's own answer (1 when the
-    /// house can build it now); 1 does not lift the engine's refusal.
+    /// house can build it now); 1 does not lift the engine's refusal, 2
+    /// does (0.3.0): it allows the type past the technology, country and
+    /// prerequisite gates, the build limit and room bans still holding.
     ProductionAllowedDecision {
         house: House = |r| House(r.house),
         /// The TechnoType asked about.

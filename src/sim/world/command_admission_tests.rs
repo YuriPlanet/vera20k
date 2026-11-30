@@ -1314,6 +1314,39 @@ fn synchronized_tail_admits_human_or_player_controlled_houses_only() {
     }
 }
 
+/// GAMESPEED stores the speed before any House check (`0x004C794E`), then
+/// names its House, if it has one (`0x004C7954..0x004C796A`).
+#[test]
+fn a_game_speed_event_names_its_house_if_it_has_one() {
+    let mut sim = Simulation::new();
+    let human = sim.interner.intern("Human");
+    sim.houses
+        .register(HouseState::new(human, 0, None, true, 0, 10));
+    for (owner, speed) in [("Human", 4), ("Unregistered", 5)] {
+        assert!(
+            sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                owner,
+                &Command::LiveGameSpeed { speed },
+                RuleSet::empty_for_test(),
+                None,
+                &mut FrameEffects::default()
+            )
+            .is_ok()
+        );
+    }
+    assert_eq!(sim.session.game_options().game_speed, 5);
+    let named: Vec<_> = sim
+        .take_sound_events_for_test()
+        .into_iter()
+        .filter_map(|event| match event {
+            crate::sim::world::SimSoundEvent::GameSpeedChanged { house } => Some(house),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(named, [human]);
+}
+
 #[test]
 fn speed_projection_matches_ingress_then_eligible_event_tails() {
     let mut sim = Simulation::new();

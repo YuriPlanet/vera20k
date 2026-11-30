@@ -23,12 +23,15 @@ mod startup;
 mod timing;
 pub use sequenced::{
     CommandDeliveryTrace, DeliveryCounters, MatchConnectionChange, MatchPauseChange,
-    MatchSpeedChange, MultiplayerPauseStatus, NarrativeHold, SequencedError, SequencedTiming,
+    MatchSpeedChange, MatchSpeedStatus, MultiplayerPauseStatus, NarrativeHold, SequencedError,
+    SequencedTiming,
 };
 pub use startup::{StartupAgreement, StartupError};
 /// The share of each second the relay lets a player's simulation take,
 /// which online render pacing leaves it.
 pub use vera20k_relay_protocol::SUSTAIN_PERCENT;
+/// Why the relay refused a game speed ([`MatchSpeedChange::Refused`]).
+pub use vera20k_relay_protocol::SpeedRefusal;
 /// The relay's turn length, which online playout follows.
 pub use vera20k_relay_protocol::turn_frames;
 /// The relay link measurements a match's network report reads.
@@ -412,13 +415,14 @@ impl LiveCommandSession {
         }
     }
 
-    /// The relay's current frame rate: the match's own, or slower while a
-    /// player's PC cannot keep up. The simulation keeps the match's own.
+    /// The relay's current frame rate: the game speed players set, or slower
+    /// while a player's PC cannot keep up. The simulation keeps the match's
+    /// own.
     pub fn relay_frames_per_second(&self) -> Option<u16> {
         self.sequenced.as_ref().map(|session| session.pace_fps)
     }
 
-    /// The relay currently seals slower than the match's own rate.
+    /// The relay currently seals slower than the game speed players set.
     pub fn relay_slowed(&self) -> bool {
         self.sequenced
             .as_ref()
@@ -467,6 +471,24 @@ impl LiveCommandSession {
         self.sequenced
             .as_mut()
             .is_some_and(|session| session.request_pause(paused))
+    }
+
+    /// VERA: the match's game speed as players set it on the relay's clock
+    /// (relay README "Speed"). A direct LAN match has none; there each
+    /// player's GAMESPEED event sets it.
+    pub fn match_speed(&self) -> Option<MatchSpeedStatus> {
+        self.sequenced
+            .as_ref()
+            .map(|session| session.speed_status())
+    }
+
+    /// VERA: asks the relay to run the match at `frames_per_second`. Network
+    /// service retries the request; the relay's speed entry, never this
+    /// call, changes the speed.
+    pub fn request_match_speed(&mut self, frames_per_second: u16) -> bool {
+        self.sequenced
+            .as_mut()
+            .is_some_and(|session| session.request_speed(frames_per_second))
     }
 
     /// Authored presentation is a deliberate local hold on every player.

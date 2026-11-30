@@ -8,8 +8,8 @@ use super::{CargoBale, MinerState, ResourceType};
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::tiberium::test_support::{overlay_registry_with_land, place_tiberium_on_map};
+use crate::sim::world::Simulation;
 use crate::sim::world::path_grid_snapshot;
-use crate::sim::world::{FrameEffects, Simulation};
 
 /// A War Miner standing in an ore field, a refinery at NW (22, 10) and a
 /// farther one at NW (4, 24) on the miner's ground, with the cells `water`
@@ -29,13 +29,24 @@ fn pick(water: impl IntoIterator<Item = (u16, u16)>) -> Option<(Option<u64>, u64
     }
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let found = find_docking_bay(
-        &mut sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
         &rules,
         miner,
         &rules.object("HARV").unwrap().dock,
         false,
         false,
-        &mut crate::sim::world::FrameEffects::default(),
     );
     Some((found, near, far))
 }
@@ -90,13 +101,24 @@ fn an_extended_map_picks_the_true_nearest_refinery() {
     let miner = spawn(&mut sim, &rules, "HARV", "Russians", 5, 5);
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let found = find_docking_bay(
-        &mut sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
         &rules,
         miner,
         &rules.object("HARV").unwrap().dock,
         false,
         false,
-        &mut FrameEffects::default(),
     );
     assert_eq!(found, Some(near));
 }
@@ -125,13 +147,24 @@ fn a_native_readable_map_keeps_the_original_wrapped_distance() {
     let miner = spawn(&mut sim, &rules, "HARV", "Russians", 5, 5);
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let found = find_docking_bay(
-        &mut sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
         &rules,
         miner,
         &rules.object("HARV").unwrap().dock,
         false,
         false,
-        &mut FrameEffects::default(),
     );
     assert_eq!(found, Some(far));
 }
@@ -167,13 +200,24 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
     let miner = spawn(&mut sim, &rules, "HARV", "Americans", pad.0, pad.1);
     assert_eq!(
         find_docking_bay(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
             &rules,
             miner,
             &rules.object("HARV").unwrap().dock,
             false,
-            false,
-            &mut FrameEffects::default(),
+            false
         ),
         Some(near),
         "the return pass picks the refinery beside the miner, not the far one"
@@ -262,13 +306,24 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
     let miner = spawn(&mut sim, &rules, "CMIN", "Americans", 43, 43);
     assert_eq!(
         find_docking_bay(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
             &rules,
             miner,
             &rules.object("CMIN").unwrap().dock,
             false,
-            false,
-            &mut FrameEffects::default(),
+            false
         ),
         Some(near),
         "the Chrono return pass picks the refinery beside it, not the far one"

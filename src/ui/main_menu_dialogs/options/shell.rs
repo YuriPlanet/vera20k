@@ -494,14 +494,16 @@ impl LauncherOptionsLayout {
     /// is whether Game Controls shows its Game Speed row, which gamemd's
     /// `0xBBB` init decides, and `keyboard` whether it holds the Keyboard
     /// button, for a sidebar with no row for one. `window` is the
-    /// one the match shares, which the zoom list depends on. `internet` leaves
-    /// room for FF's own group above the Game Options rows, and leaves out
-    /// Commander Clips, which only a skirmish plays.
+    /// one the match shares, which the zoom list depends on. `internet` (FF)
+    /// leaves out Commander Clips, which only a skirmish plays, and
+    /// `ff_group` leaves room for FF's own group above the Game Options rows,
+    /// which a relay match's menu has none of.
     pub(crate) fn in_game(
         (width, height): (i32, i32),
         column: &[RectPx],
         category: Category,
         internet: bool,
+        ff_group: bool,
         game_speed: bool,
         keyboard: bool,
         window: (u32, u32),
@@ -521,7 +523,7 @@ impl LauncherOptionsLayout {
             controls.extend(ids.map(Control::Button).zip(rows.iter().copied()));
             controls.push((Control::Button(LauncherButton::InGameBack), back));
         }
-        let first_row = if internet && category == Category::Gameplay {
+        let first_row = if ff_group && category == Category::Gameplay {
             IN_GAME_FIRST_ROW_UNDER_FF_GROUP
         } else {
             IN_GAME_FIRST_ROW
@@ -709,6 +711,26 @@ impl LauncherOptionsLayout {
     pub(crate) fn combo_rect(&self, id: LauncherComboId) -> Option<RectPx> {
         self.rect(Control::Setting(Setting::List(id)))
     }
+}
+
+/// Where the Output Device list opens: twice the face's width, so a device's
+/// full name keeps one row, and above the face when the face sits in the
+/// screen's lower half (the launcher page's Audio band), so the list stays
+/// clear of the status line. VERA's own list; retail's lists hang under
+/// their face at its width.
+fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize) -> Option<RectPx> {
+    if rows == 0 {
+        return None;
+    }
+    let row_h = vera20k_gui::shell::list::ListMetrics::combo(layout.scale).row_h;
+    let h = row_h * i32::try_from(rows).ok()?;
+    let screen_h = i32::try_from(layout.screen.1).unwrap_or(i32::MAX);
+    let y = if face.y > screen_h / 2 {
+        face.y - 1 - h
+    } else {
+        face.y + face.h + 1
+    };
+    Some(RectPx::new(face.x, y, face.w * 2, h))
 }
 
 /// A list's rows on a layout, the row and text its face shows, and what a pick
@@ -1019,6 +1041,16 @@ impl OptionsDialogState {
                 };
                 LauncherList::new(tags, &self.language, label, E::LanguageSelected)
             }
+            LauncherComboId::AudioOutput => {
+                let mut list = LauncherList::new(
+                    self.audio_output_choices(),
+                    &self.audio_output().to_owned(),
+                    |id| self.audio_output_label(id, false),
+                    E::AudioOutputSelected,
+                );
+                list.face = self.audio_output_label(self.audio_output(), true);
+                list
+            }
         }
     }
 
@@ -1111,7 +1143,10 @@ impl OptionsDialogState {
                     let base = id.value_base();
                     let position = base + i32::from(self.trackbar_position(id));
                     node.with(Prop::Min, Value::Int(base))
-                        .with(Prop::Max, Value::Int(base + i32::from(id.maximum())))
+                        .with(
+                            Prop::Max,
+                            Value::Int(base + i32::from(self.trackbar_maximum(id))),
+                        )
                         .with(Prop::Step, Value::Int(1))
                         .with(Prop::Pos, Value::Int(position))
                         .with(
@@ -1153,6 +1188,7 @@ impl OptionsDialogState {
                 // publishes even the row the face shows.
                 Control::Setting(Setting::List(combo)) => {
                     let list = self.shell_list(combo, layout);
+                    let rows = list.rows.len();
                     node = node
                         .with(Prop::Selected, Value::Int(list.shown.unwrap_or(0) as i32))
                         .with(Prop::Text, Value::Text(list.face))
@@ -1165,6 +1201,12 @@ impl OptionsDialogState {
                         // enough to clear the footer. Extra installed languages
                         // can use the window above the panel as well.
                         Some(body) => node.with(Prop::PopupBottom, Value::Int(body.y + body.h)),
+                        None if combo == LauncherComboId::AudioOutput => {
+                            match audio_output_popup(rect, layout, rows) {
+                                Some(popup) => node.with(Prop::PopupRect, Value::Rect(popup)),
+                                None => node,
+                            }
+                        }
                         None => node,
                     }
                 }
@@ -1347,7 +1389,11 @@ impl OptionsDialogState {
     ) -> i32 {
         let range = vera20k_gui::shell::trackbar::TrackbarRange {
             reserve: id.plaque_reserve(),
-            ..vera20k_gui::shell::trackbar::TrackbarRange::new(0, i32::from(id.maximum()), 1)
+            ..vera20k_gui::shell::trackbar::TrackbarRange::new(
+                0,
+                i32::from(self.trackbar_maximum(id)),
+                1,
+            )
         };
         range.thumb_left_in(i32::from(self.trackbar_position(id)), window, scale)
     }
@@ -1681,6 +1727,58 @@ mod tests {
         }
     }
 
+    /// The Output Device list opens on the system default, named after the
+    /// device the system uses, lists a saved device that is unplugged now,
+    /// and publishes a pick at once. It stands above the volume sliders.
+    #[test]
+    fn launcher_audio_output_lists_the_default_first_and_publishes_a_pick() {
+        use super::super::AudioOutputChoice;
+
+        let layout = LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain);
+        let combo = LauncherComboId::AudioOutput;
+        let face = layout.combo_rect(combo);
+        assert_eq!(face.is_some(), super::super::HAS_AUDIO_OUTPUT);
+        let Some(face) = face else { return };
+        let score = layout.trackbar_rect(LauncherTrackbarId::Score).unwrap();
+        assert!(face.y + face.h < score.y);
+
+        let mut dialog = state();
+        dialog.select_category(Category::LauncherMain);
+        let device = |id: &str, name: &str| AudioOutputChoice {
+            id: id.to_owned(),
+            name: format!("{name} (USB)"),
+            short: name.to_owned(),
+        };
+        dialog.set_audio_outputs(
+            vec![
+                device("wasapi:a", "Headphones"),
+                device("wasapi:b", "Speakers"),
+            ],
+            Some(device("wasapi:a", "Headphones")),
+            "wasapi:gone".to_owned(),
+        );
+        let list = dialog.shell_list(combo, &layout);
+        assert_eq!(list.rows.len(), 4);
+        assert!(list.rows[0].contains("Headphones (USB)"));
+        assert_eq!(list.face, crate::i18n::tr("VERA:AudioOutputMissing"));
+
+        dialog.shell_mouse_down(face.x + 4, face.y + face.h / 2, &layout);
+        let popup = dialog.shell_popup(&layout).unwrap();
+        assert_eq!((popup.combo, popup.selected), (combo, 3));
+        dialog.drain_output();
+        let speakers = popup.row_rect(2);
+        dialog.shell_mouse_down(speakers.x + 4, speakers.y + speakers.h / 2, &layout);
+        assert_eq!(
+            dialog.drain_output().events,
+            [LauncherOptionsEvent::AudioOutputSelected(
+                "wasapi:b".to_owned()
+            )]
+        );
+        assert_eq!(dialog.audio_output(), "wasapi:b");
+        // The narrow face shows the short name.
+        assert_eq!(dialog.shell_list(combo, &layout).face, "Speakers");
+    }
+
     #[test]
     fn enhancements_give_both_slider_tracks_the_same_value_reserve() {
         use LauncherTrackbarId::{HouseColorStrength, SidebarColumns};
@@ -1820,6 +1918,7 @@ mod tests {
             size,
             in_game_menu(size, category, internet).page_column(),
             category,
+            internet,
             internet,
             true,
             true,
@@ -1990,6 +2089,7 @@ mod tests {
             (800, 600),
             in_game_menu((800, 600), Category::GameControls, false).page_column(),
             Category::GameControls,
+            false,
             false,
             false,
             false,

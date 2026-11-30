@@ -968,7 +968,14 @@ fn forced_track_terminal_samples_full_head_xy_before_relink() {
     let entity = mover(&mut sim, LocomotorKind::Drive);
     insert(&mut sim, entity);
     *sim.resolved_terrain = Some(terrain.clone());
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord {
@@ -978,7 +985,6 @@ fn forced_track_terminal_samples_full_head_xy_before_relink() {
         },
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
-        &mut crate::sim::world::FrameEffects::default(),
     ));
     if sim.path_grid.is_none() {
         *sim.path_grid = Some(std::sync::Arc::new(grid.clone()));
@@ -1345,12 +1351,7 @@ fn two_marked_units() -> Simulation {
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         entity.position.set_exact_z_leptons_for_test(Some(0));
         sim.substrate.entities.insert(entity);
-        assert!(sim.foot_mark_put(
-            id,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(sim.foot_mark_put(id, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     }
     sim
 }
@@ -1405,11 +1406,10 @@ fn set_height_on_an_unmarked_object_writes_z_without_marking_it() {
         Some(30)
     );
 
-    assert!(sim.foot_mark_remove(
+    assert!(sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.set_object_height(
         1,

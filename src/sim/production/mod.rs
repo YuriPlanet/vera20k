@@ -17,6 +17,7 @@ mod can_build;
 mod factory;
 mod factory_ai;
 mod factory_lifecycle;
+mod live_rules;
 mod production_placement;
 mod production_queue;
 mod production_refinery;
@@ -29,6 +30,7 @@ mod production_types;
 mod wall_placement;
 
 // Re-export everything so external code can still use `production::X`.
+pub(crate) use self::factory::ALL_FACTORY_KINDS;
 pub use self::factory::{
     CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView, PRODUCTION_STEPS,
     PendingObject, ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
@@ -40,6 +42,7 @@ pub use self::factory_lifecycle::{
     ProductionCancellation, cancel_production_for_owner, enqueue_by_type,
 };
 pub(crate) use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
+pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub(crate) use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{
@@ -71,14 +74,14 @@ pub(crate) use self::production_sell::sell_back;
 pub use self::production_sell::sell_building_now_for_test;
 pub use self::production_sell::sell_stage_zero;
 pub use self::production_sell::{
-    SellOrder, can_sell_building, player_sell_type_admits, techno_refund,
+    SellOrder, can_sell_building, player_sell_type_admits, player_unit_sale_type_admits,
+    techno_refund,
 };
 pub(crate) use self::production_sell::{
     archive_less_sale, sell_after_owner_change, sell_complete, sell_stage_one,
     sell_useless_repair_contact, type_refund, undeploy_target,
 };
 pub(crate) use self::production_spawn::is_weapons_factory;
-pub use self::production_spawn::mark_war_factory_spawn_contact;
 pub use self::production_tech::{
     CameoDrawState, all_build_options_for_owner, build_options_for_types, cameo_draw_state,
     construction_options_for_owner, initial_construction_options,

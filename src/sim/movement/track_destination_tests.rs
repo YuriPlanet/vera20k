@@ -86,19 +86,9 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
         }
         sim.substrate.entities.insert(e);
         if aircraft {
-            sim.assign_null_destination(
-                1,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            sim.assign_null_destination(1, &rules, &mut crate::sim::world::FrameEffects::default());
         } else {
-            sim.foot_null_destination(
-                1,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            sim.foot_null_destination(1, &rules);
         }
         let e = sim.substrate.entities.get(1).unwrap();
         let (destination, head) = if input["family"] == "drive" {
@@ -715,7 +705,6 @@ fn unit_setters_clear_navqueue_like_the_original() {
             assert!(sim.set_unit_null_destination(
                 1,
                 &rules,
-                None,
                 &mut crate::sim::world::FrameEffects::default()
             ));
         } else {

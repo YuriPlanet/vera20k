@@ -504,16 +504,7 @@ fn zero_count_death_request_leaves_an_infantryman_the_health_reset_revives() {
     let victim = sim
         .spawn_object_at_height("E1", "Americans", 5, 5, 0, 0, &rules)
         .unwrap();
-    assert!(
-        sim.infantry_do_action(
-            victim,
-            0,
-            true,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(victim, 0, true, &rules).unwrap());
     let before = *sim.substrate.entities.get(victim).unwrap().native_stage();
     launch_command(&mut sim, &rules, "IC", 5, 5);
     let object = sim.substrate.entities.get(victim).unwrap();

@@ -20,8 +20,9 @@ use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 
 /// A Drive route through a tube: the track to the entrance ends, and the
 /// same Process's Process_Track(1) takes the tube word
-/// ([`Simulation::track_tube_head`], `0x004B1297..0x004B148E`). TubeMovement
-/// then carries the unit to the exit (`0x007359F0`), its destination: the
+/// ([`crate::sim::movement::tube_movement::track_tube_head`],
+/// `0x004B1297..0x004B148E`). TubeMovement then carries the unit to the exit
+/// (`0x007359F0`), its destination: the
 /// exit's NavCom test scatters it off that Cell (`0x00736005..0x00736028`).
 #[test]
 fn ordinary_drive_retires_selector_before_entering_an_explicit_tube() {
@@ -442,12 +443,9 @@ fn walk_path_timer_waits_without_double_aging_or_losing_owner_state() {
         // Native null setter writes persistent timers; the next accepted order
         // must not recreate or truncate the dword count.
         sim.session.set_binary_frame_for_test(200);
-        assert!(sim.set_infantry_null_destination(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(
+            sim.set_infantry_null_destination(1, crate::rules::ruleset::RuleSet::empty_for_test())
+        );
         let actor = sim.substrate.entities.get(1).unwrap();
         assert_eq!(
             actor.navigation.path_runtime().movement_timer(),
@@ -680,13 +678,19 @@ fn drive_slope_boundary_is_detected_on_process_after_forced_track_crossing() {
     let rules = forced_drive_rules("DRIVE", 5);
     *sim.resolved_terrain = Some(terrain.clone());
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord { x: 0, y: 256, z: 0 },
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.substrate
         .entities
@@ -1078,13 +1082,19 @@ fn forced_track_object_turn_relinks_each_committed_cell() {
         .unwrap()
         .foot_speed
         .set_speed_fraction(SimFixed::lit("0.25"));
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     let entity = sim.substrate.entities.get(1).unwrap();
     assert_eq!(entity.foot_speed.applied_fraction(), SimFixed::lit("0.25"));

@@ -2549,6 +2549,8 @@ fn current_cursor_clip() -> Option<(i32, i32, i32, i32)> {
 /// Whether the player's lock should hold the OS pointer right now. The clip is
 /// a system-wide setting, so it may only stand while the game window owns the
 /// foreground; a window launched behind the caller must leave the pointer free.
+/// The browser holds no pointer.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn cursor_clip_wanted(cursor_confined: bool, window_foreground: bool) -> bool {
     cursor_confined && window_foreground
 }
@@ -2698,11 +2700,23 @@ fn apply_cursor_confinement_impl(platform: &mut PlatformState, verbose: bool) {
         platform.pointer_held =
             cursor_clip_wanted(platform.cursor_confined, platform.window_active);
     }
+    // The browser holds no pointer: winit cannot confine one there, and its
+    // release calls `document.exitPointerLock`, which iOS WebKit lacks, so the
+    // call threw through every frame and the page stayed black.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let _ = verbose;
+        platform.pointer_held = false;
+    }
     // Other platforms: use winit's Confined grab. On X11 this confines the
     // pointer to the window; on pure Wayland cursor confinement is unsupported
     // and set_cursor_grab returns an error, which we log and tolerate so the
     // frame is never blocked.
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "macos",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
     {
         use winit::window::CursorGrabMode;
         // Other backends expose focus through winit's activation edges; a
@@ -2812,7 +2826,11 @@ pub(crate) fn release_cursor_confinement(platform: &mut PlatformState) {
             ClipCursor(std::ptr::null());
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    // The browser holds none (`apply_cursor_confinement_impl`).
+    #[cfg(not(any(
+        target_os = "windows",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
     {
         // Best-effort: releasing an already-free grab can error on some
         // compositors (pure Wayland), which we tolerate so the per-frame

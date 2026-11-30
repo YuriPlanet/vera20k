@@ -5,8 +5,11 @@ use super::ground_pose;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::mech::mech_crush_ahead;
 use crate::sim::movement::track_host::track_survives;
+use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
+use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::{
     components::DriveCoord,
     world::{FrameEffects, Simulation},
@@ -65,7 +68,7 @@ impl Simulation {
             true
         };
         if arrived {
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), effects);
+            self.assign_null_destination(id, rules, effects);
             if let Some(actor) = self.substrate.entities.get_mut(id) {
                 //75BF38 invokes Foot4D3710(0.0), independently of setter admission.
                 actor
@@ -75,7 +78,34 @@ impl Simulation {
                     loco.set_step_head(None);
                 }
             }
-            self.walk_stop_moving(id, rules, effects)?;
+            let answer = walk_stop_moving(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_locomotor_follow_ups(rules, effects);
+            answer?;
         }
         Ok(())
     }
@@ -88,7 +118,6 @@ impl Simulation {
         coord: DriveCoord,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
         let Some(old_cell) = self
             .substrate
@@ -98,7 +127,20 @@ impl Simulation {
         else {
             return;
         };
-        self.foot_mark_remove(id, rules, registry, effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        );
         //75C12E: SetLocation (vt+0x1B4).
         ground_pose::foot_set_location(
             &mut self.substrate.entities,
@@ -149,7 +191,7 @@ impl Simulation {
                 ));
             e.navigation.path_runtime_mut().clear_blockage();
         }
-        self.foot_mark_put(id, rules, registry, effects);
+        self.foot_mark_put(id, rules, registry);
         //75C1EA: the boundary placement tail clears +68A after Mark(PUT).
         //This is not the post-PerCell dead/limbo/falling exit at75C1F1.
         if let Some(e) = self.substrate.entities.get_mut(id) {
@@ -165,7 +207,20 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, crate::sim::world::FrameAdvanceError> {
-        self.foot_mark_remove(id, rules, registry, effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        );
         let Some(e) = self.substrate.entities.get_mut(id) else {
             return Ok(false);
         };
@@ -210,13 +265,28 @@ impl Simulation {
         }
         //75BE18: FindSubCellDest(null) retires the head, clearing its raw
         //bits and marking the Foot's own.
-        self.walk_find_sub_cell_dest(id, None, rules, registry, effects)
-            .map_err(|cause| crate::sim::world::FrameAdvanceError {
-                tick: self.session.tick(),
-                binary_frame: self.session.binary_frame(),
-                entity_id: id,
-                cause,
-            })?;
+        walk_find_sub_cell_dest(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.scenario_rng,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            registry,
+        )
+        .map_err(|cause| crate::sim::world::FrameAdvanceError {
+            tick: self.session.tick(),
+            binary_frame: self.session.binary_frame(),
+            entity_id: id,
+            cause,
+        })?;
+        self.apply_locomotor_follow_ups(rules, effects);
         //75BE20..75BE2F calls Foot4D3710(0.0) for the -1 path head BEFORE
         //PerCell can conceal a boarding passenger and skip the finish suffix.
         //An intermediate head retains its fraction. Native execution controls:
@@ -271,7 +341,7 @@ impl Simulation {
                     cause,
                 })?;
         }
-        self.foot_mark_put(id, rules, registry, effects);
+        self.foot_mark_put(id, rules, registry);
         //75BF77 follows the final Mark(PUT). The earlier post-PerCell exits
         //jump to75C1F1 and must retain the byte on a surviving object.
         if let Some(e) = self.substrate.entities.get_mut(id) {

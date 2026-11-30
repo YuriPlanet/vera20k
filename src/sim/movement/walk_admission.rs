@@ -33,6 +33,8 @@ use crate::sim::movement::mech::mech_crush_ahead;
 use crate::sim::movement::path_batch::batched_code2_urgency;
 use crate::sim::movement::track_fresh::find_blocking_object;
 use crate::sim::movement::track_fresh::track_stop_band;
+use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
+use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -195,8 +197,22 @@ impl Simulation {
             .overlay_id
                 == Some(0);
         if code == 0 || crushes_wall {
-            let selected =
-                self.walk_find_sub_cell_dest(id, Some(candidate), rules, registry, frame_effects)?;
+            let selected = walk_find_sub_cell_dest(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.scenario_rng,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                id,
+                Some(candidate),
+                rules,
+                registry,
+            )?;
+            self.apply_locomotor_follow_ups(rules, frame_effects);
             if selected && mech {
                 mech_crush_ahead(
                     &mut self.substrate.entities,
@@ -299,7 +315,34 @@ impl Simulation {
                     .get_mut(id)
                     .ok_or("retired Walk stop owner")?;
                 actor.foot_speed.set_speed_fraction(SIM_ZERO);
-                self.walk_stop_moving(id, rules, frame_effects)?;
+                let answer = walk_stop_moving(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_locomotor_follow_ups(rules, frame_effects);
+                answer?;
                 let actor = self
                     .substrate
                     .entities
@@ -467,12 +510,7 @@ impl Simulation {
             )? {
                 self.walk_failed_path_receiver(id, rules, frame_effects)?;
             } else {
-                self.assign_null_destination(
-                    id,
-                    rules,
-                    Some(rules.overlay_registry()),
-                    frame_effects,
-                );
+                self.assign_null_destination(id, rules, frame_effects);
             }
         } else {
             walk_short_path_receiver(&self.substrate.entities, &self.interner, id, rules)?;
@@ -518,14 +556,41 @@ impl Simulation {
             if let Some(loco) = actor.locomotor.as_mut() {
                 loco.set_step_head(None);
             }
-            self.walk_stop_moving(id, rules, frame_effects)?;
+            let answer = walk_stop_moving(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_locomotor_follow_ups(rules, frame_effects);
+            answer?;
             self.substrate
                 .entities
                 .get_mut(id)
                 .ok_or("Walk code6 owner retired during its callback")?
                 .foot_speed
                 .set_speed_fraction(SIM_ZERO);
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.assign_null_destination(id, rules, frame_effects);
             self.substrate.clear_walk_admission_path(id)?;
             return Ok(());
         }
@@ -638,7 +703,7 @@ impl Simulation {
         if actor.mission.effective().raw() == 15 {
             self.assign_target_represented(id, None, rules, frame_effects)
                 .map_err(|error| format!("{error:?}"))?;
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.assign_null_destination(id, rules, frame_effects);
         }
         Ok(())
     }

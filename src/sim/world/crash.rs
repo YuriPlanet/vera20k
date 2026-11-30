@@ -62,6 +62,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::sim_map_services::map_cell_in_bounds;
 use crate::sim::world::sim_object_admission::construct_projectile;
 
@@ -223,12 +224,19 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.crash.raise();
         }
-        crate::sim::radio::transmit_to_contact(
-            self,
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
             id,
             crate::sim::radio::RadioMessage::Break,
             rules,
-            frame_effects,
         );
         self.stun(id, UninitContext::new(rules).with_effects(frame_effects));
         self.kill_passengers(
@@ -332,7 +340,21 @@ impl Simulation {
         if placed {
             let mut context = UninitContext::new(rules).with_effects(frame_effects);
             self.substrate.display.remove(id);
-            self.unmark_entity_remove(id, context.reborrow());
+            unmark_entity_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                id,
+                context.reborrow(),
+            );
             let dropped = crate::sim::components::DriveCoord {
                 z: location.z.wrapping_sub(counter),
                 ..location

@@ -96,6 +96,17 @@ pub mod skirmish_shell_chrome;
 pub mod smudge;
 pub(crate) mod snapshot;
 pub mod sprite_atlas;
+// Browser build only: what the sprite atlas renders up front; host tests
+// compile it for its own tests.
+#[cfg(any(
+    test,
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[cfg_attr(
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    allow(dead_code)
+)]
+pub(crate) mod sprite_atlas_demand;
 pub(crate) mod surface_line;
 #[cfg(feature = "phobos")]
 pub mod sw_sidebar_art;

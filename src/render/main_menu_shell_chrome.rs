@@ -252,11 +252,10 @@ pub struct CampaignShellArt {
     /// The background one RGB565 unit darker: what the difficulty trackbar
     /// saves and restores under itself (`0x00621B80`, colour 0 at alpha 0).
     pub background_dark: Option<MainMenuShellChromeEntry>,
-    pub allied: Vec<MainMenuShellChromeEntry>,
-    pub soviet: Vec<MainMenuShellChromeEntry>,
-    /// Boot Camp emblem frames. Empty under YR (no boot camp); populated
-    /// under `-ra2` from FSBCLG.SHP / FSBCSM.SHP.
-    pub bootcamp: Vec<MainMenuShellChromeEntry>,
+    /// Each emblem slot's frames (`ui::campaign_shell::EMBLEMS`): Allied and
+    /// Soviet, Boot Camp only under `-ra2` (FSBCLG.SHP / FSBCSM.SHP), or the
+    /// Ares buttons' images. Empty where no emblem shows.
+    pub emblems: [Vec<MainMenuShellChromeEntry>; 4],
     /// TRAKGRIP.PCX, the 12x22 trackbar thumb.
     pub slider_thumb: Option<MainMenuShellChromeEntry>,
     /// The trackbar's two bevel boxes (`0x006208F0`) on a canvas two pixels
@@ -278,14 +277,50 @@ pub fn campaign_art_names(small: bool) -> [&'static str; 3] {
 /// the same order; both screen sizes use these.
 pub const CAMPAIGN_ART_PALETTES: [&str; 3] = ["FSALG.PAL", "FSSLG.PAL", "FSBKGDLG.PAL"];
 
+/// An Ares campaign button's art: `CampaignN.Image` through `.Palette`.
+pub struct AresEmblemArt<'a> {
+    pub image: &'a str,
+    pub palette: &'a str,
+}
+
 /// `slider` is the difficulty trackbar's control size for this screen.
+/// `ares` holds each slot's Ares emblem art when the menu is Ares's.
 pub fn build_campaign_shell_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
     assets: &AssetManager,
     small: bool,
     slider: (u32, u32),
+    ares: Option<[Option<AresEmblemArt<'_>>; 4]>,
 ) -> Option<CampaignShellArt> {
+    if let Some(emblems) = ares {
+        let background_pal = load_palette(assets, CAMPAIGN_ART_PALETTES[2])?;
+        let mut art = ChromeArt::new(assets, "campaign shell");
+        // Hooks 0x603A2E and 0x60378B: the slot's own image at every screen
+        // size, through its own palette, or the shell's SHELL.PAL convert
+        // when that palette did not load (0x6037FE).
+        for (slot, emblem) in emblems.iter().enumerate() {
+            let Some(emblem) = emblem else {
+                continue;
+            };
+            let own = (!emblem.palette.is_empty())
+                .then(|| read_palette(assets, emblem.palette).ok())
+                .flatten();
+            if let Some(palette) = own.or_else(|| load_palette(assets, "SHELL.PAL")) {
+                art.shp_run(emblem.image, &palette, &format!("emblem{slot}"), usize::MAX);
+            }
+        }
+        let background = campaign_art_names(small)[2];
+        return finish_campaign_shell_art(
+            gpu,
+            batch,
+            assets,
+            art,
+            background,
+            &background_pal,
+            slider,
+        );
+    }
     let [allied_pal, soviet_pal, background_pal] = if crate::util::ra2_launch::enabled() {
         // Original RA2 ships the campaign emblems and background in ra2.mix ->
         // neutral.mix, coloured by the single shared FSSCRN.PAL beside them.
@@ -306,17 +341,30 @@ pub fn build_campaign_shell_art(
     let soviet_pal = soviet_pal?;
     let background_pal = background_pal?;
     let mut art = ChromeArt::new(assets, "campaign shell");
-    art.shp_run(allied, &allied_pal, "allied", usize::MAX);
-    art.shp_run(soviet, &soviet_pal, "soviet", usize::MAX);
+    art.shp_run(allied, &allied_pal, "emblem0", usize::MAX);
+    art.shp_run(soviet, &soviet_pal, "emblem1", usize::MAX);
     // Original RA2 has a third Boot Camp emblem (control 0x6EB) between Allied
     // and Soviet. YR has no boot camp, so leave it empty there. FSBCLG/FSBCSM
     // are the large/small shapes in ra2.mix -> neutral.mix, coloured by the
     // same campaign palette as the other emblems.
     if crate::util::ra2_launch::enabled() {
         let bootcamp_shape = if small { "FSBCSM.SHP" } else { "FSBCLG.SHP" };
-        art.shp_run(bootcamp_shape, &allied_pal, "bootcamp", usize::MAX);
+        art.shp_run(bootcamp_shape, &allied_pal, "emblem2", usize::MAX);
     }
-    if let Some(piece) = shp_file_piece(assets, background, "background", &background_pal, 0) {
+    finish_campaign_shell_art(gpu, batch, assets, art, background, &background_pal, slider)
+}
+
+/// The background, the slider's art and the packing, after the emblems.
+fn finish_campaign_shell_art(
+    gpu: &GpuContext,
+    batch: &BatchRenderer,
+    assets: &AssetManager,
+    mut art: ChromeArt<'_>,
+    background: &str,
+    background_pal: &Palette,
+    slider: (u32, u32),
+) -> Option<CampaignShellArt> {
+    if let Some(piece) = shp_file_piece(assets, background, "background", background_pal, 0) {
         art.push(blended_black(&piece, "background:dark".into(), 0));
         art.push(piece);
     }
@@ -332,9 +380,7 @@ pub fn build_campaign_shell_art(
     let (texture, labels) = art.pack(gpu, batch, ATLAS_NAME)?;
     Some(CampaignShellArt {
         texture,
-        allied: labels.run("allied"),
-        soviet: labels.run("soviet"),
-        bootcamp: labels.run("bootcamp"),
+        emblems: std::array::from_fn(|slot| labels.run(&format!("emblem{slot}"))),
         background: labels.get("background"),
         background_dark: labels.get("background:dark"),
         slider_thumb: labels.get("trakgrip.pcx"),

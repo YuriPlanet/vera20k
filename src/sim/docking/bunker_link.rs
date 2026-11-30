@@ -8,6 +8,7 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -15,11 +16,13 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::docking::bunker_install::BunkerRuntime;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::force_track;
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
@@ -31,7 +34,6 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
-use crate::sim::radio::{RadioMessage, RadioPayload, transmit};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
@@ -256,25 +258,39 @@ pub(crate) fn install_bunker_link(
 /// that was installed (for callers that re-place it). Does NOT reveal/place/anim.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn break_bunker_link(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
     building_id: u64,
-    effects: &mut FrameEffects<'_>,
 ) -> Option<u64> {
-    let unit_id = sim.substrate.entities.get(building_id)?.bunker.occupant()?;
+    let unit_id = substrate.entities.get(building_id)?.bunker.occupant()?;
     // BREAK over the bus (clears any bus-level radio contact both ways).
-    transmit(
-        sim,
+    crate::sim::radio::transmit_object_message(
+        &mut *substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        &mut *lifecycle_test_events,
         building_id,
         unit_id,
-        RadioMessage::Break,
-        RadioPayload::default(),
+        crate::sim::radio::RadioMessage::Break,
+        crate::sim::radio::RadioPayload::default(),
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        effects,
     );
-    if let Some(u) = sim.substrate.entities.get_mut(unit_id) {
+    if let Some(u) = substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::None;
     }
-    if let Some(b) = sim.substrate.entities.get_mut(building_id) {
+    if let Some(b) = substrate.entities.get_mut(building_id) {
         b.bunker.occupant = None;
     }
     Some(unit_id)
@@ -413,8 +429,20 @@ pub(crate) fn release_normal(
         unit.bunker.link = BunkerLink::None;
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "unit-link");
-    power_and_force_release(sim, building_id, unit_id, rules, effects);
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "unit-link");
+    power_and_force_release(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        building_id,
+        unit_id,
+        rules,
+    );
+    sim.apply_locomotor_follow_ups(rules, effects);
     //4597FA: the class setter (vt+0x480) with its queue flag set, so the Foot
     //setter's tail runs too.
     if let Some(cell) = bunker_exit_cell(
@@ -443,7 +471,7 @@ pub(crate) fn release_normal(
         );
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "destination");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "destination");
     let now = sim.session.binary_frame();
     let _ = mission_queue_exact(
         &sim.substrate.occupancy,
@@ -459,7 +487,7 @@ pub(crate) fn release_normal(
         &LiveReadyInputProvider { rules },
     );
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "move");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "move");
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
         building.bunker.occupant = None;
     }
@@ -475,10 +503,27 @@ pub(crate) fn release_normal(
         rules,
     );
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "building-link");
-    break_first_contact(sim, building_id, rules, effects);
+    release_tests::record(
+        &sim.substrate.entities,
+        building_id,
+        unit_id,
+        "building-link",
+    );
+    break_first_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
+        sim.session.binary_frame(),
+        building_id,
+        rules,
+    );
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "break");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "break");
 }
 
 /// Sell/death/Temporal release4593A0. The caller's reciprocal bunker link
@@ -487,36 +532,70 @@ pub(crate) fn release_normal(
 /// order. It does not change coordinates/facing, queue Move, or reveal a unit.
 /// Evidence: `.local/track-release-native.md` and bunker-release-native.txt.
 pub(crate) fn release_sell_destroy(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
     building_id: u64,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let Some(unit_id) = sim
-        .substrate
+    let Some(unit_id) = substrate
         .entities
         .get(building_id)
         .and_then(|building| building.bunker.occupant())
     else {
         return;
     };
-    if !is_release_unit(&sim.substrate.entities, unit_id) {
+    if !is_release_unit(&substrate.entities, unit_id) {
         return;
     }
-    power_and_force_release(sim, building_id, unit_id, rules, effects);
-    if let Some(u) = sim.substrate.entities.get_mut(unit_id) {
+    power_and_force_release(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        building_id,
+        unit_id,
+        rules,
+    );
+    if let Some(u) = substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::None;
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "unit-link");
-    if let Some(b) = sim.substrate.entities.get_mut(building_id) {
+    release_tests::record(&substrate.entities, building_id, unit_id, "unit-link");
+    if let Some(b) = substrate.entities.get_mut(building_id) {
         b.bunker.occupant = None;
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "building-link");
-    break_first_contact(sim, building_id, rules, effects);
+    release_tests::record(&substrate.entities, building_id, unit_id, "building-link");
+    break_first_contact(
+        &mut *substrate,
+        interner,
+        terrain_objects,
+        alliances,
+        &mut *lifecycle_test_events,
+        houses,
+        resolved_terrain.as_ref(),
+        ares_tunnels,
+        binary_frame,
+        building_id,
+        rules,
+    );
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "break");
+    release_tests::record(&substrate.entities, building_id, unit_id, "break");
 }
 
 fn is_release_unit(entities: &EntityStore, unit_id: u64) -> bool {
@@ -525,17 +604,24 @@ fn is_release_unit(entities: &EntityStore, unit_id: u64) -> bool {
         .is_some_and(|unit| unit.category() == EntityCategory::Unit)
 }
 
-/// The forced head commits to the bunker's exit cell through the crate pickup
-/// (`Force_Track` 0x4B0D1B, [`Simulation::pickup_crate_at`]) with the frame's
-/// OverlayType table.
+/// The forced head commits to the bunker's exit cell; `Force_Track`'s crate
+/// pickup (0x4B0D1B) is left for the world with the rules' OverlayType table
+/// ([`crate::sim::movement::track_host::leave_crate_pickup`]). Sim-scale
+/// deviation: gamemd picks up inside `Force_Track`, before the sell release
+/// clears both links and breaks the contact; here the pickup follows them.
 fn power_and_force_release(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
     building_id: u64,
     unit_id: u64,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let Some(unit) = sim.substrate.entities.get_mut(unit_id) else {
+    let Some(unit) = substrate.entities.get_mut(unit_id) else {
         return;
     };
     //4593CF/4596F4 signal E_POINTER for a Unit without its ILoco interface.
@@ -544,57 +630,76 @@ fn power_and_force_release(
         .expect("bunker release Unit requires a locomotor")
         .power_on();
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "power");
-    let Some(building) = sim.substrate.entities.get(building_id) else {
+    release_tests::record(&substrate.entities, building_id, unit_id, "power");
+    let Some(building) = substrate.entities.get(building_id) else {
         return;
     };
     //4593F0..459407: the building's GetCoords, X - 128 and Y + 128, Z kept.
-    let mut head = object_get_coords(building, sim.resolved_terrain.as_ref());
+    let mut head = object_get_coords(building, resolved_terrain.as_ref());
     head.x = head.x.wrapping_sub(128);
     head.y = head.y.wrapping_add(128);
     // No entity borrow spans Force's synchronous world receiver. Its bool
     // describes retained-track admission, not whether the caller continues.
-    let _ = sim.force_track(
+    let _ = force_track(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
         unit_id,
         0x47,
         head,
         rules,
         Some(rules.overlay_registry()),
-        effects,
     );
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "force");
+    release_tests::record(&substrate.entities, building_id, unit_id, "force");
     //45944A/45976F write this even after Force's null/limbo early return.
     // Re-resolve after its callback; never resurrect a removed receiver.
-    if let Some(unit) = sim.substrate.entities.get_mut(unit_id) {
+    if let Some(unit) = substrate.entities.get_mut(unit_id) {
         unit.foot_speed.set_speed_fraction(SIM_ONE);
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "speed");
+    release_tests::record(&substrate.entities, building_id, unit_id, "speed");
 }
 
 /// Radio65ACB0 reads slot0, including an empty slot0 before later live slots.
 /// It neither searches for a live contact nor substitutes the bunker occupant.
 fn break_first_contact(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
     building_id: u64,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let contact = sim
-        .substrate
+    let contact = substrate
         .entities
         .get(building_id)
         .and_then(|building| building.seldom.radio_contacts.slot(0));
     if let Some(contact) = contact {
-        transmit(
-            sim,
+        crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            &mut *lifecycle_test_events,
             building_id,
             contact,
-            RadioMessage::Break,
-            RadioPayload::default(),
+            crate::sim::radio::RadioMessage::Break,
+            crate::sim::radio::RadioPayload::default(),
             rules,
-            effects,
         );
     }
 }
@@ -633,12 +738,7 @@ pub(super) fn queue_guard(
 /// 12 and 13 (their damaged variants at or below ConditionYellow), BREAK to
 /// radio slot 0 (vt+0x274(3), `0x0065ACB0`), both links cleared, the bunker
 /// state reset and Guard queued. The occupant is not moved.
-pub(crate) fn clear_bunker(
-    sim: &mut Simulation,
-    building_id: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) {
+pub(crate) fn clear_bunker(sim: &mut Simulation, building_id: u64, rules: &RuleSet) {
     let occupant = sim
         .substrate
         .entities
@@ -709,7 +809,19 @@ pub(crate) fn clear_bunker(
         building_id,
         false,
     );
-    break_first_contact(sim, building_id, rules, effects);
+    break_first_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
+        sim.session.binary_frame(),
+        building_id,
+        rules,
+    );
     if let Some(u) = sim.substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::None;
     }
@@ -1337,8 +1449,18 @@ mod tests {
             &rules,
         );
 
-        let released =
-            break_bunker_link(&mut sim, 2, &mut crate::sim::world::FrameEffects::default());
+        let released = break_bunker_link(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            2,
+        );
         assert_eq!(released, Some(1));
         assert_eq!(
             sim.substrate.entities.get(2).unwrap().bunker.occupant(),
@@ -2035,10 +2157,22 @@ mod tests {
     fn release_sell_destroy_forces_without_reposition_no_move_no_sound() {
         let mut sim = installed_sim();
         release_sell_destroy(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
             2,
             &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
         );
         let unit = sim.substrate.entities.get(1).unwrap();
         assert_eq!(unit.bunker.link(), BunkerLink::None);
@@ -2072,12 +2206,7 @@ mod tests {
     #[test]
     fn clear_bunker_plays_down_sound_but_does_not_reposition() {
         let mut sim = installed_sim();
-        clear_bunker(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        clear_bunker(&mut sim, 2, &rules());
         let unit = sim.substrate.entities.get(1).unwrap();
         assert_eq!(unit.bunker.link(), BunkerLink::None);
         assert!(
@@ -2160,12 +2289,7 @@ mod tests {
     fn clear_bunker_emits_one_walls_down_anim_event() {
         let mut sim = installed_sim();
         sim.bunker_wall_events.clear();
-        clear_bunker(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        clear_bunker(&mut sim, 2, &rules());
         assert_eq!(
             down_anim_events(&sim.bunker_wall_events),
             1,
@@ -2178,10 +2302,22 @@ mod tests {
         let mut sim = installed_sim();
         sim.bunker_wall_events.clear();
         release_sell_destroy(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
             2,
             &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(
             sim.bunker_wall_events.is_empty(),

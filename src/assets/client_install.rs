@@ -568,7 +568,9 @@ impl ClientIni {
             bytes
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let bytes = file_system::read(path)
+        // At most a byte past the limit, as on the desktop, and not a whole
+        // file the page keeps.
+        let bytes = file_system::read_range(path, 0, MAX_INI_BYTES + 1)
             .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
         if bytes.len() > MAX_INI_BYTES {
             return Err(format!("Client catalog exceeds 4 MiB: {}", path.display()));

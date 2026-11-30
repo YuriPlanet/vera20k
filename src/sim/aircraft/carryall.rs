@@ -470,7 +470,6 @@ impl Simulation {
         aircraft: u64,
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
         // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets
         // here.
@@ -505,7 +504,7 @@ impl Simulation {
                 cargo.barrel_facing = Some(facing);
             }
         }
-        self.foot_set_location_marked(cargo, location, rules, registry, effects);
+        self.foot_set_location_marked(cargo, location, rules, registry);
     }
 
     /// `AircraftClass::Carryall_Unload @ 0x00416AF0` (the database calls it
@@ -742,19 +741,33 @@ impl Simulation {
             .and_then(|entity| entity.seldom.radio_contacts.slot(0))
             == Some(cargo)
         {
-            crate::sim::radio::transmit_to_contact(
-                self,
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
                 aircraft,
                 RadioMessage::Untether,
                 rules,
-                effects,
             );
-            crate::sim::radio::transmit_to_contact(
-                self,
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
                 aircraft,
                 RadioMessage::Break,
                 rules,
-                effects,
             );
         }
         // Ares 3.0 AircraftClass_Carryall_Unload_Guard (100489D0, hook

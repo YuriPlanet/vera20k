@@ -2591,6 +2591,11 @@ fn advance_one_simulation_frame(
             &state.process_assets,
             &state.persistence,
         );
+        state
+            .match_state
+            .match_presentation
+            .electric_bolts
+            .capture_owner_sources(&state.match_state.sim_runtime);
         state.match_state.sim_runtime.lend(Box::new(job));
         if let Some(request) = mouse_scroll {
             crate::app::input::camera::commit_camera_scroll(

@@ -42,8 +42,9 @@
 //!   (`0x007393C0`, after its placement test), at a simple deployer's
 //!   deploy admission (`0x00739AC0`) and before every infantryman's
 //!   Do_Action(Deploy) (`deploy::infantry_request_deploy`: the pending
-//!   deploy `0x00521B40`, Mission_Unload `0x0051F6E0`, the computer's
-//!   automatic deploy `0x00521631`, the Approach arm `0x00522472`). A
+//!   deploy `0x00521B40` once the stop that called it has returned,
+//!   Mission_Unload `0x0051F6E0`, the computer's automatic deploy
+//!   `0x00521631`, the Approach arm `0x00522472`). A
 //!   refusal leaves the object as a refused deploy does: a DeploysInto unit
 //!   queues Guard (without the EVA), a simple deployer's or an
 //!   infantryman's Unload ends in Guard without deploying, the others stay
@@ -296,7 +297,7 @@ impl Simulation {
     /// `DeployAllowed` for `deployer` (module docs): false when a decider
     /// refuses.
     pub(crate) fn module_allows_deploy(&mut self, rules: &RuleSet, deployer: u64) -> bool {
-        if !self.trigger_runtime.module_decides(EVENT_DEPLOY_ALLOWED) {
+        if !module_decides_deploy(&self.trigger_runtime) {
             return true;
         }
         let event = ModuleEvent::new(EVENT_DEPLOY_ALLOWED, deployer);
@@ -333,6 +334,13 @@ impl Simulation {
         };
         self.raise_module_event(rules, frame_effects, event);
     }
+}
+
+/// Whether a module trigger decides `DeployAllowed`: without one
+/// [`Simulation::module_allows_deploy`] asks nothing and allows every deploy.
+#[inline]
+pub(crate) fn module_decides_deploy(trigger_runtime: &TriggerRuntime) -> bool {
+    trigger_runtime.module_decides(EVENT_DEPLOY_ALLOWED)
 }
 
 /// The TarCom of `subject` now, for [`Self::raise_module_target_changed`]

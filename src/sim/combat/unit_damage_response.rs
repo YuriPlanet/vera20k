@@ -32,7 +32,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
-use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::vision::FogState;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -274,7 +274,22 @@ impl Simulation {
         }
         let Some(dock) = object.dock.iter().find_map(|dock_type| {
             crate::sim::miner::miner_system::find_docking_bay_of_type(
-                self, rules, id, dock_type, effects,
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.production,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                &self.ares_tunnels,
+                rules,
+                id,
+                dock_type,
             )
         }) else {
             return;
@@ -284,14 +299,21 @@ impl Simulation {
             .entities
             .get(id)
             .is_some_and(|unit| !unit.seldom.radio_contacts.contains(dock))
-            && radio::transmit(
-                self,
+            && crate::sim::radio::transmit_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
                 id,
                 dock,
                 RadioMessage::Hello,
                 RadioPayload::default(),
                 rules,
-                effects,
             ) == RadioResponse::Roger
         {
             let _ = mission_queue_exact(

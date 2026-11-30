@@ -791,6 +791,32 @@ pub(crate) fn shp_visitor<'a>(
                 }
             }
         };
+        // The browser build's picture budget: a build-up draws each of its
+        // frames once, so one read only when drawn would miss every frame.
+        // Its frames still to come are asked for now, and the next hook
+        // reads them with one read of the file
+        // (`render/sprite_atlas_budget.rs`). Those already on a page, or
+        // already asked for, cost a map lookup each.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if is_building_up && let Some(make) = &make_type_id {
+            let total = atlas
+                .make_frame_counts
+                .get(make.as_str())
+                .copied()
+                .unwrap_or(0);
+            for frame in shp_frame..total {
+                atlas.want(&ShpSpriteKey {
+                    palette_context: crate::render::sprite_atlas::ShpPaletteContext::Legacy,
+                    type_id: make.clone(),
+                    facing: 0,
+                    frame,
+                    house_color: hc,
+                });
+            }
+            // And the finished building's own art, which draws the frame
+            // the build-up ends: kept on its pages, or read, before then.
+            atlas.warm_type(type_str);
+        }
         // Mission Unload's war-factory art ([`factory_unload_art`]).
         let unload_art = (entity.category() == EntityCategory::Structure
             && !is_building_up

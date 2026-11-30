@@ -31,6 +31,8 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_range_stop::foot_per_cell_range_stop;
+use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
+use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
@@ -213,7 +215,26 @@ impl Simulation {
                 effects,
             );
             // `0x0073A52B`: ILoco+0x5C, Hover's override included.
-            self.locomotor_power_off(id, rules, registry, effects);
+            locomotor_power_off(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.lifecycle_test_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                &self.resolved_terrain,
+                self.overlay_grid.as_ref(),
+                id,
+                rules,
+            );
+            self.apply_locomotor_follow_ups(rules, effects);
             return true;
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -567,7 +588,19 @@ impl Simulation {
         // 0x0073ACD7..0x0073ADC4: a harvester (or weeder) off Enter/Unload
         // drops a refinery (weeder) contact at every track end.
         if reason == PerCellReason::Arrival {
-            crate::sim::miner::per_cell_release_dock_contact(self, rules, id, effects);
+            crate::sim::miner::per_cell_release_dock_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.ares_tunnels,
+                self.session.binary_frame(),
+                rules,
+                id,
+            );
         }
         // `0x0073AE1B..0x0073AFD3`: a stopped unit its own cell refuses
         // scatters on Enter; otherwise it blows itself up and returns before
@@ -1047,9 +1080,10 @@ impl Simulation {
     /// or Slave Miner leaving it scatters here, and so does a computer
     /// product whose post is the zero Cell. A post or a rally sets a NavCom,
     /// and an order given during the exit is listed
-    /// ([`Self::unit_factory_exit_arm`]); either skips this call. A human
-    /// product without a rally has already scattered (NULL, 1, 0), so this
-    /// call, with no-kidding set, only retries when that one set no NavCom.
+    /// ([`crate::sim::movement::track_path::unit_factory_exit_arm`]); either
+    /// skips this call. A human product without a rally has already scattered
+    /// (NULL, 1, 0), so this call, with no-kidding set, only retries when that
+    /// one set no NavCom.
     fn unit_per_cell_building_scatter(
         &mut self,
         id: u64,
@@ -1315,12 +1349,19 @@ impl Simulation {
                     .get(id)
                     .is_some_and(|entity| entity.seldom.tether.partner().is_some())
             {
-                radio::transmit_to_contact(
-                    self,
+                crate::sim::radio::transmit_object_message_to_contact(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
                     id,
                     RadioMessage::RequestClearance,
                     rules,
-                    effects,
                 );
                 // 0x0051A812..0x0051A84A: a type with two or more
                 // VoiceComment sounds plays the second at the arrival's
@@ -1675,7 +1716,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<Option<bool>, FrameAdvanceError> {
-        self.assign_null_destination(id, rules, registry, effects);
+        self.assign_null_destination(id, rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -1840,14 +1881,21 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        if radio::transmit(
-            self,
+        if crate::sim::radio::transmit_object_message(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
             id,
             carrier,
             RadioMessage::CanEnter,
             RadioPayload::default(),
             rules,
-            effects,
         ) == crate::sim::radio::RadioResponse::Roger
         {
             crate::sim::passenger::board_passenger(
@@ -1868,7 +1916,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.assign_null_destination(id, rules, registry, effects);
+        self.assign_null_destination(id, rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -2301,6 +2349,7 @@ fn discover_on_open_ground_after_cell_entry(
                 id,
                 viewer,
                 context.rules(),
+                0,
             );
         }
     }
@@ -2347,12 +2396,38 @@ impl Simulation {
         }
         match category {
             EntityCategory::Unit => {
-                self.set_unit_null_destination(id, rules, registry, effects);
+                self.set_unit_null_destination(id, rules, effects);
             }
             EntityCategory::Infantry => {
                 // With no head and no destination left, the next Walk
                 // Process takes its idle tail.
-                self.set_infantry_null_destination(id, rules, registry, effects);
+                set_infantry_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_locomotor_follow_ups(rules, effects);
             }
             _ => {}
         }

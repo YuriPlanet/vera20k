@@ -136,6 +136,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::movement::force_track;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -766,14 +767,21 @@ fn mission_factory_unload(
                     .and_then(|unit| unit.locomotor.as_ref())
                     .is_some_and(|loco| loco.active_kind() == LocomotorKind::Drive);
                 if drive {
-                    sim.force_track(
+                    force_track(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        &mut sim.substrate,
+                        &sim.path_grid,
+                        &sim.resolved_terrain,
+                        &sim.shared_cell_dummy,
+                        sim.overlay_grid.as_ref(),
                         product,
                         0x42,
                         track,
                         rules,
                         ctx.overlay_registry,
-                        &mut ctx.effects,
                     );
+                    sim.apply_locomotor_follow_ups(rules, &mut ctx.effects);
                 } else {
                     //44DF1C: any other locomotor takes the Cell beyond the bay.
                     let cell = crate::sim::movement::war_factory_exit_cell(location);
@@ -1037,14 +1045,21 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
             {
                 continue;
             }
-            if crate::sim::radio::transmit(
-                sim,
+            if crate::sim::radio::transmit_object_message(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.ares_tunnels,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &mut sim.lifecycle_test_events,
                 id,
                 contact,
                 crate::sim::radio::RadioMessage::NeedToMove,
                 crate::sim::radio::RadioPayload::default(),
                 rules,
-                &mut ctx.effects,
             ) == crate::sim::radio::RadioResponse::Roger
             {
                 let _ = sim.mission_queue_exact(
@@ -1083,16 +1098,35 @@ fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut Objec
             .get(id)
             .is_some_and(|entity| !entity.seldom.radio_contacts.is_empty())
     {
-        use crate::sim::radio::{RadioMessage, RadioResponse, transmit_to_contact};
-        if transmit_to_contact(
-            sim,
+        use crate::sim::radio::{RadioMessage, RadioResponse};
+        if crate::sim::radio::transmit_object_message_to_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             id,
             RadioMessage::QueryReloaded,
             rules,
-            &mut ctx.effects,
         ) != RadioResponse::Roger
-            && transmit_to_contact(sim, id, RadioMessage::NeedToMove, rules, &mut ctx.effects)
-                == RadioResponse::Roger
+            && crate::sim::radio::transmit_object_message_to_contact(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.ares_tunnels,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &mut sim.lifecycle_test_events,
+                id,
+                RadioMessage::NeedToMove,
+                rules,
+            ) == RadioResponse::Roger
         {
             let _ = sim.mission_queue_exact(
                 id,

@@ -725,13 +725,8 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
     let arrival = crate::sim::movement::ground_pose::position_world_coord(
         &spin.sim.substrate.entities.get(hover).unwrap().position,
     );
-    spin.sim.foot_set_location_marked(
-        spin.tank,
-        arrival,
-        &spin.rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    spin.sim
+        .foot_set_location_marked(spin.tank, arrival, &spin.rules, None);
     {
         let tank = spin.sim.substrate.entities.get_mut(spin.tank).unwrap();
         tank.gattling = GattlingState::from_fields(2, 600, true);

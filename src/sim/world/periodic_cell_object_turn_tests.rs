@@ -65,13 +65,7 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
     // separately establishes natural construction, liftoff and hover.
     sim.advance_live_object_turn(actor, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
-    sim.set_object_z(
-        actor,
-        200,
-        &rules,
-        Some(&registry),
-        &mut super::super::FrameEffects::default(),
-    );
+    sim.set_object_z(actor, 200, &rules, Some(&registry));
     sim.session.set_binary_frame_for_test(16);
     clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
     sim.advance_live_object_turn(actor, &rules, &mut techno_ai::ObjectAiCtx::default())

@@ -25,6 +25,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -39,6 +40,7 @@ use crate::sim::world::control_projection;
 use crate::sim::world::encode_place_mobile_record;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_return_cell;
+use crate::sim::world::lifecycle::unmark_entity_remove;
 
 /// `owner`'s Available_Money, by house name; 0 for a house that does not
 /// exist.
@@ -522,7 +524,20 @@ fn exit_naval(
     }
     // 44443F..44447A: the explicit outer marks repeat Cell list/raw
     // occupation effects, even though Unlimbo already placed this ship.
-    sim.foot_mark_remove(spawned, rules, overlay_registry, effects);
+    foot_mark_remove(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        spawned,
+        rules,
+        overlay_registry,
+    );
     let coord = crate::sim::movement::target_cell_coord(
         cell.0,
         cell.1,
@@ -531,8 +546,8 @@ fn exit_naval(
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
     );
-    sim.foot_set_location_marked(spawned, coord, rules, overlay_registry, effects);
-    sim.foot_mark_put(spawned, rules, overlay_registry, effects);
+    sim.foot_set_location_marked(spawned, coord, rules, overlay_registry);
+    sim.foot_mark_put(spawned, rules, overlay_registry);
     BuildingExit::Placed
 }
 
@@ -691,7 +706,21 @@ fn exit_land(
         // The native successful suffix44459F..4445C9 re-marks around the
         // second coordinate write. Use the shared Mark/SetLocation owners.
         let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
-        sim.unmark_entity_remove(spawned, context.reborrow());
+        unmark_entity_remove(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            spawned,
+            context.reborrow(),
+        );
         crate::sim::movement::ground_pose::foot_set_location(
             &mut sim.substrate.entities,
             spawned,
@@ -700,7 +729,20 @@ fn exit_land(
             &sim.interner,
         );
         sim.mark_entity_put(spawned, context);
-        mark_war_factory_spawn_contact(sim, rules, producer_id, spawned, effects);
+        mark_war_factory_spawn_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            producer_id,
+            spawned,
+            rules,
+        );
         //4445F0 queues producer Unload16. Its existing Building mission
         //owner opens the shared Door and forces the native exit track.
         let _ = sim.mission_queue_exact(
@@ -1095,24 +1137,38 @@ fn infantry_exit_tail(
     }
     // Shared radio owner supplies HELLO bookkeeping and the
     // literal9 receiver; neither is an invented contact write.
-    if crate::sim::radio::transmit(
-        sim,
+    if crate::sim::radio::transmit_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         producer_id,
         spawned,
         crate::sim::radio::RadioMessage::Hello,
         crate::sim::radio::RadioPayload::default(),
         rules,
-        effects,
     ) == crate::sim::radio::RadioResponse::Roger
     {
-        crate::sim::radio::transmit(
-            sim,
+        crate::sim::radio::transmit_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             producer_id,
             spawned,
             crate::sim::radio::RadioMessage::TetherBack,
             crate::sim::radio::RadioPayload::default(),
             rules,
-            effects,
         );
     }
 }
@@ -1370,7 +1426,7 @@ fn exit_aircraft(
     if !linkable {
         return BuildingExit::Failed;
     }
-    sim.set_object_z(stable_id, 0, rules, overlay_registry, effects);
+    sim.set_object_z(stable_id, 0, rules, overlay_registry);
     let dock_coordinate = |entities: &EntityStore,
                            terrain: Option<&ResolvedTerrainGrid>,
                            interner: &StringInterner| {
@@ -1415,7 +1471,7 @@ fn exit_aircraft(
             sim.resolved_terrain.as_ref(),
             &sim.interner,
         );
-        sim.foot_set_location_marked(spawned, pad, rules, overlay_registry, effects);
+        sim.foot_set_location_marked(spawned, pad, rules, overlay_registry);
         sim.substrate.set_aircraft_dock(spawned, Some(producer_id));
         let rally = sim
             .substrate

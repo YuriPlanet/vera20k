@@ -147,11 +147,7 @@ fn skirmish_scenario_records_in(
             &pkt,
             SkirmishScenarioSource::MissionsMdPkt,
             csf,
-            |file_name| {
-                assets
-                    .get_ref(file_name)
-                    .and_then(|bytes| IniFile::from_bytes(bytes).ok())
-            },
+            |file_name| archived_map_ini(assets, file_name),
         );
     }
 
@@ -269,11 +265,7 @@ fn append_loose_pkt_records(
             csf,
             |map_file| {
                 read_map_ini_for_metadata(&game_folder_file_in(ra2_dir, assets.mod_dir(), map_file))
-                    .or_else(|| {
-                        assets
-                            .get_ref(map_file)
-                            .and_then(|bytes| IniFile::from_bytes(bytes).ok())
-                    })
+                    .or_else(|| archived_map_ini(assets, map_file))
             },
         );
     }
@@ -319,11 +311,7 @@ fn append_loose_yro_records(
             &pkt,
             SkirmishScenarioSource::LooseYro(file_name),
             csf,
-            |map_file| {
-                manager
-                    .get_ref(map_file)
-                    .and_then(|bytes| IniFile::from_bytes(bytes).ok())
-            },
+            |map_file| archived_map_ini(manager, map_file),
         );
     }
     Ok(())
@@ -511,6 +499,24 @@ pub fn relabel_records(records: &mut [SkirmishScenarioRecord], csf: &CsfFile) {
         if let Some(label) = record.title_label.clone() {
             finish_pkt_title(record, csf.text(&label).into_owned());
         }
+    }
+}
+
+/// The INI of a map a PKT lists, read once for its Choose Map row. The
+/// browser build reads it as a share its archive does not keep: the retail
+/// archives list hundreds of maps, and wasm memory never shrinks.
+fn archived_map_ini(assets: &AssetManager, name: &str) -> Option<IniFile> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        assets
+            .get_ref(name)
+            .and_then(|bytes| IniFile::from_bytes(bytes).ok())
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        assets
+            .get_shared(name)
+            .and_then(|bytes| IniFile::from_bytes(&bytes).ok())
     }
 }
 
