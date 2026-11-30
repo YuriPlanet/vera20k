@@ -1912,20 +1912,6 @@ fn a_dead_carriers_hornets_crash_from_the_last_slot() {
     }
 }
 
-/// The dock compares the child's Location Z with its owner's
-/// (`0x006B77C7..0x006B77FD`), not the child's height above the ground under
-/// it: over the owner's cell, a ComingHome child less than 0x14 leptons above
-/// its owner docks, and one 0x14 or more above it is recalled.
-#[test]
-fn a_hornet_docks_by_its_z_above_the_carrier() {
-    for (above_owner, docks) in [(0x13, true), (0x14, false)] {
-        let rules = make_spawner_rules();
-        let mut sim = flat_sim();
-        let carrier = sim
-            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
-            .expect("spawn CARRIER");
-        let target = sim
-            .spawn_object("TARGET", "Yuri", 30, 10, 0, &rules)
 fn flying_carrier_after_launch() -> (RuleSet, Simulation, u64, usize, u64) {
     use crate::rules::native_processing::RulesLayerStack;
     use crate::sim::world::FrameEffects;
@@ -1988,6 +1974,20 @@ fn flying_carrier_final_recall_uses_its_physical_cell() {
     assert_eq!(child.navigation.nav_com(), Some(NavTargetRef::cell(10, 10)));
 }
 
+/// The dock compares the child's Location Z with its owner's
+/// (`0x006B77C7..0x006B77FD`), not the child's height above the ground under
+/// it: over the owner's cell, a ComingHome child less than 0x14 leptons above
+/// its owner docks, and one 0x14 or more above it is recalled.
+#[test]
+fn a_hornet_docks_by_its_z_above_the_carrier() {
+    for (above_owner, docks) in [(0x13, true), (0x14, false)] {
+        let rules = make_spawner_rules();
+        let mut sim = flat_sim();
+        let carrier = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .expect("spawn CARRIER");
+        let target = sim
+            .spawn_object("TARGET", "Yuri", 30, 10, 0, &rules)
             .expect("spawn TARGET");
         let tick = |sim: &mut Simulation| {
             if let Some(manager) = sim

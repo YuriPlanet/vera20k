@@ -687,6 +687,19 @@ impl RuleSet {
         }
     }
 
+    /// P1 0x10021CDA falls back to Technician without a valid Side;
+    /// otherwise 0x1002E99A reads the matching General crew pointer.
+    pub(crate) fn ares_default_side_crew(&self, side: i32) -> Option<&str> {
+        if !usize::try_from(side).is_ok_and(|index| index < self.side_ids.len()) {
+            return self.general.technician.as_deref();
+        }
+        match side {
+            1 => self.general.soviet_crew.as_deref(),
+            2 => self.general.third_crew.as_deref(),
+            _ => self.general.allied_crew.as_deref(),
+        }
+    }
+
     /// `[Side] Engineer=` else global `[General] Engineer=`
     /// (`SideExt::GetEngineer @ 0x1002DEE0`).
     pub(crate) fn side_engineer(&self, side: i32) -> Option<Option<&str>> {
@@ -703,19 +716,6 @@ impl RuleSet {
         if self.ares {
             let extension = self.side_extension(side)?;
             Some(match &extension.technician {
-    /// P1 0x10021CDA falls back to Technician without a valid Side;
-    /// otherwise 0x1002E99A reads the matching General crew pointer.
-    pub(crate) fn ares_default_side_crew(&self, side: i32) -> Option<&str> {
-        if !usize::try_from(side).is_ok_and(|index| index < self.side_ids.len()) {
-            return self.general.technician.as_deref();
-        }
-        match side {
-            1 => self.general.soviet_crew.as_deref(),
-            2 => self.general.third_crew.as_deref(),
-            _ => self.general.allied_crew.as_deref(),
-        }
-    }
-
                 Some(value) => value.as_deref(),
                 None => self.general.technician.as_deref(),
             })

@@ -3042,11 +3042,11 @@ fn finish_concrete_death(
                 .and_then(|combat| combat.inf_death_anim())
         } else {
             None
-            killed_by_laser_fence,
         };
         let postlude = world.begin_infantry_receiver_death(
             dead_id,
             inf_death,
+            killed_by_laser_fence,
             anim_house,
             inf_death_anim,
             rules,
@@ -4574,11 +4574,11 @@ pub(crate) fn commit_projectile_detonations_inline(
             .and_then(|projectile| world.interner.projectile_type(projectile, rules));
         // Direct DetonateAtCoord callers skip the BulletClass cluster loop
         // and its draws. P1 animation Weapon= enters at 1000B1A1.
-                | crate::sim::projectile::ProjectileDetonationReason::AnimationWeapon
         let single_detonation = matches!(
             detonation.reason,
             crate::sim::projectile::ProjectileDetonationReason::DeathWeapon
                 | crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot
+                | crate::sim::projectile::ProjectileDetonationReason::AnimationWeapon
         );
         // Phobos `BulletClass_Explodes_AirburstCheck1/2` and Ares
         // BulletClass_Fire_SplitsB (1001A810, hook 0x468FFA) make `Splits`

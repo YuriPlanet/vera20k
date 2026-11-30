@@ -1231,6 +1231,13 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        let death_anims = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+            (!object.death_anims.is_empty()).then_some((&object.id, &object.death_anims))
+        }));
+        if !death_anims.is_empty() {
+            b"infantry-type-death-anims".hash(&mut hasher);
+            death_anims.hash(&mut hasher);
+        }
         // Ares 3.0p1 0x1003FFEA retains a valid DeployDir across rejected
         // reads. Its effective Hover override can differ under equal
         // current source text.
@@ -1278,17 +1285,24 @@ impl RuleSet {
             .projectile_entries()
             .filter(|(_, projectile)| projectile.airburst)
             .map(|(id, _)| id.to_ascii_uppercase())
-        let death_anims = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
-            (!object.death_anims.is_empty()).then_some((&object.id, &object.death_anims))
-        }));
-        if !death_anims.is_empty() {
-            b"infantry-type-death-anims".hash(&mut hasher);
-            death_anims.hash(&mut hasher);
-        }
             .collect::<std::collections::BTreeSet<_>>();
         if !airburst_flags.is_empty() {
             b"airburst-retained-flag-v1".hash(&mut hasher);
             airburst_flags.hash(&mut hasher);
+        }
+        // Fold the built-in split options when they differ from defaults.
+        // The full Ares domain below already folds them.
+        if !self.ares {
+            let defaults = crate::rules::ares_bullet_type::BulletTypeExtRules::default()
+                .airburst_options();
+            let options = Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
+                let options = projectile.bullet_type_ext.airburst_options();
+                (options != defaults).then_some((id, options))
+            }));
+            if !options.is_empty() {
+                b"builtin-airburst-options-v1".hash(&mut hasher);
+                options.hash(&mut hasher);
+            }
         }
         // Ares BulletTypeExt keys: solidity, trenches and launch scatter.
         if self.ares {
@@ -1309,20 +1323,6 @@ impl RuleSet {
         // unchanged; any authored value must invalidate a save.
         #[cfg(feature = "phobos")]
         {
-        // Fold the built-in split options when they differ from defaults.
-        // The full Ares domain below already folds them.
-        if !self.ares {
-            let defaults = crate::rules::ares_bullet_type::BulletTypeExtRules::default()
-                .airburst_options();
-            let options = Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
-                let options = projectile.bullet_type_ext.airburst_options();
-                (options != defaults).then_some((id, options))
-            }));
-            if !options.is_empty() {
-                b"builtin-airburst-options-v1".hash(&mut hasher);
-                options.hash(&mut hasher);
-            }
-        }
             let phobos_projectiles =
                 Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
                     let value = &projectile.phobos_airburst;
@@ -1574,8 +1574,28 @@ impl RuleSet {
                 }
             }
         }
+        let damage_particles = self.object_list.iter().filter_map(|object| {
+            let settings = object.techno_combat().damage().builtin_particle_settings()?;
+            Some(((object.category, object.id.to_ascii_uppercase()), settings))
+        }).collect::<std::collections::BTreeMap<_, _>>();
+        if !damage_particles.is_empty() {
+            b"damage-particle-settings-v1".hash(&mut hasher);
+            damage_particles.hash(&mut hasher);
+        }
+        let terrain_culling = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
+            (warhead.wood && warhead.culling)
+                .then(|| (id, [0, 1, 2].map(|rank| warhead.culling_controls(rank))))
+        }));
+        if !terrain_culling.is_empty() {
+            b"terrain-culling-warheads-v1".hash(&mut hasher);
+            terrain_culling.hash(&mut hasher);
+        }
         for particle in &self.particle_types {
             (&particle.name, &particle.warhead).hash(&mut hasher);
+            if f64::from_bits(particle.ares_damage_range.bits()) > 0.0 {
+                b"gas-particle-damage-range-v1".hash(&mut hasher);
+                particle.ares_damage_range.hash(&mut hasher);
+            }
             if particle.use_line_trail {
                 b"particle-use-line-trail-v1".hash(&mut hasher);
             }
@@ -1588,20 +1608,8 @@ impl RuleSet {
                 &voxel_anim.expire_anim,
                 &voxel_anim.trailer_anim,
                 &voxel_anim.warhead,
-        let terrain_culling = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
-            (warhead.wood && warhead.culling)
-                .then(|| (id, [0, 1, 2].map(|rank| warhead.culling_controls(rank))))
-        }));
-        if !terrain_culling.is_empty() {
-            b"terrain-culling-warheads-v1".hash(&mut hasher);
-            terrain_culling.hash(&mut hasher);
-        }
                 &voxel_anim.attached_system,
             )
-            if f64::from_bits(particle.ares_damage_range.bits()) > 0.0 {
-                b"gas-particle-damage-range-v1".hash(&mut hasher);
-                particle.ares_damage_range.hash(&mut hasher);
-            }
                 .hash(&mut hasher);
         }
         self.anim_type_references.hash(&mut hasher);
@@ -1621,22 +1629,6 @@ impl RuleSet {
         }
         // Ares TiberiumExt and the TechnoTypeExt tiberium/harvester keys keep
         // retained reads. Defaults leave the stock hash unchanged.
-        let damage_particles = self.object_list.iter().filter_map(|object| {
-            let settings = object.techno_combat().damage().builtin_particle_settings()?;
-            Some(((object.category, object.id.to_ascii_uppercase()), settings))
-        }).collect::<std::collections::BTreeMap<_, _>>();
-        if !damage_particles.is_empty() {
-            b"damage-particle-settings-v1".hash(&mut hasher);
-            damage_particles.hash(&mut hasher);
-        }
-        let terrain_culling = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
-            (warhead.wood && warhead.culling)
-                .then(|| (id, [0, 1, 2].map(|rank| warhead.culling_controls(rank))))
-        }));
-        if !terrain_culling.is_empty() {
-            b"terrain-culling-warheads-v1".hash(&mut hasher);
-            terrain_culling.hash(&mut hasher);
-        }
         if self.ares {
             let tiberium_ext = self
                 .tiberium_types

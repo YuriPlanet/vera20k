@@ -538,12 +538,12 @@ enum SpawnDestination {
     Adjacent(u8),
     /// The owner itself.
     Owner,
+    /// Case 4's resumed approach to the dock.
+    Dock,
 }
 
 /// What the manager's bodies reach outside the manager: its owner, its
 /// children and the kamikaze tracker. Queries do not change the world.
-    /// Case 4's resumed approach to the dock.
-    Dock,
 /// It supplies the reads of the `SpawnManagerClass` bodies: AI (`0x006B7230`), the
 /// constructor (`0x006B6C90`), PointerExpired (`0x006B7C60`), ClearAllTargets
 /// (`0x006B7BB0`) and Kill_All_Spawns (`0x006B7100`).
@@ -1488,10 +1488,6 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             // owner's vt+0x4C: a moving carrier's destination, a standing
             // one's center.
             SpawnDestination::Owner => Some(TargetKind::Entity(self.owner_id).into()),
-        };
-        self.sim
-            .assign_aircraft_destination(child, destination, rules, self.context.effects());
-    }
             SpawnDestination::Dock => {
                 use crate::map::resolved_terrain::NativeCellQuery;
                 use crate::sim::components::NavTargetRef;
@@ -1520,6 +1516,10 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                     Some(TargetKind::Entity(self.owner_id).into())
                 }
             }
+        };
+        self.sim
+            .assign_aircraft_destination(child, destination, rules, self.context.effects());
+    }
 
     fn queue_mission(&mut self, child: u64, mission: MissionType) {
         let _ = self.sim.mission_queue_exact(
