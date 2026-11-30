@@ -548,17 +548,7 @@ pub(super) fn execute_category_navigation(state: &mut AppState, kind: CategoryNa
     } else {
         category_key(kind, result.category)
     });
-    // Native731E29 sums each object's Cost_Of for its own house
-    // (`0x00731E2B..0x00731E42`).
-    let worth = selected
-        .iter()
-        .filter_map(|id| sim.entities().get(*id))
-        .filter_map(|entity| {
-            let rules = state.rules()?;
-            let object = sim.interner().object_type(entity.type_ref(), rules)?;
-            Some(sim.cost_of(entity.owner(), object, rules))
-        })
-        .fold(0_i32, |total, cost| total.wrapping_add(cost));
+    let worth = selection_worth(sim, rules, &selected);
     let text = navigation_feedback(
         result.has_candidates,
         selected.len(),
@@ -576,6 +566,24 @@ pub(super) fn execute_category_navigation(state: &mut AppState, kind: CategoryNa
     input
         .type_select
         .finish_category_navigation(kind, result.has_candidates);
+}
+
+fn selection_worth(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    selected: &[u64],
+) -> i32 {
+    // Ares 3.0p1 731E08 -> 10042880 sums Cost_Of for every selected
+    // Techno's actual house, substituting its immediate FakeOf type.
+    selected
+        .iter()
+        .filter_map(|&id| sim.entities().get(id))
+        .filter_map(|entity| {
+            let object = sim.interner().object_type(entity.type_ref(), rules)?;
+            let object = rules.fake_of_type(object).unwrap_or(object);
+            Some(sim.cost_of(entity.owner(), object, rules))
+        })
+        .fold(0_i32, i32::wrapping_add)
 }
 
 fn navigation_feedback(

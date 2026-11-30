@@ -348,7 +348,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">457 项 · 457 项已核</span>
+<span class="category-count">460 项 · 460 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -810,13 +810,16 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-079"><code>[BuildingType]</code>：矿仓显示</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-not-supported-028"><code>[General]</code>：矿仓警告文字</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-057"><code>[TechnoType]</code>：多炮塔载具的空弹武器</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-047"><code>artmd.ini [BuildingImage]</code>：建筑的气候图像</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-083"><code>[General]</code>：观察者查看修理扳手</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-not-supported-014"><code>[TechnoType]</code>：伪装类型的价格</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">39 项 · 39 项已核</span>
+<span class="category-count">36 项 · 36 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -841,7 +844,6 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>[AircraftType]</code>：SHP 飞机的幸存者</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-043"><code>[AircraftType]</code>：SHP 飞机的坠毁</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-044"><code>artmd.ini [Animation]</code>：动画引爆分裂弹</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-047"><code>artmd.ini [BuildingImage]</code>：建筑的气候图像</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-049"><code>[TechnoType]</code>：对象的视觉指示器</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-058"><code>[TechnoType]</code>：操作者</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-061"><code>[TechnoType]</code>：变形后的状态</a></li>
@@ -850,13 +852,11 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-069"><code>[VehicleType]</code>：无子机时的替代车体与炮塔</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-070"><code>[BuildingType]</code>：间谍查看生产和建筑信息</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-078"><code>[BuildingType]</code>：战壕通行</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-083"><code>[General]</code>：观察者查看修理扳手</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-006"><code>[InfantryType]</code>：自定义死亡动画与产生的步兵</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-difference-173"><code>[OverlayType]</code>：围墙与闸门的连接</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-002"><code>[BuildingType]</code>：间谍雷达共享</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-003"><code>[Country]</code>：观察者素材</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-011"><code>[BuildingType]</code> 与 <code>[General]</code>：隐形发生器</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-not-supported-014"><code>[TechnoType]</code>：伪装类型的价格</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-016"><code>[AudioVisual]</code>：探测隐形与地下单位的语音</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-029"><code>[InfantryType]</code>：对自身的区域警戒</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-030"><code>[TechnoType]</code>：自定义受伤粒子列表</a></li>
@@ -1126,7 +1126,7 @@
 <summary>隐藏维修扳手</summary>
 <ul>
 <li><code>[General]►</code><a class="entry-link kind-not-needed" href="#ares-entry-not-supported-007"><code>EnemyHealth</code></a>（<span class="status-label kind-not-needed">无需实现</span>：[General]：EnemyHealth 旧设置）</li>
-<li><code>[General]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-083"><code>EnemyWrench</code></a>（<span class="status-label kind-partial">部分实现</span>：[General]：观察者查看修理扳手）</li>
+<li><code>[General]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-083"><code>EnemyWrench</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[General]：观察者查看修理扳手）</li>
 </ul>
 </details>
 <details>
@@ -1402,7 +1402,7 @@
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-070"><code>Fake</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：假建筑标记）</li>
 <li><code>[BuildingType]►</code><a class="entry-link kind-difference" href="#ares-entry-difference-162"><code>EnemyUIName</code></a>（<span class="status-label kind-difference">行为有差异</span>：[BuildingType]：观察者看到的建筑名称）</li>
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-068"><code>EnemyUIName</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：玩家看到的建筑名称）</li>
-<li><code>[TechnoType]►</code><a class="entry-link kind-partial" href="#ares-entry-not-supported-014"><code>FakeOf</code></a>（<span class="status-label kind-partial">部分实现</span>：[TechnoType]：伪装类型的价格）</li>
+<li><code>[TechnoType]►</code><a class="entry-link kind-supported" href="#ares-entry-not-supported-014"><code>FakeOf</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[TechnoType]：伪装类型的价格）</li>
 </ul>
 </details>
 <details>
@@ -15835,6 +15835,78 @@ Ares 支持最多 127 套炮塔和炮管模型。</p>
 及<a href="../../src/sim/combat/combat_weapon.rs">武器选择</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-partially-supported-047"></a></p>
+<h3 id="artmd.ini-buildingimage-1" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>artmd.ini [BuildingImage]</code>：建筑的气候图像</h3>
+<p><strong><code>[BuildingImage]►NewTheater=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x5F96B0</code>→<code>0x100420B0</code> 接受任意 ASCII 字母开头且第二个字符为 A 或 T 的名称，按当前气候替换第二个字符。失败时原版 <code>0x5F9710</code> 把该位置替换为 G 再试。<code>0x45F9E0</code> 的建筑读取会进入同一个查找。</p>
+<p><strong>VERA 现状</strong> 建筑与使用气候字母的动画共用文件名判断，无需开启 Ares。字母开头的 <code>XAFOO</code> 会先查当前气候对应的文件，缺文件时再查 <code>XGFOO</code>。</p>
+<p>对应源码 <a href="../../src/rules/art_data.rs" title="src/rules/art_data.rs">art_data.rs 第 1384 行</a> · <a href="../../src/rules/art_data.rs" title="src/rules/art_data.rs">art_data.rs 第 2974 行</a> · <a href="../../src/render/sprite_atlas.rs" title="src/render/sprite_atlas.rs">sprite_atlas.rs 第 3692 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[BuildingImage]►NewTheater=</code></strong>（布尔值）</p>
+<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
+<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
+<p><code>0x4232CE → 0x1000AD20</code> <code>AnimClass_Draw_SetPalette</code>。见<a href="../../src/rules/art_data.rs">关联源码</a>。</p>
+<p><code>0x468379 → 0x1001AEA0</code> <code>BulletClass_Draw_SetAnimPalette</code>。见<a href="../../src/rules/art_data.rs">关联源码</a>。</p>
+<p><code>0x6A9A2A → 0x1005F180</code> <code>StripClass_Draw_Main</code>。见<a href="../../src/rules/art_data.rs">关联源码</a>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p><code>NewTheater=yes</code> 使建筑图像名的第二个字母随地图气候变化，图像名首字母不受限制。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>VERA 只对首字母为 <code>G</code>、<code>N</code>、<code>C</code>、<code>Y</code> 且第二个字母为 <code>A</code> 或 <code>T</code> 的图像名执行这一替换。
+建筑美术段的 <code>Theater=no</code> 时，即使 <code>NewTheater=no</code>，符合上述名称条件的建筑图像也会按气候替换第二个字母。
+例如 <code>XAFOO</code> 在温带地图上不会按预期选择 <code>XTFOO</code>。
+见<a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/alternatetheaterartforbuildingtypes.html">官方地形图像修复说明</a>
+及<a href="../../src/rules/art_data.rs">图像名称处理</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-partially-supported-083"></a></p>
+<h3 id="general-7" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[General]</code>：观察者查看修理扳手</h3>
+<p><strong><code>[General]►EnemyWrench=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x6F526C</code>→<code>0x1004AC40</code> 先计算所属方与同盟关系，在 <code>0x1004AC85</code>–<code>0x1004AC91</code> 接受观察者所属方。其他人需要 <code>EnemyWrench=yes</code> 且目标未隐形。修理状态、动画数据与传送状态仍参与判定。</p>
+<p><strong>VERA 现状</strong> 修理扳手会给观察者显示。其他非盟友须满足未隐形及 <code>EnemyWrench</code> 条件。关闭 Ares 也可配置 <code>EnemyWrench</code>。VERA 观战切到全图时使用同一观察者判定，跟随玩家时按其视角判定。</p>
+<p><strong>核对范围</strong> 同一个修理中的建筑分别以拥有者、跟随敌对玩家、全图观察者三个视角检查，并覆盖 Ares 开关两种规则。</p>
+<p>对应源码 <a href="../../src/app/presentation/ui_overlays.rs" title="src/app/presentation/ui_overlays.rs">ui_overlays.rs 第 2015 行</a> · <a href="../../src/app/match_runtime/watching.rs" title="src/app/match_runtime/watching.rs">watching.rs</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[General]►EnemyWrench=</code></strong>（布尔值；默认 <code>yes</code>）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>EnemyWrench</code> 键址引用 <code>0x1002B3B4</code>，读取调用 <code>0x1002B3C6</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p>设置为 <code>no</code> 时，敌方玩家看不到建筑的修理扳手；观察者仍能看到。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>VERA 的联机观战者切换到全图视角后，如果建筑属于最后跟随玩家的敌人，将看不到受 <code>EnemyWrench=no</code> 隐藏的修理扳手。即使设置 <code>EnemyWrench=yes</code>，也看不到敌方隐形建筑的修理扳手。
+见<a href="https://ares-developers.github.io/Ares-docs/new/buildings/enemywrench.html">官方修理扳手说明</a>
+及<a href="../../src/app/presentation/ui_overlays.rs">修理标记绘制</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-not-supported-014"></a></p>
+<h3 id="technotype-61" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[TechnoType]</code>：伪装类型的价格</h3>
+<p><strong><code>[TechnoType]►FakeOf=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x1003FFD4</code> 将 <code>FakeOf</code> 解析为类型引用。<code>0x731E08</code>→<code>0x10042880</code> 在生命值与军衔快捷选择的汇总中，使用每个对象所属方，并在调用价格虚方法前换成直接指定的类型。</p>
+<p><strong>VERA 现状</strong> <code>FakeOf</code> 无需开启 Ares。生命值与军衔快捷选择的价值提示会使用该配置，替代只处理一层。</p>
+<p><strong>核对范围</strong> 该键作用于选中对象的价值提示。建造价格、售价、选择对象和排序各自沿用现有规则。</p>
+<p>对应源码 <a href="../../src/rules/ares_techno_type.rs" title="src/rules/ares_techno_type.rs">ares_techno_type.rs 第 1151 行</a> · <a href="../../src/app/input/selection_navigation.rs" title="src/app/input/selection_navigation.rs">selection_navigation.rs</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[TechnoType]►FakeOf=</code></strong>（对象类型；默认无）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>FakeOf</code> 键址引用 <code>0x1003FFD4</code>，读取调用 <code>0x1003FFE5</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p>使用生命值或军衔快捷键时，按此处指定类型计算单位价值，避免因价格不同暴露假单位。中文版说明书列出默认快捷键 <code>U</code> 和 <code>Y</code>。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>VERA 不使用此设置。
+见<a href="https://ares-developers.github.io/Ares-docs/new/fakeof.html">官方伪装价格说明</a>
+及<a href="../../src/rules/ares_techno_type.rs">规则读取</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-difference-168"></a></p>
@@ -16568,32 +16640,6 @@ VERA 直接使用指定色盘的颜色，
 及<a href="../../src/sim/combat/airburst.rs">子弹分裂处理</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-partially-supported-047"></a></p>
-<h3 id="artmd.ini-buildingimage-1" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>artmd.ini [BuildingImage]</code>：建筑的气候图像</h3>
-<p><strong><code>[BuildingImage]►NewTheater=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 建筑图像路径 <code>0x0045F9E0</code> 调原版 <code>0x005F96B0</code>，此处由 <code>0x100420B0</code> 接管。<code>0x100420C0</code> 至 <code>0x100420E8</code> 接受 A 至 Z 或 a 至 z 作首字母，第二字母须 A 或 T，<code>0x100420EA</code> 写气候字母后恢复原版。</p>
-<p><strong>VERA现状</strong> 普通建筑图像仍用窄的原版前缀集合，所以 XAFOO 在温带不走相同替换。常用前缀与 Theater=no 的名字替换已有生产实现。</p>
-<p>对应源码 <a href="../../src/rules/art_data.rs" title="src/rules/art_data.rs">art_data.rs 第 1384 行</a> · <a href="../../src/rules/art_data.rs" title="src/rules/art_data.rs">art_data.rs 第 2974 行</a> · <a href="../../src/render/sprite_atlas.rs" title="src/render/sprite_atlas.rs">sprite_atlas.rs 第 3692 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[BuildingImage]►NewTheater=</code></strong>（布尔值）</p>
-<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
-<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
-<p><code>0x4232CE → 0x1000AD20</code> <code>AnimClass_Draw_SetPalette</code>。见<a href="../../src/rules/art_data.rs">关联源码</a>。</p>
-<p><code>0x468379 → 0x1001AEA0</code> <code>BulletClass_Draw_SetAnimPalette</code>。见<a href="../../src/rules/art_data.rs">关联源码</a>。</p>
-<p><code>0x6A9A2A → 0x1005F180</code> <code>StripClass_Draw_Main</code>。见<a href="../../src/rules/art_data.rs">关联源码</a>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p><code>NewTheater=yes</code> 使建筑图像名的第二个字母随地图气候变化，图像名首字母不受限制。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>VERA 只对首字母为 <code>G</code>、<code>N</code>、<code>C</code>、<code>Y</code> 且第二个字母为 <code>A</code> 或 <code>T</code> 的图像名执行这一替换。
-建筑美术段的 <code>Theater=no</code> 时，即使 <code>NewTheater=no</code>，符合上述名称条件的建筑图像也会按气候替换第二个字母。
-例如 <code>XAFOO</code> 在温带地图上不会按预期选择 <code>XTFOO</code>。
-见<a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/alternatetheaterartforbuildingtypes.html">官方地形图像修复说明</a>
-及<a href="../../src/rules/art_data.rs">图像名称处理</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-partially-supported-049"></a></p>
 <h3 id="technotype-54" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[TechnoType]</code>：对象的视觉指示器</h3>
 <p><strong><code>[TechnoType]►HasRadialIndicator=</code></strong></p>
@@ -16821,29 +16867,6 @@ VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判
 及<a href="../ares-building-hooks.md">现有操作限制</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-partially-supported-083"></a></p>
-<h3 id="general-7" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[General]</code>：观察者查看修理扳手</h3>
-<p><strong><code>[General]►EnemyWrench=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x6F526C</code>→<code>0x1004AC40</code>。<code>0x1004AC85</code>–<code>0x1004AC91</code> 把玩家指针等于全局观察者指针纳入友方通过位。<code>0x1004ACC1</code> 先测通过位；其余敌人要同时未隐形且 EnemyWrench 真。冻结或特殊状态的退出早于该分支。</p>
-<p><strong>VERA现状</strong> 修理棒生产判定拿传入的当前观察/跟随所属方，只要它仍是上次跟随玩家，未同盟的对象需要通过 EnemyWrench 和隐形条件。全图观战仍可能失去原版观察者放行。</p>
-<p><strong>核对范围</strong> 全图观战的修理标记仍沿跟随所属方授权。</p>
-<p>对应源码 <a href="../../src/app/presentation/ui_overlays.rs" title="src/app/presentation/ui_overlays.rs">ui_overlays.rs 第 2015 行</a> · <a href="../../src/app/match_runtime/watching.rs" title="src/app/match_runtime/watching.rs">watching.rs</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[General]►EnemyWrench=</code></strong>（布尔值；默认 <code>yes</code>）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>EnemyWrench</code> 键址引用 <code>0x1002B3B4</code>，读取调用 <code>0x1002B3C6</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p>设置为 <code>no</code> 时，敌方玩家看不到建筑的修理扳手；观察者仍能看到。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>VERA 的联机观战者切换到全图视角后，如果建筑属于最后跟随玩家的敌人，将看不到受 <code>EnemyWrench=no</code> 隐藏的修理扳手。即使设置 <code>EnemyWrench=yes</code>，也看不到敌方隐形建筑的修理扳手。
-见<a href="https://ares-developers.github.io/Ares-docs/new/buildings/enemywrench.html">官方修理扳手说明</a>
-及<a href="../../src/app/presentation/ui_overlays.rs">修理标记绘制</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-not-supported-006"></a></p>
 <h3 id="infantrytype-3" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[InfantryType]</code>：自定义死亡动画与产生的步兵</h3>
 <p><strong><code>[InfantryType]►DeathAnims=</code></strong></p>
@@ -16947,29 +16970,6 @@ VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判
 <p>VERA 尚不会生成隐形场，因此范围内的普通单位不会因发生器而隐形，<code>CloakHeight</code> 也不会产生预期效果。<code>CloakGenerator=yes</code> 会影响 AI 的普通陆地建筑选址，也可作为建筑范围圈的半径来源。启用 Ares 后，单位自身的隐形能力不受离地高度限制。
 见<a href="https://ares-developers.github.io/Ares-docs/new/cloak/cloakheight.html">官方隐形高度说明</a>
 及<a href="../../src/sim/world/techno_ai_cloak.rs">隐形判断</a>、<a href="../../src/sim/ai_base_site.rs">AI 选址</a>、<a href="../../src/rules/object_type/queries.rs">范围圈半径</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-not-supported-014"></a></p>
-<h3 id="technotype-61" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[TechnoType]</code>：伪装类型的价格</h3>
-<p><strong><code>[TechnoType]►FakeOf=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x1003FFD4</code> 把 FakeOf 解析到类型扩展 +<code>0x600</code>。<code>0x731E08</code>→<code>0x10042880</code> 遍历选择集，在 <code>0x100428BC</code>–<code>0x100428C9</code> 有替代时使用替代对象的类型虚表和价值判断。</p>
-<p><strong>VERA现状</strong> 规则保留 FakeOf 类型引用，当前对象选择与比较逻辑不消费该替代类型，因此键不改变生命或军衔快捷选择所用的对象价值。</p>
-<p><strong>核对范围</strong> 字段到选择比较没有生产连接。</p>
-<p>对应源码 <a href="../../src/rules/ares_techno_type.rs" title="src/rules/ares_techno_type.rs">ares_techno_type.rs 第 1151 行</a> · <a href="../../src/app/input/selection_navigation.rs" title="src/app/input/selection_navigation.rs">selection_navigation.rs</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[TechnoType]►FakeOf=</code></strong>（对象类型；默认无）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>FakeOf</code> 键址引用 <code>0x1003FFD4</code>，读取调用 <code>0x1003FFE5</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p>使用生命值或军衔快捷键时，按此处指定类型计算单位价值，避免因价格不同暴露假单位。中文版说明书列出默认快捷键 <code>U</code> 和 <code>Y</code>。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>VERA 不使用此设置。
-见<a href="https://ares-developers.github.io/Ares-docs/new/fakeof.html">官方伪装价格说明</a>
-及<a href="../../src/rules/ares_techno_type.rs">规则读取</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-not-supported-016"></a></p>

@@ -2005,37 +2005,33 @@ fn ares_insignia_draw<'a>(
         .map(|frame| (shape, frame, name))
 }
 
-/// DrawExtras' wrench test (`0x006F5253`): a repairing building. Ares
-/// TechnoClass_DrawExtras_PowerOff (10049FE0, hook 0x6F526C) draws none over
-/// a building warping out (+0x270, +0x271) and shows it to a player not
-/// allied with the owner only while the building is uncloaked and
-/// `[General] EnemyWrench=` holds; an observer (no viewer) sees it. The
-/// hook's power-off marker is [`power_off_marker_admitted`]. The hook runs
-/// when the Rules were read the Ares way (`RuleSet::ares_form`), which
-/// `EnemyWrench=` and the power toggle's marker state need.
+/// Ares 3.0p1 DrawExtras (0x6F526C -> 0x1004AC40) admits the observer
+/// identity alongside the owner and allies at 0x1004AC85..91. The other
+/// viewers require EnemyWrench and an uncloaked building. The caller tests
+/// the marker's resource and whether the cell is shrouded.
 fn repair_wrench_admitted(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
     rules: Option<&RuleSet>,
     local_owner: Option<&str>,
 ) -> bool {
-    let ares_form = rules.is_some_and(RuleSet::ares_form);
-    let repairing = entity.category() == EntityCategory::Structure && entity.repairing.is_on();
-    if ares_form {
-        repairing
-            && !entity.is_warped_out()
-            && !entity.is_warping_in()
-            && (local_owner
-                .and_then(|name| sim.interner().get(name))
-                .is_none_or(|viewer| {
-                    sim.house_alliances()
-                        .is_allied(sim.interner(), viewer, entity.owner())
-                })
-                || (entity.cloak.as_ref().is_none_or(|cloak| cloak.state() == 0)
-                    && rules.is_none_or(RuleSet::ares_enemy_wrench)))
-    } else {
-        repairing
-    }
+    entity.category() == EntityCategory::Structure
+        && entity.repairing.is_on()
+        && rules.is_none_or(|rules| {
+            !entity.is_warped_out()
+                && !entity.is_warping_in()
+                && (local_owner
+                    .and_then(|name| sim.interner().get(name))
+                    .is_some_and(|viewer| {
+                        crate::app::presentation::observer_strip::shows_observer_sidebar(
+                            sim, viewer,
+                        ) || sim
+                            .house_alliances()
+                            .is_allied(sim.interner(), viewer, entity.owner())
+                    })
+                    || (entity.cloak.as_ref().is_none_or(|cloak| cloak.state() == 0)
+                        && rules.ares_enemy_wrench()))
+        })
 }
 
 /// Ares 3.0p1 TechnoClass_DrawExtras_PowerOff (`0x6F526C -> 0x1004AC40`): the
@@ -2111,15 +2107,10 @@ pub(crate) fn techno_extras_for_parent(
     let bomb_visible = bomb.is_some_and(|bomb| {
         viewport.ignore_visibility || (local_owner.is_some() && bomb.seen_by_observer)
     });
-    let repairing = repair_wrench_admitted(sim, entity, rules, local_owner);
+    let repairing = overlay.repair_wrench().is_some()
+        && repair_wrench_admitted(sim, entity, rules, local_owner);
     // The power-off marker joins the wrench behind the same shroud test,
     // using the retained GoOffline state and its own SHP (3.0p1 0x1004AC40).
-    // The Ares reader still selects the extended wrench admission.
-    let repairing = if ares_form {
-        repairing && overlay.repair_wrench().is_some()
-    } else {
-        repairing
-    };
     let power_off = overlay.power_off().is_some() && power_off_marker_admitted(sim, entity);
     if (bomb_visible || repairing || power_off)
         && (viewport.ignore_visibility
@@ -3400,9 +3391,9 @@ mod tests {
     /// `EnemyWrench=yes` (the default).
     #[test]
     fn ares_enemy_wrench_gates_the_enemys_repair_wrench() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
         use crate::rules::ruleset::RuleSet;
-        let shown = |general: &str| {
+        let shown = |general: &str, ares_way| {
+            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
             let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
                 "[General]\n{general}[BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\n"
             )))
@@ -3417,12 +3408,19 @@ mod tests {
             );
             let record =
                 crate::app::presentation::frame::ObjectRecord::of_test_sim(&sim, &rules, id);
-            ["Americans", "Russians"].map(|viewer| {
-                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some(viewer))
-            })
+            let for_owner =
+                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some("Americans"));
+            sim.install_watcher();
+            let while_following =
+                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some("Russians"));
+            assert!(sim.observe());
+            let whole_map =
+                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some("Russians"));
+            [for_owner, while_following, whole_map]
         };
-        assert_eq!(shown(""), [true, true]);
-        assert_eq!(shown("EnemyWrench=no\n"), [true, false]);
+        assert_eq!(shown("EnemyWrench=no\n", true), [true, false, true]);
+        assert_eq!(shown("EnemyWrench=no\n", false), [true, false, true]);
+        assert_eq!(shown("", false), [true, true, true]);
     }
 
     /// Ares TechnoClass_DrawExtras_PowerOff (10049FE0, hook 0x6F526C): the

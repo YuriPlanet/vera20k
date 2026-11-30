@@ -162,14 +162,16 @@ impl AresGeneralRules {
         pass: &IniFile,
         electrocuted: Option<Option<String>>,
     ) {
-        let _ares = crate::rules::ares_switch::ares_reads();
         if let Some(anim) = electrocuted {
             self.infantry_electrocuted = anim;
         }
         let Some(general) = pass.section("General") else {
             return;
         };
-        self.enemy_wrench = general.read_ares_bool("EnemyWrench", self.enemy_wrench);
+        // Ares 3.0p1 0x1002B3C6 reads the retained EnemyWrench byte (+0x49).
+        self.enemy_wrench = crate::rules::ares_switch::not_ares_read(|| {
+            general.read_ares_bool("EnemyWrench", self.enemy_wrench)
+        });
     }
 
     /// 1002A800 reads the stock hunter-seeker flight tunables after HSBuilding.

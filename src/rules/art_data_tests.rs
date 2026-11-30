@@ -705,8 +705,8 @@ fn animation_flags_use_one_image_hop_and_exact_section_identity() {
     );
 }
 
-/// `FUN_005F96B0` substitutes only `[GNCY][AT]` names, so a `NewTheater=yes`
-/// type outside that pattern keeps its name before the `G` fallback.
+/// Ares 3.0p1 0x5F96B0 -> 0x100420B0 accepts any ASCII initial letter
+/// when a new-theater animation's second letter is A or T.
 #[test]
 fn anim_theater_letter_needs_the_native_name_pattern() {
     let reg = ArtRegistry::from_ini(&IniFile::from_str(
@@ -720,7 +720,7 @@ fn anim_theater_letter_needs_the_native_name_pattern() {
         "tem",
         "TEMPERATE",
     );
-    assert_eq!(&plain[..2], ["XAFOO.SHP", "XGFOO.SHP"]);
+    assert_eq!(&plain[..2], ["XTFOO.SHP", "XGFOO.SHP"]);
     let yuri = effect_shp_candidates(
         crate::rules::art_data::EffectImageKind::Animation,
         Some(&reg),

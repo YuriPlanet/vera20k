@@ -1178,7 +1178,8 @@ fn building_body_lookup_uses_rules_image_theater_before_redirect() {
 
 #[test]
 fn building_body_lookup_respects_name_pattern_category_and_bound_file() {
-    let rules = building_body_atlas_rules("[YAYARD]\n[XAFOO]\nNewTheater=yes\n");
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = building_body_atlas_rules("[YAYARD]\n[XAFOO]\nNewTheater=no\n");
     let directory = StoredFrameTestDirectory::new();
     for name in ["XAFOO.SHP", "XTFOO.SHP", "XGFOO.SHP", "YGYARD.SHP"] {
         directory.write_raw_and_rle_frames(name, [20, 10], [2, 1, 6, 4]);
@@ -1196,7 +1197,7 @@ fn building_body_lookup_respects_name_pattern_category_and_bound_file() {
             ShpImageKind::Object,
         )
     };
-    assert_eq!(load("XAFOO", None).unwrap().found_name, "XAFOO.SHP");
+    assert_eq!(load("XAFOO", None).unwrap().found_name, "XTFOO.SHP");
     // TechnoRead715820/715825 replaces the parent's generic G retry with
     // one plain YAYARD.SHP load. Its miss clears the earlier YGYARD shape.
     assert!(load("YAMOBILE", None).is_none());

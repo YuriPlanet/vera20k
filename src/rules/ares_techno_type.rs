@@ -1187,9 +1187,7 @@ impl AresTechnoTypeRules {
             fall.caps[arm] = section.read_ares_nullable_int(key, fall.caps[arm]);
         }
         // After the BuildTime.* keys.
-        if let Some(fake_of) = resolve_techno("FakeOf") {
-            self.residual.fake_of = fake_of;
-        }
+        self.read_fake_of(&mut resolve_techno);
         // After FakeOf: an invalid or out-of-range facing keeps the value.
         self.read_deploy_dir(section);
         // Then Convert.Deploy, ahead of Convert.Water/Land/Script.
@@ -1267,6 +1265,18 @@ impl AresTechnoTypeRules {
 
     pub(crate) fn ammo(&self) -> &AmmoTypeRules {
         &self.ammo
+    }
+
+    pub(crate) fn read_fake_of(&mut self, mut resolve: impl FnMut(&str) -> ResolvedTechno) {
+        // Ares 3.0p1 1003FFD4 -> 100406A0. Find-only; an unresolved
+        // name retains the previous layer and an explicit none clears it.
+        if let Some(reference) = resolve("FakeOf") {
+            self.residual.fake_of = reference;
+        }
+    }
+
+    pub(crate) fn fake_of(&self) -> Option<&crate::rules::superweapon_type::TechnoTypeReference> {
+        self.residual.fake_of.as_ref()
     }
 
     /// Ares 3.0p1 1003FB14..1003FB67 reads the reload amounts before the

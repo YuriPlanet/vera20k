@@ -364,17 +364,21 @@ impl RulesPassProcessor {
         // pointer-vector reader10010850, which finds and never allocates.
         // 1002A800 reads InfantryElectrocuted first (Find only), then
         // EnemyWrench and, after HSBuilding, the hunter-seeker values.
-        if ares_way {
-            let electrocuted = pass.section("AudioVisual").and_then(|section| {
+        let electrocuted = if ares_way {
+            pass.section("AudioVisual").and_then(|section| {
                 self.resolve_existing_type_from(
                     section,
                     "InfantryElectrocuted",
                     RulesTypeFamily::Animation,
                 )
-            });
-            self.ares_global_controls
-                .general
-                .read_after_type_data(pass, electrocuted);
+            })
+        } else {
+            None
+        };
+        self.ares_global_controls
+            .general
+            .read_after_type_data(pass, electrocuted);
+        if ares_way {
             self.ares_global_controls
                 .building
                 .read_after_type_data(pass);

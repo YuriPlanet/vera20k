@@ -151,6 +151,11 @@ impl RuleSet {
         self.type_handle(id).map(|h| self.object_by_handle(h))
     }
 
+    pub fn fake_of_type(&self, object: &ObjectType) -> Option<&ObjectType> {
+        let reference = object.techno_combat().fake_of()?;
+        self.object_in_category(reference.category, &reference.id)
+    }
+
     /// Cameo10034E75/10034F3F and SPECIAL_PLACE10038EB9 use the same
     /// retained flag. Expose the fact without exporting mutable SWExt state.
     pub fn super_weapon_uses_ai_targeting(&self, id: &str) -> bool {
