@@ -858,15 +858,8 @@ pub(crate) fn pickup_crate(
                 );
             }
             POWERUP_NAPALM => {
-                effects::apply_napalm_crate(
-                    sim,
-                    rules,
-                    Some(registry),
-                    actor_id,
-                    center,
-                    magnitude,
-                    frame_effects,
-                );
+                effects::apply_napalm_crate(sim, rules, actor_id, center, magnitude);
+                sim.apply_call_follow_ups(rules, frame_effects);
             }
             POWERUP_ICBM => {
                 effects::apply_icbm_crate(

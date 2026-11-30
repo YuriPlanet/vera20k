@@ -1844,18 +1844,13 @@ impl Simulation {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                let Some(changed) = self.trigger_explosion_at_waypoint(
-                    rules,
-                    index,
-                    waypoint as i32,
-                    overlay_registry,
-                    frame_effects,
-                ) else {
+                if self
+                    .trigger_explosion_at_waypoint(rules, index, waypoint as i32)
+                    .is_none()
+                {
                     return false;
-                };
-                if changed {
-                    effects.push(TriggerEffect::BridgeStateChanged);
                 }
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             94 => {
                 let Some(waypoint) = action.waypoint_index else {
@@ -1883,7 +1878,6 @@ impl Simulation {
                     self,
                     rules,
                     waypoint as i32,
-                    overlay_registry,
                     frame_effects,
                 );
             }

@@ -303,10 +303,10 @@ impl Simulation {
             "an anim or discovery follow-up was left between frames"
         );
         // Nor what a locomotor's stop left: its caller applied it
-        // ([`Self::apply_locomotor_follow_ups`]).
+        // ([`Self::apply_call_follow_ups`]).
         debug_assert!(
-            self.substrate.locomotor_follow_ups.is_empty(),
-            "a locomotor stop's follow-up was left between frames"
+            self.substrate.call_follow_ups.is_empty(),
+            "a call's follow-up was left between frames"
         );
         // The disabled path reads no clock and does not construct a ledger.
         let mut frame_clock = self
@@ -501,7 +501,7 @@ impl Simulation {
                 &self.interner,
                 &mut self.session,
                 &mut self.scenario_rng,
-                &mut self.ice_zones_stale,
+                &mut self.navigation_requests,
                 &mut self.zone_grid,
                 &mut self.path_grid,
                 &mut self.structure_navigation_cells,
@@ -520,7 +520,7 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &mut self.scenario_rng,
-                &mut self.ice_zones_stale,
+                &mut self.navigation_requests,
                 &mut self.zone_grid,
                 &mut self.path_grid,
                 &mut self.structure_navigation_cells,
@@ -1201,8 +1201,8 @@ impl Simulation {
             "an anim or discovery follow-up outlived its frame"
         );
         debug_assert!(
-            self.substrate.locomotor_follow_ups.is_empty(),
-            "a locomotor stop's follow-up outlived its frame"
+            self.substrate.call_follow_ups.is_empty(),
+            "a call's follow-up outlived its frame"
         );
 
         // The one ordinary ProcessPendingDelete drain follows the native frame
@@ -1847,7 +1847,7 @@ impl Simulation {
             execute_tick: _,
             executed_commands,
             mut spawned_entities,
-            destroyed_structure,
+            mut destroyed_structure,
             mut ownership_changed,
             mut bridge_state_changed,
         } = frame;
@@ -1863,7 +1863,11 @@ impl Simulation {
             .trigger_effects
             .iter()
             .any(|effect| matches!(effect, TriggerEffect::BridgeStateChanged));
-        let ice_zones_stale = std::mem::take(&mut *self.ice_zones_stale);
+        // What the frame's owners asked of navigation, also reported in the
+        // tick's result.
+        let navigation = self.navigation_requests.take();
+        bridge_state_changed |= navigation.bridges;
+        destroyed_structure |= navigation.structures;
         *self.frame_overlay_updates = finalize_frame_overlays_and_navigation(
             self.playfield_bounds(),
             &self.substrate.entities,
@@ -1877,7 +1881,7 @@ impl Simulation {
             &mut self.overlay_grid,
             rules,
             overlay_registry,
-            bridge_state_changed || ice_zones_stale,
+            bridge_state_changed || navigation.land,
             destroyed_structure || spawned_entities,
         );
         profile_phase!(OVERLAYS);

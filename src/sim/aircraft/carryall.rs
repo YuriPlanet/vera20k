@@ -59,6 +59,7 @@ use crate::sim::radio::{RadioMessage, RadioResponse};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::world::DamageNote;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::control_projection;
@@ -701,7 +702,8 @@ impl Simulation {
             // hook 0x416C4D) destroys a cargo the ground refused, and the
             // Carryall, each with `C4Warhead=` for its Health.
             if ares {
-                self.ares_destroy_refused_carryall(aircraft, rules, registry, effects);
+                self.ares_destroy_refused_carryall(aircraft, rules);
+                self.apply_call_follow_ups(rules, effects);
             }
             return;
         };
@@ -849,13 +851,7 @@ impl Simulation {
     /// death animation or survivors. The damage receiver is not established
     /// for a Limbo victim. Trigger: an Ares Carryall dropping its cargo where
     /// the cargo cannot stand (a deep-water cell, a building).
-    fn ares_destroy_refused_carryall(
-        &mut self,
-        aircraft: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    fn ares_destroy_refused_carryall(&mut self, aircraft: u64, rules: &RuleSet) {
         let Some(health) = self
             .substrate
             .entities
@@ -865,9 +861,7 @@ impl Simulation {
             return;
         };
         let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-        self.commit_direct_damage_receiver(
-            rules,
-            registry,
+        self.substrate.call_follow_ups.damage(DamageNote::Object(
             crate::sim::combat::EntityDamageEvent::direct_receiver(
                 aircraft,
                 health,
@@ -880,8 +874,7 @@ impl Simulation {
                     arg6: true,
                 },
             ),
-            effects,
-        );
+        ));
     }
 }
 

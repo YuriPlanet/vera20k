@@ -24,6 +24,7 @@ use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::world::DamageNote;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -621,14 +622,15 @@ pub(super) fn apply_explosion_crate(
 /// picker's `ReceiveDamage(&buf, 0, FlameDamage, NULL, 1, 0, NULL)`, then one
 /// `Apply_area_damage(mid, ftol(magnitude), 0, FlameDamage, 1, 0)`. No RNG
 /// and no sound.
+///
+/// The picker's damage and the area damage are notes its caller commits on
+/// return, before the shared pickup anim (`0x004832F5`).
 pub(super) fn apply_napalm_crate(
     sim: &mut Simulation,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     actor_id: u64,
     cell_center: DriveCoord,
     magnitude: NativeF64Bits,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     let mid = sim.substrate.entities.get(actor_id).map(|entity| {
         let picker = position_world_coord(&entity.position);
@@ -669,9 +671,8 @@ pub(super) fn apply_napalm_crate(
     };
     let warhead_ref = sim.interner.intern(&warhead.id);
     let amount = magnitude_amount(magnitude);
-    sim.commit_direct_damage_receiver(
-        rules,
-        registry,
+    let notes = &mut sim.substrate.call_follow_ups;
+    notes.damage(DamageNote::Object(
         crate::sim::combat::EntityDamageEvent::direct_receiver(
             actor_id,
             amount,
@@ -684,19 +685,13 @@ pub(super) fn apply_napalm_crate(
                 arg6: false,
             },
         ),
-        frame_effects,
-    );
-    crate::sim::combat::world_receiver::apply_area_damage(
-        sim,
-        rules,
-        registry,
-        crate::sim::projectile::ProjectileCoord::new(mid.x, mid.y, mid.z),
-        amount,
-        warhead,
-        true,
-        (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
-        frame_effects,
-    );
+    ));
+    notes.damage(DamageNote::Area {
+        impact: crate::sim::projectile::ProjectileCoord::new(mid.x, mid.y, mid.z),
+        damage: amount,
+        affects_tiberium: true,
+        origin: (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
+    });
 }
 
 /// The ICBM arm `0x00482CA1..0x00482D56`. `FindFirstOfAction(20)` at

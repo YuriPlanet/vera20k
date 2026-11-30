@@ -1398,7 +1398,7 @@ fn force_track_onto_a_unit_crate_keeps_the_head() {
         overlay_at(&sim, (21, 22)).is_some(),
         "the crate waits for the world"
     );
-    sim.apply_locomotor_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
 
     let tank = sim.substrate.entities.get(actor).unwrap();
     let drive = tank

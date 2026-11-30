@@ -34,6 +34,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::power_system::PowerStates;
 use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::world::DamageNote;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -77,7 +78,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -91,21 +91,16 @@ impl Simulation {
         if self.ares_powered_by_update(id, rules, effects) {
             return true;
         }
-        self.ares_techno_destroy(id, None, rules, overlay_registry, effects);
+        self.ares_techno_destroy(id, None, rules);
+        self.apply_call_follow_ups(rules, effects);
         false
     }
 
     /// TechnoExt::Destroy (10044300) with no House or warhead:
     /// ReceiveDamage(Health, 0, C4Warhead, killer, ignore defenses, no
-    /// passenger escape prevention, the killer's House or NULL).
-    pub(crate) fn ares_techno_destroy(
-        &mut self,
-        id: u64,
-        killer: Option<u64>,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// passenger escape prevention, the killer's House or NULL), left for the
+    /// world caller ([`DamageNote`]).
+    pub(crate) fn ares_techno_destroy(&mut self, id: u64, killer: Option<u64>, rules: &RuleSet) {
         let Some(health) = self
             .substrate
             .entities
@@ -130,7 +125,9 @@ impl Simulation {
                 arg6: false,
             },
         );
-        self.commit_direct_damage_receiver(rules, overlay_registry, event, effects);
+        self.substrate
+            .call_follow_ups
+            .damage(DamageNote::Object(event));
     }
 
     /// Ares EMPulse::updateSpawnManager 10063070, which both PoweredBy
@@ -176,13 +173,8 @@ impl Simulation {
             Vec::new()
         };
         for rocket in rockets {
-            self.ares_techno_destroy(
-                rocket,
-                source,
-                rules,
-                Some(rules.overlay_registry()),
-                effects,
-            );
+            self.ares_techno_destroy(rocket, source, rules);
+            self.apply_call_follow_ups(rules, effects);
         }
         let frame = self.session.binary_frame() as i32;
         if let Some(manager) = self

@@ -1950,7 +1950,7 @@ fn selection_ejects_partner_passenger(power_loss: bool) {
         };
         assert!(sim.apply_command("AlliedHuman", &select, Some(&rules)));
         sim.session.set_binary_frame_for_test(15);
-        assert!(sim.update_ares_powered_by(actor, &rules, None, &mut effects));
+        assert!(sim.update_ares_powered_by(actor, &rules, &mut effects));
         assert!(sim.entities().get(actor).unwrap().deactivated.is_offline());
     } else {
         assert!(sim.techno_select(

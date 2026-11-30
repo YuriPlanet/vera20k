@@ -870,7 +870,7 @@ pub fn sell_stage_zero(
             id,
             rules,
         );
-        sim.apply_locomotor_follow_ups(rules, frame_effects);
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     if let Some((owner, upgrade_type, type_id)) =
         sim.substrate.entities.get(id).and_then(|building| {

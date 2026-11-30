@@ -80,7 +80,7 @@ pub(crate) fn mech_set_head(
     leave_crate_pickup(
         playfield_bounds,
         playfield_size_height,
-        &mut substrate.locomotor_follow_ups,
+        &mut substrate.call_follow_ups,
         resolved_terrain.as_ref(),
         shared_cell_dummy,
         overlays,

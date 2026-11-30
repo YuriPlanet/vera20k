@@ -465,12 +465,12 @@ impl crate::sim::world::Simulation {
     /// distance 0, IgnoreDefenses, the hunter as the Target's attacker and
     /// none for its own), then the C4 flash (`0x0048A620`) and
     /// Apply_area_damage of the weapon's Damage and Warhead at the hunter.
+    /// All of it is left for the world caller, in this order
+    /// ([`crate::sim::world::CallFollowUp`]).
     pub(crate) fn ares_hunter_seeker_detonate(
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
         let Some((damage, warhead)) =
             hunter_seeker_weapon(&self.substrate.entities, &self.interner, id, rules)
@@ -485,55 +485,43 @@ impl crate::sim::world::Simulation {
             self.resolved_terrain.as_ref(),
         );
         if let Some(target) = hunter_seeker_techno_target(&self.substrate.entities, id) {
-            self.hunter_seeker_strike(target, id, damage, warhead, rules, registry, effects);
+            self.hunter_seeker_strike(target, id, damage, warhead);
         }
-        self.hunter_seeker_strike(
-            id,
-            crate::sim::combat::RAD_NO_ATTACKER,
-            damage,
-            warhead,
-            rules,
-            registry,
-            effects,
-        );
+        self.hunter_seeker_strike(id, crate::sim::combat::RAD_NO_ATTACKER, damage, warhead);
         // The hunter's GetCoords; it is read before the two receivers, as no
         // Fly owner moves inside them.
         let coord = crate::sim::projectile::ProjectileCoord::new(at.x, at.y, at.z);
-        self.combat_light_requests
-            .emit(crate::sim::combat::CombatLightRequest::Impact {
-                target_id: None,
+        let flash = crate::sim::combat::CombatLightRequest::Impact {
+            target_id: None,
+            damage,
+            warhead_ref: self.interner.intern(&rules.bridge_warheads.c4_name),
+            coord,
+            force_create: false,
+            flags: 0,
+        };
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::Light(flash));
+        // 1004DDB2..1004DDBD: DamageArea(coord, damage, hunter, warhead, 1, NULL).
+        self.substrate
+            .call_follow_ups
+            .damage(crate::sim::world::DamageNote::Area {
+                impact: coord,
                 damage,
-                warhead_ref: self.interner.intern(&rules.bridge_warheads.c4_name),
-                coord,
-                force_create: false,
-                flags: 0,
+                affects_tiberium: true,
+                origin: (id, None, warhead),
             });
-        if let Some(warhead_type) = self.interner.warhead_type(warhead, rules) {
-            // 1004DDB2..1004DDBD: DamageArea(coord, damage, hunter, warhead, 1, NULL).
-            let _ = crate::sim::combat::world_receiver::apply_area_damage(
-                self,
-                rules,
-                registry,
-                coord,
-                damage,
-                warhead_type,
-                true,
-                (id, None, warhead),
-                effects,
-            );
-        }
     }
 
     /// Ares 3.0 FootClass_UpdatePosition_HunterSeeker (1004E050, hook
     /// 0x4D8D95, PerCellProcess's off-playfield exit before its UnInit): a
     /// hunter leaving the map hits its Techno Target with weapon 0 so it
     /// does not get away.
+    /// The strike is left for the world caller ([`crate::sim::world::DamageNote`]).
     pub(crate) fn ares_hunter_seeker_parting_strike(
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
         if !is_hunter_seeker(&self.substrate.entities, &self.interner, id, rules) {
             return;
@@ -544,7 +532,7 @@ impl crate::sim::world::Simulation {
         if let Some((damage, warhead)) =
             hunter_seeker_weapon(&self.substrate.entities, &self.interner, id, rules)
         {
-            self.hunter_seeker_strike(target, id, damage, warhead, rules, registry, effects);
+            self.hunter_seeker_strike(target, id, damage, warhead);
         }
     }
 }
@@ -566,34 +554,31 @@ fn hunter_seeker_weapon(
 }
 
 impl crate::sim::world::Simulation {
-    /// `ReceiveDamage(&damage, 0, warhead, attacker, true, true, NULL)`.
+    /// `ReceiveDamage(&damage, 0, warhead, attacker, true, true, NULL)`, left
+    /// for the world caller.
     fn hunter_seeker_strike(
         &mut self,
         victim: u64,
         attacker: u64,
         damage: i32,
         warhead: InternedId,
-        rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
-        self.commit_direct_damage_receiver(
-            rules,
-            registry,
-            crate::sim::combat::EntityDamageEvent::direct_receiver(
-                victim,
-                damage,
-                0,
-                attacker,
-                None,
-                warhead,
-                crate::sim::combat::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: true,
-                },
-            ),
-            effects,
-        );
+        self.substrate
+            .call_follow_ups
+            .damage(crate::sim::world::DamageNote::Object(
+                crate::sim::combat::EntityDamageEvent::direct_receiver(
+                    victim,
+                    damage,
+                    0,
+                    attacker,
+                    None,
+                    warhead,
+                    crate::sim::combat::ReceiverCallFlags {
+                        ignore_defenses: true,
+                        arg6: true,
+                    },
+                ),
+            ));
     }
 }
 

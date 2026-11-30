@@ -546,7 +546,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_locomotor_follow_ups(rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         answer
     }
 

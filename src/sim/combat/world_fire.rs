@@ -560,7 +560,7 @@ fn admit_attacker_fire<'r>(
                         snap.stable_id,
                         rules,
                     );
-                    world.apply_locomotor_follow_ups(rules, effects);
+                    world.apply_call_follow_ups(rules, effects);
                 }
             } else {
                 match code {
@@ -676,7 +676,7 @@ fn admit_attacker_fire<'r>(
                 false,
                 rules,
             );
-            world.apply_locomotor_follow_ups(rules, effects);
+            world.apply_call_follow_ups(rules, effects);
             if let Err(cause) = answer {
                 log::debug!("infantry {} firing Do_Action: {cause}", snap.stable_id);
             }
@@ -715,7 +715,7 @@ fn admit_attacker_fire<'r>(
                 snap.stable_id,
                 rules,
             );
-            world.apply_locomotor_follow_ups(rules, effects);
+            world.apply_call_follow_ups(rules, effects);
             if let Err(cause) = answer {
                 log::debug!("infantry {} firing Stop_Driver: {cause}", snap.stable_id);
             }
@@ -804,7 +804,7 @@ fn admit_attacker_fire<'r>(
                 snap.stable_id,
                 rules,
             );
-            world.apply_locomotor_follow_ups(rules, effects);
+            world.apply_call_follow_ups(rules, effects);
             return None;
         }
     }

@@ -1396,23 +1396,17 @@ impl Run<'_, '_, '_, '_> {
         };
         let source = self.source()?;
         let source_house = source.and_then(|s| self.sim.entities().get(s).map(|e| e.owner()));
-        let changed = self.sim.trigger_explosion_at_cell(
+        let detonated = self.sim.trigger_explosion_at_cell(
             rules,
             weapon,
             cell,
             (source.unwrap_or(RAD_NO_ATTACKER), source_house),
-            self.ctx.overlay_registry,
-            self.ctx.frame_effects,
         );
-        match changed {
-            Some(changed) => {
-                if changed {
-                    self.sim.publish_trigger_effects([
-                        crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-                    ]);
-                }
-                Ok(0)
-            }
+        // The damage lands before the module reads on.
+        self.sim
+            .apply_call_follow_ups(rules, self.ctx.frame_effects);
+        match detonated {
+            Some(()) => Ok(0),
             None => status(Status::Refused),
         }
     }

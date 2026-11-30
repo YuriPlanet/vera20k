@@ -104,6 +104,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::DamageNote;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation, UninitContext};
 
@@ -549,8 +550,8 @@ impl Simulation {
         if !at_nav_com {
             return Ok(C4Arrival::default());
         }
-        let mut bridge_state_changed =
-            self.c4_cell_blast(Some(id), location, rules, registry, effects);
+        self.c4_cell_blast(Some(id), location, rules);
+        self.apply_call_follow_ups(rules, effects);
         let answer = foot_stop_driver(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -577,7 +578,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_locomotor_follow_ups(rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         answer.map_err(|cause| frame_error(self, cause))?;
         // Native re-reads Location (+0x9C) and the facing (+0x388) after the
         // first blast and Stop_Driver (`0x0051A6D0..0x0051A71D`), and again
@@ -597,7 +598,7 @@ impl Simulation {
             y: location.y.wrapping_add(dy),
             z: location.z,
         };
-        bridge_state_changed |= self
+        let bridge_state_changed = self
             .scatter(
                 id,
                 Some(away_from),
@@ -661,7 +662,8 @@ impl Simulation {
         for _ in 0..2 {
             let location = foot_current_coordinate(&self.substrate.entities, id)
                 .map_err(|cause| frame_error(self, cause))?;
-            bridge_state_changed |= self.c4_cell_blast(None, location, rules, registry, effects);
+            self.c4_cell_blast(None, location, rules);
+            self.apply_call_follow_ups(rules, effects);
         }
         let alive = self
             .substrate
@@ -697,37 +699,24 @@ impl Simulation {
     }
 
     /// The cell arm's `DamageArea(&Location, BridgeStrength, source,
-    /// C4Warhead, 1, NULL)` (`0x00489280`, the shared area damage owner).
-    /// A missing `C4Warhead=` makes it return at once (`0x004892D7`).
-    /// Answers whether a bridge changed.
-    fn c4_cell_blast(
-        &mut self,
-        source: Option<u64>,
-        at: DriveCoord,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    /// C4Warhead, 1, NULL)` (`0x00489280`, the shared area damage owner),
+    /// left for the world caller ([`DamageNote::Area`]). A missing
+    /// `C4Warhead=` makes it return at once (`0x004892D7`).
+    fn c4_cell_blast(&mut self, source: Option<u64>, at: DriveCoord, rules: &RuleSet) {
         let Some(warhead) = rules.warhead(&rules.bridge_warheads.c4_name) else {
-            return false;
+            return;
         };
         let warhead_ref = self.interner.intern(&warhead.id);
-        crate::sim::combat::world_receiver::apply_area_damage(
-            self,
-            rules,
-            registry,
-            ProjectileCoord::new(at.x, at.y, at.z),
-            rules.bridge_rules.strength,
-            warhead,
-            true,
-            (
+        self.substrate.call_follow_ups.damage(DamageNote::Area {
+            impact: ProjectileCoord::new(at.x, at.y, at.z),
+            damage: rules.bridge_rules.strength,
+            affects_tiberium: true,
+            origin: (
                 source.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
                 None,
                 warhead_ref,
             ),
-            effects,
-        )
-        .bridge_state_changed
+        });
     }
 }
 

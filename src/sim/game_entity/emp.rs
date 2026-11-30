@@ -657,13 +657,8 @@ mod receiver {
                 // LAB_100625EF: a crashing Aircraft goes through TechnoExt::Destroy
                 // (10044300) with the firer as killer, after both events.
                 if died {
-                    self.ares_techno_destroy(
-                        target,
-                        source,
-                        rules,
-                        Some(rules.overlay_registry()),
-                        effects,
-                    );
+                    self.ares_techno_destroy(target, source, rules);
+                    self.apply_call_follow_ups(rules, effects);
                     return EmpDelivery::Applied;
                 }
             } else if old == remaining {
@@ -679,13 +674,8 @@ mod receiver {
                     rules,
                 )
             {
-                self.ares_techno_destroy(
-                    target,
-                    source,
-                    rules,
-                    Some(rules.overlay_registry()),
-                    effects,
-                );
+                self.ares_techno_destroy(target, source, rules);
+                self.apply_call_follow_ups(rules, effects);
                 return EmpDelivery::Applied;
             }
             if first_activation || settings.sparkles().is_some() {

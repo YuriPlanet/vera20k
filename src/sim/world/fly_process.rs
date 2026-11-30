@@ -265,7 +265,9 @@ impl Simulation {
             && !state.has_phase_callback()
             && air_movement::current_fly_height(entity, self.resolved_terrain.as_ref()) > 0
         {
-            self.fly_horizontal_step(id, destination, true, rules, registry, frame_effects);
+            self.fly_horizontal_step(id, destination, true, rules, frame_effects);
+            // A Hunter Seeker's detonation lands before its Health is read.
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         if self
             .substrate
@@ -742,7 +744,6 @@ impl Simulation {
         coord: DriveCoord,
         may_slow: bool,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> i32 {
         let frame = self.session.binary_frame();
@@ -915,7 +916,7 @@ impl Simulation {
                             facing.set(secondary, frame);
                         }
                     }
-                    self.ares_hunter_seeker_detonate(id, rules, registry, frame_effects);
+                    self.ares_hunter_seeker_detonate(id, rules);
                     return 0;
                 }
             }

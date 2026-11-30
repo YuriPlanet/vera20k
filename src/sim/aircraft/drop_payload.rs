@@ -400,7 +400,7 @@ pub(crate) fn spawn_parachuted(
         true,
         rules,
     );
-    sim.apply_locomotor_follow_ups(rules, effects);
+    sim.apply_call_follow_ups(rules, effects);
     if let Err(cause) = answer {
         log::debug!("paradrop passenger {passenger} Do_Action: {cause}");
     }

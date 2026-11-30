@@ -109,6 +109,7 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::world::DamageNote;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -236,7 +237,7 @@ impl Simulation {
                 rules,
                 registry,
             );
-            self.apply_locomotor_follow_ups(rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             Self::object_raw_receiver_at(
                 &mut self.substrate,
                 &self.path_grid,
@@ -433,7 +434,6 @@ impl Simulation {
                     warp.destination(),
                     false,
                     rules,
-                    registry,
                     &mut ctx.effects,
                 );
                 if let Some(warp) = self.substrate.chrono_warp_mut(id) {
@@ -446,7 +446,6 @@ impl Simulation {
                     warp.destination(),
                     false,
                     rules,
-                    registry,
                     &mut ctx.effects,
                 );
                 if landed && let Some(warp) = self.substrate.chrono_warp_mut(id) {
@@ -460,14 +459,7 @@ impl Simulation {
                 }
             }
             4 => {
-                self.chrono_update_position(
-                    id,
-                    warp.destination(),
-                    true,
-                    rules,
-                    registry,
-                    &mut ctx.effects,
-                );
+                self.chrono_update_position(id, warp.destination(), true, rules, &mut ctx.effects);
                 chrono_settle(
                     self.playfield_bounds(),
                     self.object_placement_scope_depth(),
@@ -783,7 +775,6 @@ impl Simulation {
         coord: DriveCoord,
         place: bool,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -879,21 +870,12 @@ impl Simulation {
                         coord,
                         &mut blocked,
                         rules,
-                        registry,
-                        effects,
                     );
                 } else {
-                    self.chrono_telefrag(
-                        id,
-                        owner_infantry,
-                        member,
-                        coord,
-                        &mut blocked,
-                        rules,
-                        registry,
-                        effects,
-                    );
+                    self.chrono_telefrag(id, owner_infantry, member, coord, &mut blocked, rules);
                 }
+                // The kill lands before the walk reads on.
+                self.apply_call_follow_ups(rules, effects);
                 next = next_cell_object(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
@@ -961,8 +943,6 @@ impl Simulation {
         coord: DriveCoord,
         blocked: &mut bool,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
         let crush_infantry = rules.ares_chrono_infantry_crush();
         // A TerrainClass is no infantry, no Techno and never curtained.
@@ -1005,7 +985,7 @@ impl Simulation {
             None
         };
         if let Some(victim) = victim {
-            self.chrono_c4_kill(victim, rules, registry, effects);
+            self.chrono_c4_kill(victim, rules);
         }
     }
 
@@ -1018,8 +998,6 @@ impl Simulation {
         coord: DriveCoord,
         blocked: &mut bool,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
         let CellObjectMember::Entity(other) = member else {
             // A TerrainClass is no Foot and never under the Iron Curtain.
@@ -1037,12 +1015,12 @@ impl Simulation {
         if !iron_curtained && entity.category() == EntityCategory::Infantry && owner_infantry {
             let at = super::ground_pose::object_get_coords(entity, self.resolved_terrain.as_ref());
             if at == coord {
-                self.chrono_c4_kill(other, rules, registry, effects);
+                self.chrono_c4_kill(other, rules);
             }
         } else if !iron_curtained && foot(entity.category()) {
-            self.chrono_c4_kill(other, rules, registry, effects);
+            self.chrono_c4_kill(other, rules);
         } else if iron_curtained {
-            self.chrono_c4_kill(id, rules, registry, effects);
+            self.chrono_c4_kill(id, rules);
         } else {
             *blocked = true;
         }
@@ -1050,14 +1028,10 @@ impl Simulation {
 
     /// `ReceiveDamage(&Strength, 0, C4Warhead, NULL, true, false, NULL)` on
     /// `victim`: Update_Position's kills (`0x0071836E`, `0x007183C8`,
-    /// `0x0071840F`) and PostWarpValidation's (`0x00718804`, `0x00718B53`).
-    fn chrono_c4_kill(
-        &mut self,
-        victim: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// `0x0071840F`) and PostWarpValidation's (`0x00718804`, `0x00718B53`),
+    /// left for the world caller ([`DamageNote`]), which commits it before
+    /// it reads on.
+    fn chrono_c4_kill(&mut self, victim: u64, rules: &RuleSet) {
         let Some(strength) = self
             .substrate
             .entities
@@ -1079,7 +1053,9 @@ impl Simulation {
                 arg6: false,
             },
         );
-        self.commit_direct_damage_receiver(rules, registry, event, effects);
+        self.substrate
+            .call_follow_ups
+            .damage(DamageNote::Object(event));
     }
 }
 
@@ -1223,7 +1199,8 @@ impl Simulation {
                         )
                     })
                 {
-                    self.chrono_c4_kill(id, rules, registry, effects);
+                    self.chrono_c4_kill(id, rules);
+                    self.apply_call_follow_ups(rules, effects);
                 }
                 next = next_cell_object(
                     self.playfield_bounds(),
@@ -1337,7 +1314,8 @@ impl Simulation {
         if water_tile && !infantry {
             self.chrono_warp_sink(id, rules, registry, effects);
         } else {
-            self.chrono_c4_kill(id, rules, registry, effects);
+            self.chrono_c4_kill(id, rules);
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 

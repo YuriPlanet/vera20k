@@ -35,7 +35,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::world::LocomotorFollowUps;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
 use crate::sim::world::cell_overlay;
@@ -119,7 +119,7 @@ impl Simulation {
     /// crate, native's `0x00481A39` return: a Rust availability gate with no
     /// native counterpart. The frame's movement hosts bind both; the pickups
     /// a head commit leaves for the world
-    /// ([`crate::sim::world::LocomotorFollowUp::PickupCrate`]) take the
+    /// ([`crate::sim::world::CallFollowUp::PickupCrate`]) take the
     /// rules' table when the world applies them.
     pub(crate) fn pickup_crate_at(
         &mut self,
@@ -141,12 +141,12 @@ impl Simulation {
 /// [`Self::pickup_crate_at`] for a head commit the world no longer
 /// reaches: a cell holding a crate ([`crate::sim::crates::crate_pickup_due`])
 /// leaves the pickup for the world
-/// ([`LocomotorFollowUp::PickupCrate`](crate::sim::world::LocomotorFollowUp::PickupCrate),
+/// ([`CallFollowUp::PickupCrate`](crate::sim::world::CallFollowUp::PickupCrate),
 /// sim-scale deviation), and the host goes on as on a true answer.
 pub(crate) fn leave_crate_pickup(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
-    locomotor_follow_ups: &mut LocomotorFollowUps,
+    call_follow_ups: &mut CallFollowUps,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlays: Option<&OverlayGrid>,
@@ -166,7 +166,7 @@ pub(crate) fn leave_crate_pickup(
         registry,
         cell,
     ) {
-        locomotor_follow_ups.push(crate::sim::world::LocomotorFollowUp::PickupCrate { id, cell });
+        call_follow_ups.push(crate::sim::world::CallFollowUp::PickupCrate { id, cell });
     }
 }
 
@@ -223,7 +223,7 @@ pub(crate) fn force_track(
     leave_crate_pickup(
         playfield_bounds,
         playfield_size_height,
-        &mut substrate.locomotor_follow_ups,
+        &mut substrate.call_follow_ups,
         resolved_terrain.as_ref(),
         shared_cell_dummy,
         overlays,

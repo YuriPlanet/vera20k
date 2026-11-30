@@ -1,11 +1,10 @@
 //! TAction42's direct detonation uses the existing coordinate, animation,
 //! flash and synchronous area-damage owners. It does not construct a Bullet.
 
-use super::{FrameEffects, Simulation};
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use super::{DamageNote, Simulation};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
-use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim, world_receiver};
+use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim};
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::trigger_camera::trigger_cell_coord;
@@ -18,27 +17,19 @@ impl Simulation {
     /// (tools/spatial_oracle/trigger_do_explosion.{json,meta.json}); the
     /// body's call order and arguments rest on instruction reading.
     ///
-    /// The result carries the shared area owner's bridge-change receipt to
-    /// the dispatcher. Unavailable safe Rust inputs return None; original
-    /// unchecked array/null accesses are outside the comparison coverage.
+    /// The area damage is a note the dispatcher commits on return; its commit
+    /// asks navigation for any bridge change itself. Unavailable safe Rust
+    /// inputs return None; original unchecked array/null accesses are outside
+    /// the comparison coverage.
     pub(crate) fn trigger_explosion_at_waypoint(
         &mut self,
         rules: &RuleSet,
         weapon_index: i32,
         waypoint: i32,
-        overlays: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Option<bool> {
+    ) -> Option<()> {
         let cell = self.session.waypoint_cell(waypoint)?;
         let weapon = rules.weapon_by_array_index(weapon_index)?;
-        self.trigger_explosion_at_cell(
-            rules,
-            weapon,
-            cell,
-            (RAD_NO_ATTACKER, None),
-            overlays,
-            frame_effects,
-        )
+        self.trigger_explosion_at_cell(rules, weapon, cell, (RAD_NO_ATTACKER, None))
     }
 
     /// [`Self::trigger_explosion_at_waypoint`] after the waypoint's cell and
@@ -51,9 +42,7 @@ impl Simulation {
         weapon: &WeaponType,
         cell: (i16, i16),
         source: (u64, Option<InternedId>),
-        overlays: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Option<bool> {
+    ) -> Option<()> {
         // 6E23A8..6E2426: signed centre, ground, then separate raw bridge
         // flag queries. Share their existing owner, including Dummy writes.
         let [x, y, z] = trigger_cell_coord(self.resolved_terrain.as_ref(), cell)?;
@@ -62,7 +51,7 @@ impl Simulation {
         // A null Warhead makes SelectAnim (48A4FF), Flash (48A652) and
         // AreaDamage (4892D7) each return early; 6E2513 still succeeds.
         let Some(warhead) = rules.weapon_warhead(weapon) else {
-            return Some(false);
+            return Some(());
         };
 
         // 6E244F..6E24B8: raw cell land feeds SelectAnim48A4F0. Construct
@@ -125,19 +114,12 @@ impl Simulation {
             flags: 0,
         });
         let (attacker, attacker_house) = source;
-        Some(
-            world_receiver::apply_area_damage(
-                self,
-                rules,
-                overlays,
-                coordinate,
-                damage,
-                warhead,
-                true,
-                (attacker, attacker_house, warhead_ref),
-                frame_effects,
-            )
-            .bridge_state_changed,
-        )
+        self.substrate.call_follow_ups.damage(DamageNote::Area {
+            impact: coordinate,
+            damage,
+            affects_tiberium: true,
+            origin: (attacker, attacker_house, warhead_ref),
+        });
+        Some(())
     }
 }

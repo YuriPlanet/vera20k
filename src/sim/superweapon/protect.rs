@@ -29,7 +29,6 @@
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_targeting::TargetMask;
 use crate::rules::superweapon_type::SuperWeaponType;
@@ -50,7 +49,6 @@ pub(super) fn launch(
     sw_type: InternedId,
     sw: &SuperWeaponType,
     (rx, ry): (u16, u16),
-    overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) {
     if !super::is_charged(&sim.super_weapons, owner, sw_type) {
@@ -121,13 +119,13 @@ pub(super) fn launch(
         super::iron_curtain::curtain_object(
             sim,
             rules,
-            overlay_registry,
             id,
             category,
             Some(owner),
             duration,
             frame_effects,
         );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
 }
 

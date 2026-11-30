@@ -374,8 +374,9 @@ pub struct TickResult {
     /// This call latched the natural win/loss score snapshot before hashing.
     pub terminal_score_finalized: bool,
     pub spawned_entities: bool,
-    /// A structure was destroyed (combat, sell, crush); the frame finalizer
-    /// rebuilds navigation to unblock the footprint.
+    /// A structure was destroyed (combat, sell, crush). Its Mark(REMOVE)
+    /// already released its footprint; the frame finalizer republishes every
+    /// structure's cells.
     pub destroyed_structure: bool,
     /// An entity's owner changed (garrison reconciliation, engineer capture).
     /// The atlases learn of it from [`Simulation::take_looks`].
@@ -600,7 +601,8 @@ pub(crate) use fly_orders::fly_power_off;
 pub(crate) use fly_orders::fly_stop_moving;
 pub(crate) use follow_ups::has_world_follow_ups;
 pub(crate) use follow_ups::{
-    DiscoveryFollowUp, DiscoveryFollowUps, LocomotorFollowUp, LocomotorFollowUps, SelfDestructTail,
+    CallFollowUp, CallFollowUps, DamageNote, DiscoveryFollowUp, DiscoveryFollowUps,
+    SelfDestructTail,
 };
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_power_outage;
@@ -728,6 +730,7 @@ pub(crate) use sim_map_services::prepare_fog_view_for;
 pub(crate) use sim_map_services::publish_tiberium_cells;
 #[cfg(test)]
 pub(crate) use sim_map_services::tick_scenario_lighting_transition;
+pub(crate) use sim_navigation_rebuild::NavigationRequests;
 pub(crate) use sim_navigation_rebuild::StructureNavigationCells;
 pub(crate) use sim_navigation_rebuild::apply_wall_damage;
 pub(crate) use sim_navigation_rebuild::path_grid_snapshot;
@@ -1064,11 +1067,12 @@ pub struct Simulation {
     /// gameplay state; saves occur at frame boundaries.
     #[serde(skip)]
     mission_spawned_entities: Forked<bool>,
-    /// An ice run's Recalc_Ice changed land this frame; the frame tail
-    /// rebuilds the zones once (`ice`, docs/ts-ice.md). Derived frame
-    /// output, like `mission_spawned_entities`.
+    /// What the frame's end owes navigation: an ice run's Recalc_Ice changed
+    /// land (`ice`, docs/ts-ice.md), a damage commit destroyed a structure or
+    /// changed a bridge. The frame tail rebuilds or publishes once. Derived
+    /// frame output, like `mission_spawned_entities`.
     #[serde(skip)]
-    ice_zones_stale: Forked<bool>,
+    navigation_requests: Forked<NavigationRequests>,
     /// The shared ownership chokepoint's report, drained into the tick's
     /// `ownership_changed`, including changes outside the live object pass.
     /// Not saved or hashed.

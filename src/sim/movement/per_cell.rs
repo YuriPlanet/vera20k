@@ -51,6 +51,7 @@ use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::DamageNote;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::apply_wall_damage;
@@ -245,7 +246,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             return true;
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -710,7 +711,8 @@ impl Simulation {
                 continue;
             }
             if ares {
-                self.ares_crush_damage(id, victim, rules, registry, effects);
+                self.ares_crush_damage(id, victim, rules);
+                self.apply_call_follow_ups(rules, effects);
             }
             if let Some(entity) = self.substrate.entities.get(victim) {
                 super::bump_crush::emit_crush_kill_sounds_at(
@@ -773,16 +775,10 @@ impl Simulation {
     /// 0x7418AA), ahead of the CrushSound: the crusher receives the victim
     /// type's `CrushDamage` for the victim's rank with its
     /// `CrushDamage.Warhead`, else `[CombatDamage] C4Warhead`, as
-    /// `ReceiveDamage(&damage, 0, warhead, null, false, false, null)`. A zero
-    /// damage or a null warhead deals none.
-    fn ares_crush_damage(
-        &mut self,
-        crusher: u64,
-        victim: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// `ReceiveDamage(&damage, 0, warhead, null, false, false, null)`, left for
+    /// the world caller ([`DamageNote`]). A zero damage or a null warhead deals
+    /// none.
+    fn ares_crush_damage(&mut self, crusher: u64, victim: u64, rules: &RuleSet) {
         use crate::sim::combat::veterancy::VeterancyRank;
         let Some(entity) = self.substrate.entities.get(victim) else {
             return;
@@ -813,7 +809,9 @@ impl Simulation {
                 arg6: false,
             },
         );
-        self.commit_direct_damage_receiver(rules, registry, receiver, effects);
+        self.substrate
+            .call_follow_ups
+            .damage(DamageNote::Object(receiver));
     }
 }
 
@@ -1486,9 +1484,8 @@ impl Simulation {
                     UninitContext::new(rules),
                 );
             }
-            if reason == PerCellReason::Arrival
-                && self.infantry_arrival_drowns(id, rules, registry, effects)
-            {
+            if reason == PerCellReason::Arrival && self.infantry_arrival_drowns(id, rules) {
+                self.apply_call_follow_ups(rules, effects);
                 return Ok(bridge_state_changed);
             }
             if per_cell_owner_alive(&self.substrate.entities, id) {
@@ -2074,14 +2071,9 @@ impl Simulation {
     /// before the Foot body. A Walk or Teleport arrival is still moving; the
     /// routes here are a DropAsBomb faller from a lost deck (`0x005F402B`)
     /// and a Rocketeer on an Enter mission touching down on Water or Rock
-    /// (`0x0054C8F0`). No draw or timer of its own.
-    fn infantry_arrival_drowns(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    /// (`0x0054C8F0`). No draw or timer of its own. The damage is left for the
+    /// world caller ([`DamageNote`]).
+    fn infantry_arrival_drowns(&mut self, id: u64, rules: &RuleSet) -> bool {
         use crate::map::resolved_terrain::NativeCellQuery;
         use crate::rules::terrain_rules::LandType;
 
@@ -2115,9 +2107,7 @@ impl Simulation {
         }
         let damage = entity.health.current();
         let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-        self.commit_direct_damage_receiver(
-            rules,
-            registry,
+        self.substrate.call_follow_ups.damage(DamageNote::Object(
             crate::sim::combat::EntityDamageEvent::direct_receiver(
                 id,
                 damage,
@@ -2130,8 +2120,7 @@ impl Simulation {
                     arg6: false,
                 },
             ),
-            effects,
-        );
+        ));
         true
     }
 }
@@ -2304,7 +2293,8 @@ impl Simulation {
             // Ares 3.0 FootClass_UpdatePosition_HunterSeeker (1004E050, hook
             // 0x4D8D95): a hunter leaving the map hits its Target first.
             if ares {
-                self.ares_hunter_seeker_parting_strike(id, rules, registry, effects);
+                self.ares_hunter_seeker_parting_strike(id, rules);
+                self.apply_call_follow_ups(rules, effects);
             }
             self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
             return;
@@ -2503,7 +2493,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, effects);
+                self.apply_call_follow_ups(rules, effects);
             }
             _ => {}
         }
