@@ -11,57 +11,102 @@ use super::{
     TagEventInput, ThemeRequest, TriggerActionContext, TriggerEffect, parse_visible_map_area,
 };
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_value::crt_atoi;
 use crate::sim::anim_class::trigger_drop_zone_flare;
 use crate::sim::anim_class::trigger_meteor_shower;
 use crate::sim::anim_class::trigger_play_anim_at_waypoint;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::publish_global_lighting;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::particles::spawn::trigger_create_particle_system_at_waypoint;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::chrono_screen::start_chrono_screen;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
+use crate::sim::vision::FogState;
+use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::emit_trigger_sound;
+use crate::sim::world::grow_shroud;
 use crate::sim::world::home_camera_coordinate;
 use crate::sim::world::house_by_trigger_selector;
+use crate::sim::world::reveal_talk_bubble_actor;
 use crate::sim::world::set_spotlight_behavior;
 use crate::sim::world::trigger_play_voxel_anim_at_waypoint;
+use crate::sim::world::trigger_reveal_at_waypoint;
 use crate::sim::world::trigger_waypoint_coord;
 use crate::sim::world::trigger_waypoint_location;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use std::collections::BTreeSet;
 
-impl Simulation {
-    /// `TalkBubble::SetObjectAndFrame @ 0x0070F120`, called by trigger
-    /// action 105 and team script action 52. A null object or frame 0 clears
-    /// the bubble (`0x0070F194..0x0070F1CC`); otherwise it shows `frame` over
-    /// `actor` for `TalkBubbleTime` (Rules `+0x1800`).
-    pub(crate) fn talk_bubble_set_object_and_frame(
-        &mut self,
-        actor: Option<u64>,
-        frame: i32,
-        context: crate::sim::world::UninitContext<'_>,
-    ) {
-        let actor = actor.filter(|_| frame != 0);
-        let duration = if actor.is_some() {
-            context.rules().general.talk_bubble_time
-        } else {
-            0
-        };
-        //70F134/13A/173 commits the request BEFORE Map callbacks. A nested
-        //105 from discovery must win.
-        self.publish_trigger_effects(vec![TriggerEffect::TalkBubble {
+/// `TalkBubble::SetObjectAndFrame @ 0x0070F120`, called by trigger
+/// action 105 and team script action 52. A null object or frame 0 clears
+/// the bubble (`0x0070F194..0x0070F1CC`); otherwise it shows `frame` over
+/// `actor` for `TalkBubbleTime` (Rules `+0x1800`).
+pub(crate) fn talk_bubble_set_object_and_frame(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    houses: &mut Houses,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    actor: Option<u64>,
+    frame: i32,
+    context: crate::sim::world::UninitContext<'_>,
+) {
+    let actor = actor.filter(|_| frame != 0);
+    let duration = if actor.is_some() {
+        context.rules().general.talk_bubble_time
+    } else {
+        0
+    };
+    //70F134/13A/173 commits the request BEFORE Map callbacks. A nested
+    //105 from discovery must win.
+    trigger_effects.emit_all(vec![TriggerEffect::TalkBubble {
+        actor,
+        value: if actor.is_some() { frame } else { 0 },
+        duration,
+    }]);
+    if let Some(actor) = actor {
+        //70F159..70F189: flags0/0/0/1/1, current player (not the Team
+        //owner), literal radius2, including negative values.
+        reveal_talk_bubble_actor(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            occupancy,
+            entities,
+            discovery_follow_ups,
+            interner,
+            session,
+            fog,
+            houses,
+            path_grid_slot,
+            resolved_terrain,
+            dirty_cells,
+            power_states,
+            triggers,
             actor,
-            value: if actor.is_some() { frame } else { 0 },
-            duration,
-        }]);
-        if let Some(actor) = actor {
-            //70F159..70F189: flags0/0/0/1/1, current player (not the Team
-            //owner), literal radius2, including negative values.
-            self.reveal_talk_bubble_actor(actor, context);
-        }
+            context,
+        );
     }
 }
 
@@ -444,8 +489,58 @@ impl Simulation {
                 ) else {
                     return false;
                 };
-                self.make_enemy(source, target, rules, frame_effects, false);
-                self.make_enemy(target, source, rules, frame_effects, false);
+                make_enemy(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.sound_events,
+                    &self.projectiles,
+                    &self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    source,
+                    target,
+                    rules,
+                    frame_effects,
+                    false,
+                );
+                make_enemy(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.sound_events,
+                    &self.projectiles,
+                    &self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    target,
+                    source,
+                    rules,
+                    frame_effects,
+                    false,
+                );
             }
             23..=27 => {
                 use crate::sim::scenario_session::ScenarioTimerAction;
@@ -515,7 +610,25 @@ impl Simulation {
                     index: value.unwrap_or(0),
                 });
             }
-            31 => self.grow_shroud(
+            31 => grow_shroud(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.display,
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &mut self.reveal_viewers,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
             ),
             51 => {
@@ -1243,7 +1356,22 @@ impl Simulation {
                 let Some(waypoint) = value else {
                     return false;
                 };
-                return self.trigger_reveal_at_waypoint(
+                return trigger_reveal_at_waypoint(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.houses,
+                    &self.path_grid,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     waypoint,
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
                 );
@@ -1984,7 +2112,23 @@ impl Simulation {
                 // Commit earlier cues to the one frame-output queue before
                 // the bubble's own cue and reveal.
                 self.publish_trigger_effects(std::mem::take(effects));
-                self.talk_bubble_set_object_and_frame(
+                talk_bubble_set_object_and_frame(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.trigger_effects,
+                    &mut self.houses,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     actor,
                     value.unwrap_or(0),
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),

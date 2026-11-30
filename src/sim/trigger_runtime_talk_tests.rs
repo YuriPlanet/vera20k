@@ -124,8 +124,11 @@ fn dispatch(
         None,
         &mut FrameEffects::default(),
     );
-    // The production frame output is the authoritative receipt queue.
+    // The production frame output is the authoritative receipt queue. What
+    // the action's sight walk left for the world (a discovery's Tag) runs
+    // after it, as at the trigger step's end.
     sim.publish_trigger_effects(effects);
+    sim.apply_world_follow_ups(rules, &mut FrameEffects::default());
     (result, sim.drain_trigger_effects())
 }
 
@@ -364,7 +367,8 @@ fn nested_discovery_speech_overrides_outer_request_in_native_write_order() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    //70F134/13A precedes70F189; Map->6F4A03..4A18 raises Event4
-    //synchronously. The inner assignment survives after the outer returns.
+    //70F134/13A precedes70F189; Map->6F4A03..4A18 raises Event4, which
+    //runs after the outer action here (sim-scale deviation: inside it in
+    //gamemd). The inner assignment still lands after the outer one.
     assert_eq!(values, [1, 2]);
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
@@ -117,9 +118,47 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
             [other.to_ascii_uppercase()].into(),
         )]))
     };
-    sim.install_house_alliances(one_way("Russians", "Americans"), &rules);
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Russians", "Americans"),
+        &rules,
+    );
     assert_eq!(classify(&sim), Ok(3));
-    sim.install_house_alliances(one_way("Americans", "Russians"), &rules);
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Americans", "Russians"),
+        &rules,
+    );
     assert_eq!(classify(&sim), Ok(7));
 }
 
@@ -167,7 +206,26 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
         {
             alliances.insert("RUSSIANS".to_string(), ["AMERICANS".to_string()].into());
         }
-        sim.install_house_alliances(HouseAllianceAdmission::Admitted(alliances), &rules);
+        install_house_alliances(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            HouseAllianceAdmission::Admitted(alliances),
+            &rules,
+        );
         let mut mover = GameEntity::test_default(90, "MOVER", "Americans", 10, 10);
         mover.set_owner_for_test(sim.intern("Americans"));
         mover.set_type_ref_for_test(sim.intern("MOVER"));

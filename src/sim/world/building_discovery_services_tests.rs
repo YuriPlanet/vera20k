@@ -271,7 +271,25 @@ fn mapped_retained_objects_promote_silently_in_ordinary_ai_and_action40() {
     assert!(!clean_power.radar_recheck_for_test());
     assert!(!sim.houses[&remote].spy_sat_active());
     for waypoint in 0..3 {
-        assert!(sim.trigger_reveal_at_waypoint(waypoint, UninitContext::new(&rules),));
+        assert!(trigger_reveal_at_waypoint(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            waypoint,
+            UninitContext::new(&rules),
+        ));
     }
     // Supply a retained +41B=false history over genuinely mapped ground.
     // Keep the real prior House assessment, rather than inventing power or
@@ -358,6 +376,56 @@ fn mapped_retained_objects_promote_silently_in_ordinary_ai_and_action40() {
     assert!(!sim.power_states()[&remote].power_recheck_for_test());
     assert!(!sim.power_states()[&remote].radar_recheck_for_test());
     assert!(!sim.houses[&remote].spy_sat_active());
+}
+
+/// A Grand_Opening a discovery left waits to the end of its producer
+/// ([`DiscoveryFollowUp`]): it then opens a building still on the map, but
+/// not one that has gone into Limbo since.
+#[test]
+fn a_left_grand_opening_skips_a_building_in_limbo() {
+    let Some((mut sim, rules, _)) = campaign_fixture("") else {
+        return;
+    };
+    let id = sim
+        .construct_object_limbo_at_height(
+            "GAPOWR",
+            "Remote",
+            8,
+            8,
+            0,
+            0,
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+    let apply_left = |sim: &mut Simulation| {
+        sim.substrate
+            .discovery_follow_ups
+            .push(DiscoveryFollowUp::GrandOpening {
+                id,
+                scenario_initialization: false,
+            });
+        crate::sim::building_art::trace_grand_opening_calls(|| {
+            sim.apply_world_follow_ups(&rules, &mut FrameEffects::default())
+        })
+        .1
+    };
+    assert!(sim.entities().get(id).unwrap().in_limbo());
+    assert!(
+        apply_left(&mut sim).is_empty(),
+        "a building in Limbo opens no more"
+    );
+    sim.reveal_constructed_object_at_height(
+        id,
+        8,
+        8,
+        0,
+        0,
+        PlacementEvidence::MarkSucceeded,
+        &rules,
+        &mut FrameEffects::default(),
+    );
+    assert_eq!(apply_left(&mut sim), [(id, false)]);
 }
 
 /// `ObjectClass::Unlimbo @ 0x005F4EC0` puts the object in Display

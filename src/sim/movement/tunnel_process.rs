@@ -72,6 +72,7 @@ use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::mover_can_enter;
+use crate::sim::world::reveal_uncached_object_sight;
 use crate::sim::world::world_orders::house_is_human_player;
 
 /// The AnimClass constructor's draw flags the dig anim passes (`0x600`).
@@ -1024,7 +1025,30 @@ impl Simulation {
         }
         // 0x00729A3D..0x00729A8F.
         let context = UninitContext::new(rules).with_effects(effects);
-        self.reveal_uncached_object_sight(id, false, false, None, context);
+        reveal_uncached_object_sight(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.discovery_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &mut self.reveal_viewers,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            false,
+            false,
+            None,
+            context,
+        );
         let frame = self.session.binary_frame();
         let frames = tunnel_movement::dig_out_frames(tunnel_rot(
             &self.substrate.entities,

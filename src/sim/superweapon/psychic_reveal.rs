@@ -38,11 +38,29 @@
 #[path = "psychic_reveal_tests.rs"]
 mod tests;
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::apply_reveal_map_cell;
 use crate::sim::world::fog_viewers;
 use crate::sim::world::map_size_diamond;
+use crate::sim::world::reveal_area;
 use crate::sim::world::reveal_notifies_viewer;
 use crate::sim::world::sight_reveal_config;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -74,22 +92,35 @@ fn observe(call: Observed) {
 
 /// Launch case 11 for `owner`'s Super of type `sw_type` at (target_rx,
 /// target_ry): see the module doc. Returns whether the Super was charged.
-pub fn launch(
-    sim: &mut Simulation,
+pub(crate) fn launch(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    super_weapons: &SuperWeapons,
+    triggers: &TriggerRuntime,
     rules: &RuleSet,
     owner: InternedId,
     target_rx: u16,
     target_ry: u16,
     sw_type: InternedId,
 ) -> bool {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
-    let ground = crate::sim::projectile::cell_ground_coord(
-        sim.resolved_terrain.as_ref(),
-        target_rx,
-        target_ry,
-    );
+    let ground = crate::sim::projectile::cell_ground_coord(terrain, target_rx, target_ry);
     let coord = [ground.x, ground.y, ground.z];
     let radius = rules
         .general
@@ -97,21 +128,28 @@ pub fn launch(
         .clamp(0, i32::from(u16::MAX)) as u16;
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::RevealArea(coord, radius));
-    let config = sight_reveal_config(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.houses,
-        rules,
-    );
+    let config = sight_reveal_config(playfield_bounds, playfield_size_height, &*houses, rules);
     let viewers = vision::direct_reveal_viewers(
-        sim.house_alliances.as_map(),
+        alliances.as_map(),
         owner,
         &config,
-        &sim.interner,
-        &fog_viewers(&sim.session, &sim.houses, &sim.reveal_viewers),
+        interner,
+        &fog_viewers(session, &*houses, reveal_viewers),
     );
     for final_pass in [false, true] {
-        let _ = sim.reveal_area(
+        let _ = reveal_area(
+            object_placement_scope_depth,
+            occupancy,
+            entities,
+            discovery_follow_ups,
+            interner,
+            session,
+            fog,
+            houses,
+            terrain,
+            dirty_cells,
+            power_states,
+            triggers,
             &viewers,
             (target_rx, target_ry),
             coord[2],
@@ -121,12 +159,12 @@ pub fn launch(
             &config,
             crate::sim::world::UninitContext::new(rules),
             crate::sim::vision::MapRevealProjection::Transient,
-            sim.session.current_house(),
+            session.current_house(),
         );
     }
     // `0x006CD717..0x006CD737`, `0x006CD7A1..0x006CD7BF`: the cue plays at
     // the cell's GetCoords, the reveal's own centre.
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world: ground.into(),
@@ -199,7 +237,26 @@ pub(super) fn ares_launch(
             // 10075024..100750CB uses the shared Reset/Next allocated-cell
             // cursor, so discoveries may affect its next step.
             sim.for_each_allocated_map_cell(&mut context, |sim, cell, context| {
-                ares_reveal_cell(sim, cell, context, size, excluded, &viewers, final_pass);
+                ares_reveal_cell(
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.discovery_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    cell,
+                    context,
+                    size,
+                    excluded,
+                    &viewers,
+                    final_pass,
+                );
             });
         } else {
             let (cx, cy) = (i32::from(center.0), i32::from(center.1));
@@ -239,7 +296,18 @@ pub(super) fn ares_launch(
                     let dy = f64::from(i32::from(y) - cy);
                     if height > 0 || dx * dx + dy * dy < radius_sq {
                         ares_reveal_cell(
-                            sim,
+                            sim.object_placement_scope_depth(),
+                            &sim.substrate.occupancy,
+                            &mut sim.substrate.entities,
+                            &mut sim.substrate.discovery_follow_ups,
+                            &sim.interner,
+                            &sim.session,
+                            &mut sim.fog,
+                            &mut sim.houses,
+                            sim.resolved_terrain.as_ref(),
+                            &mut sim.dirty_cells,
+                            &mut sim.power_states,
+                            &sim.trigger_runtime,
                             (x as u16, y as u16),
                             &mut context,
                             size,
@@ -257,7 +325,18 @@ pub(super) fn ares_launch(
 /// One cell of [`ares_launch`]'s pass: each viewer's map reveals it unless
 /// the map's diamond leaves it out or it is one of the `excluded` cells.
 fn ares_reveal_cell(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
     cell: (u16, u16),
     context: &mut crate::sim::world::UninitContext<'_>,
     size: Option<(i32, i32)>,
@@ -273,7 +352,19 @@ fn ares_reveal_cell(
         return;
     }
     for &(viewer, notify) in viewers {
-        sim.apply_reveal_map_cell(
+        apply_reveal_map_cell(
+            object_placement_scope_depth,
+            occupancy,
+            entities,
+            discovery_follow_ups,
+            interner,
+            session,
+            fog,
+            houses,
+            terrain,
+            dirty_cells,
+            power_states,
+            triggers,
             viewer,
             cell,
             final_pass,

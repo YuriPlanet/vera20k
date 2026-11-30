@@ -125,6 +125,7 @@ mod expiry_listeners;
 mod fly_landing;
 mod fly_orders;
 mod fly_process;
+mod follow_ups;
 mod frame_error;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod kratos_wreck_tests;
@@ -593,6 +594,8 @@ pub(crate) use display_registry::resubmit_entity_display_for_test;
 pub(crate) use expiry_listeners::ExpiryListeners;
 pub(crate) use fly_orders::aircraft_edge_cell;
 pub(crate) use fly_orders::aircraft_house_waypoint_edge;
+pub(crate) use follow_ups::has_world_follow_ups;
+pub(crate) use follow_ups::{DiscoveryFollowUp, DiscoveryFollowUps};
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_power_outage;
 #[cfg(any(test, feature = "test-support"))]
@@ -646,15 +649,35 @@ pub(crate) use projectile_collision::map_coordinates_legal;
 pub(crate) use selection_voice::deploy_voice_request;
 #[cfg(test)]
 pub(crate) use selection_voice::selection_voice_request;
+pub(crate) use shroud_refresh::admit_alliance_sight;
+pub(crate) use shroud_refresh::apply_reveal_map_cell;
+pub(crate) use shroud_refresh::close_alliance_walks;
 pub(crate) use shroud_refresh::deselect_over_player_shroud;
 pub(crate) use shroud_refresh::each_represented_player_map;
 pub(crate) use shroud_refresh::fog_viewers;
+pub(crate) use shroud_refresh::grow_shroud;
 pub(crate) use shroud_refresh::human_player_client_set;
+pub(crate) use shroud_refresh::initialize_scenario_sight;
+pub(crate) use shroud_refresh::open_alliance_walks;
+pub(crate) use shroud_refresh::refresh_object_sight;
 pub(crate) use shroud_refresh::refresh_object_sight_border;
+#[cfg(test)]
+pub(crate) use shroud_refresh::refresh_sight_sources;
+pub(crate) use shroud_refresh::release_alliance_sight;
+pub(crate) use shroud_refresh::release_object_sight_with_context;
 pub(crate) use shroud_refresh::represented_player_maps;
+pub(crate) use shroud_refresh::rereveal_sight_to_current_house;
+pub(crate) use shroud_refresh::reveal_area;
 pub(crate) use shroud_refresh::reveal_notifies_viewer;
+pub(crate) use shroud_refresh::reveal_sight_to_current_house;
+pub(crate) use shroud_refresh::reveal_talk_bubble_actor;
+pub(crate) use shroud_refresh::reveal_uncached_object_sight;
 pub(crate) use shroud_refresh::sight_height_grid;
 pub(crate) use shroud_refresh::sight_reveal_config;
+pub(crate) use shroud_refresh::trigger_reveal_at_waypoint;
+#[cfg(test)]
+pub(crate) use shroud_refresh::update_object_sight_in_view;
+pub(crate) use shroud_refresh::update_object_sight_with_context;
 pub(crate) use sim_combat_commit::dispatch_unit_lost_events;
 pub(crate) use sim_combat_commit::terrain_cell_level;
 #[cfg(test)]

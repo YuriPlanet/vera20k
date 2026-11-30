@@ -52,6 +52,7 @@ use crate::sim::radio::{RadioMessage, RadioResponse};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::control_projection;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::refresh_object_sight;
 use crate::sim::world::refresh_object_sight_border;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
@@ -663,7 +664,29 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(cargo) {
             entity.seldom.on_carryall.set(false);
         }
-        self.refresh_object_sight(cargo, rules, 0, effects);
+        refresh_object_sight(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.discovery_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.path_grid,
+            self.resolved_terrain.as_ref(),
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            cargo,
+            rules,
+            0,
+            effects,
+        );
         // Ares 3.0 AircraftClass_Carryall_Unload_UpdateCargo (10048A10, hook
         // 0x416C94): the cargo's UpdatePosition(2) (vt+0x18C, its arrival
         // Per_Cell_Process), then a Deactivated one powers its locomotor off.

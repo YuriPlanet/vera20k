@@ -47,6 +47,9 @@ use crate::sim::world::house_defeat::local_player_defeated;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::trace_lifecycle_for_test;
 use crate::sim::world::planning::planning_change_owner;
+use crate::sim::world::shroud_refresh::release_object_sight_with_context;
+use crate::sim::world::shroud_refresh::update_object_sight_with_context;
+use crate::sim::world::sim_frame_upkeep::assess_house_spy_sat;
 use crate::sim::world::techno_ai::ares_prism_change_owner;
 use crate::sim::world::world_commands::object_deselect;
 
@@ -385,7 +388,27 @@ impl Simulation {
                 .get_mut(&owner)
                 .expect("represented House power state")
                 .skip_radar_recheck();
-            self.assess_house_spy_sat(owner, rules);
+            assess_house_spy_sat(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &mut self.houses,
+                &self.reveal_viewers,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &mut self.native_allocated_cell_cursor,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                owner,
+                rules,
+            );
             return;
         }
         let buildings = self.houses[&owner].base_projection().buildings();
@@ -411,7 +434,27 @@ impl Simulation {
                 power_system::has_active_radar(self.power_states.as_map(), owner),
             );
         }
-        self.assess_house_spy_sat(owner, rules);
+        assess_house_spy_sat(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &mut self.native_allocated_cell_cursor,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            owner,
+            rules,
+        );
     }
 }
 
@@ -772,7 +815,27 @@ impl Simulation {
                 &self.resolved_terrain,
                 stable_id,
             );
-            self.release_object_sight_with_context(stable_id, UninitContext::new(rules));
+            release_object_sight_with_context(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &self.reveal_viewers,
+                &self.path_grid,
+                self.resolved_terrain.as_ref(),
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                stable_id,
+                UninitContext::new(rules),
+            );
             // Original4483A6 clears PrimaryFactory before the old-house
             //teardown.448C69 initializes it after the delegated owner swap.
             self.production.clear_primary_factory(stable_id);
@@ -1047,7 +1110,24 @@ impl Simulation {
         // the sight off every map the old owner's reveal wrote. A building
         // released it at 448BD9 and an object in limbo at its Limbo, so for
         // them the cleared latch makes it a no-op.
-        self.release_object_sight_with_context(
+        release_object_sight_with_context(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.discovery_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.path_grid,
+            self.resolved_terrain.as_ref(),
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
             stable_id,
             UninitContext::new(rules).with_effects(effects),
         );
@@ -1232,7 +1312,24 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| !entity.lifecycle.in_limbo())
         {
-            self.update_object_sight_with_context(
+            update_object_sight_with_context(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &self.reveal_viewers,
+                &self.path_grid,
+                self.resolved_terrain.as_ref(),
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 stable_id,
                 0,
                 None,

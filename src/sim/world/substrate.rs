@@ -488,6 +488,11 @@ pub struct ObjectSubstrate {
     /// LogicVector with entities.
     #[serde(default)]
     pub(crate) anims: Forked<AnimStore>,
+    /// What new discoveries left for the world
+    /// ([`crate::sim::world::DiscoveryFollowUp`]); never saved: the world
+    /// applies them in the frame that left them.
+    #[serde(skip)]
+    pub(crate) discovery_follow_ups: Forked<crate::sim::world::DiscoveryFollowUps>,
     /// `VoxelAnimClass` registry — the flying VXL debris a death throws. Shares
     /// the global object-ID namespace and the LogicVector with entities and
     /// anims, exactly as native's `VoxelAnimClass::Constructor` does through
@@ -550,6 +555,7 @@ impl ObjectSubstrate {
             entities: Forked::new(EntityStore::new()),
             phobos_limbo_control: Default::default(),
             anims: Forked::new(AnimStore::default()),
+            discovery_follow_ups: Default::default(),
             voxel_anims: Forked::new(VoxelAnimStore::default()),
             spotlights: Default::default(),
             particle_systems: Forked::new(ParticleSystemStore::default()),
@@ -731,6 +737,7 @@ super::fork::fork_helpers! {
     entities,
     phobos_limbo_control,
     anims,
+    discovery_follow_ups,
     voxel_anims,
     spotlights,
     particle_systems,

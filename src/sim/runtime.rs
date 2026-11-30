@@ -910,7 +910,7 @@ pub fn spawn_terrain_tile_animations(
         };
         // What the constructor left for the world lands before the
         // producer's write, where gamemd's constructor ran it.
-        sim.apply_anim_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
+        sim.apply_world_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         assert!(
             sim.substrate
                 .set_terrain_anim_z_adjust_after_construction(id, tile.z_adjust),

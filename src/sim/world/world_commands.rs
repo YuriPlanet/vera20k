@@ -36,6 +36,7 @@ use crate::sim::control_authority::CommandCapability;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::receive_module_message;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
 use crate::sim::mission::MissionType;
@@ -1553,7 +1554,32 @@ impl Simulation {
                     owner,
                     other,
                 ) {
-                    self.make_enemy(owner, other, rules, frame_effects, true);
+                    make_enemy(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &mut self.house_alliances,
+                        &mut self.sound_events,
+                        &self.projectiles,
+                        &self.team_script_vm,
+                        &mut self.houses,
+                        &mut self.reveal_viewers,
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.dirty_cells,
+                        &mut self.power_states,
+                        &self.trigger_runtime,
+                        owner,
+                        other,
+                        rules,
+                        frame_effects,
+                        true,
+                    );
                 } else {
                     self.make_ally(owner, other, rules, overlay_registry, frame_effects, true);
                 }

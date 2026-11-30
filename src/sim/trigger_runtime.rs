@@ -347,6 +347,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::world::house_by_country_index;
+pub(crate) use actions::talk_bubble_set_object_and_frame;
 #[cfg(test)]
 use definitions::event_classification;
 #[cfg(any(test, feature = "test-support"))]
@@ -686,6 +687,16 @@ impl TriggerRuntime {
     #[inline]
     pub(crate) fn module_listens(&self, kind: i32) -> bool {
         self.module.listens(kind) || self.forwards_to_clients(kind)
+    }
+
+    /// Whether object event `kind` raised on `subject` reaches anything: the
+    /// object's attached Tag, or a module or client listening for `kind`
+    /// (the two receivers of `Simulation::dispatch_object_tag_event`).
+    #[inline]
+    pub(crate) fn object_event_listened(&self, subject: u64, kind: i32) -> bool {
+        self.attachments
+            .contains_key(&TagAttachment::Object(subject))
+            || self.module_listens(kind)
     }
 
     /// Whether an event of `kind` goes to the client outbox.

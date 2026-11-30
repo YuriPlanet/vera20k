@@ -4,6 +4,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
 use crate::sim::components::NavTargetRef;
+use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::lifecycle::base_reservation_house_index;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
@@ -616,7 +617,26 @@ fn a_sensors_neighbour_asks_its_own_house_about_the_mover() {
             [other.to_ascii_uppercase()].into(),
         )]))
     };
-    sim.install_house_alliances(one_way("Americans", "Soviet"), &rules);
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Americans", "Soviet"),
+        &rules,
+    );
     assert!(!uncloak_on_sensor_neighbour_after_cell_entry(
         sim.playfield_bounds(),
         &mut sim.substrate,
@@ -628,7 +648,26 @@ fn a_sensors_neighbour_asks_its_own_house_about_the_mover() {
         id,
         &rules
     ));
-    sim.install_house_alliances(one_way("Soviet", "Americans"), &rules);
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Soviet", "Americans"),
+        &rules,
+    );
     assert!(uncloak_on_sensor_neighbour_after_cell_entry(
         sim.playfield_bounds(),
         &mut sim.substrate,

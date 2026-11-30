@@ -67,6 +67,7 @@ use crate::sim::world::building_operational_state;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::grant_house_self_heal;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::reveal_sight_to_current_house;
 pub(crate) use admission::HasEngineer;
 pub(crate) use admission::update_building_absorb_anim;
 pub(crate) use admission::update_depot_raise_anim;
@@ -709,7 +710,23 @@ impl Simulation {
                 && (self.session.execution_topology().is_lockstep()
                     || !house_is_human_player(&self.session, &self.houses, owner))
             {
-                self.reveal_sight_to_current_house(
+                reveal_sight_to_current_house(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.path_grid,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     id,
                     crate::sim::world::UninitContext::new(rules).with_effects(effects),
                     None,

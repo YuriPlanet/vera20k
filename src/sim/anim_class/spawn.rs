@@ -24,6 +24,7 @@ use crate::sim::anim_class::lifecycle::scalar_delete_anim;
 use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::anim_class::store::effect_anims_presented;
 use crate::sim::bounce::BounceState;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::dirty_cells::DirtyCells;
@@ -34,6 +35,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::{RawCellKey, infantry_raw_occupation_mask};
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -45,9 +47,12 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -58,6 +63,7 @@ use crate::sim::world::fog_viewers;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::logic_objects::reveal_anim;
 use crate::sim::world::represented_player_maps;
+use crate::sim::world::reveal_area;
 use crate::sim::world::sight_reveal_config;
 use crate::sim::world::trigger_cell_coord;
 use crate::sim::world::trigger_waypoint_coord;
@@ -1249,56 +1255,74 @@ pub(crate) fn trigger_drop_zone_flare(
     true
 }
 
-impl Simulation {
-    /// Anim ctor42264D..4226BF: the bound DropZone type reveals twice for
-    ///the current House. Rules+14BC is converted from leptons by signed /256;
-    ///the existing Map5678E0 owner handles height, allies and notifications.
-    /// Every native client reveals for its own PlayerPtr, so a network game
-    /// reveals for each human House ([`Self::represented_player_maps`]).
-    pub(super) fn reveal_drop_zone_from_anim(&mut self, rules: &RuleSet, world: AnimWorldCoord) {
-        let owners = represented_player_maps(&self.session, &self.houses);
-        // Preserve large positive inputs through the narrower Rust parameter;
-        // Map567A3E/the shared reveal owner still applies the native cap10.
-        let radius = (rules.general.drop_zone_radius / 256).min(i32::from(u16::MAX));
-        let Ok(radius) = u16::try_from(radius) else {
-            //Negative radii index before native's spiral table; keep the
-            //existing RevealArea owner's safe supported-range boundary.
-            return;
-        };
-        let (x, y) = crate::sim::movement::coord_cell(crate::sim::components::DriveCoord {
-            x: world.x,
-            y: world.y,
-            z: world.z,
-        });
-        let config = sight_reveal_config(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.houses,
-            rules,
-        );
-        for owner in owners {
-            let clients = fog_viewers(&self.session, &self.houses, &self.reveal_viewers);
-            let viewers = self.reveal_viewers.direct(
-                self.house_alliances.as_map(),
-                owner,
+/// Anim ctor42264D..4226BF: the bound DropZone type reveals twice for
+///the current House. Rules+14BC is converted from leptons by signed /256;
+///the existing Map5678E0 owner handles height, allies and notifications.
+/// Every native client reveals for its own PlayerPtr, so a network game
+/// reveals for each human House ([`Self::represented_player_maps`]).
+pub(super) fn reveal_drop_zone_from_anim(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    world: AnimWorldCoord,
+) {
+    let owners = represented_player_maps(session, &*houses);
+    // Preserve large positive inputs through the narrower Rust parameter;
+    // Map567A3E/the shared reveal owner still applies the native cap10.
+    let radius = (rules.general.drop_zone_radius / 256).min(i32::from(u16::MAX));
+    let Ok(radius) = u16::try_from(radius) else {
+        //Negative radii index before native's spiral table; keep the
+        //existing RevealArea owner's safe supported-range boundary.
+        return;
+    };
+    let (x, y) = crate::sim::movement::coord_cell(crate::sim::components::DriveCoord {
+        x: world.x,
+        y: world.y,
+        z: world.z,
+    });
+    let config = sight_reveal_config(playfield_bounds, playfield_size_height, &*houses, rules);
+    for owner in owners {
+        let clients = fog_viewers(session, &*houses, &*reveal_viewers);
+        let viewers = reveal_viewers.direct(alliances.as_map(), owner, &config, interner, &clients);
+        for final_pass in [false, true] {
+            let _ = reveal_area(
+                object_placement_scope_depth,
+                occupancy,
+                entities,
+                discovery_follow_ups,
+                interner,
+                session,
+                fog,
+                houses,
+                terrain,
+                dirty_cells,
+                power_states,
+                triggers,
+                &viewers,
+                (x as u16, y as u16),
+                world.z,
+                radius,
+                None,
+                final_pass,
                 &config,
-                &self.interner,
-                &clients,
+                crate::sim::world::UninitContext::new(rules),
+                crate::sim::vision::MapRevealProjection::Transient,
+                session.current_house(),
             );
-            for final_pass in [false, true] {
-                let _ = self.reveal_area(
-                    &viewers,
-                    (x as u16, y as u16),
-                    world.z,
-                    radius,
-                    None,
-                    final_pass,
-                    &config,
-                    crate::sim::world::UninitContext::new(rules),
-                    crate::sim::vision::MapRevealProjection::Transient,
-                    self.session.current_house(),
-                );
-            }
         }
     }
 }

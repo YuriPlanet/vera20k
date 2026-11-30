@@ -23,15 +23,30 @@
 //! [`super::ai_head_latch_clear`]), so the latch Approach sets holds through
 //! Overfly.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::aircraft_edge_cell;
 use crate::sim::world::aircraft_house_waypoint_edge;
 use crate::sim::world::edge_cell::Edge;
+use crate::sim::world::refresh_object_sight;
 use crate::sim::world::refresh_object_sight_border;
 use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
@@ -86,7 +101,30 @@ pub(super) fn approach(
         }
         Some(_) => {
             if range.is_some_and(|range| distance <= range) {
-                snapshot(sim, id, rules, true, frame_effects);
+                snapshot(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.discovery_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.sound_events,
+                    &mut sim.houses,
+                    &sim.reveal_viewers,
+                    &sim.path_grid,
+                    &sim.resolved_terrain,
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    id,
+                    rules,
+                    true,
+                    frame_effects,
+                );
             }
         }
     }
@@ -125,7 +163,30 @@ pub(super) fn overfly(
     if weapon(&sim.substrate.entities, &sim.interner, id, rules)
         .is_some_and(|(range, _)| distance <= range)
     {
-        snapshot(sim, id, rules, false, frame_effects);
+        snapshot(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            id,
+            rules,
+            false,
+            frame_effects,
+        );
     }
     if super::nav_com_absent(&sim.substrate.entities, id) {
         head_for_opposite_edge(sim, id, rules, frame_effects);
@@ -190,31 +251,70 @@ fn head_for_opposite_edge(
 /// current Location, using the live cached sight radius + 3. It runs even
 /// when UpdateReveal refuses the map contribution, before Approach's sound.
 fn snapshot(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
     sound: bool,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    let Some((_, damage)) = weapon(&sim.substrate.entities, &sim.interner, id, rules) else {
+    let Some((_, damage)) = weapon(&*entities, interner, id, rules) else {
         return;
     };
-    sim.refresh_object_sight(id, rules, damage, frame_effects);
+    refresh_object_sight(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        entities,
+        discovery_follow_ups,
+        interner,
+        session,
+        fog,
+        alliances,
+        houses,
+        reveal_viewers,
+        path_grid_slot,
+        resolved_terrain.as_ref(),
+        dirty_cells,
+        power_states,
+        triggers,
+        id,
+        rules,
+        damage,
+        frame_effects,
+    );
     refresh_object_sight_border(
-        &sim.substrate.entities,
-        &sim.session,
-        &mut sim.fog,
-        &sim.houses,
-        &sim.reveal_viewers,
-        &sim.resolved_terrain,
+        &*entities,
+        session,
+        &mut *fog,
+        &*houses,
+        reveal_viewers,
+        resolved_terrain,
         id,
         UninitContext::new(rules).with_effects(frame_effects),
     );
     if sound
         && let Some(camera) = rules.general.spy_plane_camera.as_deref()
-        && let Some(plane) = sim.substrate.entities.get(id)
+        && let Some(plane) = entities.get(id)
     {
         let event = SimSoundEvent::voc_at(rules.sound_name(camera), &plane.position);
-        sim.sound_events.emit(event);
+        sounds.emit(event);
     }
 }

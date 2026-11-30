@@ -113,7 +113,7 @@ impl<'a> SimulationAuthoredLoadHost<'a> {
         )?;
         // What the constructor left for the world lands with it, at load.
         self.sim
-            .apply_anim_follow_ups(self.rules, &mut crate::sim::world::FrameEffects::default());
+            .apply_world_follow_ups(self.rules, &mut crate::sim::world::FrameEffects::default());
         Ok(id)
     }
 }

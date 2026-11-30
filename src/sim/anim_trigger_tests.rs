@@ -498,7 +498,7 @@ fn a_network_drop_zone_flare_reveals_for_every_human_whoever_is_local() {
             1
         ));
         // The step's end reveals the flare's DropZone.
-        sim.apply_anim_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+        sim.apply_world_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         sim
     };
     let russian_client = flare("Russians");

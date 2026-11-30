@@ -9,6 +9,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::trigger_runtime::events::has_occurred;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::UninitContext;
+use crate::sim::world::grow_shroud;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use crate::sim::world::take_looks;
@@ -856,7 +857,27 @@ fn grow_action_uses_current_map_then_known_objects_without_resetting_house_flags
         .unwrap()
         .set_map_is_clear_for_test(true);
     let rng_before = rng(&sim);
-    sim.grow_shroud(UninitContext::new(&rules));
+    grow_shroud(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.display,
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        UninitContext::new(&rules),
+    );
     assert!(sim.fog.is_ground_unshrouded(houses[0], 14, 15));
     assert!(!sim.fog.is_ground_unshrouded(houses[0], 23, 15));
     assert!(!sim.fog.is_ground_unshrouded(houses[0], 23, 23));

@@ -105,6 +105,7 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::house_kind;
+use crate::sim::world::rereveal_sight_to_current_house;
 
 /// `AnimClass` constructor `drawFlags` shared by death and SHP debris producers
 /// (`0x0073871E`, `0x00738854`, `0x00416660`, `0x00441A04`, `0x00441D01`,
@@ -973,7 +974,28 @@ impl Simulation {
                 || !house_is_human_player(&self.session, &self.houses, owner))
         {
             //441718 excludes only this represented player's own building.
-            self.rereveal_sight_to_current_house(building_id, rules, true);
+            rereveal_sight_to_current_house(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &self.reveal_viewers,
+                &self.path_grid,
+                self.resolved_terrain.as_ref(),
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                building_id,
+                rules,
+                true,
+            );
         }
 
         // BuildingClass::DestructionEffects44173F..441779: after nested

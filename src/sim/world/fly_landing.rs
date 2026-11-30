@@ -27,6 +27,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::aircraft_fire_location::fire_location_center;
 use crate::sim::world::object_entry::aircraft_can_enter;
+use crate::sim::world::shroud_refresh::refresh_object_sight;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::util::fixed_math::SIM_ZERO;
 
@@ -617,7 +618,29 @@ impl Simulation {
         if layer == Some(DisplayLayer::GROUND) {
             self.clear_fly_foot_destination(id, rules, frame_effects);
             radio::broadcast(self, id, RadioMessage::Tether, rules, frame_effects);
-            self.refresh_object_sight(id, rules, 0, frame_effects);
+            refresh_object_sight(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &self.reveal_viewers,
+                &self.path_grid,
+                self.resolved_terrain.as_ref(),
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                0,
+                frame_effects,
+            );
             //567DA0 updates client fog edges/redraw requests. VERA's
             // ShroudBuffer rebuilds from this owner when its generation
             // changes; there is no second simulation fog-edge authority.

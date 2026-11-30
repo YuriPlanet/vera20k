@@ -11,7 +11,9 @@ use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::record_phobos_attach_firing;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::deploy::packed_map_cell;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -21,17 +23,21 @@ use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 #[cfg(all(test, tests_sim_combat_d_z))]
 use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::ares_prism_shot_damage_add;
@@ -41,6 +47,7 @@ use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::human_player_client_set;
 use crate::sim::world::note_disguise_blink_started;
 use crate::sim::world::owner_is_human;
+use crate::sim::world::reveal_area;
 use crate::sim::world::sight_height_grid;
 use crate::sim::world::sight_reveal_config;
 use crate::sim::world::techno_ai_cloak::emit_configured_cloak_sound;
@@ -1402,7 +1409,24 @@ enum FireDisclosurePath {
 /// shot at a campaign PlayerControl ally reveals its attacker on the
 /// player's map.
 fn reveal_on_fire(
-    world: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &mut crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
     rules: &RuleSet,
     firer_id: u64,
     target: TargetKind,
@@ -1416,9 +1440,9 @@ fn reveal_on_fire(
     let TargetKind::Entity(target_id) = target else {
         return;
     };
-    let victim = if let Some(target) = world.substrate.entities.get(target_id) {
+    let victim = if let Some(target) = entities.get(target_id) {
         Some(target.owner())
-    } else if world.terrain_objects.objects().contains_key(&target_id) {
+    } else if terrain_objects.objects().contains_key(&target_id) {
         // Terrain ctor71BBFF installs7F522C; slot+3C=4104A0 returnsNULL.
         // This is a real Object target: Spawner still reaches its border.
         None
@@ -1427,76 +1451,60 @@ fn reveal_on_fire(
     };
     // The clients whose victim/weapon leaf passes: 6FF6D0..6FF6FA (Spawner
     // 6FDEE0..6FDF0F), RevealOnFire and IsHumanPlayer of the victim's House.
-    let admission = victim.filter(|_| enabled).map(|victim| {
-        human_player_client_set(&world.session, &world.houses, &world.reveal_viewers, victim)
-    });
+    let admission = victim
+        .filter(|_| enabled)
+        .map(|victim| human_player_client_set(session, &*houses, reveal_viewers, victim));
     let admitted = admission.as_deref().unwrap_or_default();
     let clients;
     let viewers = match path {
         // No callback or RNG occurs in this border. Every client runs it, in
         // stable House order.
         FireDisclosurePath::Spawner => {
-            clients = fog_viewers(&world.session, &world.houses, &world.reveal_viewers);
+            clients = fog_viewers(session, &*houses, reveal_viewers);
             &clients[..]
         }
         FireDisclosurePath::Shot if admitted.is_empty() => return,
         FireDisclosurePath::Shot => admitted,
     };
     let mut context = crate::sim::world::UninitContext::new(rules);
-    let config = sight_reveal_config(
-        world.playfield_bounds(),
-        world.playfield_size_height(),
-        &world.houses,
-        rules,
-    );
-    let heights = sight_height_grid(
-        &world.fog,
-        &world.path_grid,
-        world.resolved_terrain.as_ref(),
-        &config,
-    );
+    let config = sight_reveal_config(playfield_bounds, playfield_size_height, &*houses, rules);
+    let heights = sight_height_grid(&*fog, path_grid_slot, resolved_terrain.as_ref(), &config);
     // FireAt6FDE73..6FDF5A / 6FF66C..6FF73D may read PlayerPtr's
     // discovery byte. It cannot supply shared input to lockstep.
-    let uses_local_discovery = !world.session.execution_topology().is_lockstep()
-        && world.session.rule_policy().uses_campaign_discovery();
+    let uses_local_discovery = !session.execution_topology().is_lockstep()
+        && session.rule_policy().uses_campaign_discovery();
     for &house in viewers {
-        let Some(firer) = world.substrate.entities.get(firer_id) else {
+        let Some(firer) = entities.get(firer_id) else {
             return;
         };
         // Both fire tails and their admission query dispatch virtual+48:
         // Object5F65A0 / Building447AC0, through the existing coordinate owner.
-        let coord = crate::sim::movement::ground_pose::object_get_coords(
-            firer,
-            world.resolved_terrain.as_ref(),
-        );
+        let coord =
+            crate::sim::movement::ground_pose::object_get_coords(firer, resolved_terrain.as_ref());
         let owned = firer.owner() == house;
         let discovered = !uses_local_discovery
-            || (world.session.current_house() == Some(house)
+            || (session.current_house() == Some(house)
                 && firer.seldom.discovery.discovered_by_current_house());
         if owned || discovered {
             if owned && firer.category() == EntityCategory::Aircraft {
                 continue;
             }
             //6FDE9A/6FF692: IsShrouded, else5865E0 (constant false).
-            let shrouded = match world.resolved_terrain.as_ref() {
+            let shrouded = match resolved_terrain.as_ref() {
                 Some(terrain) => {
                     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
                     crate::sim::vision::coordinate_is_shrouded(&cells, coord, &|cell| {
                         Ok(match cell {
                             crate::map::cell_index::NativeCellIdentity::Real(index) => {
                                 let cell = &terrain.cells()[index];
-                                world.fog.is_cell_revealed(house, cell.rx, cell.ry)
+                                fog.is_cell_revealed(house, cell.rx, cell.ry)
                             }
                             crate::map::cell_index::NativeCellIdentity::Dummy => false,
                         })
                     })
                     .unwrap_or(false)
                 }
-                None => {
-                    !world
-                        .fog
-                        .is_cell_revealed(house, firer.position.rx(), firer.position.ry())
-                }
+                None => !fog.is_cell_revealed(house, firer.position.rx(), firer.position.ry()),
             };
             if !shrouded {
                 continue;
@@ -1508,15 +1516,21 @@ fn reveal_on_fire(
         let origin = ((coord.x / 256) as u16, (coord.y / 256) as u16, coord.z);
         if admitted.contains(&house)
             && let Some(victim) = victim
-            && crate::sim::vision::reveal_admits(
-                &world.house_alliances,
-                victim,
-                house,
-                &config,
-                &world.interner,
-            )
+            && crate::sim::vision::reveal_admits(alliances, victim, house, &config, interner)
         {
-            let local_origin = world.reveal_area(
+            let local_origin = reveal_area(
+                object_placement_scope_depth,
+                occupancy,
+                entities,
+                discovery_follow_ups,
+                interner,
+                session,
+                fog,
+                houses,
+                resolved_terrain.as_ref(),
+                dirty_cells,
+                power_states,
+                triggers,
                 &[house],
                 (origin.0, origin.1),
                 origin.2,
@@ -1530,8 +1544,8 @@ fn reveal_on_fire(
             );
             if let Some(local_origin) = local_origin {
                 Simulation::refresh_sight_border(
-                    &mut world.fog,
-                    &world.resolved_terrain,
+                    &mut *fog,
+                    resolved_terrain,
                     house,
                     local_origin,
                     6,
@@ -1541,8 +1555,8 @@ fn reveal_on_fire(
         }
         //6FDF4D/6FF738: independent of Map's center/radius admission.
         Simulation::refresh_sight_border(
-            &mut world.fog,
-            &world.resolved_terrain,
+            &mut *fog,
+            resolved_terrain,
             house,
             origin,
             4,
@@ -1850,7 +1864,24 @@ pub(super) fn emit_admitted_fire(
         //6FDF30/4D occurs even though this path returns no Bullet. It adds
         // no Scenario draw, rearm write or detach; SetTarget keeps its owner.
         reveal_on_fire(
-            world,
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            world.object_placement_scope_depth(),
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &mut world.substrate.discovery_follow_ups,
+            &world.interner,
+            &mut world.terrain_objects,
+            &world.session,
+            &mut world.fog,
+            &world.house_alliances,
+            &mut world.houses,
+            &world.reveal_viewers,
+            &world.path_grid,
+            &world.resolved_terrain,
+            &mut world.dirty_cells,
+            &mut world.power_states,
+            &world.trigger_runtime,
             rules,
             snap.stable_id,
             snap.target,
@@ -2834,7 +2865,24 @@ pub(super) fn emit_admitted_fire(
     }
     // `0x006FF66C`, after DecreaseAmmo (`0x006FF656`): RevealOnFire.
     reveal_on_fire(
-        world,
+        world.playfield_bounds(),
+        world.playfield_size_height(),
+        world.object_placement_scope_depth(),
+        &world.substrate.occupancy,
+        &mut world.substrate.entities,
+        &mut world.substrate.discovery_follow_ups,
+        &world.interner,
+        &mut world.terrain_objects,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &world.reveal_viewers,
+        &world.path_grid,
+        &world.resolved_terrain,
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
         rules,
         snap.stable_id,
         snap.target,
@@ -3822,7 +3870,24 @@ mod reveal_on_fire_tests {
     fn a_shot_from_shroud_reveals_the_firer_to_its_human_victim() {
         let (mut sim, rules) = world();
         reveal_on_fire(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             &rules,
             1,
             TargetKind::Entity(2),
@@ -3869,14 +3934,62 @@ mod reveal_on_fire_tests {
     fn a_shot_at_a_player_controlled_ally_reveals_the_firer_on_the_players_map() {
         for path in [FireDisclosurePath::Shot, FireDisclosurePath::Spawner] {
             let (mut sim, rules) = campaign_world(true);
-            reveal_on_fire(&mut sim, &rules, 1, TargetKind::Entity(2), true, path);
+            reveal_on_fire(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                &rules,
+                1,
+                TargetKind::Entity(2),
+                true,
+                path,
+            );
             assert!(
                 revealed(&sim.interner, &sim.fog, "Americans", 10, 10),
                 "AllyReveal=yes"
             );
 
             let (mut sim, rules) = campaign_world(false);
-            reveal_on_fire(&mut sim, &rules, 1, TargetKind::Entity(2), true, path);
+            reveal_on_fire(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                &rules,
+                1,
+                TargetKind::Entity(2),
+                true,
+                path,
+            );
             assert!(
                 !revealed(&sim.interner, &sim.fog, "Americans", 10, 10),
                 "AllyReveal=no"
@@ -3930,7 +4043,29 @@ mod reveal_on_fire_tests {
             .spawn_object("AMCV", "Americans", 18, 10, 0, &rules)
             .unwrap();
         let context = crate::sim::world::UninitContext::new(&rules);
-        sim.update_object_sight_with_context(scout, 0, None, context);
+        crate::sim::world::update_object_sight_with_context(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            scout,
+            0,
+            None,
+            context,
+        );
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             sim.entities().get(firer).unwrap(),
             sim.resolved_terrain.as_ref(),
@@ -3961,7 +4096,24 @@ mod reveal_on_fire_tests {
         let enabled = rules.weapon("GrandCannonWeapon").unwrap().reveal_on_fire;
         assert!(enabled);
         reveal_on_fire(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             &rules,
             firer,
             TargetKind::Entity(target),
@@ -3985,7 +4137,24 @@ mod reveal_on_fire_tests {
     fn no_reveal_for_a_computer_victim_or_cell_target() {
         let (mut sim, rules) = world();
         reveal_on_fire(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             &rules,
             2,
             TargetKind::Entity(1),
@@ -3999,7 +4168,24 @@ mod reveal_on_fire_tests {
 
         let (mut sim, rules) = world();
         reveal_on_fire(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             &rules,
             1,
             TargetKind::Cell(12, 10),
@@ -4036,7 +4222,24 @@ mod reveal_on_fire_tests {
             crate::sim::vision::reveal_radius(&mut sim.fog, viewer, 10, 10, 1);
             assert!(!revealed(&sim.interner, &sim.fog, "Americans", 10, 12));
             reveal_on_fire(
-                &mut sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
                 &rules,
                 1,
                 TargetKind::Entity(2),
@@ -4066,7 +4269,31 @@ mod reveal_on_fire_tests {
                     .0[0],
                 -2
             );
-            reveal_on_fire(&mut sim, &rules, 1, TargetKind::Entity(2), false, path);
+            reveal_on_fire(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                &rules,
+                1,
+                TargetKind::Entity(2),
+                false,
+                path,
+            );
             assert!(
                 !revealed(&sim.interner, &sim.fog, "Americans", 10, 10),
                 "disabled leaf"
@@ -4090,7 +4317,24 @@ mod reveal_on_fire_tests {
             .set_owner_for_test(computer);
         crate::sim::vision::reveal_radius(&mut sim.fog, viewer, 10, 12, 1);
         reveal_on_fire(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             &rules,
             1,
             TargetKind::Entity(2),
@@ -4136,7 +4380,24 @@ mod reveal_on_fire_tests {
         );
         crate::sim::vision::reveal_radius(&mut sim.fog, viewer, 10, 12, 1);
         reveal_on_fire(
-            &mut sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             &rules,
             1,
             TargetKind::Entity(3),
@@ -4169,7 +4430,24 @@ mod reveal_on_fire_tests {
                 firer.set_category_for_test(EntityCategory::Aircraft);
             }
             reveal_on_fire(
-                &mut sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
                 &rules,
                 1,
                 TargetKind::Entity(2),

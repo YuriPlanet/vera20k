@@ -44,7 +44,26 @@ fn starting_role_alliances_follow_admitted_rules_without_replacing_teams() {
     let stock = mode.stock_rule_policy(class);
 
     install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, class, stock);
-    apply_skirmish_launch_alliances(&mut sim, &launch, &rules);
+    apply_skirmish_launch_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &launch,
+        &rules,
+    );
     let alliances = sim.house_alliances.as_map();
     assert!(are_houses_mutually_allied(alliances, "Player", "Computer1"));
     assert!(!are_houses_mutually_allied(
@@ -60,7 +79,26 @@ fn starting_role_alliances_follow_admitted_rules_without_replacing_teams() {
         class,
         stock.with_starting_house_role_alliances(true),
     );
-    apply_skirmish_launch_alliances(&mut sim, &launch, &rules);
+    apply_skirmish_launch_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &launch,
+        &rules,
+    );
     let alliances = sim.house_alliances.as_map();
     assert!(are_houses_mutually_allied(alliances, "Player", "Computer1"));
     assert!(are_houses_mutually_allied(
@@ -1267,7 +1305,25 @@ fn network_trigger_and_reveal_to_all_lifecycle_update_both_logical_maps() {
         let rules = &runtime.resources.rules;
         assert!(!sim.fog.is_cell_revealed(host, 16, 16));
         assert!(!sim.fog.is_cell_revealed(guest, 16, 16));
-        assert!(sim.trigger_reveal_at_waypoint(7, UninitContext::new(rules)));
+        assert!(trigger_reveal_at_waypoint(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            7,
+            UninitContext::new(rules)
+        ));
         assert!(sim.fog.is_cell_revealed(host, 16, 16));
         assert!(sim.fog.is_cell_revealed(guest, 16, 16));
         assert!(sim.trigger_conceal_at_waypoint(7, UninitContext::new(rules)));
@@ -1990,6 +2046,7 @@ use crate::sim::world::install_session_admission;
 use crate::sim::world::prepare_fog_view_for;
 use crate::sim::world::rng_state;
 use crate::sim::world::techno_discovered_by_viewer;
+use crate::sim::world::trigger_reveal_at_waypoint;
 
 fn descriptor(seed: u32) -> ScenarioDescriptor {
     ScenarioDescriptor {

@@ -10,7 +10,9 @@ use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::UninitContext;
+use crate::sim::world::initialize_scenario_sight;
 use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::trigger_reveal_at_waypoint;
 
 #[test]
 fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes() {
@@ -18,12 +20,25 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
         let rules = &scene.runtime.resources.rules;
         // A real Action17 prior exposes the starting area on the player's
         // map, so scouting must select farther than ordinary Team Stray.
-        assert!(
-            scene
-                .runtime
-                .simulation
-                .trigger_reveal_at_waypoint(697, UninitContext::new(rules))
-        );
+        assert!(trigger_reveal_at_waypoint(
+            scene.runtime.simulation.playfield_bounds(),
+            scene.runtime.simulation.playfield_size_height(),
+            scene.runtime.simulation.object_placement_scope_depth(),
+            &scene.runtime.simulation.substrate.occupancy,
+            &mut scene.runtime.simulation.substrate.entities,
+            &mut scene.runtime.simulation.substrate.discovery_follow_ups,
+            &scene.runtime.simulation.interner,
+            &scene.runtime.simulation.session,
+            &mut scene.runtime.simulation.fog,
+            &mut scene.runtime.simulation.houses,
+            &scene.runtime.simulation.path_grid,
+            scene.runtime.simulation.resolved_terrain.as_ref(),
+            &mut scene.runtime.simulation.dirty_cells,
+            &mut scene.runtime.simulation.power_states,
+            &scene.runtime.simulation.trigger_runtime,
+            697,
+            UninitContext::new(rules)
+        ));
     }) else {
         return;
     };
@@ -243,7 +258,24 @@ pub(super) fn campaign_scene(
         &mut sim.trigger_runtime,
         &rules,
     );
-    sim.initialize_scenario_sight(UninitContext::new(&rules));
+    initialize_scenario_sight(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        UninitContext::new(&rules),
+    );
     sim.initialize_fog_of_war(UninitContext::new(&rules));
     let member = sim.entities().values().next().unwrap().stable_id();
     let ty = sim.interner.get("SCOUT-TEAM").unwrap();

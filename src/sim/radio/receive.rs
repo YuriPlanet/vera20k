@@ -37,6 +37,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
+use crate::sim::limpet::clear_limpets;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_host_promote;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -2494,7 +2495,28 @@ fn techno_repair_tick(
     // Firestorm 2.0 `TechnoClass::Receive_Message` RADIO_REPAIR
     // (`0x0062ABE1`) takes every Tiberian Sun limpet off before its health
     // test (`sim::limpet`).
-    sim.clear_limpets(techno, rules, effects);
+    clear_limpets(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        techno,
+        rules,
+        effects,
+    );
     let Some(entity) = sim.substrate.entities.get(techno) else {
         return RadioResponse::None;
     };

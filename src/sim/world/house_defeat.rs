@@ -98,6 +98,8 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::follow_ups::has_world_follow_ups;
+use crate::sim::world::shroud_refresh::update_initial_house_sight;
 use crate::sim::world::sim_frame_upkeep::update_house_anger_and_activation;
 use crate::sim::world::sim_house_ownership::house_by_country_index;
 use crate::sim::world::world_orders::control_projection;
@@ -358,12 +360,12 @@ impl Simulation {
                     house.pending_outcome(self.session.binary_frame() as i32, outcome_policy)
                 })
             };
-            // What the Houses' anims left for the world lands before an outcome
-            // wait can stop the rung, so a save made during the wait holds none
-            // ([`crate::sim::anim_class::AnimFollowUp`]). Every peer applies it
-            // here, whether or not its own player waits.
-            if self.substrate.anims.has_follow_ups() {
-                self.apply_anim_follow_ups(rules, frame_effects);
+            // What the Houses' anims and discoveries left for the world lands
+            // before an outcome wait can stop the rung, so a save made during
+            // the wait holds none ([`Simulation::apply_world_follow_ups`]).
+            // Every peer applies it here, whether or not its own player waits.
+            if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
+                self.apply_world_follow_ups(rules, frame_effects);
             }
             if let Some(kind) = kind {
                 // HouseClass::Update4F860F/4F8736 pumps all preceding Vox
@@ -485,14 +487,29 @@ impl Simulation {
             if let Some(house) = self.houses.get_mut(&owner) {
                 house.release_repair_latch(self.session.binary_frame());
             }
-            self.update_initial_house_sight(
+            update_initial_house_sight(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &self.reveal_viewers,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 owner,
                 UninitContext::new(rules).with_effects(frame_effects),
             );
-            // What this House's anims left for the world lands before the next
-            // House runs.
-            if self.substrate.anims.has_follow_ups() {
-                self.apply_anim_follow_ups(rules, frame_effects);
+            // What this House's anims and discoveries left for the world lands
+            // before the next House runs.
+            if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
+                self.apply_world_follow_ups(rules, frame_effects);
             }
             index += 1;
         }
