@@ -155,7 +155,7 @@ pub(super) fn dominator_cell(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<
                     EnemyEntity{entity_id:row.id,type_id:row.type_id,cell:row.cell})))
         {protected.insert(row.id);}
     }
-    let mut scores=BTreeMap::new();
+    let mut scores:BTreeMap<Cell,Score>=BTreeMap::new();
     for row in rows.iter().filter(|r|r.hostile&&!r.invulnerable&&!protected.contains(&r.id)) {
         let Some(ty)=obs.object_type(rules,row.type_id) else{continue;};
         if row.ground&&obs.super_capture_eligible(rules,sw,row.id){

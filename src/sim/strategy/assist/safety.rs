@@ -425,9 +425,9 @@ pub(super) fn observe_specialist_routes(brain:&mut AssistBrain,rules:&RuleSet,ob
     let visible=std::cell::OnceCell::<Vec<EnemyEntity>>::new();
     for u in brain.census.units.iter().filter(|u|
         u.controllable()&&(u.traits.engineer||u.traits.spy)
-            &&(!u.in_service()||u.mission.known()==Some(MissionType::Capture))
-            &&!brain.safety.specialist_returning(u.entity_id)){
+            &&(!u.in_service()||u.mission.known()==Some(MissionType::Capture))){
         let id=u.entity_id;
+        if brain.safety.specialist_returning(id){continue;}
         let target=native_capture_target(obs,u);
         let destination=target.and_then(|t|obs.observed_object_cell(t))
             .or_else(||obs.destination(id));

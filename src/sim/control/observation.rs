@@ -3300,7 +3300,7 @@ impl<'a> Observation<'a> {
         let s=self.sim.super_weapons().get(&self.house)?.get(&id)?;
         if s.ready_to_fire(sw){return Some(0);}
         if !s.is_active()||s.is_suspended()||sw.manual_control{return None;}
-        let left=s.charge_remaining(self.sim.session().binary_frame());
+        let left=s.charge_remaining(self.sim.session().binary_frame() as i32);
         (left>0).then_some(left as u64)
     }
 
