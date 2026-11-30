@@ -237,7 +237,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let position = &self.owner().position;
         let here = (position.rx(), position.ry());
         let there = self.cell_of([coord[0], coord[1]]);
-        if (i32::from(here.0), i32::from(here.1)) != (i32::from(there.0), i32::from(there.1))
+        let cell_changed =
+            (i32::from(here.0), i32::from(here.1)) != (i32::from(there.0), i32::from(there.1));
+        if cell_changed
             && self
                 .sim
                 .substrate
@@ -270,6 +272,17 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             self.rules,
             &self.sim.interner,
         );
+        // A Jumpjet runs PerCell only at touchdown, so in gamemd its
+        // `SensorsSight=` circle stays where it last unlimboed or landed.
+        // VERA moves it as the unit crosses cells; no other PerCell work runs
+        // here.
+        if cell_changed {
+            self.sim.refresh_airborne_sensor_at_cell_change(
+                self.stable_id,
+                self.rules,
+                Some(self.rules.overlay_registry()),
+            );
+        }
     }
     fn set_z(&mut self, z: i32) {
         self.sim.set_object_z(

@@ -105,8 +105,10 @@ fn unit_sensor_parameters(
 
 impl Simulation {
     /// FootClass::RemoveSensorsAt @ 0x004DE940 reads the live type and
-    /// owner. NullCell resolves current GetCoords; PerCell supplies +55C.
-    /// No deposit-presence check may suppress the native counter operation.
+    /// owner. NullCell resolves current GetCoords; gamemd's PerCell supplies
+    /// +55C, VERA's the cell where it recorded the circle
+    /// ([`Self::unit_sensor_deposit_cell`]). No deposit-presence check here
+    /// may suppress the native counter operation.
     fn remove_unit_sensors_at(
         &mut self,
         id: u64,
@@ -137,13 +139,18 @@ impl Simulation {
         let Some((owner, center, radius)) =
             unit_sensor_parameters(&self.substrate.entities, &self.interner, id, rules)
         else {
+            self.fog.clear_unit_sensor_center(id);
             return;
         };
         self.apply_sensor_add(owner, center, radius, rules, registry);
+        self.fog.set_unit_sensor_center(id, center);
     }
 
     /// Foot Limbo4DB376 and ChangeOwner4DBEFB remove at current coordinates,
-    /// even when an airborne sensor circle was last added elsewhere.
+    /// even when the circle was last added elsewhere (a unit between cells).
+    /// An airborne Jumpjet's circle is here: VERA moves it in flight
+    /// ([`Self::refresh_airborne_sensor_at_cell_change`]), where gamemd leaves
+    /// it behind.
     pub(crate) fn remove_unit_sensors_at_current(
         &mut self,
         id: u64,
@@ -151,6 +158,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
     ) {
         self.remove_unit_sensors_at(id, None, rules, registry);
+        self.fog.clear_unit_sensor_center(id);
     }
     /// Calls back the cell's residents: Add/RemoveSensorsAt @
     /// 0x004DE7B0/0x004DE940 and the BuildingClass variants walk
@@ -539,23 +547,88 @@ impl Simulation {
         }
     }
 
+    /// Where `id`'s sensor circle sits: the cell its last add recorded, or in
+    /// a save written before that record, the last Unlimbo/PerCell cell
+    /// (+55C), where gamemd's own adds leave it.
+    fn unit_sensor_deposit_cell(&self, id: u64) -> Option<(i16, i16)> {
+        match self.fog.unit_sensor_center(id) {
+            Some((x, y)) => Some((x as i16, y as i16)),
+            None => self
+                .substrate
+                .entities
+                .get(id)
+                .map(|entity| entity.navigation.neighbor_state().cell()),
+        }
+    }
+
+    /// `JumpjetLocomotionClass` runs PerCell(2) only at touchdown
+    /// (`tools/spatial_oracle/jumpjet_states.md`), so in gamemd a flying
+    /// Jumpjet's `SensorsSight=` circle stays where it last unlimboed or
+    /// landed; one that stays airborne (`BalloonHover=yes`) keeps it at its
+    /// unlimbo cell, and a Limbo or ChangeOwner in flight then removes at the
+    /// wrong cell and leaves it behind for good. A deliberate difference from
+    /// gamemd: VERA moves the circle on every airborne cell change, from the
+    /// cell it recorded (high flight leaves +55C alone). Everything else about
+    /// PerCell (sight, threat, crush, crates) stays native.
+    pub(crate) fn refresh_airborne_sensor_at_cell_change(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) {
+        if self
+            .substrate
+            .entities
+            .get(stable_id)
+            .is_some_and(|entity| entity.lifecycle.in_limbo())
+        {
+            return;
+        }
+        let Some((_, current, _)) =
+            unit_sensor_parameters(&self.substrate.entities, &self.interner, stable_id, rules)
+        else {
+            return;
+        };
+        let Some(old) = self.unit_sensor_deposit_cell(stable_id) else {
+            return;
+        };
+        if old == (current.0 as i16, current.1 as i16) {
+            return;
+        }
+        self.remove_unit_sensors_at(stable_id, Some(old), rules, registry);
+        self.add_unit_sensors_at_current(stable_id, rules, registry);
+    }
+
     /// Foot4D8611/4D8621 executes both receivers for PerCellProcess(2),
-    /// including a terminal or chain callback in the same cell.
+    /// including a terminal or chain callback in the same cell; gamemd removes
+    /// at +55C. VERA removes where it recorded the circle and leaves one
+    /// already in the current cell alone, so a circle that
+    /// [`Self::refresh_airborne_sensor_at_cell_change`] moved here, or that a
+    /// ChangeOwner between cells added here, is not credited twice. On an
+    /// ordinary move the recorded cell is +55C, so only the same-cell remove
+    /// and re-add, which changes no count, is skipped.
     pub fn refresh_unit_sensor_at_per_cell(
         &mut self,
         stable_id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
-        let old = self
+        let Some(current) = self
             .substrate
             .entities
             .get(stable_id)
-            .map(|entity| entity.navigation.neighbor_state().cell());
-        if let Some(old) = old {
-            self.remove_unit_sensors_at(stable_id, Some(old), rules, registry);
-            self.add_unit_sensors_at_current(stable_id, rules, registry);
+            .map(|entity| (entity.position.rx() as i16, entity.position.ry() as i16))
+        else {
+            return;
+        };
+        let Some(old) = self.unit_sensor_deposit_cell(stable_id) else {
+            return;
+        };
+        if old == current {
+            return;
         }
+        self.remove_unit_sensors_at(stable_id, Some(old), rules, registry);
+        self.add_unit_sensors_at_current(stable_id, rules, registry);
     }
 }
 
@@ -649,6 +722,64 @@ mod tests {
         // FootLimbo4DB376 removes the live owner's current-coordinate circle.
         sim.techno_limbo_with_rules(second, &rules);
         assert!(!sim.fog.has_sensor_for_house(soviet, 57, 30));
+    }
+
+    /// A `BalloonHover=yes` Jumpjet's PerCell runs only at touchdown, so
+    /// without the airborne re-stamp its `SensorsSight=` circle stays at the
+    /// factory forever and enemy cloaked units are never sensed. Crossing
+    /// cells must move the deposit, keep exactly one credit per cell, and
+    /// leave touchdown idempotent.
+    #[test]
+    fn airborne_sensor_circle_follows_cell_changes_without_double_credit() {
+        let rules = rules();
+        let mut sim = sim_with_map_authority();
+        let id = sim
+            .spawn_object_at_height("DEST", "Americans", 20, 30, 0, 0, &rules)
+            .unwrap();
+        let owner = sim.substrate.entities.get(id).unwrap().owner();
+        let index = |sim: &Simulation, x: u16| {
+            (30 * usize::from(sim.fog.width()) + usize::from(x)) as usize
+        };
+        assert!(sim.fog.has_sensor_for_house(owner, 20, 30));
+        assert!(sim.fog.has_sensor_for_house(owner, 13, 30));
+        assert!(!sim.fog.has_sensor_for_house(owner, 40, 30));
+
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .position
+            .set_rx_for_test(40);
+        sim.refresh_airborne_sensor_at_cell_change(id, &rules, None);
+        assert!(
+            !sim.fog.has_sensor_for_house(owner, 13, 30),
+            "the unlimbo cell's circle must be removed"
+        );
+        assert!(
+            sim.fog.has_sensor_for_house(owner, 40, 30),
+            "the circle follows the flying unit"
+        );
+        assert_eq!(sim.fog.sensors_by_house()[&owner][index(&sim, 40)], 1);
+
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .position
+            .set_rx_for_test(50);
+        sim.refresh_airborne_sensor_at_cell_change(id, &rules, None);
+        // A repeated call in the same cell is a no-op, not another credit.
+        sim.refresh_airborne_sensor_at_cell_change(id, &rules, None);
+        assert_eq!(sim.fog.sensors_by_house()[&owner][index(&sim, 50)], 1);
+        assert!(!sim.fog.has_sensor_for_house(owner, 13, 30));
+
+        // A later touchdown's PerCell(2) must not add a second circle.
+        sim.refresh_unit_sensor_at_per_cell(id, &rules, None);
+        assert_eq!(sim.fog.sensors_by_house()[&owner][index(&sim, 50)], 1);
+
+        // Limbo still removes the circle at the cell it now occupies.
+        sim.techno_limbo_with_rules(id, &rules);
+        assert!(!sim.fog.has_sensor_for_house(owner, 50, 30));
     }
 
     /// `FootClass::Unlimbo @ 0x004D7170` stamps the circle itself
