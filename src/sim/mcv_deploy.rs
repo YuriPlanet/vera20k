@@ -23,6 +23,7 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement;
 use crate::sim::movement::ScatterFlags;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
@@ -329,7 +330,26 @@ pub(crate) fn try_to_deploy(
             None,
             None,
         ) {
-            sim.foot_mark_put(id, rules, registry);
+            foot_mark_put(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.houses,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                rules,
+                registry,
+            );
             return true;
         }
         // 0x007392CA..0x00739360: the first fallback site the type can stand
@@ -372,7 +392,26 @@ pub(crate) fn try_to_deploy(
             );
         }
     }
-    sim.foot_mark_put(id, rules, registry);
+    foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        id,
+        rules,
+        registry,
+    );
     // 0x00739372..0x00739394: vt+0x174 Scatter(&ZeroCoord, 0, 0), the Unit
     // receiver's null arm.
     if !has_destination(sim)

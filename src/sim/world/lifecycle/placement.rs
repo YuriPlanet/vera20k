@@ -27,14 +27,19 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::occupancy::HiddenOccupationGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(any(test, feature = "test-support"))]
@@ -133,7 +138,7 @@ impl Simulation {
     }
 
     /// Mark(PUT) through the object's vt+0x124: `FootClass::Mark`
-    /// ([`Simulation::foot_mark_put`]) for Infantry, Unit and Aircraft, the
+    /// ([`crate::sim::movement::foot_mark::foot_mark_put`]) for Infantry, Unit and Aircraft, the
     /// building transaction below for a Structure, whose CellPUT discovers it
     /// for the player at once ([`Self::discover_by_player`]).
     pub(crate) fn mark_entity_put(
@@ -145,7 +150,26 @@ impl Simulation {
             return false;
         };
         if entity.category() != EntityCategory::Structure {
-            return self.foot_mark_put(stable_id, context.rules, context.registry());
+            return foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                stable_id,
+                context.rules,
+                context.registry(),
+            );
         }
         let Some(put) = begin_building_put(
             &mut self.substrate.entities,
@@ -196,58 +220,116 @@ impl Simulation {
             context,
         )
     }
+}
 
-    /// [`Self::mark_entity_put`] after a height write: SetHeight's Mark(PUT)
-    /// (`0x005F6009`) and a fall's (`0x005F3F58`). A Structure's CellPUT
-    /// discovery is left for the world
-    /// ([`super::leave_player_discovery`], sim-scale deviation): no
-    /// production caller lifts or drops a building, and a building already
-    /// on the map is known to the player its cells showed it to. A body of
-    /// its own rather than a mode of [`Self::mark_entity_put`]: a mode would
-    /// put [`Self::discover_by_player`], which reaches the re-entrant core,
-    /// back in reach of every height write.
-    pub(crate) fn mark_entity_put_leaving_discovery(
-        &mut self,
-        stable_id: u64,
-        context: UninitContext<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return false;
-        };
-        if entity.category() != EntityCategory::Structure {
-            return self.foot_mark_put(stable_id, context.rules, context.registry());
-        }
-        let Some(put) = begin_building_put(
-            &mut self.substrate.entities,
-            context.terrain().or(self.resolved_terrain.as_ref()),
+/// [`Self::mark_entity_put`] after a height write: SetHeight's Mark(PUT)
+/// (`0x005F6009`) and a fall's (`0x005F3F58`). A Structure's CellPUT
+/// discovery is left for the world
+/// ([`super::leave_player_discovery`], sim-scale deviation): no
+/// production caller lifts or drops a building, and a building already
+/// on the map is known to the player its cells showed it to. A body of
+/// its own rather than a mode of [`Self::mark_entity_put`]: a mode would
+/// put [`Self::discover_by_player`], which reaches the re-entrant core,
+/// back in reach of every height write.
+pub(crate) fn mark_entity_put_leaving_discovery(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    stable_id: u64,
+    context: UninitContext<'_>,
+) -> bool {
+    let Some(entity) = substrate.entities.get(stable_id) else {
+        return false;
+    };
+    if entity.category() != EntityCategory::Structure {
+        return foot_mark_put(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            &*structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            power_states,
+            triggers,
             stable_id,
-        ) else {
-            return false;
-        };
-        if let Some(layer) = put.layer {
-            for &(rx, ry) in &put.cells {
-                self.substrate
-                    .occupancy
-                    .add(rx, ry, stable_id, layer, None, put.insertion);
-                super::leave_player_discovery(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate.entities,
-                    &mut self.substrate.discovery_follow_ups,
-                    &self.interner,
-                    &self.session,
-                    &self.fog,
-                    &mut self.houses,
-                    context.terrain().or(self.resolved_terrain.as_ref()),
-                    &mut self.power_states,
-                    &self.trigger_runtime,
-                    stable_id,
-                    (rx, ry),
-                    context.rules(),
-                );
-            }
-        }
-        self.finish_building_put(stable_id, put, context)
+            context.rules,
+            context.registry(),
+        );
     }
+    let Some(put) = begin_building_put(
+        &mut substrate.entities,
+        context.terrain().or(resolved_terrain.as_ref()),
+        stable_id,
+    ) else {
+        return false;
+    };
+    if let Some(layer) = put.layer {
+        for &(rx, ry) in &put.cells {
+            substrate
+                .occupancy
+                .add(rx, ry, stable_id, layer, None, put.insertion);
+            super::leave_player_discovery(
+                object_placement_scope_depth,
+                &mut substrate.entities,
+                &mut substrate.discovery_follow_ups,
+                interner,
+                session,
+                fog,
+                &mut *houses,
+                context.terrain().or(resolved_terrain.as_ref()),
+                &mut *power_states,
+                triggers,
+                stable_id,
+                (rx, ry),
+                context.rules(),
+            );
+        }
+    }
+    finish_building_put(
+        playfield_bounds,
+        &mut substrate.raw_cell_occupation,
+        &mut substrate.hidden_occupation,
+        &mut substrate.entities,
+        &mut substrate.anims,
+        interner,
+        building_upgrade_art_names,
+        session,
+        &mut *lifecycle_test_events,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        &mut *structure_navigation_cells,
+        resolved_terrain.as_ref(),
+        bridge_state,
+        overlay_grid.as_ref(),
+        &mut *smudge_grid_slot,
+        &mut *dirty_cells,
+        stable_id,
+        put,
+        context,
+    )
 }
 
 /// The building transaction's rest after its cells link
@@ -876,117 +958,188 @@ impl Simulation {
     /// Native multi-cell content hooks differ from full teardown Mark:
     /// neither building smudges nor unrelated track reservations are retired.
     /// Residual: hidden-building content callbacks beyond this relayer.
+    #[cfg(test)]
     pub(crate) fn drop_as_bomb(&mut self, stable_id: u64, context: UninitContext<'_>) {
-        let rules = context.rules;
-        use crate::sim::movement::locomotor::MovementLayer;
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return;
-        };
-        let cells = entity_occupancy_cells(entity);
-        let sub_cell = entity.sub_cell();
-        let insertion = CellListInsertion::from_category(entity.category());
-        let old_layer = cell_list_layer_for_entity(entity, self.resolved_terrain.as_ref());
-        let world_z = crate::sim::movement::ground_pose::object_world_z_leptons(
-            entity,
-            self.resolved_terrain.as_ref(),
-        );
-        self.substrate
-            .entities
-            .get_mut(stable_id)
-            .unwrap()
-            .begin_bomb_fall();
-        let foot = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| {
-                matches!(
-                    entity.category(),
-                    EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-                )
-            });
-        if foot {
-            foot_mark_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
-                stable_id,
-                rules,
-                context.registry(),
-            );
-        } else {
-            for &(rx, ry) in &cells {
-                self.substrate.occupancy.remove_on_layer(
-                    rx,
-                    ry,
-                    stable_id,
-                    old_layer.unwrap_or(MovementLayer::Ground),
-                );
-            }
-        }
-        self.substrate.display.remove(stable_id);
-        let entity = self
-            .substrate
-            .entities
-            .get_mut(stable_id)
-            .expect("member remains represented");
-        entity.on_bridge.store(false);
-        entity.position.put_z(world_z);
-        Self::submit_entity_display(
-            &self.interner,
+        drop_as_bomb(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
             &mut self.substrate,
-            &self.resolved_terrain,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            stable_id,
+            context,
+        )
+    }
+}
+
+/// ObjectClass::DropAsBomb5F4160: latch the fall before removing the
+/// old layer, clear OnBridge, then re-enter the ground list. Location,
+/// FallRate, parachute byte and locomotor order remain authoritative.
+/// Native multi-cell content hooks differ from full teardown Mark:
+/// neither building smudges nor unrelated track reservations are retired.
+/// Residual: hidden-building content callbacks beyond this relayer.
+pub(crate) fn drop_as_bomb(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    stable_id: u64,
+    context: UninitContext<'_>,
+) {
+    let rules = context.rules;
+    use crate::sim::movement::locomotor::MovementLayer;
+    let Some(entity) = substrate.entities.get(stable_id) else {
+        return;
+    };
+    let cells = entity_occupancy_cells(entity);
+    let sub_cell = entity.sub_cell();
+    let insertion = CellListInsertion::from_category(entity.category());
+    let old_layer = cell_list_layer_for_entity(entity, resolved_terrain.as_ref());
+    let world_z = crate::sim::movement::ground_pose::object_world_z_leptons(
+        entity,
+        resolved_terrain.as_ref(),
+    );
+    substrate
+        .entities
+        .get_mut(stable_id)
+        .unwrap()
+        .begin_bomb_fall();
+    let foot = substrate.entities.get(stable_id).is_some_and(|entity| {
+        matches!(
+            entity.category(),
+            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+        )
+    });
+    if foot {
+        foot_mark_remove(
+            playfield_bounds,
+            &mut *substrate,
+            interner,
+            &mut *lifecycle_test_events,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            structure_navigation_cells,
+            &mut *resolved_terrain,
+            &mut *overlay_grid,
             stable_id,
             rules,
-            None,
+            context.registry(),
         );
-        if foot {
-            self.foot_mark_put(stable_id, rules, context.registry());
-        } else {
-            for &(rx, ry) in &cells {
-                self.substrate.occupancy.add(
-                    rx,
-                    ry,
-                    stable_id,
-                    MovementLayer::Ground,
-                    sub_cell,
-                    insertion,
-                );
-            }
-        }
-        //5F41D0..5F4218: Foot's active Is_Moving chooses the shared
-        // locomotor occupation release or the owner's raw Location receiver.
-        if let Some(entity) = self.substrate.entities.get(stable_id)
-            && matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            )
-            && entity.locomotor.is_some()
-        {
-            let moving = crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false);
-            let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-            if moving {
-                self.locomotor_mark_all_occupation_bits(stable_id, false, rules.ares_form());
-            } else {
-                Self::object_raw_receiver_at(
-                    &mut self.substrate,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    stable_id,
-                    coord,
-                    false,
-                    rules.ares_form(),
-                );
-            }
+    } else {
+        for &(rx, ry) in &cells {
+            substrate.occupancy.remove_on_layer(
+                rx,
+                ry,
+                stable_id,
+                old_layer.unwrap_or(MovementLayer::Ground),
+            );
         }
     }
+    substrate.display.remove(stable_id);
+    let entity = substrate
+        .entities
+        .get_mut(stable_id)
+        .expect("member remains represented");
+    entity.on_bridge.store(false);
+    entity.position.put_z(world_z);
+    Simulation::submit_entity_display(
+        interner,
+        &mut *substrate,
+        &*resolved_terrain,
+        stable_id,
+        rules,
+        None,
+    );
+    if foot {
+        foot_mark_put(
+            playfield_bounds,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            power_states,
+            triggers,
+            stable_id,
+            rules,
+            context.registry(),
+        );
+    } else {
+        for &(rx, ry) in &cells {
+            substrate.occupancy.add(
+                rx,
+                ry,
+                stable_id,
+                MovementLayer::Ground,
+                sub_cell,
+                insertion,
+            );
+        }
+    }
+    //5F41D0..5F4218: Foot's active Is_Moving chooses the shared
+    // locomotor occupation release or the owner's raw Location receiver.
+    if let Some(entity) = substrate.entities.get(stable_id)
+        && matches!(
+            entity.category(),
+            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+        )
+        && entity.locomotor.is_some()
+    {
+        let moving = crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false);
+        let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        if moving {
+            locomotor_mark_all_occupation_bits(
+                substrate,
+                lifecycle_test_events,
+                &*path_grid_slot,
+                &*resolved_terrain,
+                stable_id,
+                false,
+                rules.ares_form(),
+            );
+        } else {
+            Simulation::object_raw_receiver_at(
+                &mut *substrate,
+                &*path_grid_slot,
+                &*resolved_terrain,
+                stable_id,
+                coord,
+                false,
+                rules.ares_form(),
+            );
+        }
+    }
+}
 
+impl Simulation {
     /// Fixture boundary: puts a fixture object on the map and marks it
     /// (idempotent). Fixtures are constructed in Limbo, which Mark refuses
     /// (`0x005F5854`), so this clears InLimbo first.

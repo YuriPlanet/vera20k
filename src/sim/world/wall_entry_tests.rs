@@ -9,6 +9,7 @@ use super::*;
 #[path = "wall_replacement_retail_tests.rs"]
 mod replacement_retail_tests;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::path_batch::batch_path_searches;
@@ -713,7 +714,27 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
         );
         crate::sim::movement::target_cell_coord(at.0, at.1, Some(&cells))
     };
-    sim.foot_set_location_marked(id, position, rules, Some(registry));
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        id,
+        position,
+        rules,
+        Some(registry),
+    );
     assert_eq!(
         sim.overlay_grid
             .as_ref()

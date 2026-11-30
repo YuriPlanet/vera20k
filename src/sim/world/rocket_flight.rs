@@ -17,7 +17,9 @@ use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::rocket_movement::{self, RocketHost};
 use crate::sim::projectile::ProjectileCoord;
@@ -90,7 +92,22 @@ impl RocketHost for RocketProcessHost<'_> {
     fn set_location(&mut self, coord: [i32; 3]) {
         // A marked rocket takes 0x004DB810's Mark(UP)/Mark(DOWN) pair.
         let [x, y, z] = coord;
-        self.sim.foot_set_location_marked(
+        foot_set_location_marked(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.session,
+            &self.sim.fog,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.houses,
+            &mut self.sim.zone_grid,
+            &mut self.sim.path_grid,
+            &self.sim.structure_navigation_cells,
+            &mut self.sim.resolved_terrain,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.power_states,
+            &self.sim.trigger_runtime,
             self.id,
             DriveCoord { x, y, z },
             self.rules,
@@ -125,8 +142,26 @@ impl RocketHost for RocketProcessHost<'_> {
     }
     fn mark(&mut self, put: bool) {
         if put {
-            self.sim
-                .foot_mark_put(self.id, self.rules, Some(self.rules.overlay_registry()));
+            foot_mark_put(
+                self.sim.playfield_bounds(),
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &self.sim.session,
+                &self.sim.fog,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.houses,
+                &mut self.sim.zone_grid,
+                &mut self.sim.path_grid,
+                &self.sim.structure_navigation_cells,
+                &mut self.sim.resolved_terrain,
+                &mut self.sim.overlay_grid,
+                &mut self.sim.power_states,
+                &self.sim.trigger_runtime,
+                self.id,
+                self.rules,
+                Some(self.rules.overlay_registry()),
+            );
         } else {
             foot_mark_remove(
                 self.sim.playfield_bounds(),

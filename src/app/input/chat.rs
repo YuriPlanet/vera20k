@@ -373,8 +373,13 @@ thread_local! {
 
 /// Android: the message lane's long press opens the chat as Enter does: the
 /// Skirmish target in an offline skirmish (which also cancels a pending spawn
-/// order), the listeners otherwise. Returns whether the edit opened.
-#[cfg(target_os = "android")]
+/// order), the listeners otherwise. The browser's touch HUD opens it the
+/// same way for the line it sends ([`send_line`]). Returns whether the edit
+/// opened.
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 pub(crate) fn open_touch_edit(state: &mut AppState) -> bool {
     if state.match_state.match_presentation.message_list.editing() {
         return false;
@@ -397,10 +402,24 @@ pub(crate) fn open_touch_edit(state: &mut AppState) -> bool {
         &state.persistence,
         target,
     );
+    #[cfg(target_os = "android")]
     if opened {
         TOUCH_OPENED_AT.with(|at| *at.borrow_mut() = Some(crate::util::time::Instant::now()));
     }
     opened
+}
+
+/// The browser touch HUD's chat: a whole line from the page's own text box
+/// (the phone's keyboard and input methods are the page's), sent as Enter
+/// sends the edit.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn send_line(state: &mut AppState, text: &str) {
+    let editing = state.match_state.match_presentation.message_list.editing();
+    if text.trim().is_empty() || (!editing && !open_touch_edit(state)) {
+        return;
+    }
+    commit_text(state, text);
+    apply_input(state, EditKey::Enter);
 }
 
 /// Android: one Backspace in the open chat edit.

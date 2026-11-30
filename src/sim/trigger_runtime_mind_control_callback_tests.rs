@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::sim::components::DriveCoord;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::projectile::{
     ProjectileDetonation, ProjectileDetonationReason, ProjectileTrajectory, ProjectileVelocity,
     ProjectileVisualState,
@@ -276,7 +277,27 @@ fn mind_control_sound_keeps_pre_capture_house_and_original_raw_location() {
         y: 15 * 256 + 173,
         z: 47,
     };
-    sim.foot_set_location_marked(victim, raw, &rules, Some(&overlay));
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        victim,
+        raw,
+        &rules,
+        Some(&overlay),
+    );
     install_event_ingress_map(&mut sim, &rules, MIND_CONTROL_TAG_MAP);
     attach_object_trigger_tag(
         &sim.session,

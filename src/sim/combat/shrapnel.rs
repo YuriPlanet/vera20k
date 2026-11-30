@@ -279,7 +279,21 @@ pub(super) fn emit_projectile_shrapnel(
                 );
             }
             electric_bolt::create(
-                world,
+                &mut world.substrate,
+                &world.interner,
+                &mut world.terrain_objects,
+                &mut world.main_rng,
+                &mut world.native_unique_ids,
+                &mut world.lifecycle_outputs,
+                &mut world.lifecycle_test_events,
+                &mut world.projectiles,
+                &mut world.waves,
+                &world.effect_anims,
+                world.resolved_terrain.as_ref(),
+                &world.shared_cell_dummy,
+                world.smudge_grid.as_ref(),
+                &mut world.alpha_shapes,
+                world.session.binary_frame(),
                 rules,
                 detonation.source_id,
                 target,

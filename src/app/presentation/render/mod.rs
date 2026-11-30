@@ -527,6 +527,12 @@ pub(crate) fn render_game(
     );
     // VERA-only, experimental (docs/zoom-one-pass.md): picture frames of art
     // above 1x stream in at their own resolution while the camera zooms in.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    if let Some(sprites) = presentation.sprite_atlas.as_ref()
+        && let Some(runtime) = state.match_state.sim_runtime.presentation()
+    {
+        warm_factory_products(sprites, runtime.view().simulation());
+    }
     if let Some(sprites) = presentation.sprite_atlas.as_mut() {
         sprites.stream_pictures(device, &state.renderer.gpu.queue, batch, world_camera.zoom);
     }
@@ -1637,6 +1643,31 @@ fn upload_to_gpu(
         crate::app::ui_modules::paint::upload(ui, &mut pool);
     }
     rendered_verdict
+}
+
+/// The browser build's picture budget (`render/sprite_atlas_budget.rs`):
+/// the picture frames of every product a factory has at least three
+/// quarters built stay on their pages, and those off them are read, so the
+/// product draws the moment it leaves the factory. The product is made at
+/// production start and waits in limbo, drawn by nothing, so its frames are
+/// otherwise the first a full budget empties, and a new unit (a Rocketeer)
+/// stays invisible until they are read again. A building's build-up
+/// (`{type}_MAKE`) is warmed with it. Reads the simulation only; a few
+/// factories, each a map lookup or two.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn warm_factory_products(
+    sprites: &crate::render::sprite_atlas::SpriteAtlas,
+    sim: &crate::sim::world::Simulation,
+) {
+    const WARM_FROM: u16 = crate::sim::production::PRODUCTION_STEPS * 3 / 4;
+    for factory in sim.production().factories().iter_insertion_ordered() {
+        let Some(object) = factory.object().filter(|_| factory.progress() >= WARM_FROM) else {
+            continue;
+        };
+        let type_id = sim.interner().resolve(object.type_id);
+        sprites.warm_type(type_id);
+        sprites.warm_type(&smol_str::format_smolstr!("{type_id}_MAKE"));
+    }
 }
 
 #[cfg(all(test, tests_app_presentation_render))]

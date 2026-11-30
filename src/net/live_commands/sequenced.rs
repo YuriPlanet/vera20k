@@ -1541,10 +1541,12 @@ impl SequencedSession {
             let Some(received) = self.entries.remove(&self.next_sequence) else {
                 break;
             };
-            self.contiguous_received_at = Some(
-                self.contiguous_received_at
-                    .map_or(received.received_at, |old| old.max(received.received_at)),
-            );
+            // The latest receipt of the entries consumed so far, which a
+            // frame end or a marker anchors playout to.
+            let received_at = self
+                .contiguous_received_at
+                .map_or(received.received_at, |old| old.max(received.received_at));
+            self.contiguous_received_at = Some(received_at);
             self.next_sequence = self
                 .next_sequence
                 .checked_add(1)
@@ -1658,7 +1660,6 @@ impl SequencedSession {
                             ..Default::default()
                         },
                     ));
-                    let received_at = self.contiguous_received_at.expect("consumed frame end");
                     for trace in &mut self.command_traces {
                         if trace
                             .assigned
@@ -1755,7 +1756,7 @@ impl SequencedSession {
                         // The stopped wall time is absent from the timeline.
                         self.latest_frame_receipt = Some(SequencedTiming {
                             frame,
-                            received_at: self.contiguous_received_at.expect("consumed resume"),
+                            received_at,
                             frames_per_second: self.pace_fps,
                             clock_epoch: epoch,
                             turn_frames: self.playout_turn(),
@@ -1797,7 +1798,7 @@ impl SequencedSession {
                     // Later frames arrive at the new rate from this receipt.
                     self.latest_frame_receipt = Some(SequencedTiming {
                         frame,
-                        received_at: self.contiguous_received_at.expect("consumed rate marker"),
+                        received_at,
                         frames_per_second,
                         clock_epoch: self.pause.epoch,
                         turn_frames: self.playout_turn(),
@@ -1817,8 +1818,8 @@ impl SequencedSession {
                     ..
                 } => {
                     let speed = crate::net::lockstep::game_speed_for_frame_rate(frames_per_second);
-                    let (Some(house), Some(speed)) = (self.houses[usize::from(source)], speed)
-                    else {
+                    let house = self.houses.get(usize::from(source)).copied().flatten();
+                    let (Some(house), Some(speed)) = (house, speed) else {
                         return Err(SequencedError::InvalidTimeline);
                     };
                     if frame.checked_add(1) != Some(self.assembling.frame)
@@ -1852,7 +1853,7 @@ impl SequencedSession {
                     // Later frames arrive at the new rate from this receipt.
                     self.latest_frame_receipt = Some(SequencedTiming {
                         frame,
-                        received_at: self.contiguous_received_at.expect("consumed speed marker"),
+                        received_at,
                         frames_per_second,
                         clock_epoch: self.pause.epoch,
                         turn_frames: self.playout_turn(),

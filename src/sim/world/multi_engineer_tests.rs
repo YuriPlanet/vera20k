@@ -5,6 +5,7 @@
 use super::*;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::mission::MissionId;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::scenario_session::ScenarioGameMode;
 
 /// A retail GAPOWR (Strength 750) owned by the human Americans, with the
@@ -44,7 +45,22 @@ fn enter(sim: &mut Simulation, rules: &RuleSet, building: u64) -> bool {
         .unwrap()
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::Object { id: building }));
-    sim.foot_set_location_marked(
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         engineer,
         DriveCoord {
             x: 10 * 256 + 128,

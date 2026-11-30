@@ -1136,6 +1136,25 @@ impl SpriteAtlas {
         self.entries.get(key)
     }
 
+    /// The browser build's picture budget: `key` is about to be drawn, so a
+    /// picture frame of it not on a page is read by the next frame's hook,
+    /// before it is drawn, as a draw ([`Self::get`]) would ask for it. For
+    /// frames each drawn once, such as a building's build-up, which a read
+    /// at their draw would always miss (`sprite_atlas_budget.rs`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn want(&self, key: &ShpSpriteKey) {
+        self.picture_budget.want(key);
+    }
+
+    /// The browser build's picture budget: every picture frame of key type
+    /// `type_id` is about to be drawn (a factory's product nearly built), so
+    /// those on a page stay there and the rest are read
+    /// (`sprite_atlas_budget.rs`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn warm_type(&self, type_id: &str) {
+        self.picture_budget.warm_type(type_id);
+    }
+
     /// VERA-only, experimental (`docs/zoom-one-pass.md`): whether this
     /// frame's SHP frames are drawn from VERA's HD art pack
     /// (`render::hd_art::ShpHd`): `on` while the battlefield draws zoomed in

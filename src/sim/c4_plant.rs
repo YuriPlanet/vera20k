@@ -95,6 +95,7 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::foot_current_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::projectile::ProjectileCoord;
@@ -500,7 +501,7 @@ impl Simulation {
     ///    (`((Current >> 12) + 1) >> 1 & 7` of `+0x388`, the lepton table
     ///    `0x0089F6D8`), Z unchanged;
     /// 4. Queue_Mission(Move, 0) (vt+0x1E8);
-    /// 5. Mark(DOWN) (vt+0x124(1), [`Self::foot_mark_put`]) when it then
+    /// 5. Mark(DOWN) (vt+0x124(1), [`crate::sim::movement::foot_mark::foot_mark_put`]) when it then
     ///    has no NavCom or its NavCom's cell is Water (`+0xEC == 2`), so
     ///    the next two blasts find it in its cell's list;
     /// 6. the same area damage twice with no source;
@@ -636,7 +637,26 @@ impl Simulation {
             ),
         };
         if marks {
-            self.foot_mark_put(id, rules, registry);
+            foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                registry,
+            );
         }
         for _ in 0..2 {
             let location = foot_current_coordinate(&self.substrate.entities, id)
@@ -649,7 +669,26 @@ impl Simulation {
             .get(id)
             .is_some_and(|infantry| infantry.lifecycle.object_alive());
         if alive {
-            self.foot_mark_put(id, rules, registry);
+            foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                registry,
+            );
         }
         Ok(C4Arrival {
             returns: !alive,

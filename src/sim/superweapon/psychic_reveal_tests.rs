@@ -275,7 +275,31 @@ fn ares_reveal_exclusions_follow_the_admitted_rules_in_network_play() {
         *sim.fog = crate::sim::vision::FogState::new(64, 64);
         let sw_type = sim.interner.get(REVEAL).unwrap();
         let sw = rules.super_weapon(REVEAL).unwrap();
-        super::ares_launch(&mut sim, &rules, owner, sw_type, sw, (7, 29));
+        super::ares_launch(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.super_weapons,
+            &sim.trigger_runtime,
+            &rules,
+            owner,
+            sw_type,
+            sw,
+            (7, 29),
+        );
 
         // With Size=(24,24), (7,29) is one of RevealHelper's excluded cells.
         assert_eq!(

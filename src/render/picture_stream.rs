@@ -974,7 +974,10 @@ impl PagePool {
 }
 
 /// Shelf placement in game pixels on a square page `side` wide: rows left
-/// to right, a new row under the tallest of the last.
+/// to right, a new row under the tallest of the last. Clone lets the
+/// browser picture budget ask whether a tile would fit without placing it
+/// (`sprite_atlas_budget.rs`).
+#[derive(Clone)]
 pub(crate) struct Shelf {
     side: u32,
     x: u32,

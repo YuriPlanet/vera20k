@@ -3,6 +3,7 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_DESCEND, STATE_GROUND};
 use crate::sim::world::Simulation;
 use crate::sim::world::command_schedule::queue_command;
@@ -120,7 +121,27 @@ fn flight(patch: &str, block: Block) -> Option<(Simulation, u64, Option<u32>)> {
                 );
                 coord.x = i32::from(LANDING.0) * 256 + 128;
                 coord.y = i32::from(LANDING.1) * 256 + 128;
-                sim.foot_set_location_marked(soldier, coord, rules, None);
+                foot_set_location_marked(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.houses,
+                    &mut sim.zone_grid,
+                    &mut sim.path_grid,
+                    &sim.structure_navigation_cells,
+                    &mut sim.resolved_terrain,
+                    &mut sim.overlay_grid,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    soldier,
+                    coord,
+                    rules,
+                    None,
+                );
             } else {
                 sim.spawn_object("MTNK", "Americans", LANDING.0, LANDING.1, 0, rules)
                     .unwrap();

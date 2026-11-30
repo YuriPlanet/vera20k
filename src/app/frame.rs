@@ -531,6 +531,8 @@ impl App {
         crate::app::match_runtime::stage_result::poll(state, scenario_now_ms);
         Self::poll_external_launch_progress(&mut state.frontend, &state.match_state);
         Self::poll_spawn_actions(state);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::app::mobile_hud::tick(state);
         // Resume receipts must release only the relay clock hold even while
         // focus or a local modal prevents another simulation transaction.
         state

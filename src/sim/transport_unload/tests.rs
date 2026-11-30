@@ -8,6 +8,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::SpeedCostProfile;
 use crate::sim::command::Command;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::passability::LandType;
@@ -513,8 +514,27 @@ fn vehicle_unload_republishes_threat_and_foot_coefficient_before_movement() {
     let arrival = crate::sim::movement::ground_pose::position_world_coord(
         &fx.sim.substrate.entities.get(transport).unwrap().position,
     );
-    fx.sim
-        .foot_set_location_marked(passenger, arrival, &fx.rules, None);
+    foot_set_location_marked(
+        fx.sim.playfield_bounds(),
+        fx.sim.object_placement_scope_depth(),
+        &mut fx.sim.substrate,
+        &fx.sim.interner,
+        &fx.sim.session,
+        &fx.sim.fog,
+        &mut fx.sim.lifecycle_test_events,
+        &mut fx.sim.houses,
+        &mut fx.sim.zone_grid,
+        &mut fx.sim.path_grid,
+        &fx.sim.structure_navigation_cells,
+        &mut fx.sim.resolved_terrain,
+        &mut fx.sim.overlay_grid,
+        &mut fx.sim.power_states,
+        &fx.sim.trigger_runtime,
+        passenger,
+        arrival,
+        &fx.rules,
+        None,
+    );
     let entity = fx.sim.substrate.entities.get_mut(passenger).unwrap();
     entity
         .navigation

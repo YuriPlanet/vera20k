@@ -1,5 +1,6 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
 pub(crate) mod ime;
+pub(crate) mod mobile_hud;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
 pub(crate) mod sim_worker;

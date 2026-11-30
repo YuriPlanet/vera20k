@@ -851,8 +851,9 @@ pub struct FogState {
     #[serde(default)]
     sensors_by_house: BTreeMap<InternedId, Vec<i16>>,
     /// The cell where each active unit's `SensorsSight=` circle sits, so VERA
-    /// moves and removes it where it is: gamemd re-stamps a unit's circle only
-    /// from PerCell, which a Jumpjet reaches at touchdown alone. The signed
+    /// moves and removes a Jumpjet's where it is (`sim::sensor_lifecycle`):
+    /// gamemd re-stamps a unit's circle only from PerCell, which a Jumpjet
+    /// reaches at touchdown alone. The signed
     /// counters above stay the authority for what a house senses. Saved with
     /// a default so older saves load; not hashed. Drawing never reads it, so
     /// the presentation copy leaves it empty.

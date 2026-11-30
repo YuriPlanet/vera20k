@@ -866,7 +866,31 @@ fn launch(
                 super::nuke::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
             }
             SuperWeaponKind::PsychicReveal => {
-                super::psychic_reveal::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry));
+                super::psychic_reveal::ares_launch(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.discovery_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.houses,
+                    &sim.reveal_viewers,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.native_allocated_cell_cursor,
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &sim.super_weapons,
+                    &sim.trigger_runtime,
+                    rules,
+                    owner,
+                    sw_type_id,
+                    sw,
+                    (rx, ry),
+                );
                 true
             }
             SuperWeaponKind::PsychicDominator => {

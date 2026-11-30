@@ -38,6 +38,7 @@ use crate::sim::ares_tiberium::overlay_chain_reacts;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::light_sources::publish_cell_lighting_levels;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::particles::spawn::maintain_damage_smoke_after_receive;
 use crate::sim::world::damage_consequences::commit_work_pending;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -119,7 +120,24 @@ impl Simulation {
     ) {
         match stage {
             crate::sim::combat::FatalLifecycleStage::MaintainDamageSmoke { state } => {
-                self.maintain_damage_smoke_after_receive(stable_id, state, rules);
+                maintain_damage_smoke_after_receive(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &self.effect_anims,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
+                    stable_id,
+                    state,
+                    rules,
+                );
             }
             crate::sim::combat::FatalLifecycleStage::BeforeBuildingDestruction => {
                 // Building442625..44264C, after Techno701900 has completed
