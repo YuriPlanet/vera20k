@@ -500,6 +500,10 @@ impl RuleSet {
                 .collect::<BTreeMap<_, _>>()
                 .hash(&mut hasher);
         }
+        if self.uses_keep_alive_events && !self.ares {
+            b"builtin-keep-alive-events-v1".hash(&mut hasher);
+            self.hash_keep_alive_types(&mut hasher);
+        }
         if self.ares {
             b"ares-global-controls-v1".hash(&mut hasher);
             self.ares_global_controls.hash(&mut hasher);
@@ -541,16 +545,7 @@ impl RuleSet {
             }
             b"ares-keep-alive-v1".hash(&mut hasher);
             self.hash_superweapon_techno_state(&mut hasher);
-            self.object_list
-                .iter()
-                .map(|object| {
-                    (
-                        (object.category, object.id.to_ascii_uppercase()),
-                        object.keep_alive(),
-                    )
-                })
-                .collect::<BTreeMap<_, _>>()
-                .hash(&mut hasher);
+            self.hash_keep_alive_types(&mut hasher);
             let conversions = self
                 .object_list
                 .iter()
@@ -671,6 +666,25 @@ impl RuleSet {
                 bounty.hash(&mut hasher);
             }
         }
+        // Retained grinder and victim rules drive the built-in reverse-engineering events.
+        let reverse_engineering = self
+            .object_list
+            .iter()
+            .filter_map(|object| {
+                let (reversible, as_type) = object.techno_combat().reverse_engineering();
+                let grinder = object.building_type_ext().reverse_engineers_victims();
+                (grinder || !reversible || as_type.is_some()).then(|| {
+                    (
+                        (object.category, object.id.to_ascii_uppercase()),
+                        (grinder, reversible, as_type),
+                    )
+                })
+            })
+            .collect::<BTreeMap<_, _>>();
+        if !reverse_engineering.is_empty() {
+            b"reverse-engineering-rules-v1".hash(&mut hasher);
+            reverse_engineering.hash(&mut hasher);
+        }
         // Script67 uses TypeExt driver fields in either rules mode. Hash the
         // retained values even if the merged INI contains an invalid override.
         let drivers = self
@@ -752,6 +766,15 @@ impl RuleSet {
                 b"ares-aircraft-crashable-v1".hash(&mut hasher);
                 aircraft_crash_overrides.hash(&mut hasher);
             }
+        }
+        let abductors = self
+            .weapons_iter()
+            .filter(|weapon| weapon.ares_abductor.abductor)
+            .map(|weapon| (weapon.id.to_ascii_uppercase(), &weapon.ares_abductor))
+            .collect::<BTreeMap<_, _>>();
+        if !abductors.is_empty() {
+            b"abductor-weapon-rules-v1".hash(&mut hasher);
+            abductors.hash(&mut hasher);
         }
         // TechnoClass::IronCurtain (hook 0x70E2B0) uses the corresponding
         // authored modifier for either protection kind.
@@ -2042,6 +2065,19 @@ impl RuleSet {
         self.hash_building_body_config(&mut hasher);
         self.hash_building_slot_config(&mut hasher);
         hasher.finish()
+    }
+
+    fn hash_keep_alive_types(&self, hasher: &mut impl Hasher) {
+        self.object_list
+            .iter()
+            .map(|object| {
+                (
+                    (object.category, object.id.to_ascii_uppercase()),
+                    object.keep_alive(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+            .hash(hasher);
     }
 
     fn hash_superweapon_techno_state(&self, hasher: &mut impl Hasher) {

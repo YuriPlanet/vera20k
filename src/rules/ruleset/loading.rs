@@ -1492,6 +1492,12 @@ impl RuleSet {
         country_side_registry: ProjectedCountrySideRegistry,
     ) -> Result<Self, RulesError> {
         let ini = processed.ini();
+        let uses_keep_alive_events = crate::map::events::parse_events(ini).values().any(|event| {
+            event
+                .conditions()
+                .iter()
+                .any(|condition| matches!(condition.kind, 87 | 88))
+        });
         let mut object_list: Vec<ObjectType> = Vec::new();
         let mut object_index: LookupMap<String, TypeHandle> = LookupMap::default();
         let mut object_category_index: CategoryIndex<TypeHandle> = CategoryIndex::default();
@@ -1770,10 +1776,10 @@ impl RuleSet {
             weapon.occupant_anim = state.occupant_anim.map(str::to_owned);
             weapon.open_topped_anim = state.open_topped_anim.map(str::to_owned);
             weapon.attached_particle_system = state.attached_particle_system.map(str::to_owned);
+            weapon.ares_abductor.anim = state.ares_abductor_anim.map(str::to_owned);
             if crate::rules::ares_switch::ares_way() {
                 weapon.ares_visuals.bolt_particle_system = state.ares_bolt_particle_system.clone();
                 weapon.ares_ivan_bomb.warhead = state.ares_ivan_bomb_warhead.clone();
-                weapon.ares_abductor.anim = state.ares_abductor_anim.map(str::to_owned);
                 weapon.ares_cursors = state.ares_cursors;
             }
             // A repeated ID replaces the earlier weapon under its key. The
@@ -2192,6 +2198,7 @@ impl RuleSet {
             animation_sequence_by_handle: Vec::new(),
             unit_shp_read_states: BTreeMap::new(),
             mission_control,
+            uses_keep_alive_events,
             // The boundary-sensitive RulesLayerStack hash.
             source_ini_hash: processed.content_hash(),
         };

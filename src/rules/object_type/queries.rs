@@ -509,6 +509,7 @@ impl ObjectType {
             self.building_type_ext.lightning_rod = ext.lightning_rod;
             self.building_type_ext.lightning_rod_modifier = ext.lightning_rod_modifier;
             self.building_type_ext.tunnel = ext.tunnel;
+            self.building_type_ext.bind_reverse_engineering(ext);
         }
     }
 

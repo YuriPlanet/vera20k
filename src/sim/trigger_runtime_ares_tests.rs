@@ -40,8 +40,15 @@ fn locals(sim: &Simulation, count: u32) -> Vec<bool> {
 /// 0x7032B0), compared by House index.
 #[test]
 fn damage_and_kill_events_compare_the_attacking_house() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for ares in [false, true] {
+        check_damage_and_kill_events(ares);
+    }
+}
+
+fn check_damage_and_kill_events(ares: bool) {
+    let _ares = crate::rules::ares_switch::read_ares_way(ares);
     let (mut sim, rules, overlays, houses) = event_ingress_fixture_with_rules("");
+    assert_eq!(rules.ares(), ares);
     let victim = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (15, 15));
     let attacker = spawn_event_ingress_unit(&mut sim, &rules, houses[1], (17, 15));
     install_event_ingress_map(
@@ -182,6 +189,50 @@ fn house_value_events_resolve_player_slots_and_keep_alive_counts() {
         [houses[0], houses[1]].map(|house| sim.houses[&house].tracking().keep_alive_counts()),
         [(1, 1), (1, 0)]
     );
+}
+
+#[test]
+fn map_ownership_events_read_live_type_and_keep_alive_counts_without_ares() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let player_b = crate::rules::native_processing::HOUSE_TYPE_PLAYER_AT_SELECTORS.start + 1;
+    let map = chained_tag(
+        "Country0",
+        &[
+            "81,2,1,TAGHQ",
+            "82,2,0,TAGHQ",
+            "86,2,0,TAGHQ",
+            "88,0,0",
+            &format!("87,0,{player_b}"),
+            &format!("88,0,{player_b}"),
+        ],
+    );
+    let (mut sim, rules, _, houses) = event_ingress_fixture_with_rules(&format!(
+        "[BuildingTypes]\n1=TAGHQ\n[TAGHQ]\nStrength=1000\n\
+         [InfantryTypes]\n2=KEEPER\n[KEEPER]\nStrength=100\nSpeed=4\nSpeedType=Foot\n\
+         KeepAlive=yes\nInsignificant=yes\nLocomotor={{4A582744-9839-11D1-B709-00A024DDAFD1}}\n{map}",
+    ));
+    assert!(!rules.ares());
+    install_event_ingress_map(&mut sim, &rules, &map);
+    sim.spawn_object_at_height("TAGHQ", "House0", 15, 15, 0, 0, &rules)
+        .unwrap();
+    sim.spawn_object_at_height("KEEPER", "House1", 18, 15, 0, 0, &rules)
+        .unwrap();
+    sim.session
+        .start_slot_houses_mut_for_test()
+        .insert(1, houses[1]);
+    let tag = sim.trigger_runtime.house_tags[&houses[0]][0];
+    sim.dispatch_live_tag_event(
+        tag,
+        TagEventInput {
+            kind: EVENT_ANY,
+            ..Default::default()
+        },
+        &mut Vec::new(),
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    assert_eq!(locals(&sim, 6), [true, false, false, false, false, true]);
 }
 
 /// ClickFire's accepted Launch of a new type raises 77 (named type near a
@@ -422,8 +473,8 @@ fn battery_expiry_places_the_same_house_tag_crate_as_manual_deactivation() {
 /// then 74 (of the abductee's previous House) and 73 on the abductor
 /// (conductAbduction 10054A80).
 #[test]
-fn an_abduction_raises_its_events_on_both_objects() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+fn an_abduction_raises_its_events_on_both_objects_without_ares() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     // The ingress fixture's Houses, with an abductor among its VehicleTypes.
     let mut text = String::from("[Countries]\n");
     for index in 0..8 {
@@ -440,6 +491,7 @@ fn an_abduction_raises_its_events_on_both_objects() {
     );
     let (mut sim, rules, _overlays) =
         crate::sim::world::entry_test_fixture::fixture_with_rules(&text);
+    assert!(!rules.ares());
     let houses: [_; 3] = std::array::from_fn(|index| {
         let house = sim.interner.intern(&format!("House{index}"));
         let country = sim.interner.intern("Country0");

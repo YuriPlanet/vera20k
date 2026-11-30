@@ -3931,6 +3931,39 @@ fn ares_damage_occupants(
     true
 }
 
+/// Ares 3.0p1 BulletClass_Detonate (46920B -> 10054390): a snapped
+/// target calls ConductAbduction 10055730 at 1005447C. Success neuters the
+/// bullet at 10054489 and resumes the extension tail at 10054501.
+fn abductor_detonation(
+    world: &mut Simulation,
+    detonation: &ProjectileDetonation,
+    weapon: Option<&crate::rules::weapon_type::WeaponType>,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(weapon) =
+        weapon.filter(|weapon| weapon.ares_abductor.abductor && !weapon.ares_abductor.temporal)
+    else {
+        return false;
+    };
+    let Some(TargetKind::Entity(target)) = ares_snapped_target(world, detonation) else {
+        return false;
+    };
+    if !world.ares_conduct_abduction(
+        detonation.source_id,
+        target,
+        weapon,
+        rules,
+        registry,
+        effects,
+    ) {
+        return false;
+    }
+    world.projectiles.neuter(detonation.projectile_id);
+    true
+}
+
 /// `BulletClass::DetonateAtCoord @ 0x004690B0` up to its receivers: the
 /// radiation site, then the special-warhead chain or, in its final else, the
 /// shrapnel (`0x00469A51`) and `Apply_area_damage` (`0x00489280`) records,
@@ -3985,8 +4018,12 @@ fn emit_detonation_receivers<'r>(
             });
     }
 
-    // Installed Ares46920B ->100536E0/10052870 runs after radiation,
-    // before the exclusive special/ordinary damage arms (including Damage=0).
+    // Ares 3.0p1 46920B -> 10054390 runs after radiation, before the
+    // exclusive special/ordinary damage arms (including Damage=0).
+    let weapon = detonation
+        .payload
+        .installed_weapon()
+        .and_then(|weapon| world.interner.weapon_type(weapon, rules));
     if rules.ares() {
         let coordinate = ares_warhead_effect_coordinate(world, detonation);
         // 100536E0 raises the ripple first, whatever happens to the target.
@@ -3998,29 +4035,15 @@ fn emit_detonation_receivers<'r>(
             .entities
             .get(detonation.source_id)
             .map(|source| source.owner());
-        let weapon = detonation
-            .payload
-            .installed_weapon()
-            .and_then(|weapon| world.interner.weapon_type(weapon, rules));
-        // The abduction of a snapped bullet whose weapon is not
-        // `Abductor.Temporal` (`sim::abduction`): taken, the bullet is
-        // neutered and the effects below give way to applyPermaMC.
-        let abducted = match (ares_snapped_target(world, detonation), weapon) {
-            (Some(TargetKind::Entity(target)), Some(weapon)) if !weapon.ares_abductor.temporal => {
-                world.ares_conduct_abduction(
-                    detonation.source_id,
-                    target,
-                    weapon,
-                    rules,
-                    overlay_registry,
-                    run.effects(),
-                )
-            }
-            _ => false,
-        };
-        if abducted {
-            world.projectiles.neuter(detonation.projectile_id);
-        } else {
+        // A successful abduction bypasses the remaining pre-damage effects.
+        if !abductor_detonation(
+            world,
+            detonation,
+            weapon,
+            rules,
+            overlay_registry,
+            run.effects(),
+        ) {
             //100536E0 passes the Bullet's WeaponType (+0x130) Damage (+0xA4)
             // to applyIronCurtain, 0 without a WeaponType.
             let weapon_damage = weapon.map_or(0, |weapon| weapon.damage);
@@ -4079,7 +4102,14 @@ fn emit_detonation_receivers<'r>(
         ) {
             return (None, false);
         }
-    } else if warhead
+    } else if !abductor_detonation(
+        world,
+        detonation,
+        weapon,
+        rules,
+        overlay_registry,
+        run.effects(),
+    ) && warhead
         .ares_rules()
         .is_some_and(|ext| ext.duration() != 0 || ext.attach_effect().is_enabled(false))
     {

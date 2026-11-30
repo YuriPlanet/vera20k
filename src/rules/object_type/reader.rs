@@ -594,7 +594,9 @@ impl ObjectType {
             }),
             // TechnoTypeExt +0x304 and +0x46C below are read in every Rules
             // mode for their Ares consumers.
-            ares_immune_to_abduction: section.read_ares_bool("ImmuneToAbduction", false),
+            ares_immune_to_abduction: crate::rules::ares_switch::not_ares_read(|| {
+                section.read_ares_bool("ImmuneToAbduction", false)
+            }),
             ignores_firestorm: section.read_bool("IgnoresFirestorm", false),
             // Ares 3.0p1 `0x1003FC36 -> 0x1003FC47` reads its retained bool
             // (+0x4C4, initially true). The projected section's pass history
@@ -611,11 +613,12 @@ impl ObjectType {
             academy: Default::default(),
             production: Default::default(),
             ares_cursors: Default::default(),
-            keep_alive: if ares_way {
+            // Ares 3.0p1 TechnoTypeExt::LoadFromINIFile 100400DC..100400ED
+            // leaves the nullable pair unchanged for an invalid or absent key.
+            // The built-in map's KeepAlive events consume this without Ares.
+            keep_alive: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_nullable_bool("KeepAlive", None)
-            } else {
-                None
-            },
+            }),
             convert_script: None,
             convert_water: None,
             convert_land: None,

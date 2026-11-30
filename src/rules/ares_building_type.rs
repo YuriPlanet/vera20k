@@ -364,10 +364,7 @@ impl BuildingTypeExtRules {
             self.allowed_occupiers = occupiers;
         }
         self.returnable = section.read_ares_nullable_bool("Returnable", self.returnable);
-        self.residual.reverse_engineers_victims = section.read_ares_bool(
-            "ReverseEngineersVictims",
-            self.residual.reverse_engineers_victims,
-        );
+        self.read_reverse_engineering(section);
         self.message_capture =
             section.read_ares_csf_label("Message.Capture", &self.message_capture);
         self.message_lost = section.read_ares_csf_label("Message.Lost", &self.message_lost);
@@ -569,9 +566,21 @@ impl BuildingTypeExtRules {
         self.residual.secret_lab_generate_on_capture
     }
 
+    /// Ares 3.0p1 BuildingTypeExt::LoadFromINIFile 1000E8C0..1000E8D1,
+    /// TypeExt+124 retains ReverseEngineersVictims (default false).
+    pub(crate) fn read_reverse_engineering(&mut self, section: &IniSection) {
+        self.residual.reverse_engineers_victims = section.read_ares_bool(
+            "ReverseEngineersVictims",
+            self.residual.reverse_engineers_victims,
+        );
+    }
+
+    pub(crate) fn bind_reverse_engineering(&mut self, retained: &Self) {
+        self.residual.reverse_engineers_victims = retained.residual.reverse_engineers_victims;
+    }
+
     /// `ReverseEngineersVictims`: a victim ground here is reverse engineered
-    /// for the grinder's owner (BuildingExt::ExtData::ReverseEngineer, Ares.dll
-    /// 10012E00; `sim::reverse_engineering`).
+    /// for the grinder's owner (Ares 3.0p1 BuildingExt helper 10013390).
     pub(crate) fn reverse_engineers_victims(&self) -> bool {
         self.residual.reverse_engineers_victims
     }

@@ -38,7 +38,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 impl Simulation {
-    /// `conductAbduction` (Ares.dll 10054A80): `owner` takes `target` into its
+    /// `conductAbduction` (Ares 3.0p1 10055730): `owner` takes `target` into its
     /// hold with `weapon`'s `Abductor.*` settings. Refused unless the weapon
     /// is an `Abductor`, the target's type is not `ImmuneToAbduction`, the
     /// weapon's warhead CanAffectHouse it for the owner's house, it is not
@@ -196,7 +196,8 @@ impl Simulation {
         let boarded =
             self.ares_abduct_into_hold(target, owner, size, rider, true, context.reborrow());
         log::info!("ABDUCT {target} into {owner}: {boarded}");
-        // The trigger events after AddPassenger and Undiscover: 72 (abducted
+        // Ares 3.0p1 10055CA1..10055D02, after AddPassenger and Undiscover:
+        // 72 (abducted
         // by House, source the abductor) and 71 on the abductee, then 74
         // (abducts something of House, source its previous owner House) and
         // 73 on the abductor; 71 and 73 only while their object is alive.

@@ -504,13 +504,13 @@ impl crate::sim::world::Simulation {
                 && self.trigger_runtime.object_tag_is_transferable(victim_id);
             if !captor_has_tag {
                 for kind in [7, 48, 29] {
-                    // Ares 3.0 UnitClass_RegisterDestruction_Trigger
-                    // (100506D0, hook 0x744745): with a destroyer, 85
+                    // Ares 3.0p1 UnitClass_RegisterDestruction_Trigger
+                    // (10051380, hook 0x744745): with a destroyer, 85
                     // (destroyed by House) precedes 7, its source the
                     // destroyer's House; no Alive test.
-                    if rules.ares()
-                        && kind == 7
+                    if kind == 7
                         && let KillSource::Techno(Some(destroyer)) = source
+                        && (rules.ares() || self.object_tag_authors_events(victim_id, &[85]))
                     {
                         self.raise_ares_destroyed_by_house(
                             victim_id,
@@ -597,11 +597,11 @@ impl crate::sim::world::Simulation {
                 }
             }
         }
-        // Ares 3.0 TechnoClass_RegisterLoss_Trigger (10050690, hook 0x7032B0):
+        // Ares 3.0p1 TechnoClass_RegisterLoss_Trigger (10051340, hook 0x7032B0):
         // E4 raises 85 with its incoming House after 4 and before the RTTI
         // test below, so for every class, while the object is alive.
-        if context.rules().ares()
-            && let KillSource::House(Some(house)) = source
+        if let KillSource::House(Some(house)) = source
+            && (context.rules().ares() || self.object_tag_authors_events(victim, &[85]))
             && self
                 .substrate
                 .entities
@@ -625,11 +625,11 @@ impl crate::sim::world::Simulation {
         if !entity.lifecycle.object_alive() || entity.category() == EntityCategory::Unit {
             return;
         }
-        // Ares 3.0 TechnoClass_RegisterDestruction_Trigger (10050650, hook
+        // Ares 3.0p1 TechnoClass_RegisterDestruction_Trigger (10051300, hook
         // 0x702DD6): past the RTTI test, E0 raises 85 with the destroyer's
         // House before 7.
-        if context.rules().ares()
-            && let KillSource::Techno(Some(destroyer)) = source
+        if let KillSource::Techno(Some(destroyer)) = source
+            && (context.rules().ares() || self.object_tag_authors_events(victim, &[85]))
         {
             self.raise_ares_destroyed_by_house(victim, destroyer, context.reborrow());
         }

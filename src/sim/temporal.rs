@@ -922,11 +922,10 @@ impl Simulation {
         // attacker's house (FreeSlaves, no supplied house). Its UnInit and
         // owner-change callbacks share this object turn's map inputs.
         self.free_slaves(target, Some(head), None, rules, registry, effects);
-        // Ares TemporalClass_Update_Abductor (100564F0, hook 0x71AAAC): an
-        // `Abductor.Temporal` warp weapon abducts the erased object instead
-        // of announcing, crediting and removing it (to 0x71AAD5).
-        if ares
-            && let Some(weapon) = self.ares_warp_weapon(head, rules)
+        // Ares 3.0p1 TemporalClass_Update_Abductor (100571A0, hook 0x71AAAC):
+        // the authored warp weapon calls 10055730 at 100571DE and resumes at
+        // 71AAD5 when it abducts the target instead of erasing it.
+        if let Some(weapon) = self.ares_warp_weapon(head, rules)
             && weapon.ares_abductor.temporal
             && self.ares_conduct_abduction(head, target, weapon, rules, registry, effects)
         {

@@ -195,6 +195,9 @@ pub(super) trait ObjectHealthHost {
     fn culls(&mut self) -> bool {
         false
     }
+    fn has_authored_damage_events(&self) -> bool {
+        false
+    }
     fn invoke(&mut self, callback: HealthCallback);
 }
 
@@ -389,7 +392,7 @@ pub(super) fn commit(
         host.object()
             .is_some_and(|target| target.lifecycle.object_alive())
     }
-    // Ares 3.0 ObjectClass_ReceiveDamage_Trigger (100505A0, hook 0x5F57B5)
+    // Ares 3.0p1 ObjectClass_ReceiveDamage_Trigger (10051250, hook 0x5F57B5)
     // raises 6 and 44 also without an attacker, then 84 and 83 (attacked or
     // destroyed by House / by anybody) on every hit the object survives so
     // far, each only while it is still alive.
@@ -407,7 +410,7 @@ pub(super) fn commit(
             with_source: true,
         });
     }
-    if ares {
+    if ares || host.has_authored_damage_events() {
         for kind in [84, 83] {
             if !alive(host) {
                 break;

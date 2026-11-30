@@ -115,7 +115,42 @@ fn a_grinder_reverse_engineers_a_vehicle_once_as_its_reversed_type() {
     assert!(eva_lines(&mut sim).is_empty());
 }
 
-/// 10012E00 needs `ReverseEngineersVictims=` and 10022360 `CanBeReversed=`.
+#[test]
+fn grinder_and_house_raise_reverse_engineering_map_events_without_ares() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let (mut sim, rules) = fixture("ReverseEngineersVictims=yes");
+    assert!(!rules.ares());
+    let owner = sim.interner.get("Americans").unwrap();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_country_for_test(Some(owner));
+    let grinder = spawn(&mut sim, &rules, "GRINDER", 14);
+    let victim = spawn(&mut sim, &rules, "TANK", 10);
+    let map = crate::map::map_file::MapFile::from_bytes(
+        b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+          [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n\
+          [Triggers]\nGRIND=Americans,TYPE,Grind,0,1,1,1,0\n\
+          TYPE=Americans,<none>,Type,0,1,1,1,0\nHOUSE=Americans,<none>,House,0,1,1,1,0\n\
+          [Events]\nGRIND=1,79,0,0\nTYPE=1,80,2,0,TANK\nHOUSE=1,78,2,0,HEAVY\n\
+          [Actions]\nGRIND=1,56,0,0,0,0,0,0,A\nTYPE=1,56,0,1,0,0,0,0,A\nHOUSE=1,56,0,2,0,0,0,0,A\n\
+          [Tags]\nATTACHED=2,Grind,GRIND\nOWNER=2,House,HOUSE\n",
+    )
+    .unwrap();
+    sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
+    sim.classify_map_triggers(&rules);
+    sim.attach_object_trigger_tag(grinder, Some("ATTACHED"));
+    sim.raise_house_attacked_tags(owner, &rules, None, &mut FrameEffects::default());
+    assert!(!sim.trigger_local_is_set_for_test(2));
+
+    grind(&mut sim, &rules, victim, grinder);
+    assert!(sim.trigger_local_is_set_for_test(0));
+    assert!(sim.trigger_local_is_set_for_test(1));
+    sim.raise_house_attacked_tags(owner, &rules, None, &mut FrameEffects::default());
+    assert!(sim.trigger_local_is_set_for_test(2));
+}
+
+/// 10013390 needs `ReverseEngineersVictims=` and 10022DE0 `CanBeReversed=`.
 #[test]
 fn a_plain_grinder_or_an_irreversible_victim_records_nothing() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);

@@ -195,8 +195,8 @@ pub struct TrackingFacts {
     storage_capacity: i32,
     /// Ares10021F70 resolves TypeExt.KeepAlive before the original score
     /// exclusions. Retained with the other constructor-bound type facts,
-    /// and set only for facts built from Rules read the Ares way
-    /// (`RuleSet::ares_form`), so the counters need no other answer.
+    /// and set only for facts built from Rules that track KeepAlive
+    /// (`RuleSet::tracks_keep_alive`), so the counters need no other answer.
     keep_alive: bool,
 }
 
@@ -265,7 +265,7 @@ impl TrackingFacts {
             } else {
                 0
             },
-            keep_alive: ares
+            keep_alive: rules.tracks_keep_alive()
                 && ty.keep_alive().unwrap_or(
                     category == EntityCategory::Structure && !ty.insignificant && !ty.dont_score,
                 ),
@@ -702,10 +702,9 @@ impl HouseTracking {
     /// Infantry latches `+0x438`/`+0x439`: `0x004FF81A..0x004FF83B`, `0x004FF636..0x004FF64D`.
     fn track(&mut self, entity: &mut GameEntity, delta: i32) {
         let facts = entity.tracking_facts();
-        // Ares4FF71B/4FF563 ->10021F70 runs before the original early return.
-        // Explicit KeepAlive=yes also counts insignificant/DontScore objects.
-        // Runs in every game: only facts built from Rules read the Ares way
-        // set it ([`TrackingFacts::of`]).
+        // Ares 3.0p1 4FF71B/4FF563 -> 100250A0/100250F0 -> 100229F0
+        // runs before the original early return. Explicit KeepAlive=yes
+        // also counts insignificant/DontScore objects.
         if facts.keep_alive {
             self.keep_alive = self.keep_alive.wrapping_add(delta);
             if entity.category() == EntityCategory::Structure {
@@ -923,7 +922,7 @@ impl HouseTracking {
     }
 
     /// Ares HouseExt+18 and +1C, which trigger events 87 and 88 read
-    /// (TEventExt::HasOccured 1004F7A0).
+    /// (Ares 3.0p1 TEventExt::HasOccured 10050923).
     pub(crate) const fn keep_alive_counts(&self) -> (i32, i32) {
         (self.keep_alive, self.keep_alive_buildings)
     }

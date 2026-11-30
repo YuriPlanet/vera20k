@@ -573,6 +573,30 @@ impl Simulation {
             .contains_key(&TagAttachment::Object(object))
     }
 
+    /// Whether the current attached Tag's live chain authors any of these
+    /// events. This admits built-in event producers without broadcasting an
+    /// additional Tag callback to unrelated stock scenarios.
+    pub(crate) fn object_tag_authors_events(&self, object: u64, kinds: &[i32]) -> bool {
+        let runtime = &self.trigger_runtime;
+        let Some(tag) = runtime
+            .attachments
+            .get(&TagAttachment::Object(object))
+            .and_then(|&id| runtime.tag(id))
+        else {
+            return false;
+        };
+        tag.triggers
+            .iter()
+            .filter_map(|&id| runtime.trigger(id))
+            .filter_map(|trigger| runtime.definitions.trigger_types.get(trigger.type_index))
+            .any(|definition| {
+                definition
+                    .events
+                    .iter()
+                    .any(|event| kinds.contains(&event.condition.kind))
+            })
+    }
+
     /// Object5F5B50 attachment funnel. An absent/null authored reference clears
     /// the current attachment without destroying a zero-reference Tag.
     pub(crate) fn attach_object_trigger_tag(&mut self, object: u64, name: Option<&str>) {

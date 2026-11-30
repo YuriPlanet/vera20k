@@ -210,8 +210,8 @@ pub(crate) fn requirements_met(
     // list (`sim::reverse_engineering`, Overridden) and the HouseExt
     // StolenTech bits (+0x40) Prerequisite.StolenTechs needs (Incomplete).
     let ares = rules.ares_form();
+    let prerequisites = obj.techno_combat().prerequisites();
     if ares {
-        let prerequisites = obj.techno_combat().prerequisites();
         if !prerequisites.admits_theater(sim.session.theater()) {
             return RequirementStatus::Unbuildable;
         }
@@ -222,12 +222,12 @@ pub(crate) fn requirements_met(
         {
             return RequirementStatus::Forbidden;
         }
-        if house.has_ares_reverse_engineered(obj.category, &obj.id) {
-            return RequirementStatus::Overridden;
-        }
-        if !house.has_ares_stolen_techs(prerequisites.required_stolen_techs()) {
-            return RequirementStatus::Incomplete;
-        }
+    }
+    if house.has_ares_reverse_engineered(obj.category, &obj.id) {
+        return RequirementStatus::Overridden;
+    }
+    if ares && !house.has_ares_stolen_techs(prerequisites.required_stolen_techs()) {
+        return RequirementStatus::Incomplete;
     }
     if override_on_map || crate::sim::secret_lab::house_grants(sim, rules, house, obj) {
         return RequirementStatus::Overridden;

@@ -238,6 +238,11 @@ impl RulesPassProcessor {
                     self.family_mut(RulesTypeFamily::Weapon)[index]
                         .weapon
                         .ares_ivan_bomb_warhead = warhead;
+                }
+                // 3.0p1 WeaponTypeExt::LoadFromINIFile 100564FB..1005650C:
+                // Abductor.Anim is a Find-only AnimType pointer.
+                {
+                    let _built_in = crate::rules::ares_switch::not_ares_reads();
                     let current = Some(
                         self.families[&RulesTypeFamily::Weapon][index]
                             .weapon
@@ -256,6 +261,8 @@ impl RulesPassProcessor {
                     self.family_mut(RulesTypeFamily::Weapon)[index]
                         .weapon
                         .ares_abductor_anim = anim;
+                }
+                if ares_way {
                     read_member(&mut self.families, RulesTypeFamily::Weapon, index)
                         .weapon
                         .ares_cursors

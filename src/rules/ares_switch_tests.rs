@@ -119,8 +119,7 @@ fn a_maps_phobos_key_turns_phobos_on() {
     assert_eq!(power.power_surplus(&shared), 0);
 }
 
-/// A map's `ImmuneToAbduction=` (Ares' TechnoTypeExt reader alone reads it,
-/// in a game read either way) turns Ares on, and with it Ares' Cloakable
+/// A map's Ares-only `WaterImage=` turns Ares on, and with it Ares' Cloakable
 /// building (BuildingClass_Init_Cloakable, 1005C4F0, hook 0x442CE0): the
 /// building's AI visit runs its cloak producer. The stock `Cloakable=` alone
 /// leaves both off, as gamemd ignores it on a building.
@@ -152,7 +151,7 @@ fn a_maps_ares_key_turns_ares_on() {
     let ares = skirmish(
         &mut owner,
         None,
-        &IniFile::from_str("[GAPOWR]\nCloakable=yes\n[HTNK]\nImmuneToAbduction=yes\n"),
+        &IniFile::from_str("[GAPOWR]\nCloakable=yes\n[ROBO]\nWaterImage=mtnk\n"),
     );
     assert!(ares.ares());
     assert!(cloaks(&ares));
@@ -165,7 +164,7 @@ fn the_ares_setting_off_keeps_a_maps_ares_key_off() {
     let Some((_, assets)) = retail_assets() else {
         return;
     };
-    let map = IniFile::from_str("[HTNK]\nImmuneToAbduction=yes\n");
+    let map = IniFile::from_str("[ROBO]\nWaterImage=mtnk\n");
     let mut owner = installed(&assets).with_ares_keys_off(true);
     assert!(!skirmish(&mut owner, None, &map).ares());
 }

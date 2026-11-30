@@ -33,8 +33,7 @@ fn keep_alive_physical_reader_matches_executed_nullable_histories() {
                 IniFile::from_str(step["physical_ini"].as_str().unwrap()),
             );
             let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
-            let expected = (rules.ares_form() && step["after"]["is_set"] == 1)
-                .then(|| step["after"]["value"] == 1);
+            let expected = (step["after"]["is_set"] == 1).then(|| step["after"]["value"] == 1);
             assert_eq!(
                 rules.object("CONTROL").unwrap().keep_alive(),
                 expected,
@@ -198,14 +197,8 @@ fn keep_alive_retains_nullable_input_through_rules_registry_save() {
     let yes = resume(Some("yes"));
     let no = resume(Some("none"));
     assert_eq!(absent.object("CONTROL").unwrap().keep_alive(), None);
-    assert_eq!(
-        yes.object("CONTROL").unwrap().keep_alive(),
-        yes.ares_form().then_some(true)
-    );
-    assert_eq!(
-        no.object("CONTROL").unwrap().keep_alive(),
-        no.ares_form().then_some(false)
-    );
+    assert_eq!(yes.object("CONTROL").unwrap().keep_alive(), Some(true));
+    assert_eq!(no.object("CONTROL").unwrap().keep_alive(), Some(false));
     assert_eq!(
         yes.simulation_config_hash() != no.simulation_config_hash(),
         yes.ares_form(),

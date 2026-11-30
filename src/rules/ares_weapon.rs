@@ -149,9 +149,9 @@ impl AresIvanBomb {
 }
 
 /// Ares WeaponTypeExt abduction (#680 Chrono Prison; ExtData +0xB0..+0xC4,
-/// constructor 100548B0), consumed by `conductAbduction` (Ares.dll 10054A80,
-/// `sim::abduction`). `Abductor.Anim` resolves in the ordered processor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// constructor 100548B0), consumed by Ares 3.0p1 `conductAbduction` (10055730, `sim::abduction`).
+/// `Abductor.Anim` resolves in the ordered processor.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AresAbductor {
     /// `Abductor` (+0xB0): the weapon puts an eligible target into its
     /// firer's passenger hold instead of hitting it.
@@ -183,9 +183,9 @@ impl AresAbductor {
         anim: None,
     };
 
-    /// LoadFromINIFile 10055520's reads of these keys, in its order.
+    /// Ares 3.0p1 LoadFromINIFile 1005648D..100564F6, in read order.
     pub(crate) fn read(section: &IniSection) -> Self {
-        let _ares = crate::rules::ares_switch::ares_reads();
+        let _built_in = crate::rules::ares_switch::not_ares_reads();
         let mut abductor = Self::CONSTRUCTED;
         abductor.abductor = section.read_ares_bool("Abductor", abductor.abductor);
         abductor.change_owner =

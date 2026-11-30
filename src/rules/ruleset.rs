@@ -1186,6 +1186,9 @@ pub struct RuleSet {
     /// Per-mission behaviour table parsed from the `[<MissionName>]` sections
     /// (Rate/AARate + NoThreat/Zombie/Recruitable/Paralyzed/Retaliate/Scatter).
     pub mission_control: MissionControl,
+    /// Whether authored events 87/88 read the House KeepAlive counters.
+    /// Derived from the scenario's processed INI before any object spawns.
+    uses_keep_alive_events: bool,
     /// Deterministic hash of the processed source INI (RULESMD, optional
     /// LANGRULE, selected mode, then the map's rules-shaped pass) this RuleSet
     /// was built from. Unlike a

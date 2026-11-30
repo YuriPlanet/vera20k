@@ -1038,11 +1038,7 @@ impl AresTechnoTypeRules {
                 .map(|num| num.min(INITIAL_PAYLOAD_NUM_LIMIT))
                 .collect();
         }
-        residual.can_be_reversed =
-            section.read_ares_bool("CanBeReversed", residual.can_be_reversed);
-        if let Some(reversed_as) = resolve_techno("ReversedAs") {
-            residual.reversed_as = reversed_as;
-        }
+        self.read_reverse_engineering(section, &mut resolve_techno);
         // #1208, read after RadarJamRadius.
         self.movement.passenger_turret =
             section.read_ares_bool("PassengerTurret", self.movement.passenger_turret);
@@ -1337,6 +1333,21 @@ impl AresTechnoTypeRules {
 
     pub(crate) fn tiberium(&self) -> &crate::rules::ares_tiberium::TiberiumTechnoRules {
         &self.tiberium
+    }
+
+    /// Ares 3.0p1 TechnoTypeExt::LoadFromINIFile 1003F4BB..1003F4E2
+    /// reads CanBeReversed (default true), then ReversedAs (Find, default null).
+    pub(crate) fn read_reverse_engineering(
+        &mut self,
+        section: &IniSection,
+        resolve_techno: impl FnOnce(&str) -> ResolvedTechno,
+    ) {
+        let residual = &mut self.residual;
+        residual.can_be_reversed =
+            section.read_ares_bool("CanBeReversed", residual.can_be_reversed);
+        if let Some(reversed_as) = resolve_techno("ReversedAs") {
+            residual.reversed_as = reversed_as;
+        }
     }
 
     /// `CanBeReversed` and `ReversedAs`: whether a victim of this type is

@@ -283,6 +283,9 @@ impl RulesPassProcessor {
                     let _builtin = crate::rules::ares_switch::not_ares_reads();
                     retained.read_manual_passenger_controls(raw);
                     retained.read_berserk_immunity(raw);
+                    retained.read_reverse_engineering(raw, |key| {
+                        self.resolve_existing_techno_type_from(raw, key)
+                    });
                     retained.read_hunter_seeker_overrides(raw);
                     retained.read_weapon_ammo(raw);
                     retained.read_fake_of(|key| self.resolve_existing_techno_type_from(raw, key));
@@ -561,6 +564,7 @@ impl RulesPassProcessor {
                             let _builtin = crate::rules::ares_switch::not_ares_reads();
                             ext.read_firestorm_wall(raw);
                             ext.read_lightning_rod(raw);
+                            ext.read_reverse_engineering(raw);
                         }
                         let member = read_member(&mut self.families, family, index);
                         // ReadINI460F50..460F9C: exact Rules key, ReadCoord529CA0,

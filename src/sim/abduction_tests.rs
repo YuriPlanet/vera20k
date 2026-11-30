@@ -97,9 +97,10 @@ fn carried(sim: &Simulation, carrier: u64) -> Vec<u64> {
 /// target at or below `AbductBelowPercent` into the firer's hold and deals
 /// it nothing; one above it takes the hit.
 #[test]
-fn an_abductor_shot_takes_a_weakened_target_into_its_hold() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+fn a_built_in_abductor_shot_takes_a_weakened_target_into_its_hold() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let rules = rules();
+    assert!(!rules.ares());
     let (mut sim, grid) = arena(&rules);
     let catcher = spawn(&mut sim, &rules, "CATCHER", "Russians", 10, 10);
     let target = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);

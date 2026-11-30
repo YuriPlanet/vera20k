@@ -881,6 +881,12 @@ impl RuleSet {
         self.reads_ares_way
     }
 
+    /// Map events 87 and 88 observe the same KeepAlive registration counts as
+    /// Ares. Stock victory and defeat retain their original rules.
+    pub(crate) fn tracks_keep_alive(&self) -> bool {
+        self.ares_form() || self.uses_keep_alive_events
+    }
+
     /// The House ledger is shared by a full Ares game and a stock-way game
     /// with an explicit `Refinery.UseStorage=yes` building.
     pub fn tiberium_storage_enabled(&self) -> bool {

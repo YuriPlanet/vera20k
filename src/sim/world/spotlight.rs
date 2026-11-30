@@ -753,10 +753,10 @@ impl Simulation {
                     None,
                     context.reborrow(),
                 );
-                // Ares 3.0 BuildingLightClass_Update_Trigger (10050550, hook
+                // Ares 3.0p1 BuildingLightClass_Update_Trigger (10051200, hook
                 // 0x4368C9): then 66 (in spotlight) on the same object while
                 // it is alive.
-                if rules.ares()
+                if (rules.ares() || self.object_tag_authors_events(parent_id, &[66]))
                     && self
                         .substrate
                         .entities
