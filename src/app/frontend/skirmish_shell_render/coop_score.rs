@@ -31,7 +31,14 @@ pub(crate) fn render_coop_score(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<bool> {
-    if frontend.skirmish_shell_chrome.is_none() {
+    // The match dropped this art when it started; nothing before BC6 need
+    // have built it again.
+    if !crate::app::App::ensure_skirmish_shell_chrome(
+        renderer,
+        frontend,
+        process_assets,
+        &persistence.options_profile,
+    ) {
         return Ok(false);
     }
     let Some(view) = crate::app::cooperative_round::view(frontend, match_state, process_assets)
