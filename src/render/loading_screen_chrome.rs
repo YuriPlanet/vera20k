@@ -292,15 +292,28 @@ pub struct LoadingScreenAtlas {
     pub solid_texel: LoadingScreenEntry,
 }
 
-/// Row insignia file selected for a loading row. A Country row with retained
-/// Ares state answers from its own `File.Flag` through `Game_GetFlagSurface @
-/// 0x1001DCE0` (patch site `0x4E3562`); every other selection keeps the stock
-/// chain name from `0x00844AE8..0x00844B14`.
-fn side_icon_name<'a>(
+fn participant_icon_label(
+    assets: &AssetManager,
+    rendered: &mut Vec<ChromePiece>,
     variant: Option<LoadingArtVariant>,
-    country_file: Option<&'a str>,
-) -> Option<&'a str> {
-    country_file.or_else(|| variant.map(LoadingArtVariant::side_icon_pcx))
+    country_file: Option<&str>,
+) -> Option<String> {
+    use crate::render::chrome_atlas::CountryFlag;
+
+    let flag = country_file.map(CountryFlag::Retained).or_else(|| {
+        variant.map(|variant| CountryFlag::Stock(variant.side_icon_pcx()))
+    })?;
+    flag.bind(|name| {
+        let label = name.to_ascii_lowercase();
+        if rendered.iter().any(|entry| entry.label == label) {
+            Some(label)
+        } else {
+            let entry = pcx_piece(assets, name, true)?;
+            let label = entry.label.clone();
+            rendered.push(entry);
+            Some(label)
+        }
+    })
 }
 
 /// Resolve the one background layer before atlas packing. Explicit Country
@@ -412,18 +425,12 @@ pub fn build_loading_screen_atlas_with_composition<'a>(
             rendered.push(entry);
             label
         };
-        let icon_label = side_icon_name(participant.variant, participant.side_icon.as_deref())
-            .and_then(|name| {
-                let label = name.to_ascii_lowercase();
-                if rendered.iter().any(|entry| entry.label == label) {
-                    Some(label)
-                } else {
-                    let entry = pcx_piece(assets, name, true)?;
-                    let label = entry.label.clone();
-                    rendered.push(entry);
-                    Some(label)
-                }
-            });
+        let icon_label = participant_icon_label(
+            assets,
+            &mut rendered,
+            participant.variant,
+            participant.side_icon.as_deref(),
+        );
         participant_labels.push((frame_label, icon_label));
     }
 
@@ -687,6 +694,46 @@ mod tests {
         file: &str,
     ) -> Option<crate::render::chrome_atlas::ChromePiece> {
         crate::render::chrome_atlas::pcx_piece(assets, file, true)
+    }
+
+    #[test]
+    fn loading_country_flag_uses_rani_for_missing_and_corrupt_art() {
+        use super::participant_icon_label;
+        use crate::assets::asset_manager::test_support::{TestDirectory, audio_test_install};
+        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+        use crate::assets::pcx_file::encode_direct_rgb;
+
+        let install = audio_test_install("loading-country-rani");
+        let addon = TestDirectory::new("loading-country-flag");
+        let rani = encode_direct_rgb(1, 1, &[32, 64, 96]).unwrap();
+        let custom = encode_direct_rgb(1, 1, &[255, 0, 0]).unwrap();
+        install.write_mix("language.mix", "rani.pcx", &rani);
+        addon.write_mix("expandmd01.mix", "flag.pcx", &custom);
+        std::fs::write(addon.path().join("badflag.pcx"), b"broken PCX").unwrap();
+        let assets = AssetManager::with_mod(
+            install.path(),
+            Some(addon.path()),
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let mut rendered = Vec::new();
+        for (requested, expected) in [
+            ("flag.pcx", "flag.pcx"),
+            ("missing.pcx", "rani.pcx"),
+            ("badflag.pcx", "rani.pcx"),
+            ("rani.pcx", "rani.pcx"),
+        ] {
+            assert_eq!(
+                participant_icon_label(&assets, &mut rendered, None, Some(requested)).as_deref(),
+                Some(expected),
+                "{requested}"
+            );
+        }
+        assert_eq!(
+            participant_icon_label(&assets, &mut rendered, Some(LoadingArtVariant::Americans), None),
+            None
+        );
+        assert_eq!(rendered.len(), 2);
     }
 
     #[test]

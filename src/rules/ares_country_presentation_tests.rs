@@ -152,3 +152,21 @@ fn ares_custom_country_insignia_replaces_the_stock_loading_chain() {
     );
     assert_eq!(rules.country_insignia_pcx(9).as_deref(), Some("yrii.pcx"));
 }
+
+#[test]
+fn builtin_country_flag_works_without_ares() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = processed(&format!(
+        "{COUNTRIES}[Custom]\nFile.Flag=Custom.PCX\n[Americans]\nFile.Flag=<none>\n"
+    ));
+    assert!(!rules.ares());
+    assert_eq!(
+        rules.country_flag_surface("Custom").as_deref(),
+        Some("custom.pcx")
+    );
+    assert_eq!(
+        rules.country_flag_surface("Americans").as_deref(),
+        Some("rani.pcx")
+    );
+    assert_eq!(rules.country_flag_surface("Alliance"), None);
+}

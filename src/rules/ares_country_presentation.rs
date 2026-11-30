@@ -87,16 +87,15 @@ impl AresCountryPresentation {
     /// - `MenuText.Status` (CSF label `0x10076510`): the first 31 bytes;
     ///   `none` is an ordinary label.
     ///
-    /// RESIDUAL: native also clears `File.Flag` and the observer files when
-    /// the named PCX/SHP fails to load (`0x1001C7CA..0x1001C7E5`,
-    /// `0x1001B9DA..0x1001B9F3`). VERA keeps the name; see the docs page's
-    /// missing-file residual.
+    /// The `File.Flag` renderer handles a failed asset bind (P1
+    /// `0x1001CD6A..0x1001CD85`) like a cleared file. Observer asset
+    /// availability is resolved separately.
     pub(crate) fn read_primary(&mut self, section: &crate::rules::ini_parser::IniSection) {
         let _ares = crate::rules::ares_switch::ares_reads();
         use crate::rules::ini_parser::is_native_none_type_name;
         use crate::rules::ini_value::truncate_native_bytes;
-        if let Some(flag) = section.read_ares_pcx_filename("File.Flag") {
-            self.flag = (!is_native_none_type_name(&flag)).then_some(flag);
+        if let Some(flag) = Self::read_flag(section) {
+            self.flag = flag;
         }
         for (key, target) in [
             ("File.ObserverFlag", &mut self.observer_flag),
@@ -115,6 +114,16 @@ impl AresCountryPresentation {
             "File.ObserverFlagAltPalette",
             self.observer_flag_alt_palette,
         );
+    }
+
+    /// Ares 3.0p1 `0x1001CD33..0x1001CD65`: an absent or empty read
+    /// retains the previous name; `none` and `<none>` clear it.
+    pub(crate) fn read_flag(
+        section: &crate::rules::ini_parser::IniSection,
+    ) -> Option<Option<String>> {
+        section.read_ares_pcx_filename("File.Flag").map(|flag| {
+            (!crate::rules::ini_parser::is_native_none_type_name(&flag)).then_some(flag)
+        })
     }
 
     /// Common block `0x1001C69C..0x1001C6D9`, after the parent copy:

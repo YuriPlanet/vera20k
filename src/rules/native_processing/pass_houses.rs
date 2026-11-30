@@ -15,7 +15,7 @@ use crate::rules::superweapon_type::DeliveryOwner;
 use crate::rules::superweapon_type::DeliveryType;
 
 impl RulesPassProcessor {
-    pub(super) fn process_house_family(&mut self, pass: &IniFile, _primary_rules: bool) {
+    pub(super) fn process_house_family(&mut self, pass: &IniFile, primary_rules: bool) {
         let ares_way = crate::rules::ares_switch::ares_way();
         // Process668BFE calls Colors66D3A0 before Country allocation668CD1
         // and this first ReadTypeData679A2D loop. Use only names registered
@@ -72,24 +72,46 @@ impl RulesPassProcessor {
             // Ares1001D110 ->1001C530. Do not put this suffix inside the
             // original section-admission branch or use final merged text.
             if ares_way {
-                self.process_ares_country(index, pass, _primary_rules);
+                self.process_ares_country(index, pass, primary_rules);
             } else {
                 // Script67 also uses this explicit override in stock-way rules.
                 let _builtin = crate::rules::ares_switch::not_ares_reads();
                 let country = &self.families[&RulesTypeFamily::Country][index];
                 let section = pass.section(&country.native_stored_id);
+                // P1 0x1001CD33 reads File.Flag only for the primary Rules
+                // object. The one-shot parent copy follows the primary reads.
+                if primary_rules
+                    && let Some(flag) = section.and_then(
+                        crate::rules::ares_country_presentation::AresCountryPresentation::read_flag,
+                    )
+                {
+                    self.family_mut(RulesTypeFamily::Country)[index]
+                        .country_veterancy
+                        .builtin_flag = Some(flag.unwrap_or_else(|| {
+                        crate::rules::ruleset::STOCK_UNKNOWN_INSIGNIA.to_owned()
+                    }));
+                }
                 if let Some(parent) = self.country_extension_parent(index) {
                     if let Some(parent) = parent {
-                        let inherited = self.families[&RulesTypeFamily::Country][parent]
-                            .country_veterancy
-                            .ares
-                            .paradrop
-                            .clone();
-                        self.family_mut(RulesTypeFamily::Country)[index]
-                            .country_veterancy
-                            .ares
-                            .paradrop
-                            .inherit_from(&inherited);
+                        let countries = &self.families[&RulesTypeFamily::Country];
+                        let parent = &countries[parent];
+                        let inherited = parent.country_veterancy.ares.paradrop.clone();
+                        let flag = parent.country_veterancy.builtin_flag.clone().or_else(|| {
+                            countries[index].country_veterancy.builtin_flag.as_ref()?;
+                            Some(
+                                crate::rules::country_loading::stock_country_by_id(
+                                    &parent.native_stored_id,
+                                )
+                                .map_or(crate::rules::ruleset::STOCK_UNKNOWN_INSIGNIA, |row| {
+                                    row.presentation()[0]
+                                })
+                                .to_owned(),
+                            )
+                        });
+                        let current = &mut self.family_mut(RulesTypeFamily::Country)[index]
+                            .country_veterancy;
+                        current.ares.paradrop.inherit_from(&inherited);
+                        current.builtin_flag = flag;
                     }
                     self.family_mut(RulesTypeFamily::Country)[index]
                         .country_veterancy

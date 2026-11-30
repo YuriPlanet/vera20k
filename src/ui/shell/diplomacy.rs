@@ -230,7 +230,7 @@ impl DiplomacyAlliesBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiplomacyRow {
     /// The 0x004E3560 insignia PCX, when the house type has one.
-    pub insignia: Option<String>,
+    pub insignia: Option<crate::render::chrome_atlas::CountryFlag<String>>,
     /// House UI name (House+0x1602A).
     pub name: String,
     /// Name and kills text colour (0x498).

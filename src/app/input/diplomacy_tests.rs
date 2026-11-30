@@ -251,7 +251,14 @@ fn rows_swap_the_local_player_into_row_zero_and_skip_non_multiplay_houses() {
         let local = if ares_way { "rusi.pcx" } else { "frai.pcx" };
         let insignia: Vec<_> = resolved.rows[..3]
             .iter()
-            .map(|row| row.as_ref().unwrap().insignia.as_deref())
+            .map(|row| {
+                use crate::render::chrome_atlas::CountryFlag;
+                match row.as_ref().unwrap().insignia.as_ref() {
+                    Some(CountryFlag::Retained(file)) => Some(file.as_str()),
+                    Some(CountryFlag::Stock(file)) => Some(*file),
+                    None => None,
+                }
+            })
             .collect();
         assert_eq!(insignia, [Some(local), Some("japi.pcx"), Some("usai.pcx")]);
         assert!(resolved.rows[0].as_ref().unwrap().allies.is_none());

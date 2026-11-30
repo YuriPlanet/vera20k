@@ -1184,15 +1184,10 @@ impl ProcessAssets {
 
     /// `Game_GetFlagSurface @ 0x1001DCE0` country insignia by HouseType index,
     /// for lobby/diplomacy rows that resolve before a match Rules projection
-    /// exists. `None` unless Ares.dll is loaded (the game is read the Ares
-    /// way).
+    /// exists.
     pub(crate) fn country_flag_surface(&self, index: u16) -> Option<String> {
         let rules = self.native_rules.as_ref()?;
-        if rules.reads_ares_way() {
-            rules.country_flag_surface(index).map(str::to_owned)
-        } else {
-            None
-        }
+        rules.country_flag_surface(index).map(str::to_owned)
     }
 
     pub(crate) fn project_multiplayer_countries(

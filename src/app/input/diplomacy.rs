@@ -225,15 +225,17 @@ pub(crate) fn resolve_rows(
             } else {
                 sources.text_rgb(sim, house)
             };
+            use crate::render::chrome_atlas::CountryFlag;
             let insignia = if is_observer {
                 crate::app::frontend::skirmish_shell_render::flag_pcx_for_side_item_data(-3)
-                    .map(str::to_owned)
+                    .map(CountryFlag::Stock)
             } else {
                 state
                     .country()
                     .and_then(|country| {
                         rules.country_flag_surface(sim.interner().resolve(country))
                     })
+                    .map(CountryFlag::Retained)
                     .or_else(|| {
                         state
                             .country()
@@ -245,7 +247,7 @@ pub(crate) fn resolve_rows(
                                     i32::from(index.0),
                                 )
                             })
-                            .map(str::to_owned)
+                            .map(CountryFlag::Stock)
                     })
             };
             Some(DiplomacyRow {

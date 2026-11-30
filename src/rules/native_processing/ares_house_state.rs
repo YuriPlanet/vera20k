@@ -37,6 +37,10 @@ pub(crate) struct CountryVeterancyState {
     pub(super) aircraft: Vec<String>,
     /// Stock-way reads retain the country settings required by built-in behavior.
     pub(super) ares: AresCountryState,
+    /// Stock-way `File.Flag` response, including RANI for explicit none.
+    /// Presentation fields do not affect the sim CRC.
+    #[serde(default)]
+    pub(super) builtin_flag: Option<String>,
 }
 
 // A stock game with no authored extension payload folds the three lists alone.
@@ -624,6 +628,17 @@ impl CountryVeterancyState {
         &self,
     ) -> &crate::rules::ares_country_presentation::AresCountryPresentation {
         &self.ares.presentation
+    }
+
+    pub(crate) fn flag_surface(&self, ares_way: bool) -> Option<&str> {
+        if ares_way {
+            Some(
+                self.ares.presentation.flag.as_deref()
+                    .unwrap_or(crate::rules::ruleset::STOCK_UNKNOWN_INSIGNIA),
+            )
+        } else {
+            self.builtin_flag.as_deref()
+        }
     }
 
     /// The country's own `AI.PowerPlants=` list.

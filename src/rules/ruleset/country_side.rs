@@ -7,7 +7,7 @@ use crate::rules::warhead_type::WarheadType;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 use super::{
-    CountryDifficultyBiases, CountryIdx, CountryRules, RuleSet, STOCK_UNKNOWN_INSIGNIA, SideIdx,
+    CountryDifficultyBiases, CountryIdx, CountryRules, RuleSet, SideIdx,
 };
 
 impl RuleSet {
@@ -43,23 +43,13 @@ impl RuleSet {
         }
     }
 
-    /// The insignia surface a Country selection draws, as `Game_GetFlagSurface
-    /// @ 0x1001DCE0` (Ares patch site `0x4E3562`, 5 bytes) answers it: the
-    /// country's own `File.Flag`, or the stock `rani.pcx` branch at `0x4E3567`
-    /// when that file is cleared. `None` in a stock game, where each shell
-    /// keeps its fixed country table.
+    /// Candidate for Ares 3.0p1 `Game_GetFlagSurface` (`0x4E3562` →
+    /// `0x1001E5B0`). An unconfigured stock-way country uses the stock table.
     pub fn country_flag_surface(&self, id: &str) -> Option<String> {
-        if self.ares {
-            self.country_rules(id).map(|country| {
-                country
-                    .presentation
-                    .flag
-                    .clone()
-                    .unwrap_or_else(|| STOCK_UNKNOWN_INSIGNIA.to_owned())
-            })
-        } else {
-            None
-        }
+        self.country_rules(id)?
+            .veteran_types
+            .flag_surface(self.ares)
+            .map(str::to_owned)
     }
 
     /// `Game_GetFlagSurface @ 0x1001DCE0` for a HouseType country index. An

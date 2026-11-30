@@ -763,7 +763,7 @@ impl SetupTrackbar {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SetupRowIcon {
-    pub(crate) country: Option<String>,
+    pub(crate) country: Option<crate::render::chrome_atlas::CountryFlag<String>>,
     pub(crate) host: bool,
     pub(crate) accepted: bool,
     /// VERA's online room: the player's badge

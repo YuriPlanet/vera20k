@@ -3562,12 +3562,9 @@ pub(super) fn loading_art_variant_from_launch_country(
     })
 }
 
-/// `Game_GetFlagSurface @ 0x1001DCE0` (Ares patch site `0x4E3562`, 5 bytes)
-/// answers each loading row's insignia from that row's own HouseType index, so
-/// an added Country draws its `File.Flag` where the stock chain at `0x4E3579`
-/// has no entry. An observer row is not a Country index and keeps the stock
-/// `-3` insignia; a game without Ares (`RuleSet::ares`) answers `None` and
-/// keeps the table.
+/// Ares 3.0p1 `Game_GetFlagSurface` (hook `0x4E3562`) answers from
+/// the HouseType index. Observer and unconfigured stock rows keep the stock
+/// table. The loading atlas checks that the candidate PCX decodes.
 fn loading_row_insignia(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     variant: Option<LoadingArtVariant>,

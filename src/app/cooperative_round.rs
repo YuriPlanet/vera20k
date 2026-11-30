@@ -422,7 +422,7 @@ fn build_campaign_end(
 pub(crate) struct CoopSlotView {
     pub(crate) name: String,
     pub(crate) country: crate::ui::multiplayer_setup::SetupChoice,
-    pub(crate) flag: Option<String>,
+    pub(crate) flag: Option<crate::render::chrome_atlas::CountryFlag<String>>,
     pub(crate) color: crate::ui::multiplayer_setup::SetupChoice,
     pub(crate) start: crate::ui::multiplayer_setup::SetupChoice,
     /// `0x89E000[slot]`.
@@ -493,7 +493,9 @@ pub(crate) fn view(state: &AppState) -> Option<CoopScoreView> {
                 let id = rules.country_name(CountryIdx(index))?;
                 rules.country_flag_surface(id)
             })
-            .or_else(|| flag_pcx_for_side_item_data(country_value).map(str::to_owned));
+            .map(crate::render::chrome_atlas::CountryFlag::Retained)
+            .or_else(|| flag_pcx_for_side_item_data(country_value)
+                .map(crate::render::chrome_atlas::CountryFlag::Stock));
         slots[usize::from(row)] = Some(CoopSlotView {
             name: human.name.clone(),
             country,

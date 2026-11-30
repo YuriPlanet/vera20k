@@ -518,7 +518,7 @@ impl NativeRulesProcessOwner {
             .registry_state();
         let mut files = Vec::new();
         for (_, _, _, _, _, country) in state.country_projection() {
-            let Some(flag) = country.presentation().flag.as_deref() else {
+            let Some(flag) = country.flag_surface(self.reads_ares_way()) else {
                 continue;
             };
             if !files
@@ -602,9 +602,8 @@ impl NativeRulesProcessOwner {
             .unwrap_or_default()
     }
 
-    /// `Game_GetFlagSurface @ 0x1001DCE0` for a shell HouseType country index:
-    /// that country's `File.Flag`, or the `rani.pcx` null-surface branch when
-    /// the file is cleared. `None` when no Country holds that index.
+    /// File candidate for Ares 3.0p1 `Game_GetFlagSurface` (hook `0x4E3562`).
+    /// An unconfigured stock-way country still uses the stock lookup.
     pub fn country_flag_surface(&self, index: u16) -> Option<&str> {
         let id = self.country_name(i32::from(index))?;
         let state = self
@@ -615,13 +614,7 @@ impl NativeRulesProcessOwner {
         state
             .country_projection()
             .find(|(candidate, ..)| candidate.eq_ignore_ascii_case(id))
-            .map(|(_, _, _, _, _, country)| {
-                country
-                    .presentation()
-                    .flag
-                    .as_deref()
-                    .unwrap_or(crate::rules::ruleset::STOCK_UNKNOWN_INSIGNIA)
-            })
+            .and_then(|(_, _, _, _, _, country)| country.flag_surface(self.reads_ares_way()))
     }
 
     pub fn country_name(&self, index: i32) -> Option<&str> {

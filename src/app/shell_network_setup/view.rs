@@ -803,12 +803,13 @@ pub(crate) fn view(state: &AppState) -> Option<SetupView> {
             });
         }
         if visible && !bare {
+            use crate::render::chrome_atlas::CountryFlag;
             let flag = match u16::try_from(country)
                 .ok()
                 .and_then(|index| state.process_assets.country_flag_surface(index))
             {
-                Some(flag) => Some(flag),
-                None => flag_pcx_for_side_item_data(country).map(str::to_owned),
+                Some(flag) => Some(CountryFlag::Retained(flag)),
+                None => flag_pcx_for_side_item_data(country).map(CountryFlag::Stock),
             };
             // RESIDUAL: C2/C9's ping image (7A0E50 from 5EA3E0, 007A0EA0),
             // the latency tooltip 0078F5C0 (TXT_LATENCY_ICON_TOOLTIP_*) that

@@ -307,13 +307,18 @@ impl SkirmishShellChromeAtlas {
         self.lan_icons[usize::from(observer)]
     }
 
-    /// BB5DAFE0 -> country insignia owner4E3560. Reuse the flags already
-    /// loaded for country selectors; unsupported names have no substitute.
-    pub fn lan_player_side(&self, name: &str) -> Option<SkirmishShellChromeEntry> {
-        self.flags
-            .iter()
-            .find(|(file, _)| file.eq_ignore_ascii_case(name))
-            .map(|(_, entry)| *entry)
+    /// BB5DAFE0 → country insignia owner 4E3560. Both skirmish and the
+    /// shared multiplayer shell bind against these same decoded flags.
+    pub(crate) fn country_flag(
+        &self,
+        flag: &crate::render::chrome_atlas::CountryFlag<impl AsRef<str>>,
+    ) -> Option<SkirmishShellChromeEntry> {
+        flag.bind(|name| {
+            self.flags
+                .iter()
+                .find(|(file, _)| file.eq_ignore_ascii_case(name))
+                .map(|(_, entry)| *entry)
+        })
     }
 
     /// C2/C9 0x3ED images: element+0x14 (`wodact`, message 0x49C) and

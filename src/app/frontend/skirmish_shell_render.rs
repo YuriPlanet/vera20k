@@ -156,26 +156,23 @@ fn flag_name_for_country(country: LaunchCountry) -> Option<&'static str> {
     flag_pcx_for_side_item_data(side_item_data_for_country(country))
 }
 
-fn flag_name_for_country_choice<'a>(
-    catalog: &'a crate::ui::skirmish_shell::CountryMenuCatalog,
+fn flag_for_country_choice(
+    atlas: &SkirmishShellChromeAtlas,
+    catalog: &crate::ui::skirmish_shell::CountryMenuCatalog,
     random: bool,
     country: LaunchCountry,
-) -> Option<&'a str> {
-    catalog.flag_for_choice(random, country).or_else(|| {
-        if random {
-            flag_pcx_for_side_item_data(-2)
-        } else {
-            flag_name_for_country(country)
-        }
-    })
-}
-
-fn flag_entry(atlas: &SkirmishShellChromeAtlas, label: &str) -> Option<SkirmishShellChromeEntry> {
-    atlas
-        .flags
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(label))
-        .map(|(_, entry)| *entry)
+) -> Option<SkirmishShellChromeEntry> {
+    use crate::render::chrome_atlas::CountryFlag;
+    let flag = catalog.flag_for_choice(random, country).map(CountryFlag::Retained)
+        .or_else(|| {
+            let name = if random {
+                flag_pcx_for_side_item_data(-2)
+            } else {
+                flag_name_for_country(country)
+            };
+            name.map(CountryFlag::Stock)
+        })?;
+    atlas.country_flag(&flag)
 }
 
 /// Depth of `0x6B`'s slide column, with the steady chooser buttons.
@@ -328,12 +325,12 @@ fn build_skirmish_shell_instances(
     instances.extend_from_slice(page);
     push_opponent_scrollbar_instances(&mut instances, atlas, layout, shell, maps, opponent_arrow);
 
-    if let Some(flag) = flag_name_for_country_choice(
+    if let Some(flag) = flag_for_country_choice(
+        atlas,
         &shell.country_catalog,
         shell.player_country_random,
         shell.player_country,
     )
-    .and_then(|name| flag_entry(atlas, name))
     {
         push_flag_entry_clipped_centered(
             &mut instances,
@@ -347,12 +344,12 @@ fn build_skirmish_shell_instances(
         if !player_row_visible(shell, maps, row) || !opponent.is_active() {
             continue;
         }
-        let entry = flag_name_for_country_choice(
+        let entry = flag_for_country_choice(
+            atlas,
             &shell.country_catalog,
             opponent.country_random,
             opponent.country,
-        )
-        .and_then(|name| flag_entry(atlas, name));
+        );
         if let Some(flag) = entry {
             push_flag_entry_clipped_centered(
                 &mut instances,
