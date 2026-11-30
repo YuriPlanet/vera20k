@@ -2662,6 +2662,105 @@ impl ArtRegistry {
         Some((section.as_str(), entry.picture.as_ref()?))
     }
 
+    /// VERA (docs/picture-model-art.md, "Pictures a game folder declares"):
+    /// give every art section that declares no `Picture=` the one
+    /// `game_folder_art` declares for the same section, when `found`, which
+    /// says whether the game's archives hold a file, finds that picture and
+    /// none of the SHP names the section would load
+    /// ([`Self::shp_load_names`]): a mod's own art written for the original
+    /// SHPs then draws a picture pack's pictures for the ones the pack left
+    /// out, instead of nothing. A section the game's art does not have is
+    /// added as one with only VERA's drawing keys, as such a section in the
+    /// game's own art would be. Returns the sections that took a picture.
+    pub fn adopt_game_folder_pictures(
+        &mut self,
+        game_folder_art: &IniFile,
+        theater_ext: &str,
+        theater_name: &str,
+        mut found: impl FnMut(&str) -> bool,
+    ) -> Vec<String> {
+        let folder = Self::from_ini(game_folder_art);
+        let mut adopted = Vec::new();
+        for (section, folder_entry) in folder.entries.iter().chain(folder.vera_entries.iter()) {
+            let Some(picture) = &folder_entry.picture else {
+                continue;
+            };
+            let own = folded_entry_name(&self.entry_names, section)
+                .map(|name| (name.clone(), false))
+                .or_else(|| {
+                    folded_entry_name(&self.vera_entry_names, section)
+                        .map(|name| (name.clone(), true))
+                });
+            let names = match &own {
+                Some((name, vera)) => {
+                    let entry = if *vera {
+                        &self.vera_entries[name]
+                    } else {
+                        &self.entries[name]
+                    };
+                    if entry.picture.is_some() {
+                        continue;
+                    }
+                    Self::shp_load_names(name, entry, theater_ext, theater_name)
+                }
+                None => Self::shp_load_names(section, folder_entry, theater_ext, theater_name),
+            };
+            if names.iter().any(|name| found(name))
+                || folder
+                    .find_picture(section, picture, theater_name, |file| {
+                        found(file).then_some(())
+                    })
+                    .is_none()
+            {
+                continue;
+            }
+            match own {
+                Some((name, vera)) => {
+                    let entries = if vera {
+                        &mut self.vera_entries
+                    } else {
+                        &mut self.entries
+                    };
+                    let entry = entries.get_mut(&name).expect("entry named above");
+                    entry.picture = Some(picture.clone());
+                    entry.picture_size = entry.picture_size.or(picture.size);
+                    adopted.push(name);
+                }
+                None => {
+                    // Only the picture: the game's art has nothing else here.
+                    let mut entry = folder_entry.clone();
+                    entry.model = None;
+                    entry.cameo_picture = None;
+                    entry.alt_cameo_picture = None;
+                    self.vera_entry_names
+                        .insert(section.to_uppercase(), section.clone());
+                    self.vera_entries.insert(section.clone(), entry);
+                    adopted.push(section.clone());
+                }
+            }
+        }
+        adopted.sort_unstable();
+        adopted
+    }
+
+    /// The SHP names art section `section`, read as `entry`, loads in
+    /// `theater_name`, the generic `G` retry included
+    /// ([`crate::rules::object_image::ObjectImageLoad::shp_names`]).
+    fn shp_load_names(
+        section: &str,
+        entry: &ArtEntry,
+        theater_ext: &str,
+        theater_name: &str,
+    ) -> Vec<String> {
+        crate::rules::object_image::ObjectImageLoad {
+            image: entry.image.clone().unwrap_or_else(|| section.to_owned()),
+            theater: entry.theater,
+            new_theater: entry.new_theater,
+            generic_retry: true,
+        }
+        .shp_names(theater_ext, theater_name)
+    }
+
     /// Whether art section `section` declares `Model=`, so its voxel parts
     /// are the model's and its VXL and HVA are never opened
     /// (docs/picture-model-art.md).

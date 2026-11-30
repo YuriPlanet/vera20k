@@ -13,11 +13,19 @@
 //! `0x006033F0`) and, after 500 ms on it, its faction voice (the state loop at
 //! `0x0052DFAF`). The static notifies the dialog of every painted frame
 //! (`0x4D8`, `0x00615A34`); the wrap to frame 0 stops it (`0x0052F3C8`).
+//!
+//! When Ares plays (the front end's `RuleSet::ares`), the emblems come from
+//! uimd.ini's `[UISettings]` campaign buttons ([`CampaignMenu::ares`]): up
+//! to four, numbered by Ares's slots (`Interface::getSlotIndex`), each with
+//! its own campaign, art, caption, status help and hover sound, placed by
+//! `Interface::updateMenu` ([`CampaignLayout::emblem_rect`]).
 
 pub(crate) mod catalog;
 
 use crate::util::time::{Duration, Instant};
 
+use crate::rules::ares_ui_settings::{CampaignButton, CampaignButtons};
+use crate::rules::campaigns::CampaignRegistry;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellScale, center_offset};
 use crate::ui::shell::layout_data;
@@ -33,6 +41,18 @@ pub const ALLIED_EMBLEM: u16 = 0x06EA;
 pub const BOOTCAMP_EMBLEM: u16 = 0x06EB;
 /// Soviet emblem static (FSSLG.SHP, kind 4).
 pub const SOVIET_EMBLEM: u16 = 0x06EC;
+/// Ares's fourth campaign static (`CampaignDialog::FourthImage`; its third,
+/// `ThirdImage`, is [`BOOTCAMP_EMBLEM`]), from Ares's own `0x94` template
+/// (`UI/CampaignDialog.rc`).
+pub const FOURTH_EMBLEM: u16 = 0x06ED;
+/// The emblem statics by slot, Ares's numbering (`Interface::getSlotIndex`):
+/// Allied, Soviet, third, fourth. The stock sides keep these slots.
+pub const EMBLEMS: [u16; 4] = [ALLIED_EMBLEM, SOVIET_EMBLEM, BOOTCAMP_EMBLEM, FOURTH_EMBLEM];
+
+/// The slot of emblem static `id` (`Interface::getSlotIndex`).
+pub fn emblem_slot(id: u16) -> Option<usize> {
+    EMBLEMS.iter().position(|&emblem| emblem == id)
+}
 /// Difficulty trackbar `msctls_trackbar32`.
 pub const DIFFICULTY_SLIDER: u16 = 0x050F;
 pub const BACK_BUTTON: u16 = 0x0686;
@@ -62,14 +82,21 @@ pub const CAMPAIGN_PAGE: MenuPageSpec = MenuPageSpec {
 /// captures it (`0x0052EEFA`) and a release on it selects its campaign
 /// (`0x0052F26B`). The slider is a shell trackbar without the value plaque:
 /// the value static `0x670` names the position instead.
-pub fn nodes() -> NodeSpec {
-    // Original RA2 has a third Boot Camp emblem (0x6EB). Include it always;
-    // `CampaignLayout::control_rect` hides it from hit-testing under YR, where
-    // the campaign dialog offers only Allied and Soviet.
-    let emblems = CampaignSide::ALL_RA2.map(|side| {
-        NodeSpec::new(NodeKind::Button)
-            .id(side.emblem().into())
-            .tooltip(side.caption_key())
+pub fn nodes(menu: &CampaignMenu) -> NodeSpec {
+    // Every emblem static is built; `CampaignLayout::control_rect` gives a
+    // window only to the slots `menu` shows. An Ares emblem with an empty
+    // tooltip has no status help (0x6041ED falls through to 0x604120's
+    // null).
+    let emblems = [BOOTCAMP_EMBLEM, ALLIED_EMBLEM, SOVIET_EMBLEM, FOURTH_EMBLEM].map(|id| {
+        let node = NodeSpec::new(NodeKind::Button).id(id.into());
+        let tooltip = emblem_slot(id)
+            .and_then(|slot| menu.campaign(slot))
+            .map(|campaign| campaign.tooltip)
+            .filter(|key| !key.is_empty());
+        match tooltip {
+            Some(key) => node.tooltip(key),
+            None => node,
+        }
     });
     let slider = NodeSpec::new(NodeKind::Trackbar)
         .id(DIFFICULTY_SLIDER.into())
@@ -122,6 +149,14 @@ impl CampaignSide {
         Self::ALL_RA2.into_iter().find(|side| side.emblem() == id)
     }
 
+    /// The active side whose emblem is slot `slot`'s.
+    pub fn in_slot(slot: usize) -> Option<Self> {
+        Self::active()
+            .iter()
+            .copied()
+            .find(|side| side.slot() == slot)
+    }
+
     /// `[Battles]` campaign name the proc looks up (`0x00825C68`, `0x00825C6C`).
     pub fn campaign_name(self) -> &'static str {
         match self {
@@ -150,13 +185,152 @@ impl CampaignSide {
         }
     }
 
-    fn index(self) -> usize {
+    /// Its emblem's slot ([`EMBLEMS`]).
+    pub fn slot(self) -> usize {
         match self {
             CampaignSide::Allied => 0,
             CampaignSide::Soviet => 1,
             CampaignSide::BootCamp => 2,
         }
     }
+}
+
+/// What one emblem starts and shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmblemCampaign<'a> {
+    /// The `[Battles]` ID a release on it starts (`0x0046CC90` by name).
+    pub battle: &'a str,
+    /// The label of the caption under it.
+    pub caption: &'a str,
+    /// The label of its status help; empty for none.
+    pub tooltip: &'a str,
+}
+
+/// What `0x94`'s emblem slots offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CampaignMenu {
+    /// gamemd's emblems: Allied and Soviet, and original RA2's Boot Camp
+    /// ([`CampaignSide::active`]).
+    Stock,
+    /// Ares's: uimd.ini's campaign buttons and the one each slot shows
+    /// (`Interface::Instance.slots`).
+    Ares {
+        buttons: CampaignButtons,
+        slots: [Option<usize>; 4],
+    },
+}
+
+impl CampaignMenu {
+    /// Ares's slots (`CampaignMenu_InitializeMoreButtons`, hook 0x52F191,
+    /// Ares.dll 100669E0): with a valid fourth campaign each slot shows its
+    /// own; otherwise the Allied slot shows the first, the Soviet slot none
+    /// and the third and fourth slots the second and third, so three
+    /// campaigns stand one above two. A slot whose campaign is not valid
+    /// shows none.
+    pub fn ares(buttons: CampaignButtons) -> Self {
+        let valid = buttons.valid();
+        let order = if valid[3] {
+            [Some(0), Some(1), Some(2), Some(3)]
+        } else {
+            [Some(0), None, Some(1), Some(2)]
+        };
+        let slots = order.map(|campaign| campaign.filter(|&index| valid[index]));
+        Self::Ares { buttons, slots }
+    }
+
+    /// The Ares button slot `slot` shows; `None` on the stock menu.
+    pub fn ares_button(&self, slot: usize) -> Option<&CampaignButton> {
+        match self {
+            Self::Stock => None,
+            Self::Ares { buttons, slots } => buttons.button((*slots.get(slot)?)?),
+        }
+    }
+
+    /// What the emblem in `slot` starts; `None` where the slot shows none.
+    pub fn campaign(&self, slot: usize) -> Option<EmblemCampaign<'_>> {
+        match self {
+            Self::Stock => CampaignSide::in_slot(slot).map(|side| EmblemCampaign {
+                battle: side.campaign_name(),
+                caption: side.caption_key(),
+                tooltip: side.caption_key(),
+            }),
+            // 0x52F191 sets the label to the Subline; 0x6041ED shows the
+            // ToolTip as status help; 0x52F232 starts the Battle.
+            Self::Ares { .. } => self.ares_button(slot).map(|button| EmblemCampaign {
+                battle: button.battle(),
+                caption: button.subline(),
+                tooltip: button.tooltip(),
+            }),
+        }
+    }
+
+    /// The sound hovering the emblem in `slot` queues: the stock side's
+    /// (`0x0052EFCE..0x0052EFF1`), or the Ares `HoverSound` of the campaign
+    /// its Battle names (hook 0x52EE04, Ares.dll 10066DE0, through
+    /// `CampaignClass::Find`); none for an unknown campaign or an empty
+    /// sound.
+    pub fn voice<'a>(
+        &'a self,
+        slot: usize,
+        campaigns: Option<&'a CampaignRegistry>,
+    ) -> Option<&'a str> {
+        match self {
+            Self::Stock => CampaignSide::in_slot(slot).map(CampaignSide::voice),
+            Self::Ares { .. } => {
+                let campaigns = campaigns?;
+                let index = campaigns.find_index(self.campaign(slot)?.battle)?;
+                Some(campaigns.get(index)?.hover_sound()).filter(|sound| !sound.is_empty())
+            }
+        }
+    }
+}
+
+/// Where Ares's `moveToPlace` (`Interface::updateMenu`, Ares.dll 10065F50)
+/// puts slot `slot`'s emblem: beside its row neighbour when that slot shows
+/// one too, else centred. `None`: the slot shows none, and Ares moves it off
+/// the dialog (place 6) and hides its caption.
+fn ares_place(slots: &[Option<usize>; 4], slot: usize) -> Option<usize> {
+    // (neighbour, side place, centred place) by slot.
+    const MOVES: [(usize, usize, usize); 4] = [(1, 2, 0), (0, 3, 0), (3, 4, 1), (2, 5, 1)];
+    slots.get(slot)?.as_ref()?;
+    let (neighbour, side, centre) = MOVES[slot];
+    Some(if slots[neighbour].is_some() {
+        side
+    } else {
+        centre
+    })
+}
+
+/// Ares's six emblem places and their captions (`Interface::updateMenu`,
+/// Ares.dll 10065F50, hook 0x6226EE, after gamemd's wide-screen rects), in
+/// dialog client pixels: the Allied emblem's size with four fifths of its
+/// width, on the Allied and the Soviet emblem's rows: centred (places 0, 1),
+/// left (2, 4) or right (3, 5). `width` mirrors the Allied emblem's left
+/// margin on its right. A caption is its place moved down by the emblem's
+/// height, 20 high, widened by the centred margin (places 0, 1) or by 15.
+fn ares_places(allied: RectPx, soviet_top: i32) -> ([RectPx; 6], [RectPx; 6]) {
+    // 3.0 (Ares.dll 10065F50) scales the width by 4 / 5 in integers.
+    let (cx, cy) = (allied.w * 4 / 5, allied.h);
+    // The second row is the Allied top plus the Soviet emblem's offset.
+    let row2 = soviet_top;
+    let width = allied.x + allied.x + allied.w;
+    let side = (width - 2 * cx) / 3;
+    let lefts = [(width - cx) / 2, side, width - side - cx];
+    let place = |x, y| RectPx::new(x, y, cx, cy);
+    let emblems = [
+        place(lefts[0], allied.y),
+        place(lefts[0], row2),
+        place(lefts[1], allied.y),
+        place(lefts[2], allied.y),
+        place(lefts[1], row2),
+        place(lefts[2], row2),
+    ];
+    let captions = std::array::from_fn(|index| {
+        let emblem = emblems[index];
+        let widen = if index < 2 { (width - cx) / 2 } else { 15 };
+        RectPx::new(emblem.x - widen, emblem.y + cy, cx + 2 * widen, 20)
+    });
+    (emblems, captions)
 }
 
 /// Dialog `0x94` geometry. The right panel, heading, monitor, status line and
@@ -179,6 +353,9 @@ pub struct CampaignLayout {
     pub slider: RectPx,
     pub difficulty_label: RectPx,
     pub difficulty_value: RectPx,
+    /// Ares's emblem places ([`ares_places`]); only an Ares menu uses them.
+    pub ares_emblems: [RectPx; 6],
+    pub ares_captions: [RectPx; 6],
     /// The mapping `fit_window` stretched the authored dialog
     /// with; [`compute_layout`] always reports `RETAIL_SCALE`. Paint and
     /// hit-testing both read their rects through this.
@@ -202,14 +379,31 @@ impl CampaignLayout {
         }
     }
 
-    /// The window of node `id` (see [`nodes`]). Boot Camp has no window under
-    /// YR, which offers only the two campaign emblems.
-    pub fn control_rect(&self, id: u16) -> Option<RectPx> {
-        if id == BOOTCAMP_EMBLEM && !crate::util::ra2_launch::enabled() {
-            return None;
+    /// The window of the emblem in `slot`; `None` where `menu` shows none
+    /// there (Boot Camp under YR, which offers only Allied and Soviet).
+    pub fn emblem_rect(&self, menu: &CampaignMenu, slot: usize) -> Option<RectPx> {
+        match menu {
+            CampaignMenu::Stock => CampaignSide::in_slot(slot).map(|side| self.emblem(side)),
+            CampaignMenu::Ares { slots, .. } => {
+                ares_place(slots, slot).map(|place| self.ares_emblems[place])
+            }
         }
-        match CampaignSide::from_emblem(id) {
-            Some(side) => Some(self.emblem(side)),
+    }
+
+    /// The caption under the emblem in `slot`.
+    pub fn caption_rect(&self, menu: &CampaignMenu, slot: usize) -> Option<RectPx> {
+        match menu {
+            CampaignMenu::Stock => CampaignSide::in_slot(slot).map(|side| self.caption(side)),
+            CampaignMenu::Ares { slots, .. } => {
+                ares_place(slots, slot).map(|place| self.ares_captions[place])
+            }
+        }
+    }
+
+    /// The window of node `id` (see [`nodes`]).
+    pub fn control_rect(&self, menu: &CampaignMenu, id: u16) -> Option<RectPx> {
+        match emblem_slot(id) {
+            Some(slot) => self.emblem_rect(menu, slot),
             None if id == DIFFICULTY_SLIDER => Some(self.slider),
             None => self.page.button_rect(id),
         }
@@ -242,17 +436,21 @@ fn compute_ra2_layout(page: MenuPageLayout, screen_w: u32, screen_h: u32) -> Cam
         center_offset(screen_h as i32, 600)
     };
     let at = |x: i32, y: i32, w: i32, h: i32| RectPx::new(x + dx, y + dy, w, h);
+    let (allied, soviet) = (at(30, 26, 570, 135), at(98, 298, 444, 149));
+    let (ares_emblems, ares_captions) = ares_places(allied, soviet.y);
     CampaignLayout {
         page,
-        allied: at(30, 26, 570, 135),
+        allied,
         bootcamp: at(82, 187, 468, 108),
-        soviet: at(98, 298, 444, 149),
+        soviet,
         allied_caption: at(30, 161, 570, 20),
         bootcamp_caption: at(82, 295, 468, 20),
         soviet_caption: at(98, 447, 444, 20),
         slider: at(177, 509, 272, 21),
         difficulty_label: at(177, 476, 141, 20),
         difficulty_value: at(309, 476, 141, 20),
+        ares_emblems,
+        ares_captions,
         scale: crate::ui::shell::geom::RETAIL_SCALE,
     }
 }
@@ -278,10 +476,12 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> CampaignLayout {
         screen_h as i32,
     );
     let rect = |id| rects.get(id).unwrap_or_default();
+    let (allied, soviet) = (rect(ALLIED_EMBLEM), rect(SOVIET_EMBLEM));
+    let (ares_emblems, ares_captions) = ares_places(allied, soviet.y);
     CampaignLayout {
         page,
-        allied: rect(ALLIED_EMBLEM),
-        soviet: rect(SOVIET_EMBLEM),
+        allied,
+        soviet,
         // YR has no Boot Camp; keep a valid copy so unconditional readers stay
         // safe, but  hides the node from hit-testing.
         bootcamp: rect(ALLIED_EMBLEM),
@@ -291,6 +491,8 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> CampaignLayout {
         slider: rect(DIFFICULTY_SLIDER),
         difficulty_label: rect(0xFF00),
         difficulty_value: rect(0xFF01),
+        ares_emblems,
+        ares_captions,
         scale: crate::ui::shell::geom::RETAIL_SCALE,
     }
 }
@@ -298,7 +500,7 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> CampaignLayout {
 vera20k_gui::scaled_rects!(CampaignLayout {
     [scale]
     page, allied, soviet, bootcamp, allied_caption, soviet_caption, bootcamp_caption,
-    slider, difficulty_label, difficulty_value
+    slider, difficulty_label, difficulty_value, ares_emblems, ares_captions
 });
 
 /// One emblem static's kind-4 animation (`+0x98` frame, `+0xA8` running).
@@ -359,15 +561,17 @@ impl EmblemAnimation {
     }
 }
 
-/// One `0x94` instance: the emblem under the cursor (`[0x00A8F7A8]`), the
-/// pending hover voice (`[0x00825C20]` with its due time `[0x00A8F7A0]`), the
-/// emblem animations and the slider position its `WM_HSCROLL` names. The
-/// press capture (`[0x00A8F7B0]`) and the slider's hold are the gui nodes'.
+/// One `0x94` instance: what its emblems offer, the emblem under the cursor
+/// (`[0x00A8F7A8]`), the pending hover voice (`[0x00825C20]` with its due
+/// time `[0x00A8F7A0]`), the emblem animations and the slider position its
+/// `WM_HSCROLL` names. Emblems are named by slot ([`EMBLEMS`]). The press
+/// capture (`[0x00A8F7B0]`) and the slider's hold are the gui nodes'.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CampaignShellState {
-    hovered: Option<CampaignSide>,
-    pending_voice: Option<(CampaignSide, Instant)>,
-    emblems: [EmblemAnimation; 3],
+    menu: CampaignMenu,
+    hovered: Option<usize>,
+    pending_voice: Option<(usize, Instant)>,
+    emblems: [EmblemAnimation; 4],
     /// Slider position `0..=DIFFICULTY_MAX`.
     difficulty: i32,
 }
@@ -377,13 +581,19 @@ impl CampaignShellState {
     /// trackbar clamps it into its range) and both emblems at frame 0. The
     /// posted range change already sends `WM_HSCROLL`, so the value static
     /// names the position from the first paint.
-    pub fn open(options_difficulty: i32) -> Self {
+    pub fn open(options_difficulty: i32, menu: CampaignMenu) -> Self {
         Self {
+            menu,
             hovered: None,
             pending_voice: None,
-            emblems: [EmblemAnimation::default(); 3],
+            emblems: [EmblemAnimation::default(); 4],
             difficulty: options_difficulty.clamp(0, DIFFICULTY_MAX),
         }
+    }
+
+    /// What the emblems offer.
+    pub fn menu(&self) -> &CampaignMenu {
+        &self.menu
     }
 
     /// Slider position `0..=DIFFICULTY_MAX` (`TBM_GETPOS`).
@@ -396,16 +606,18 @@ impl CampaignShellState {
         DIFFICULTY_LABEL_KEYS[self.difficulty as usize]
     }
 
-    pub fn hovered(&self) -> Option<CampaignSide> {
+    /// The slot of the emblem under the cursor.
+    pub fn hovered(&self) -> Option<usize> {
         self.hovered
     }
 
-    pub fn emblem(&self, side: CampaignSide) -> &EmblemAnimation {
-        &self.emblems[side.index()]
+    /// The animation of the emblem in `slot` (below 4).
+    pub fn emblem(&self, slot: usize) -> &EmblemAnimation {
+        &self.emblems[slot]
     }
 
-    fn emblem_mut(&mut self, side: CampaignSide) -> &mut EmblemAnimation {
-        &mut self.emblems[side.index()]
+    fn emblem_mut(&mut self, slot: usize) -> &mut EmblemAnimation {
+        &mut self.emblems[slot]
     }
 
     /// `WM_NCHITTEST` (`0x0052ED60`), which the host sends only while no
@@ -414,7 +626,7 @@ impl CampaignShellState {
     /// cursor, if any. A change of target stops the old emblem (`0x4D5`
     /// frame 0, `0x4D4`) and forgets the queued voice; a newly hovered emblem
     /// animates (`0x4D3`) and queues its voice 500 ms out.
-    pub fn pointer_moved(&mut self, emblem_under: Option<CampaignSide>, now: Instant) {
+    pub fn pointer_moved(&mut self, emblem_under: Option<usize>, now: Instant) {
         if emblem_under == self.hovered {
             return;
         }
@@ -422,10 +634,10 @@ impl CampaignShellState {
             self.emblem_mut(old).reset();
         }
         self.pending_voice = None;
-        if let Some(side) = emblem_under {
-            self.pending_voice = Some((side, now + HOVER_VOICE_DELAY));
-            self.emblem_mut(side).start(now);
-            self.hovered = Some(side);
+        if let Some(slot) = emblem_under {
+            self.pending_voice = Some((slot, now + HOVER_VOICE_DELAY));
+            self.emblem_mut(slot).start(now);
+            self.hovered = Some(slot);
         }
     }
 
@@ -444,15 +656,15 @@ impl CampaignShellState {
     /// from frame 0 (`0x0052F34C..0x0052F38D`); anywhere else stops and
     /// clears the hover (`0x0052F31F`, `0x0052F395`). The queued voice is
     /// kept.
-    pub fn pointer_up(&mut self, emblem_under: Option<CampaignSide>, now: Instant) {
+    pub fn pointer_up(&mut self, emblem_under: Option<usize>, now: Instant) {
         match emblem_under {
-            Some(side) => {
+            Some(slot) => {
                 if let Some(old) = self.hovered.take() {
                     self.emblem_mut(old).reset();
                 }
-                self.emblem_mut(side).reset();
-                self.emblem_mut(side).start(now);
-                self.hovered = Some(side);
+                self.emblem_mut(slot).reset();
+                self.emblem_mut(slot).start(now);
+                self.hovered = Some(slot);
             }
             None => {
                 if let Some(old) = self.hovered.take() {
@@ -464,31 +676,32 @@ impl CampaignShellState {
 
     /// The voice to play at once on a selection: the pending hover voice, if
     /// any (`0x0052F333`).
-    pub fn take_selection_voice(&mut self) -> Option<CampaignSide> {
-        self.pending_voice.take().map(|(side, _)| side)
+    pub fn take_selection_voice(&mut self) -> Option<usize> {
+        self.pending_voice.take().map(|(slot, _)| slot)
     }
 
     /// The state loop's hover voice (`0x0052DFAF`): once due, play it once.
-    pub fn take_due_voice(&mut self, now: Instant) -> Option<CampaignSide> {
-        let (side, due) = self.pending_voice?;
+    pub fn take_due_voice(&mut self, now: Instant) -> Option<usize> {
+        let (slot, due) = self.pending_voice?;
         // 0x0052DFAF plays it only once the time is past the due time.
         if now <= due {
             return None;
         }
         self.pending_voice = None;
-        Some(side)
+        Some(slot)
     }
 
-    /// Step the running emblem animations; the hovered emblem's wrap stops it.
+    /// Step the running emblem animations, `frame_counts` by slot; the
+    /// hovered emblem's wrap stops it. Every slot's static animates (Ares
+    /// hook 0x60357E gives the third and fourth the 100 ms timer too).
     /// Returns whether any frame changed.
-    pub fn advance_emblems(&mut self, now: Instant, frame_counts: [usize; 3]) -> bool {
+    pub fn advance_emblems(&mut self, now: Instant, frame_counts: [usize; 4]) -> bool {
         let mut changed = false;
-        for side in CampaignSide::active() {
-            let before = self.emblem(*side).shown_frame;
-            let running = self.emblem(*side).running();
-            self.emblem_mut(*side)
-                .advance(now, frame_counts[side.index()]);
-            changed |= running && self.emblem(*side).shown_frame != before;
+        for (emblem, frames) in self.emblems.iter_mut().zip(frame_counts) {
+            let before = emblem.shown_frame;
+            let running = emblem.running();
+            emblem.advance(now, frames);
+            changed |= running && emblem.shown_frame != before;
         }
         changed
     }
@@ -518,6 +731,13 @@ mod tests {
     fn t0() -> Instant {
         Instant::now()
     }
+
+    fn open() -> CampaignShellState {
+        CampaignShellState::open(1, CampaignMenu::Stock)
+    }
+
+    const ALLIED: usize = 0;
+    const SOVIET: usize = 1;
 
     #[test]
     fn wide_screens_take_the_fixed_control_rects_centred() {
@@ -549,13 +769,11 @@ mod tests {
 
     #[test]
     fn slider_starts_at_the_options_difficulty_clamped_to_its_range() {
-        assert_eq!(CampaignShellState::open(1).difficulty(), 1);
-        assert_eq!(CampaignShellState::open(4).difficulty(), 2);
-        assert_eq!(CampaignShellState::open(-3).difficulty(), 0);
-        assert_eq!(
-            CampaignShellState::open(1).difficulty_label_key(),
-            "TXT_NORMAL"
-        );
+        let open = |difficulty| CampaignShellState::open(difficulty, CampaignMenu::Stock);
+        assert_eq!(open(1).difficulty(), 1);
+        assert_eq!(open(4).difficulty(), 2);
+        assert_eq!(open(-3).difficulty(), 0);
+        assert_eq!(open(1).difficulty_label_key(), "TXT_NORMAL");
     }
 
     /// The page's nodes on a stretched 1600x1200 window, the slider at 1.
@@ -569,8 +787,10 @@ mod tests {
             .push_dialog(root, vera20k_gui::DialogKind::Page)
             .unwrap();
         gui.set_dialog_scale(dialog, scale);
-        shell_page::ensure_built(&mut gui, root, nodes);
-        shell_page::sync_rects(&mut gui, root, |id| layout.control_rect(id));
+        shell_page::ensure_built(&mut gui, root, || nodes(&CampaignMenu::Stock));
+        shell_page::sync_rects(&mut gui, root, |id| {
+            layout.control_rect(&CampaignMenu::Stock, id)
+        });
         shell_page::set(&mut gui, root, DIFFICULTY_SLIDER, Prop::Pos, Value::Int(1));
         (gui, layout)
     }
@@ -638,16 +858,16 @@ mod tests {
     #[test]
     fn hovering_an_emblem_queues_its_voice_after_half_a_second() {
         let start = t0();
-        let mut state = CampaignShellState::open(1);
-        state.pointer_moved(Some(CampaignSide::Allied), start);
-        assert_eq!(state.hovered(), Some(CampaignSide::Allied));
+        let mut state = open();
+        state.pointer_moved(Some(ALLIED), start);
+        assert_eq!(state.hovered(), Some(ALLIED));
         assert_eq!(
             state.take_due_voice(start + Duration::from_millis(500)),
             None
         );
         assert_eq!(
             state.take_due_voice(start + Duration::from_millis(501)),
-            Some(CampaignSide::Allied)
+            Some(ALLIED)
         );
         assert_eq!(
             state.take_due_voice(start + Duration::from_secs(2)),
@@ -659,82 +879,75 @@ mod tests {
     #[test]
     fn leaving_the_emblem_before_the_delay_cancels_the_voice() {
         let start = t0();
-        let mut state = CampaignShellState::open(1);
-        state.pointer_moved(Some(CampaignSide::Allied), start);
+        let mut state = open();
+        state.pointer_moved(Some(ALLIED), start);
         // Another child or the dialog background: stop and forget.
         state.pointer_moved(None, start + Duration::from_millis(200));
         assert_eq!(state.hovered(), None);
         assert_eq!(state.take_due_voice(start + Duration::from_secs(1)), None);
-        assert!(!state.emblem(CampaignSide::Allied).running());
+        assert!(!state.emblem(ALLIED).running());
     }
 
     #[test]
     fn a_hovered_emblem_plays_once_at_100_ms_a_frame_and_keeps_its_last_frame() {
         let start = t0();
-        let mut state = CampaignShellState::open(1);
-        state.pointer_moved(Some(CampaignSide::Allied), start);
-        let frames = [4, 4, 4];
+        let mut state = open();
+        state.pointer_moved(Some(ALLIED), start);
+        let frames = [4; 4];
         assert!(!state.advance_emblems(start + Duration::from_millis(99), frames));
-        assert_eq!(state.emblem(CampaignSide::Allied).shown_frame(), 0);
+        assert_eq!(state.emblem(ALLIED).shown_frame(), 0);
         for (ms, frame) in [(100, 0), (200, 1), (300, 2), (400, 3)] {
             state.advance_emblems(start + Duration::from_millis(ms), frames);
-            assert_eq!(
-                state.emblem(CampaignSide::Allied).shown_frame(),
-                frame,
-                "at {ms} ms"
-            );
+            assert_eq!(state.emblem(ALLIED).shown_frame(), frame, "at {ms} ms");
         }
-        assert!(
-            !state.emblem(CampaignSide::Allied).running(),
-            "the wrap stops it"
-        );
+        assert!(!state.emblem(ALLIED).running(), "the wrap stops it");
         state.advance_emblems(start + Duration::from_secs(5), frames);
-        assert_eq!(state.emblem(CampaignSide::Allied).shown_frame(), 3);
+        assert_eq!(state.emblem(ALLIED).shown_frame(), 3);
         // Leaving resets it to frame 0 (0x4D5).
         state.pointer_moved(None, start + Duration::from_secs(6));
-        assert_eq!(state.emblem(CampaignSide::Allied).shown_frame(), 0);
+        assert_eq!(state.emblem(ALLIED).shown_frame(), 0);
     }
 
     #[test]
     fn a_release_on_another_emblem_moves_the_highlight_there() {
         let start = t0();
-        let mut state = CampaignShellState::open(1);
-        state.pointer_up(Some(CampaignSide::Soviet), start);
-        assert_eq!(state.hovered(), Some(CampaignSide::Soviet));
-        assert!(state.emblem(CampaignSide::Soviet).running());
+        let mut state = open();
+        state.pointer_up(Some(SOVIET), start);
+        assert_eq!(state.hovered(), Some(SOVIET));
+        assert!(state.emblem(SOVIET).running());
     }
 
     #[test]
     fn a_selection_keeps_the_emblem_hovered_so_moving_on_it_queues_no_voice() {
         let start = t0();
-        let mut state = CampaignShellState::open(1);
-        state.pointer_moved(Some(CampaignSide::Allied), start);
-        state.advance_emblems(start + Duration::from_millis(100), [5, 5, 5]);
+        let mut state = open();
+        state.pointer_moved(Some(ALLIED), start);
+        state.advance_emblems(start + Duration::from_millis(100), [5; 4]);
         let at = start + Duration::from_millis(150);
         state.select();
-        assert_eq!(state.take_selection_voice(), Some(CampaignSide::Allied));
-        assert_eq!(state.hovered(), Some(CampaignSide::Allied));
-        assert_eq!(state.emblem(CampaignSide::Allied).shown_frame(), 0);
-        assert!(!state.emblem(CampaignSide::Allied).running());
-        state.pointer_moved(Some(CampaignSide::Allied), at);
+        assert_eq!(state.take_selection_voice(), Some(ALLIED));
+        assert_eq!(state.hovered(), Some(ALLIED));
+        assert_eq!(state.emblem(ALLIED).shown_frame(), 0);
+        assert!(!state.emblem(ALLIED).running());
+        state.pointer_moved(Some(ALLIED), at);
         assert_eq!(state.take_due_voice(at + Duration::from_secs(1)), None);
-        assert!(!state.emblem(CampaignSide::Allied).running());
+        assert!(!state.emblem(ALLIED).running());
     }
 
     #[test]
     fn an_uncaptured_release_on_the_hovered_emblem_restarts_it() {
         let start = t0();
-        let mut state = CampaignShellState::open(1);
-        state.pointer_moved(Some(CampaignSide::Soviet), start);
+        let mut state = open();
+        state.pointer_moved(Some(SOVIET), start);
         for ms in [100, 200] {
-            state.advance_emblems(start + Duration::from_millis(ms), [5, 5, 5]);
+            state.advance_emblems(start + Duration::from_millis(ms), [5; 4]);
         }
-        assert_eq!(state.emblem(CampaignSide::Soviet).shown_frame(), 1);
+        assert_eq!(state.emblem(SOVIET).shown_frame(), 1);
         let at = start + Duration::from_millis(250);
-        state.pointer_up(Some(CampaignSide::Soviet), at);
-        assert_eq!(state.emblem(CampaignSide::Soviet).shown_frame(), 0);
-        state.advance_emblems(at + Duration::from_millis(100), [5, 5, 5]);
-        assert_eq!(state.emblem(CampaignSide::Soviet).shown_frame(), 0);
+        state.pointer_up(Some(SOVIET), at);
+        assert_eq!(state.emblem(SOVIET).shown_frame(), 0);
+        state.advance_emblems(at + Duration::from_millis(100), [5; 4]);
+        assert_eq!(state.emblem(SOVIET).shown_frame(), 0);
         assert!(
             state
                 .take_due_voice(start + Duration::from_millis(501))
@@ -746,13 +959,43 @@ mod tests {
     #[test]
     fn a_stalled_timer_paints_one_step() {
         let start = t0();
-        let mut state = CampaignShellState::open(1);
-        state.pointer_moved(Some(CampaignSide::Allied), start);
-        state.advance_emblems(start + Duration::from_millis(450), [5, 5, 5]);
-        assert_eq!(state.emblem(CampaignSide::Allied).shown_frame(), 0);
+        let mut state = open();
+        state.pointer_moved(Some(ALLIED), start);
+        state.advance_emblems(start + Duration::from_millis(450), [5; 4]);
+        assert_eq!(state.emblem(ALLIED).shown_frame(), 0);
         assert_eq!(
             state.next_deadline(),
             Some(start + Duration::from_millis(500))
         );
+    }
+
+    #[test]
+    fn ares_three_campaigns_stand_one_above_two() {
+        let uimd = b"[UISettings]\nCampaign3=YURI1\nCampaign3.Image=FSYLG.SHP\n";
+        let buttons = CampaignButtons::from_uimd_bytes(Some(uimd), |_| true);
+        let menu = CampaignMenu::ares(buttons);
+        let battles: Vec<_> = (0..4)
+            .map(|slot| menu.campaign(slot).map(|campaign| campaign.battle))
+            .collect();
+        assert_eq!(battles, [Some("ALL1"), None, Some("SOV1"), Some("YURI1")]);
+        // Ares.dll 10065F50 on the 800x600 rects: Allied (141,58,348,136)
+        // gives 278x136 places at x 176, 24 and 328; Soviet's row is at 364.
+        let layout = compute_layout(800, 600);
+        let emblems: Vec<_> = (0..4).map(|slot| layout.emblem_rect(&menu, slot)).collect();
+        let place = |x, y| Some(RectPx::new(x, y, 278, 136));
+        assert_eq!(
+            emblems,
+            [place(176, 58), None, place(24, 364), place(328, 364)]
+        );
+        assert_eq!(
+            layout.caption_rect(&menu, 0),
+            Some(RectPx::new(0, 194, 630, 20))
+        );
+        assert_eq!(
+            layout.caption_rect(&menu, 3),
+            Some(RectPx::new(313, 500, 308, 20))
+        );
+        assert_eq!(layout.control_rect(&menu, SOVIET_EMBLEM), None);
+        assert_eq!(layout.control_rect(&menu, FOURTH_EMBLEM), place(328, 364));
     }
 }

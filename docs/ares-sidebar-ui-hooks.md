@@ -1,8 +1,9 @@
 # Ares sidebar, string-table and interface hooks
 
-These 72 Ares 3.0 hooks come from
+These 74 Ares 3.0 hooks come from
 `Ext/Rules/Hooks.CameoList.cpp`, `Ext/Rules/Hooks.Selects.cpp`, `Misc/Gadgets.cpp`,
-`Misc/CSFLoader.cpp`, `Misc/Interface.cpp` and `Misc/Interface.PlayerColors.cpp`.
+`Misc/CSFLoader.cpp`, `Misc/Interface.cpp`, `Misc/Interface.PlayerColors.cpp`,
+`Ares.UISettings.cpp` and `Ext/Campaign/Body.cpp`.
 Most of them change how gamemd's own sidebar, gadgets and Win32 dialogs behave.
 VERA20K draws its own sidebar and shell, so each hook is listed with what it
 changes for a player and where the engine does that. Every row marked Ported
@@ -42,18 +43,31 @@ takes its Ares form, in every build, when Ares plays in the game
   (`start_skips_side_gates` in `src/ui/skirmish_shell/state/launch.rs`). The front
   end's Rules decide, so a map whose own keys turn Ares on keeps the gates.
 
+- **Campaign emblems from uimd.ini** (`Options_LoadFromINI` 0x5FACDF,
+  `CampaignMenu_InitializeMoreButtons` 0x52F191, `Dialog_Show_UpdateControls`
+  0x6226EE and the emblem hooks below): in a front end Ares plays in, the campaign
+  menu reads `[UISettings]` `Campaign1` to `Campaign4` with `.Image`, `.Palette`,
+  `.Subline` and `.Tooltip` (`CampaignButtons`, `src/rules/ares_ui_settings.rs`) and
+  shows each valid one as an emblem with its own art, palette, caption, status help,
+  hover sound and campaign (`CampaignMenu`, `src/ui/campaign_shell/mod.rs`). Two
+  stand one above the other, three one above two, four in two rows, each four fifths
+  as wide as the stock emblem. A campaign's `HoverSound=` replaces the sound its ID
+  starts with (`CampaignDefinition::hover_sound`, `src/rules/campaigns.rs`). Ares
+  reads uimd.ini once at startup; VERA reads it each time the menu opens, so a mod
+  switched in the front end brings its own. Under `-ra2` the menu keeps Red Alert
+  2's three emblems.
+
 ## Residuals
 
-- **R1, Ares campaign menu configuration.** Trigger: uimd.ini `[UISettings]`
-  `CampaignList`, `CampaignListSize`, `ShowSummary`, `ShowDebugCampaigns`,
-  `Campaign1` to `Campaign4` with `.Image`, `.Palette`, `.Subline`, `.Tooltip`, and the
-  rules campaign keys `DebugOnly`, `HoverSound`, `Summary`. Effect: up to four
-  emblems with their own art, captions and campaigns (the Ares defaults are Allied and
-  Soviet, as in the engine, with the emblem hit areas four fifths as wide), or a list
-  of every campaign with a summary, hover sound and a Play button. Why open:
-  it needs a uimd.ini `[UISettings]` reader, a campaign extension, a shell state for
-  four emblems (`CampaignSide` has two fixed variants through seven files, including
-  the capture diagnostics) and a list page; none exists yet.
+- **R1, Ares campaign list.** Trigger: uimd.ini `[UISettings]` `CampaignList`,
+  `CampaignListSize`, `ShowSummary`, `ShowDebugCampaigns`, and the rules campaign
+  keys `DebugOnly` and `Summary`. Effect: instead of the emblems, a list of every
+  campaign (debug ones only with `ShowDebugCampaigns`) with a summary, hover sound
+  and a Play button. VERA always shows the emblems. Why open: it needs a list page
+  for `0x94`; none exists yet. Also: a `CampaignN.Palette` with `~~~` names the
+  startup theater's palette (`CustomPalette::LoadFromINI`); VERA looks the name up
+  as written, so such an emblem draws through SHELL.PAL, the fallback 0x60378B
+  keeps for a palette that does not load.
 - **R2, unlimited player colours.** Trigger: uimd.ini `[Colors]` `Count` above 8 (up to
   16), `Slot%d.ColorScheme`, `.Tooltip`, `.DisplayColor` and the `Observer.*` keys.
   Effect: the lobby offers `Count` colours chosen by scheme name, random colours are
@@ -128,18 +142,20 @@ takes its Ares form, in every build, when Ares plays in the game
 | `0x69B949` | `10067090` | Game_ProcessRandomPlayers_ColorsA | `Misc/Interface.PlayerColors.cpp` | Equivalent | same draw for a human row, `resolve_human_color`, `src/skirmish_launch.rs`; Count > 8 is residual R2 |
 | `0x69B97D` | `100670F0` | Game_ProcessRandomPlayers_ObserverColor | `Misc/Interface.PlayerColors.cpp` | Equivalent | the observer's colour is 8 = `ColorCount` (`human.slot.color_index = 8`, `src/skirmish_launch.rs`); Count > 8 is residual R2 |
 | `0x69BA13` | `100670C0` | Game_ProcessRandomPlayers_ColorsB | `Misc/Interface.PlayerColors.cpp` | Equivalent | same draw for an AI row, `src/skirmish_launch.rs`; Count > 8 is residual R2 |
+| `0x46CD56` | `1001B050` | CampaignClass_LoadFromINI | `Ext/Campaign/Body.cpp` | Ported | `HoverSound` (`CampaignDefinition::read_ares_hover_sound`, `src/rules/campaigns.rs`); `DebugOnly` and `Summary` are R1 |
+| `0x5FACDF` | `10006030` | Options_LoadFromINI | `Ares.UISettings.cpp` | Ported | `[UISettings]` `Campaign1` to `Campaign4` (`CampaignButtons`, `src/rules/ares_ui_settings.rs`); the list keys are R1, `[Colors]` is R2, `QuickExit` and `AllowMultiEngineer` are not read |
 | `0x52EC18` | `10066CF0` | CampaignMenu_hDlg_PreHandleGeneral | `Misc/Interface.cpp` | Residual | R1: campaign list mode ([UISettings] CampaignList), selection change and summary text |
 | `0x52ED21` | `10066BA0` | CampaignMenu_hDlg_ClickedPlay | `Misc/Interface.cpp` | Residual | R1: campaign list mode, Play starts the selected list item |
-| `0x52EE04` | `10066DE0` | CampaignMenu_hDlg_SelectHoverSound | `Misc/Interface.cpp` | Equivalent | hover voice: `CampaignSide::voice` equals the ALL1/SOV1 `HoverSound` defaults; configured campaigns and `HoverSound=` are R1 |
-| `0x52EF39` | `10066BE0` | CampaignMenu_hDlg_ImageMouseDown | `Misc/Interface.cpp` | Equivalent | emblem press is the shell's press/release handling (`CampaignShellState`); only the 3rd and 4th emblem are R1 |
+| `0x52EE04` | `10066DE0` | CampaignMenu_hDlg_SelectHoverSound | `Misc/Interface.cpp` | Ported | hover voice: the `HoverSound` of the campaign the slot's Battle names (`CampaignMenu::voice`, `src/ui/campaign_shell/mod.rs`) |
+| `0x52EF39` | `10066BE0` | CampaignMenu_hDlg_ImageMouseDown | `Misc/Interface.cpp` | Equivalent | emblem press is the shell's press/release handling (`CampaignShellState`); a slot without a campaign has no window to press |
 | `0x52F00B` | `10066C40` | CampaignMenu_hDlg_PopulateCampaignList | `Misc/Interface.cpp` | Residual | R1: campaign list mode fills a list box from the rules' campaigns |
-| `0x52F191` | `100669E0` | CampaignMenu_InitializeMoreButtons | `Misc/Interface.cpp` | Equivalent | default [UISettings] gives Allied + Soviet like `CampaignSide` (`src/ui/campaign_shell/mod.rs`); configured campaigns are residual R1 |
-| `0x52F232` | `10066EA0` | CampaignMenu_hDlg_StartCampaign | `Misc/Interface.cpp` | Equivalent | default Battle names ALL1 and SOV1 are `CampaignSide::campaign_name`; configured Battle names are R1 |
-| `0x60357E` | `10066B20` | CampaignMenu_SetAnimationDuration | `Misc/Interface.cpp` | Residual | R1: animation timer for the 3rd and 4th emblem |
-| `0x60378B` | `10066970` | CampaignMenu_ChooseButtonPalette | `Misc/Interface.cpp` | Residual | R1: `CampaignN.Palette` for the emblems (defaults FSALG.PAL, FSSLG.PAL, FSBCLG.PAL) |
-| `0x603A2E` | `10066910` | CampaignMenu_ChooseButtonImage | `Misc/Interface.cpp` | Residual | R1: `CampaignN.Image` for the emblems (defaults FSALG.SHP, FSSLG.SHP) |
-| `0x6041ED` | `10066F20` | DialogFunc_SubText_CampaignIconA | `Misc/Interface.cpp` | Equivalent | emblem tooltip defaults to its Subline, as `CampaignSide::caption_key`; `CampaignN.Tooltip` is R1 |
+| `0x52F191` | `100669E0` | CampaignMenu_InitializeMoreButtons | `Misc/Interface.cpp` | Ported | the valid campaigns' order over the four slots and their captions (`CampaignMenu::ares`, `src/ui/campaign_shell/mod.rs`) |
+| `0x52F232` | `10066EA0` | CampaignMenu_hDlg_StartCampaign | `Misc/Interface.cpp` | Ported | the pressed slot's Battle starts (`commit_campaign_start`, `src/app/shell_campaign.rs`) |
+| `0x60357E` | `10066B20` | CampaignMenu_SetAnimationDuration | `Misc/Interface.cpp` | Ported | every slot animates on the emblem timer (`CampaignShellState::advance_emblems`) |
+| `0x60378B` | `10066970` | CampaignMenu_ChooseButtonPalette | `Misc/Interface.cpp` | Ported | the slot's `CampaignN.Palette`, else SHELL.PAL (`build_campaign_shell_art`, `src/render/main_menu_shell_chrome.rs`); `~~~` is R1 |
+| `0x603A2E` | `10066910` | CampaignMenu_ChooseButtonImage | `Misc/Interface.cpp` | Ported | the slot's `CampaignN.Image` at every screen size (`build_campaign_shell_art`) |
+| `0x6041ED` | `10066F20` | DialogFunc_SubText_CampaignIconA | `Misc/Interface.cpp` | Ported | the slot's `CampaignN.Tooltip` is its status help, none when empty (`nodes`, `src/ui/campaign_shell/mod.rs`) |
 | `0x6041F5` | `10066F10` | DialogFunc_CampaignMenu_CampaignIconB | `Misc/Interface.cpp` | Not applicable | skips gamemd's own campaign-icon tooltip after 6041ED; no engine counterpart |
-| `0x60A90A` | `10066B60` | CampaignMenu_StaticButtonImage | `Misc/Interface.cpp` | Residual | R1: background image for every campaign button |
+| `0x60A90A` | `10066B60` | CampaignMenu_StaticButtonImage | `Misc/Interface.cpp` | Ported | every slot paints as an emblem static, centred in its window and cut to it (`push_emblem`, `src/app/frontend/campaign_shell_render.rs`) |
 | `0x62267F` | `10066F90` | Dialog_Show_GetTemplate | `Misc/Interface.cpp` | Not applicable | Win32 dialog template id cache; the engine opens its own shell pages |
-| `0x6226EE` | `10066FA0` | Dialog_Show_UpdateControls | `Misc/Interface.cpp` | Not applicable | Win32 `updateMenu` after dialog creation (control moves and hides); the campaign layout part is R1, the main-menu button actions belong to Interface.Buttons |
+| `0x6226EE` | `10066FA0` | Dialog_Show_UpdateControls | `Misc/Interface.cpp` | Ported | the campaign part of `updateMenu`: emblem and caption places (`ares_places`, `src/ui/campaign_shell/mod.rs`); the main-menu button actions belong to Interface.Buttons |
