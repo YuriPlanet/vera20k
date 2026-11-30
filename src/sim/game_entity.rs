@@ -1050,22 +1050,23 @@ pub struct Seldom {
     /// The actual Spark system link (`TechnoClass+0x308`), shared by
     /// FireAt and Cyborg AI; particles::spawn owns its mutations.
     #[serde(default)]
-    pub(crate) spark_particle_system: crate::sim::particles::spawn::AttachedParticleSystem,
+    pub(crate) spark_particle_system: Sparse<crate::sim::particles::spawn::AttachedParticleSystem>,
     /// The Fire system link (`TechnoClass+0x304`) FireAt's
     /// `UseFireParticles` arm creates (`0x006FF1A7`). It is released by
     /// [`Self::release_fire_particle_system`].
     #[serde(default)]
-    pub(crate) fire_particle_system: crate::sim::particles::spawn::AttachedParticleSystem,
+    pub(crate) fire_particle_system: Sparse<crate::sim::particles::spawn::AttachedParticleSystem>,
     /// The Railgun system link (`TechnoClass+0x314`) FireAt's `IsRailgun`
     /// arm creates; it gates the next railgun shot until the system expires.
     #[serde(default)]
-    pub(crate) railgun_particle_system: crate::sim::particles::spawn::AttachedParticleSystem,
+    pub(crate) railgun_particle_system:
+        Sparse<crate::sim::particles::spawn::AttachedParticleSystem>,
     /// The damage-Smoke system handle (`TechnoClass+0x310`), a
     /// [`DamageSmoke`] that `particles::spawn` owns.
     ///
     /// [`DamageSmoke`]: crate::sim::particles::spawn::DamageSmoke
     #[serde(default)]
-    pub damage_smoke_system_id: crate::sim::particles::spawn::DamageSmoke,
+    pub damage_smoke_system_id: Sparse<crate::sim::particles::spawn::DamageSmoke>,
     /// The passengers a transport's Unload keeps aboard (`UnitClass+0x6E4`),
     /// an [`UnloadKeep`] that `transport_unload` owns.
     ///
@@ -2690,10 +2691,10 @@ impl GameEntity {
                 foot_retarget_after_stop: Default::default(),
                 suspended_attack_target: Default::default(),
                 base_defense_response: BaseDefenseResponseState::default(),
-                spark_particle_system: Default::default(),
-                fire_particle_system: Default::default(),
-                railgun_particle_system: Default::default(),
-                damage_smoke_system_id: Default::default(),
+                spark_particle_system: Sparse::default(),
+                fire_particle_system: Sparse::default(),
+                railgun_particle_system: Sparse::default(),
+                damage_smoke_system_id: Sparse::default(),
                 transport_unload_keep_count: Default::default(),
                 limpets: Default::default(),
                 web: Default::default(),
