@@ -424,6 +424,35 @@ fn native_constructor_and_physical_readers_supply_water_state_and_raw_records() 
 }
 
 #[test]
+fn boarded_amphibious_infantry_skips_water_transition_and_keeps_land_action() {
+    use crate::sim::passenger::PassengerRole;
+
+    let rules = supplied_rules(&json!({"zone": 3}));
+    assert!(!rules.ares());
+    let row = json!({"input": {"land": 2, "old_water_state": 1}});
+    for (role, doing, water_state, sounds) in [
+        (PassengerRole::boarded_for_test(99, true), DO_WALK, 1, 0),
+        (PassengerRole::inside_for_test(99, true), DO_SWIM, 0, 1),
+    ] {
+        let (mut sim, id) = fixture(&row, &rules, "WATER");
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .set_passenger_role_for_test(role);
+        assert!(
+            sim.infantry_do_action(id, DO_WALK, false, &rules, &mut Default::default())
+                .unwrap()
+        );
+        let actor = sim.substrate.entities.get(id).unwrap();
+        let leaf = actor.mission_leaf.as_infantry().unwrap();
+        assert_eq!(leaf.doing(), doing);
+        assert_eq!(leaf.water_state(), water_state);
+        assert_eq!(sim.sound_events.len(), sounds);
+    }
+}
+
+#[test]
 fn native_supplied_water_actions_retain_pre_admission_writes_and_clock() {
     for row in oracle().iter().take(295) {
         let rules = supplied_rules(&row["input"]);

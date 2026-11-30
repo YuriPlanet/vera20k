@@ -1210,6 +1210,12 @@ pub(super) fn behind_indicator_step(sim: &mut Simulation, id: u64, rules: &RuleS
         }
         return;
     }
+    // Ares 3.0p1 TechnoClass_Update_DrawHidden (6FA2C7 -> 1005E100):
+    // InOpenToppedTransport (+82) skips UpdateBehindIndicator (70F1D0)
+    // and rejoins at 6FA30C. The earlier no-hiding cleanup still runs.
+    if entity.passenger_role().in_open_transport() {
+        return;
+    }
     if screen_visual_character(sim, entity, rules) != 0 || entity.behind_anim().is_some() {
         return;
     }

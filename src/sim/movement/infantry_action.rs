@@ -207,8 +207,8 @@ impl Simulation {
     /// - A full slave's Walk becomes Carry (`0x0051D739..0x0051D773`),
     ///   before water, air and fear remaps.
     /// - Down needs `Crawls=` (`0x0051D77A..0x0051D78D`).
-    /// - Water remap: an AmphibiousDestroyer type on a Water or Beach cell off
-    ///   a bridge (`0x0051D793..0x0051D8B8`) remaps the raw action. It reads
+    /// - Water remap: an AmphibiousDestroyer type without a Transporter on a
+    ///   Water or Beach cell off a bridge (`0x0051D793..0x0051D8B8`) remaps the raw action. It reads
     ///   the physical cell even on a bridge, requests a transition sound
     ///   against the old `+0x6E8`, then stores the new water state before
     ///   unchanged/noninterruptible admission. The constructor's sentinel2
@@ -295,7 +295,12 @@ impl Simulation {
         } else {
             requested
         };
-        if facts.movement_zone == MovementZone::AmphibiousDestroyer {
+        // Ares 3.0p1 InfantryClass_PlayAnim_WaterSound (51D799 -> 10026110)
+        // rejoins at 51D8BF when Transporter (+11C) is set, bypassing the
+        // cell lookup, action remap, sound request and water-state write.
+        if facts.movement_zone == MovementZone::AmphibiousDestroyer
+            && actor.passenger_role().transporter().is_none()
+        {
             //51D7B0: virtual+1B8 is Abstract41BEA0, signed physical XYZ/256
             // packed to two WORDs. Map5657A0 retains one canonical Cell,
             // including Dummy land/type and stamping on an off-map lookup.
