@@ -1113,11 +1113,10 @@ impl Simulation {
         {
             return None;
         }
-        // Ares 3.0 Unit 1004BEA0 (hook 0x74031A) and Infantry 100176E0
+        // Ares 3.0p1 Unit 1004CB00 (hook 0x74031A) and Infantry 10017DD0
         // (hook 0x51ED8E) refuse a `NoManualEnter` transport at the same
         // Passengers test (0x74037A, 0x51EE3B).
-        if rules.ares()
-            && !tunnel
+        if !tunnel
             && self
                 .object_type(target.type_ref(), rules)?
                 .techno_combat()

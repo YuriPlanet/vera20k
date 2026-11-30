@@ -894,6 +894,16 @@ impl CustomMissileRules {
 }
 
 impl AresTechnoTypeRules {
+    /// Ares 3.0p1 TechnoTypeExt::LoadFromINIFile reads the retained transport
+    /// flags at 1003FC5D (NoManualUnload) and 1003FC89 (NoManualEnter).
+    pub(crate) fn read_manual_passenger_controls(&mut self, section: &IniSection) {
+        let movement = &mut self.movement;
+        movement.no_manual_unload =
+            section.read_ares_bool("NoManualUnload", movement.no_manual_unload);
+        movement.no_manual_enter =
+            section.read_ares_bool("NoManualEnter", movement.no_manual_enter);
+    }
+
     /// TechnoTypeExt `LoadFromINIFile` 3.0p1 `0x1003FFEA` calls the nullable
     /// direction reader `0x10040330` -> `0x10041670`. Absent, invalid and
     /// out-of-range values keep the earlier result.
@@ -1123,10 +1133,7 @@ impl AresTechnoTypeRules {
         if let Some(types) = resolve_techno_list("Passengers.Disallowed") {
             movement.passengers_disallowed = types;
         }
-        movement.no_manual_unload =
-            section.read_ares_bool("NoManualUnload", movement.no_manual_unload);
-        movement.no_manual_enter =
-            section.read_ares_bool("NoManualEnter", movement.no_manual_enter);
+        self.read_manual_passenger_controls(section);
         self.residual.no_self_guard_area =
             section.read_ares_bool("NoSelfGuardArea", self.residual.no_self_guard_area);
         // Nullable<CSFText> 1003F6B0: a nonempty value sets the label.

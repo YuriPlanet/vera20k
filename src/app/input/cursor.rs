@@ -1063,14 +1063,16 @@ pub(super) fn capability_cursor_for_hover(
             return CursorFeedbackKind::NoDeploy;
         }
 
-        // Aircraft417DCD..417DF4: the Self (4) of an Aircraft carrying no
-        // passengers (+0x114) is 0, the arrow.
-        let empty_aircraft = entity.category() == EntityCategory::Aircraft
-            && entity
-                .passenger_role()
-                .cargo()
-                .is_none_or(|cargo| cargo.count() == 0);
-        return if entity.category() == EntityCategory::Structure || empty_aircraft {
+        // Aircraft417DCD..417DF4 answers action 0 (the arrow) for an empty
+        // hold. Ares 3.0p1 417DD2 -> 100496E0 joins 417DF4 when
+        // NoManualUnload is set, regardless of the hold.
+        let aircraft_answers_none = entity.category() == EntityCategory::Aircraft
+            && (hovered_obj.is_some_and(|object| object.no_manual_unload())
+                || entity
+                    .passenger_role()
+                    .cargo()
+                    .is_none_or(|cargo| cargo.is_empty()));
+        return if entity.category() == EntityCategory::Structure || aircraft_answers_none {
             CursorFeedbackKind::Default
         } else {
             CursorFeedbackKind::Invalid

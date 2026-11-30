@@ -1968,17 +1968,18 @@ fn a_chaos_drone_deploy_fires_its_weapon_at_its_own_cell() {
     );
 }
 
-/// Ares 3.0 TechnoClass_CanDeploySlashUnload_NoManualUnload (10049E70, hook
+/// Ares 3.0p1 TechnoClass_CanDeploySlashUnload_NoManualUnload (1004AAD0, hook
 /// 0x700EEC): a `NoManualUnload` transport outside a tank bunker refuses at
 /// the bridge test, though the stock transport arm admits it.
 #[test]
 fn ares_no_manual_unload_refuses_an_unbunkered_transport() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[VehicleTypes]\n0=LCRF\n1=SEALED\n[LCRF]\nPassengers=5\n\
          [SEALED]\nPassengers=5\nNoManualUnload=yes\n",
     ))
     .expect("transport rules");
+    assert!(!rules.ares());
     let mut sim = Simulation::new();
     let owner = sim.interner.intern("Americans");
     sim.houses

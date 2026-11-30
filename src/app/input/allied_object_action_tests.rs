@@ -120,16 +120,6 @@ fn no_manual_fire_object_click(ares_way: bool) {
                 && case["alt"] == false
                 && row["no_manual_fire_native_reader_value"] == u64::from(setting)
         }) {
-            let expected = if ares_way {
-                row
-            } else {
-                rows.iter()
-                    .find(|other| {
-                        other["input"] == row["input"]
-                            && other["no_manual_fire_native_reader_value"] == 0
-                    })
-                    .unwrap()
-            };
             let (sim, actor, target) = object_pair(&battle.rules, "MTNK", "enemy");
             let owner = sim.entities().get(actor).unwrap().owner();
             let ctrl = row["input"]["ctrl"].as_bool().unwrap();
@@ -156,7 +146,7 @@ fn no_manual_fire_object_click(ares_way: bool) {
                 actor,
                 target,
             );
-            match expected["action"].as_u64().unwrap() {
+            match row["action"].as_u64().unwrap() {
                 5 => assert!(
                     matches!(command, Some(Command::Attack { attacker_id, target_id }) if attacker_id == actor && target_id == target)
                 ),
@@ -170,7 +160,6 @@ fn no_manual_fire_object_click(ares_way: bool) {
             }
         }
         let (sim, actor, _) = object_pair(&battle.rules, "MTNK", "enemy");
-        let effective = setting && ares_way;
         let native_cell = rows
             .iter()
             .find(|row| {
@@ -179,7 +168,7 @@ fn no_manual_fire_object_click(ares_way: bool) {
                     && case["ctrl"] == true
                     && case["shift"] == false
                     && case["alt"] == false
-                    && row["no_manual_fire_native_reader_value"] == u64::from(effective)
+                    && row["no_manual_fire_native_reader_value"] == u64::from(setting)
             })
             .unwrap();
         let dispatch = attack_branch_orders(

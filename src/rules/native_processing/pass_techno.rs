@@ -281,6 +281,7 @@ impl RulesPassProcessor {
                         retained.read_deploy_dir(raw);
                     }
                     let _builtin = crate::rules::ares_switch::not_ares_reads();
+                    retained.read_manual_passenger_controls(raw);
                     retained.read_hunter_seeker_overrides(raw);
                     self.family_mut(family)[index].techno_combat = retained;
                 }

@@ -125,7 +125,8 @@ FallRate.NoParachute=1           ; free-fall step (stock gravity is 1.4)
 FallRate.ParachuteMax=           ; else [General] ParachuteMaxFallRate
 FallRate.NoParachuteMax=         ; else [General] NoParachuteMaxFallRate
 AirRate=0                        ; airborne body frame every AirRate frames
-NoManualUnload=no                ; the player cannot unload it
+NoManualFire=no                  ; disable manually ordered attacks
+NoManualUnload=no                ; restrict the player's unload action
 NoManualEnter=no                 ; the player cannot order passengers in
 IsDesolator=                     ; DESO: yes; the deployed radiation shim
 IsDesolator.RadDependant=        ; DESO: yes; read, no 3.0 consumer
@@ -157,11 +158,14 @@ Techno by its `FallRate.*` (default 1, also free fall) and selects the arm by
 the Parachute pointer (+0x88) rather than +84; an object without a TechnoType
 (a flaming guy) steps 1 either way; the stock free-fall replay
 (`drop_as_bomb_oracle_tests`) runs without Ares only. `AirRate` decides an airborne Foot's body counter alone (100493D0, hook
-0x4DA8B2). `NoManualUnload` leaves a Unit transport's and an Aircraft's self
-click with no action (1004BEF0, 0x740031; 10048A90, 0x417DD2) and refuses an
-unbunkered transport in CanDeploySlashUnload (10049E70, 0x700EEC);
-`NoManualEnter` refuses the passenger rows (1004BEA0, 0x74031A; 100176E0,
-0x51ED8E).
+0x4DA8B2). In the mod base, `NoManualFire`, `NoManualUnload` and
+`NoManualEnter` work without enabling Ares. `NoManualUnload` suppresses
+the Unit and Aircraft mouse self-unload actions (3.0p1 1004CB50 at 0x740031,
+100496E0 at 0x417DD2). The Unit's self action can continue to NoMove through
+the stock tail. The ground deploy shortcut checks the flag for an unbunkered
+transport (1004AAD0 at 0x700EEC). Aircraft use their own shortcut admission.
+`NoManualEnter` refuses the passenger rows (1004CB00 at 0x74031A,
+10017DD0 at 0x51ED8E) and retains the infantry tunnel exception.
 
 ## Type roles
 
@@ -227,7 +231,6 @@ nothing consumes them:
 - `RadialIndicatorRadius` of non-building technos (0x41BE80) and the
   `~~~` theater placeholder in `CameoPalette` (the cameo atlas is not
   built per theater).
-- The infantry `NoManualEnter` hook also admits Ares tunnels, not ported.
 - The `HunterSeeker.*` speeds and proximities, and the RulesExt
   `HunterSeeker*` defaults, need the unported hunter flight (hooks
   0x4CCB84..0x4D8D95).

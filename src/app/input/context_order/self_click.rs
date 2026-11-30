@@ -419,10 +419,10 @@ fn self_action(
             entity_id: target.stable_id,
         });
     }
-    // Ares 3.0 `NoManualUnload`: Unit What_Action leaves an unbunkered
-    // transport's self arm with action 0 (1004BEF0, hook 0x740031 ->
+    // Ares 3.0p1 `NoManualUnload`: Unit What_Action leaves an unbunkered
+    // transport's self arm with action 0 (1004CB50, hook 0x740031 ->
     // 0x740115) ahead of its empty-hold NoDeploy (`self_deploy_is_blocked`),
-    // and Aircraft What_Action its Self (10048A90, hook 0x417DD2 -> 0x417DF4).
+    // and Aircraft What_Action its Self (100496E0, hook 0x417DD2 -> 0x417DF4).
     if obj.is_some_and(|object| {
         object.no_manual_unload()
             && match entity.category() {

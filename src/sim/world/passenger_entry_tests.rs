@@ -108,13 +108,14 @@ fn a_moving_carrier_turns_passengers_away() {
 /// base action stands.
 #[test]
 fn ares_no_manual_enter_carrier_offers_no_entry() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let patch = crate::rules::ini_parser::IniFile::from_str("[FV]\nNoManualEnter=yes\n");
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
     else {
         return;
     };
     let rules = retail.rules;
+    assert!(!rules.ares());
     let (sim, ifv, gi, tank) = scene(&rules);
     for actor in [gi, tank] {
         assert_eq!(

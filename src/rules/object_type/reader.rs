@@ -587,7 +587,11 @@ impl ObjectType {
             opportunity_fire: section.read_bool("OpportunityFire", false),
             // Default yes (retaliation allowed unless the type opts out).
             can_retaliate: section.read_bool("CanRetaliate", true),
-            no_manual_fire: ares_way && section.read_ares_bool("NoManualFire", false),
+            // TechnoTypeExt::LoadFromINIFile 3.0p1 reads NoManualFire at
+            // 1003FC73. Built-in control keys do not activate Ares rules.
+            no_manual_fire: crate::rules::ares_switch::not_ares_read(|| {
+                section.read_ares_bool("NoManualFire", false)
+            }),
             // TechnoTypeExt +0x304 and +0x46C below are read in every Rules
             // mode for their Ares consumers.
             ares_immune_to_abduction: section.read_ares_bool("ImmuneToAbduction", false),

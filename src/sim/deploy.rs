@@ -336,9 +336,9 @@ impl Simulation {
                 if object.passengers <= 0 {
                     return true;
                 }
-                // Ares 3.0 10049E70 (hook 0x700EEC): a `NoManualUnload`
+                // Ares 3.0p1 1004AAD0 (hook 0x700EEC): a `NoManualUnload`
                 // transport outside a tank bunker refuses (0x700DCE).
-                if ares && object.techno_combat().movement().no_manual_unload() && !bunkered {
+                if object.no_manual_unload() && !bunkered {
                     return false;
                 }
                 if entity.on_bridge() {

@@ -444,6 +444,26 @@ impl RuleSet {
                 b"dock-unload-art-v1".hash(&mut hasher);
                 docks.hash(&mut hasher);
             }
+            // Earlier Rules passes may retain these controls even when the
+            // current source stack leaves the flags absent or invalid.
+            let controls = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let movement = object.techno_combat().movement();
+                    let flags = (
+                        object.no_manual_fire(),
+                        movement.no_manual_enter(),
+                        movement.no_manual_unload(),
+                    );
+                    (flags != (false, false, false))
+                        .then(|| ((object.category, object.id.to_ascii_uppercase()), flags))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !controls.is_empty() {
+                b"manual-techno-controls-v1".hash(&mut hasher);
+                controls.hash(&mut hasher);
+            }
         }
         if self.ares {
             b"ares-global-controls-v1".hash(&mut hasher);
