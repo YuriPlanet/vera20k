@@ -12,7 +12,7 @@ pub(crate) fn pinch_step(previous: f64, current: f64, scale: f64) -> (f64, Optio
     (current, Some(factor.clamp(0.8, 1.25) as f32))
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::pinch_step;
 

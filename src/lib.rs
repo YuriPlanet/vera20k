@@ -80,7 +80,9 @@ use vera20k_core::test_fixture;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub mod web;
 
+// The touch overlay's transport; its tests run on the host.
 #[cfg(any(
+    test,
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]

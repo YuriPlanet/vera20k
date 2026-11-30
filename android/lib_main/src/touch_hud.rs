@@ -10,11 +10,7 @@ pub(crate) fn install() -> bool {
                 class,
                 &[
                     method("nativeHudReady", "()V", ready as *mut _),
-                    method(
-                        "nativeHudState",
-                        "()Ljava/lang/String;",
-                        state as *mut _,
-                    ),
+                    method("nativeHudState", "()Ljava/lang/String;", state as *mut _),
                     method(
                         "nativeHudCommand",
                         "(Ljava/lang/String;)V",
@@ -40,7 +36,11 @@ pub(crate) fn install() -> bool {
 }
 
 fn method(name: &str, sig: &str, fn_ptr: *mut std::ffi::c_void) -> NativeMethod {
-    NativeMethod { name: name.into(), sig: sig.into(), fn_ptr }
+    NativeMethod {
+        name: name.into(),
+        sig: sig.into(),
+        fn_ptr,
+    }
 }
 
 extern "system" fn ready(_env: JNIEnv, _activity: JObject) {
@@ -54,7 +54,9 @@ extern "system" fn state(env: JNIEnv, _activity: JObject) -> jstring {
 }
 
 extern "system" fn command(mut env: JNIEnv, _activity: JObject, json: JString) {
-    let Ok(json) = env.get_string(&json) else { return };
+    let Ok(json) = env.get_string(&json) else {
+        return;
+    };
     if touch_hud::queue(json.into())
         && let Some(proxy) = super::POINTER_WAKE.get()
     {
@@ -63,7 +65,9 @@ extern "system" fn command(mut env: JNIEnv, _activity: JObject, json: JString) {
 }
 
 extern "system" fn picture(mut env: JNIEnv, _activity: JObject, id: JString) -> jintArray {
-    let Ok(id) = env.get_string(&id) else { return std::ptr::null_mut() };
+    let Ok(id) = env.get_string(&id) else {
+        return std::ptr::null_mut();
+    };
     let id = String::from(id);
     let pixels = match touch_hud::picture(id, |width, height, rgba| {
         let mut data = Vec::with_capacity(2 + rgba.len() / 4);

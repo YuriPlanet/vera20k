@@ -2,10 +2,12 @@
 //! overlay shows, and its buttons applied through the input owners the
 //! sidebar, the command bar and the keys already use.
 //!
-//! While an overlay is attached the match uses [`layout`]: the sidebar floats
-//! on the left with only its radar, there is no command bar, and the
+//! While an overlay plays the match uses [`layout`]: the sidebar floats on
+//! the left with only its radar, there is no command bar, and the
 //! battlefield takes the whole screen. The overlay draws the money, power,
-//! superweapons, build lists, selection, teams and orders itself.
+//! superweapons, build lists, selection, teams and orders itself. The page
+//! decides when the browser's plays; Android's plays each battle that begins
+//! with the Options page's Touch Controls box on (`[VERA] TouchControls=`).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -79,6 +81,8 @@ pub(crate) fn sidebar_percent(
     Some(((frame_px / RADAR_SIDEBAR_W * 100.0).round() as u32).max(50))
 }
 
+/// Whether an overlay plays: attached, and on for this battle
+/// (`touch_hud::set_enabled`).
 pub(crate) fn active() -> bool {
     crate::touch_hud::active()
 }
@@ -243,9 +247,12 @@ pub(crate) fn tick(state: &mut AppState) {
         }
         match serde_json::from_str::<Command>(&line) {
             #[cfg(target_os = "android")]
-            Ok(command) if replay && !matches!(
-                &command, Command::Menu | Command::Pan { .. } | Command::Base | Command::Event
-            ) => {}
+            Ok(command)
+                if replay
+                    && !matches!(
+                        &command,
+                        Command::Menu | Command::Pan { .. } | Command::Base | Command::Event
+                    ) => {}
             Ok(command) => apply(state, command),
             Err(error) => log::warn!("Touch HUD: bad command {line}: {error}"),
         }
