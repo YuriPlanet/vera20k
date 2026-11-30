@@ -657,7 +657,14 @@ mod receiver {
                 // LAB_100625EF: a crashing Aircraft goes through TechnoExt::Destroy
                 // (10044300) with the firer as killer, after both events.
                 if died {
-                    self.ares_techno_destroy(target, source, rules);
+                    crate::sim::powered_by::ares_techno_destroy(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        target,
+                        source,
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, effects);
                     return EmpDelivery::Applied;
                 }
@@ -674,7 +681,14 @@ mod receiver {
                     rules,
                 )
             {
-                self.ares_techno_destroy(target, source, rules);
+                crate::sim::powered_by::ares_techno_destroy(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    target,
+                    source,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, effects);
                 return EmpDelivery::Applied;
             }

@@ -104,6 +104,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation, UninitContext};
@@ -550,7 +551,13 @@ impl Simulation {
         if !at_nav_com {
             return Ok(C4Arrival::default());
         }
-        self.c4_cell_blast(Some(id), location, rules);
+        c4_cell_blast(
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            Some(id),
+            location,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         let answer = foot_stop_driver(
             self.playfield_bounds(),
@@ -662,7 +669,13 @@ impl Simulation {
         for _ in 0..2 {
             let location = foot_current_coordinate(&self.substrate.entities, id)
                 .map_err(|cause| frame_error(self, cause))?;
-            self.c4_cell_blast(None, location, rules);
+            c4_cell_blast(
+                &mut self.substrate.call_follow_ups,
+                &mut self.interner,
+                None,
+                location,
+                rules,
+            );
             self.apply_call_follow_ups(rules, effects);
         }
         let alive = self
@@ -697,27 +710,33 @@ impl Simulation {
             bridge_state_changed,
         })
     }
+}
 
-    /// The cell arm's `DamageArea(&Location, BridgeStrength, source,
-    /// C4Warhead, 1, NULL)` (`0x00489280`, the shared area damage owner),
-    /// left for the world caller ([`DamageNote::Area`]). A missing
-    /// `C4Warhead=` makes it return at once (`0x004892D7`).
-    fn c4_cell_blast(&mut self, source: Option<u64>, at: DriveCoord, rules: &RuleSet) {
-        let Some(warhead) = rules.warhead(&rules.bridge_warheads.c4_name) else {
-            return;
-        };
-        let warhead_ref = self.interner.intern(&warhead.id);
-        self.substrate.call_follow_ups.damage(DamageNote::Area {
-            impact: ProjectileCoord::new(at.x, at.y, at.z),
-            damage: rules.bridge_rules.strength,
-            affects_tiberium: true,
-            origin: (
-                source.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-                None,
-                warhead_ref,
-            ),
-        });
-    }
+/// The cell arm's `DamageArea(&Location, BridgeStrength, source,
+/// C4Warhead, 1, NULL)` (`0x00489280`, the shared area damage owner),
+/// left for the world caller ([`DamageNote::Area`]). A missing
+/// `C4Warhead=` makes it return at once (`0x004892D7`).
+fn c4_cell_blast(
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    source: Option<u64>,
+    at: DriveCoord,
+    rules: &RuleSet,
+) {
+    let Some(warhead) = rules.warhead(&rules.bridge_warheads.c4_name) else {
+        return;
+    };
+    let warhead_ref = interner.intern(&warhead.id);
+    call_follow_ups.damage(DamageNote::Area {
+        impact: ProjectileCoord::new(at.x, at.y, at.z),
+        damage: rules.bridge_rules.strength,
+        affects_tiberium: true,
+        origin: (
+            source.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            None,
+            warhead_ref,
+        ),
+    });
 }
 
 /// `0x0051A738..0x0051A75E`: the land of the NavCom's cell

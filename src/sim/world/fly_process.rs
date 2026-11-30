@@ -42,6 +42,7 @@ use crate::sim::movement::fly_height::{ARRIVAL_STOP, ARRIVAL_THREE_QUARTERS};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::aircraft::aircraft_may_leave_map;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::hunter_seeker::ares_hunter_seeker_detonate;
 use crate::sim::hunter_seeker::ares_hunter_seeker_height;
 use crate::sim::hunter_seeker::ares_hunter_seeker_update_target;
 use crate::sim::intern::StringInterner;
@@ -916,7 +917,14 @@ impl Simulation {
                             facing.set(secondary, frame);
                         }
                     }
-                    self.ares_hunter_seeker_detonate(id, rules);
+                    ares_hunter_seeker_detonate(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                        rules,
+                    );
                     return 0;
                 }
             }

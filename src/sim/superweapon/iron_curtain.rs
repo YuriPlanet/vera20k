@@ -64,11 +64,13 @@ use crate::rules::ruleset::RuleSet;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
 use crate::sim::superweapon::cell_grid::{live_successor, native_cells_3x3, selected_cell_list};
 use crate::sim::superweapon::invulnerability::{InvulnKind, techno_iron_curtain};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// What [`launch`] called, in the oracle's terms (observation only).
@@ -352,12 +354,28 @@ pub(crate) fn curtain_object(
                         }
                     }
                     (crate::rules::invulnerability_rules::IronCurtainEffect::Kill, warhead) => {
-                        receive_strength_as_c4(sim, rules, id, warhead.as_deref(), house, true)
+                        receive_strength_as_c4(
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            rules,
+                            id,
+                            warhead.as_deref(),
+                            house,
+                            true,
+                        )
                     }
                 }
             }
             #[cfg(not(feature = "phobos"))]
-            receive_strength_as_c4(sim, rules, id, None, house, true)
+            receive_strength_as_c4(
+                &mut sim.substrate,
+                &mut sim.interner,
+                rules,
+                id,
+                None,
+                house,
+                true,
+            )
         }
         EntityCategory::Unit | EntityCategory::Aircraft => {
             foot_iron_curtain(sim, rules, id, duration, frame_effects)
@@ -418,7 +436,15 @@ fn foot_iron_curtain(
             match organic_curtain_outcome(rules, object, InvulnKind::IronCurtain) {
                 (crate::rules::invulnerability_rules::IronCurtainEffect::Ignore, _) => return,
                 (crate::rules::invulnerability_rules::IronCurtainEffect::Kill, warhead) => {
-                    receive_strength_as_c4(sim, rules, id, warhead.as_deref(), None, false);
+                    receive_strength_as_c4(
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        rules,
+                        id,
+                        warhead.as_deref(),
+                        None,
+                        false,
+                    );
                     return;
                 }
                 // Invulnerable falls through to the parasite/paralysis/curtain
@@ -428,7 +454,15 @@ fn foot_iron_curtain(
         }
         #[cfg(not(feature = "phobos"))]
         {
-            receive_strength_as_c4(sim, rules, id, None, None, false);
+            receive_strength_as_c4(
+                &mut sim.substrate,
+                &mut sim.interner,
+                rules,
+                id,
+                None,
+                None,
+                false,
+            );
             return;
         }
     }
@@ -507,7 +541,8 @@ fn organic_curtain_outcome(
 /// Left for the world caller ([`crate::sim::world::DamageNote`]): it is the
 /// last act of [`curtain_object`], whose callers commit it on its return.
 fn receive_strength_as_c4(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
     rules: &RuleSet,
     id: u64,
     warhead: Option<&str>,
@@ -516,8 +551,8 @@ fn receive_strength_as_c4(
 ) {
     let warhead = warhead.unwrap_or(&rules.bridge_warheads.c4_name);
     let Some(event) = super::strength_receiver_event(
-        &mut sim.interner,
-        &sim.substrate,
+        &mut *interner,
+        &*substrate,
         rules,
         id,
         warhead,
@@ -528,7 +563,7 @@ fn receive_strength_as_c4(
     };
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::ReceiveDamage(event));
-    sim.substrate
+    substrate
         .call_follow_ups
         .damage(crate::sim::world::DamageNote::Object(event));
 }

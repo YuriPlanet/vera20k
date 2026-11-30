@@ -28,6 +28,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::spatial_threat_at_per_cell;
 use crate::sim::houses::Houses;
+use crate::sim::hunter_seeker::ares_hunter_seeker_parting_strike;
 use crate::sim::intern::StringInterner;
 use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
@@ -51,6 +52,7 @@ use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
 use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
@@ -711,7 +713,14 @@ impl Simulation {
                 continue;
             }
             if ares {
-                self.ares_crush_damage(id, victim, rules);
+                ares_crush_damage(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    id,
+                    victim,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, effects);
             }
             if let Some(entity) = self.substrate.entities.get(victim) {
@@ -770,49 +779,54 @@ impl Simulation {
             self.foot_per_cell_process(id, reason, rules, registry, effects);
         }
     }
+}
 
-    /// Ares UnitClass_CrushCell_CrushDamage (Ares.dll 1004BCE0, hook
-    /// 0x7418AA), ahead of the CrushSound: the crusher receives the victim
-    /// type's `CrushDamage` for the victim's rank with its
-    /// `CrushDamage.Warhead`, else `[CombatDamage] C4Warhead`, as
-    /// `ReceiveDamage(&damage, 0, warhead, null, false, false, null)`, left for
-    /// the world caller ([`DamageNote`]). A zero damage or a null warhead deals
-    /// none.
-    fn ares_crush_damage(&mut self, crusher: u64, victim: u64, rules: &RuleSet) {
-        use crate::sim::combat::veterancy::VeterancyRank;
-        let Some(entity) = self.substrate.entities.get(victim) else {
-            return;
-        };
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let rank = match entity.veterancy.rank_kind() {
-            VeterancyRank::Rookie => 0,
-            VeterancyRank::Veteran => 1,
-            VeterancyRank::Elite => 2,
-        };
-        let (damage, warhead) = object.techno_combat().combat().crush_damage(rank);
-        let warhead = warhead.unwrap_or(Some(rules.bridge_warheads.c4_name.as_str()));
-        let Some(warhead) = warhead.filter(|name| !name.is_empty() && damage != 0) else {
-            return;
-        };
-        let warhead_ref = self.interner.intern(warhead);
-        let receiver = crate::sim::combat::EntityDamageEvent::direct_receiver(
-            crusher,
-            damage,
-            0,
-            crate::sim::combat::RAD_NO_ATTACKER,
-            None,
-            warhead_ref,
-            crate::sim::combat::ReceiverCallFlags {
-                ignore_defenses: false,
-                arg6: false,
-            },
-        );
-        self.substrate
-            .call_follow_ups
-            .damage(DamageNote::Object(receiver));
-    }
+/// Ares UnitClass_CrushCell_CrushDamage (Ares.dll 1004BCE0, hook
+/// 0x7418AA), ahead of the CrushSound: the crusher receives the victim
+/// type's `CrushDamage` for the victim's rank with its
+/// `CrushDamage.Warhead`, else `[CombatDamage] C4Warhead`, as
+/// `ReceiveDamage(&damage, 0, warhead, null, false, false, null)`, left for
+/// the world caller ([`DamageNote`]). A zero damage or a null warhead deals
+/// none.
+fn ares_crush_damage(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    crusher: u64,
+    victim: u64,
+    rules: &RuleSet,
+) {
+    use crate::sim::combat::veterancy::VeterancyRank;
+    let Some(entity) = entities.get(victim) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let rank = match entity.veterancy.rank_kind() {
+        VeterancyRank::Rookie => 0,
+        VeterancyRank::Veteran => 1,
+        VeterancyRank::Elite => 2,
+    };
+    let (damage, warhead) = object.techno_combat().combat().crush_damage(rank);
+    let warhead = warhead.unwrap_or(Some(rules.bridge_warheads.c4_name.as_str()));
+    let Some(warhead) = warhead.filter(|name| !name.is_empty() && damage != 0) else {
+        return;
+    };
+    let warhead_ref = interner.intern(warhead);
+    let receiver = crate::sim::combat::EntityDamageEvent::direct_receiver(
+        crusher,
+        damage,
+        0,
+        crate::sim::combat::RAD_NO_ATTACKER,
+        None,
+        warhead_ref,
+        crate::sim::combat::ReceiverCallFlags {
+            ignore_defenses: false,
+            arg6: false,
+        },
+    );
+    call_follow_ups.damage(DamageNote::Object(receiver));
 }
 
 /// Unit73AFD4..73B06E. The Cell is selected from the entry sample;
@@ -1484,7 +1498,16 @@ impl Simulation {
                     UninitContext::new(rules),
                 );
             }
-            if reason == PerCellReason::Arrival && self.infantry_arrival_drowns(id, rules) {
+            if reason == PerCellReason::Arrival
+                && infantry_arrival_drowns(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                )
+            {
                 self.apply_call_follow_ups(rules, effects);
                 return Ok(bridge_state_changed);
             }
@@ -2063,66 +2086,73 @@ impl Simulation {
         self.turn_away_from_building(id, building, rules, registry, effects)?;
         Ok(true)
     }
+}
 
-    /// Infantry Per_Cell_Process's last check (`0x0051A92A..0x0051A9E8`): a
-    /// stationary infantryman (Is_Moving) who holds no C4, on Water or Rock
-    /// (`CellClass+0xEC`) and not on a bridge over it, takes his current
-    /// Health as `C4Warhead=` damage, ignoring defenses, and the visit ends
-    /// before the Foot body. A Walk or Teleport arrival is still moving; the
-    /// routes here are a DropAsBomb faller from a lost deck (`0x005F402B`)
-    /// and a Rocketeer on an Enter mission touching down on Water or Rock
-    /// (`0x0054C8F0`). No draw or timer of its own. The damage is left for the
-    /// world caller ([`DamageNote`]).
-    fn infantry_arrival_drowns(&mut self, id: u64, rules: &RuleSet) -> bool {
-        use crate::map::resolved_terrain::NativeCellQuery;
-        use crate::rules::terrain_rules::LandType;
+/// Infantry Per_Cell_Process's last check (`0x0051A92A..0x0051A9E8`): a
+/// stationary infantryman (Is_Moving) who holds no C4, on Water or Rock
+/// (`CellClass+0xEC`) and not on a bridge over it, takes his current
+/// Health as `C4Warhead=` damage, ignoring defenses, and the visit ends
+/// before the Foot body. A Walk or Teleport arrival is still moving; the
+/// routes here are a DropAsBomb faller from a lost deck (`0x005F402B`)
+/// and a Rocketeer on an Enter mission touching down on Water or Rock
+/// (`0x0054C8F0`). No draw or timer of its own. The damage is left for the
+/// world caller ([`DamageNote`]).
+fn infantry_arrival_drowns(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    use crate::map::resolved_terrain::NativeCellQuery;
+    use crate::rules::terrain_rules::LandType;
 
-        // A dead owner's ReceiveDamage has nothing left to do.
-        if !per_cell_owner_alive(&self.substrate.entities, id) {
-            return false;
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if super::motion_query::is_moving(entity) == Some(true)
-            || self
-                .object_type(entity.type_ref(), rules)
-                .is_none_or(|object| {
-                    crate::sim::combat::veterancy::holds_c4(entity.veterancy.rank_kind(), object)
-                })
-        {
-            return false;
-        }
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return false;
-        };
-        let cells = NativeCellQuery::canonical(terrain);
-        let at = position_world_coord(&entity.position);
-        let cell = cells.lookup_world(at.x, at.y);
-        let land = cells.land_type(cell);
-        if (land != LandType::Water as i32 && land != LandType::Rock as i32)
-            || (entity.on_bridge() && cells.flags(cell) & 0x100 != 0)
-        {
-            return false;
-        }
-        let damage = entity.health.current();
-        let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-        self.substrate.call_follow_ups.damage(DamageNote::Object(
-            crate::sim::combat::EntityDamageEvent::direct_receiver(
-                id,
-                damage,
-                0,
-                crate::sim::combat::RAD_NO_ATTACKER,
-                None,
-                warhead,
-                crate::sim::combat::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: false,
-                },
-            ),
-        ));
-        true
+    // A dead owner's ReceiveDamage has nothing left to do.
+    if !per_cell_owner_alive(entities, id) {
+        return false;
     }
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if super::motion_query::is_moving(entity) == Some(true)
+        || interner
+            .object_type(entity.type_ref(), rules)
+            .is_none_or(|object| {
+                crate::sim::combat::veterancy::holds_c4(entity.veterancy.rank_kind(), object)
+            })
+    {
+        return false;
+    }
+    let Some(terrain) = resolved_terrain else {
+        return false;
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let at = position_world_coord(&entity.position);
+    let cell = cells.lookup_world(at.x, at.y);
+    let land = cells.land_type(cell);
+    if (land != LandType::Water as i32 && land != LandType::Rock as i32)
+        || (entity.on_bridge() && cells.flags(cell) & 0x100 != 0)
+    {
+        return false;
+    }
+    let damage = entity.health.current();
+    let warhead = interner.intern(&rules.bridge_warheads.c4_name);
+    call_follow_ups.damage(DamageNote::Object(
+        crate::sim::combat::EntityDamageEvent::direct_receiver(
+            id,
+            damage,
+            0,
+            crate::sim::combat::RAD_NO_ATTACKER,
+            None,
+            warhead,
+            crate::sim::combat::ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: false,
+            },
+        ),
+    ));
+    true
 }
 
 fn per_cell_owner_alive(entities: &EntityStore, id: u64) -> bool {
@@ -2293,7 +2323,13 @@ impl Simulation {
             // Ares 3.0 FootClass_UpdatePosition_HunterSeeker (1004E050, hook
             // 0x4D8D95): a hunter leaving the map hits its Target first.
             if ares {
-                self.ares_hunter_seeker_parting_strike(id, rules);
+                ares_hunter_seeker_parting_strike(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    id,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, effects);
             }
             self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));

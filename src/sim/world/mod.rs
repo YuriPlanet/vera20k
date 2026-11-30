@@ -824,6 +824,8 @@ pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub(crate) use trigger_camera::trigger_waypoint_location;
 pub(crate) use trigger_chrono::chrono_warp_coord;
+pub(crate) use trigger_explosion::trigger_explosion_at_cell;
+pub(crate) use trigger_explosion::trigger_explosion_at_waypoint;
 pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
