@@ -6,19 +6,36 @@
 //! uses its Mission leaf, the same Techno Stage and attached AnimClass.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::{TargetKind, combat_weapon};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_navigation_coordinate;
+use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StopFollowUp;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// Techno `+0x2A4`, a deployed infantryman's crush immunity, which the crush
@@ -532,7 +549,8 @@ impl Simulation {
     /// An infantryman's deploy request, Do_Action(Deploy 0x1B) with
     /// `force`, asked of the Wasm module `DeployAllowed` first (veto,
     /// `ext_modules::control`). Every infantry deploy goes through it: the
-    /// pending deploy's Stop callback (`0x00521B40`), Mission_Unload
+    /// pending deploy's Stop callback (`0x00521B40`) once its stop has
+    /// returned ([`StopFollowUp::PendingDeploy`]), Mission_Unload
     /// (`0x0051F6E0`), the computer's automatic deploy in Guard
     /// (`0x00521631`) and the Approach deploy arm (`0x00522472`). `None`
     /// when a module refused: nothing was requested and the caller leaves
@@ -547,48 +565,168 @@ impl Simulation {
         if !self.module_allows_deploy(rules, id) {
             return Ok(None);
         }
-        self.infantry_do_action(
+        let answer = infantry_do_action(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
             id,
             crate::sim::movement::infantry_action::DO_DEPLOY,
             force,
             rules,
-            effects,
-        )
-        .map(Some)
+        );
+        self.apply_stop_follow_ups(rules, effects);
+        answer.map(Some)
     }
 
     /// Infantry vtable+54C = Stop callback521B40. Clear6E4 BEFORE calling
     /// unforced Do_Action27: a zero-health action may re-enter Stop_Driver.
+    /// A module deciding `DeployAllowed` is asked with the world, so then
+    /// the request waits for the stop to return
+    /// ([`StopFollowUp::PendingDeploy`]); without one nothing refuses it
+    /// and Do_Action runs in the stop, as in gamemd.
+    #[cfg(test)]
     pub(crate) fn infantry_pending_deploy_stop_callback(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("pending deployment Stop receiver retired")?;
-        if !actor
-            .mission_leaf
-            .as_infantry()
-            .is_some_and(|leaf| leaf.pending_deploy() != 0)
-        {
-            return Ok(());
-        }
-        self.substrate
-            .entities
-            .get_mut(id)
-            .expect("same pending deployment receiver")
-            .mission_leaf
-            .take_infantry_pending_deploy();
-        // A refused deploy (`DeployAllowed`) leaves the pending byte dropped
-        // and the infantryman as he is.
-        self.infantry_request_deploy(id, false, rules, effects)?;
-        Ok(())
+        infantry_pending_deploy_stop_callback(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+        )
     }
+}
 
+/// Infantry vtable+54C = Stop callback521B40. Clear6E4 BEFORE calling
+/// unforced Do_Action27: a zero-health action may re-enter Stop_Driver.
+/// A module deciding `DeployAllowed` is asked with the world, so then
+/// the request waits for the stop to return
+/// ([`StopFollowUp::PendingDeploy`]); without one nothing refuses it
+/// and Do_Action runs in the stop, as in gamemd.
+pub(crate) fn infantry_pending_deploy_stop_callback(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("pending deployment Stop receiver retired")?;
+    if !actor
+        .mission_leaf
+        .as_infantry()
+        .is_some_and(|leaf| leaf.pending_deploy() != 0)
+    {
+        return Ok(());
+    }
+    substrate
+        .entities
+        .get_mut(id)
+        .expect("same pending deployment receiver")
+        .mission_leaf
+        .take_infantry_pending_deploy();
+    // A refused deploy (`DeployAllowed`) leaves the pending byte dropped
+    // and the infantryman as he is.
+    if crate::sim::ext_modules::module_decides_deploy(triggers) {
+        substrate
+            .stop_follow_ups
+            .push(StopFollowUp::PendingDeploy { id });
+        return Ok(());
+    }
+    infantry_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        id,
+        crate::sim::movement::infantry_action::DO_DEPLOY,
+        false,
+        rules,
+    )?;
+    Ok(())
+}
+
+impl Simulation {
     /// Admitted completion arms of DoType_Sequencer520AE0. Its owner tests
     /// signed Stage/count before entering here. The suffix is independent of
     /// Do_Action's return:27→28 then2A4/timer70F770;31→0 then2A4 only.
@@ -605,7 +743,36 @@ impl Simulation {
             31 => 0,
             other => return Err(format!("deployment completion received Doing{other}")),
         };
-        self.infantry_do_action(id, next, true, rules, effects)?;
+        let answer = infantry_do_action(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            next,
+            true,
+            rules,
+        );
+        self.apply_stop_follow_ups(rules, effects);
+        answer?;
         //520B3B/520B9A re-read the type AFTER the concrete action receiver.
         let actor = self
             .substrate
@@ -672,7 +839,36 @@ impl Simulation {
         let mut delay = -1;
         if (27..=30).contains(&doing) {
             if object.undeploy_delay <= -1 {
-                self.infantry_do_action(id, 31, true, rules, effects)?;
+                let undeploy = infantry_do_action(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    31,
+                    true,
+                    rules,
+                );
+                self.apply_stop_follow_ups(rules, effects);
+                undeploy?;
             }
             // Ares 3.0 InfantryClass_Mi_Unload_Undeploy (1005CD20, hook
             // 0x51F716): this arm returns 1 after Guard instead of reaching

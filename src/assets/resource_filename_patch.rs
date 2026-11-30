@@ -1,5 +1,5 @@
-//! Import complete filename declarations from a PE32 DLL's PETool data records.
-//! https://github.com/CnCNet/petool#patch-section
+//! Import complete filename declarations from a PE32 DLL's .patch section:
+//! records of a 32-bit address, a 32-bit length and that many bytes.
 
 use super::asset_manager::MediaArchiveMode;
 use std::collections::BTreeMap;
@@ -241,11 +241,15 @@ struct Section<'a> {
     rva: u32,
     data: &'a [u8],
     virtual_size: usize,
+    // PointerToRawData and SizeOfRawData, as Syringe's VirtualToRaw uses them.
+    raw_start: usize,
+    raw_size: usize,
 }
 
 struct Dll<'a> {
     sections: Vec<Section<'a>>,
     image_base: u32,
+    file_size: usize,
 }
 
 /// Return the next required prefix size when an initial header read is short.
@@ -326,11 +330,14 @@ impl<'a> Dll<'a> {
                 rva,
                 virtual_size,
                 data: &raw[..virtual_size.min(raw.len())],
+                raw_start: start,
+                raw_size,
             });
         }
         Some(Self {
             sections,
             image_base,
+            file_size: image.len(),
         })
     }
 
@@ -349,9 +356,35 @@ impl<'a> Dll<'a> {
         (end != 0).then_some(&bytes[..end])
     }
 
-    // Syringe's ParseHooksSection/CanHostDLL use the name pointer in a
-    // 16-byte descriptor. Read the static names only, bounded by the image.
-    // https://github.com/CnCNet/Syringe/blob/9559f7df604eb1f43e202989ea0e7b60ffad0bf0/SyringeDebugger.cpp#L722-L781
+    // Syringe's ParseHooksSection adds a hook for each 16-byte row with a
+    // non-zero name pointer whose name ReadCString reads: 256 bytes from the
+    // pointer's file offset. A pointer outside the DLL reads "MZ..." at offset
+    // 0, so a patch-only DLL whose only row holds text in place of the
+    // pointer still loads; Syringe logs the failed GetProcAddress and goes on.
+    fn declares_hook(&self, hooks: &Section<'_>) -> bool {
+        hooks.data.len() <= 1024 * 1024
+            && hooks.data.chunks_exact(16).any(|row| {
+                read_u32_le(row, 8).is_some_and(|va| {
+                    va != 0 && self.raw_offset(va).saturating_add(256) <= self.file_size
+                })
+            })
+    }
+
+    // Syringe's VirtualToRaw: the offset in the first section whose raw data
+    // holds the address, else 0.
+    fn raw_offset(&self, va: u32) -> usize {
+        let rva = va.wrapping_sub(self.image_base);
+        self.sections
+            .iter()
+            .find_map(|section| {
+                let into = rva.wrapping_sub(section.rva) as usize;
+                (into < section.raw_size).then(|| section.raw_start + into)
+            })
+            .unwrap_or(0)
+    }
+
+    // Syringe's CanHostDLL uses the name pointer in a 16-byte descriptor.
+    // Read the static names only, bounded by the image.
     fn declares(
         &self,
         section: &Section<'_>,
@@ -372,7 +405,7 @@ impl<'a> Dll<'a> {
             return None;
         }
         let eligible = match self.named(b".syhks00")? {
-            Some(section) => self.declares(section, 8, |_| true),
+            Some(section) => self.declares_hook(section),
             None => external_hooks(),
         };
         if !eligible {
@@ -392,8 +425,7 @@ impl<'a> Dll<'a> {
 
 /// Read the declared portion of one eligible DLL's .patch section as data.
 /// Any malformed framing invalidates the whole stream. No target VA is ever
-/// dereferenced. PETool's zero-address terminator ends the record stream.
-/// https://github.com/CnCNet/petool/blob/master/src/patch.c#L78-L110
+/// dereferenced. A zero address ends the record stream.
 pub(crate) fn read(
     image: &[u8],
     external_hooks: impl FnOnce() -> bool,
@@ -632,5 +664,22 @@ mod tests {
         other_dll[0x204..0x208].copy_from_slice(&0x10001010u32.to_le_bytes());
         assert!(read(&other_dll, || true, "gamemd.exe").is_none());
         assert!(read(&other_dll, || true, "DEMO.EXE").is_some());
+    }
+
+    #[test]
+    fn a_hook_row_counts_when_syringe_can_read_its_name() {
+        let mut image = fixture(&[(0x00826260, b"config.ini\0")]);
+        // The fixture's .patch section runs to the end of the file.
+        let end = 0x10002000 + (image.len() as u32 - 0x400);
+        let mut hook = |name_pointer: [u8; 4]| {
+            image[0x208..0x20c].copy_from_slice(&name_pointer);
+            read(&image, || false, "gamemd.exe").is_some()
+        };
+        // Text where the pointer goes misses every section: offset 0, "MZ".
+        assert!(hook(*b"stub"));
+        assert!(!hook([0; 4]));
+        // ReadCString reads 256 bytes.
+        assert!(hook((end - 256).to_le_bytes()));
+        assert!(!hook((end - 255).to_le_bytes()));
     }
 }

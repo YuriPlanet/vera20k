@@ -120,13 +120,7 @@ fn flight(patch: &str, block: Block) -> Option<(Simulation, u64, Option<u32>)> {
                 );
                 coord.x = i32::from(LANDING.0) * 256 + 128;
                 coord.y = i32::from(LANDING.1) * 256 + 128;
-                sim.foot_set_location_marked(
-                    soldier,
-                    coord,
-                    rules,
-                    None,
-                    &mut crate::sim::world::FrameEffects::empty(),
-                );
+                sim.foot_set_location_marked(soldier, coord, rules, None);
             } else {
                 sim.spawn_object("MTNK", "Americans", LANDING.0, LANDING.1, 0, rules)
                     .unwrap();

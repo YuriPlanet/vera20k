@@ -15,6 +15,7 @@ use crate::sim::ext_modules::modifiers::set_body_rot;
 use crate::sim::game_entity::attach_effect::reset_self_attach_effect_for_type_change;
 use crate::sim::house_tracking::HouseTracking;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
 use crate::sim::world::entity_object_type;
@@ -272,7 +273,19 @@ impl Simulation {
             && destination.locomotor == LocomotorKind::Jumpjet
             && old_locomotor != LocomotorKind::Jumpjet
         {
-            self.jumpjet_move_to(
+            jumpjet_move_to(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &mut self.scenario_rng,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
                 id,
                 DriveCoord {
                     x: coords.x,

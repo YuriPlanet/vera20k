@@ -551,8 +551,7 @@ fn animation_boundary_fixture() -> (Simulation, RuleSet) {
             id,
             crate::sim::movement::infantry_action::DO_IDLE1,
             true,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
+            &rules
         )
         .unwrap()
     );
@@ -684,12 +683,7 @@ fn advance_tick_finishes_dying_infantry_from_rules_catalog() {
         .expect("spawned infantry")
         .health
         .set_for_test(0);
-    sim.begin_infantry_death_sequence(
-        id,
-        crate::sim::world::InfantryDeathSequence::Die1,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.begin_infantry_death_sequence(id, crate::sim::world::InfantryDeathSequence::Die1, &rules);
     let corpse = sim.substrate.entities.get(id).expect("Die1 receiver");
     assert_eq!(corpse.mission_leaf.as_infantry().unwrap().doing(), 11);
     assert_eq!(corpse.infantry_sprite_pose(), Some((11, 0)));

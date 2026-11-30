@@ -24,11 +24,30 @@
 //! The actor-local fear receiver executes at InfantryAI51BF0B after Process.
 //! It reads NavCom and the actual locomotor motion query independently.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::{Ability, ObjectType};
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::veterancy::has_weapon_ability;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::mission::timer::MissionTimer;
+use crate::sim::movement::infantry_action::infantry_do_action;
+use crate::sim::movement::infantry_action::infantry_do_action_random_start;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::owner_is_human;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
@@ -352,61 +371,104 @@ fn repeated_fear_add(
     add
 }
 
-impl crate::sim::world::Simulation {
-    /// Firestorm 2.0 `InfantryClass::Take_Damage` 0x004D2380, its web arm
-    /// (`0x004D23D1..0x004D24A0`), after the prone head: a `Webby=` warhead
-    /// webs an infantryman whose type is not `IsWebImmune=`. In order:
-    /// - one Scenario call for `-WebDurationVariation..=WebDurationVariation`
-    ///   (`0x004D2410`, Scenario `+0x218`), made even when the web is not
-    ///   renewed;
-    /// - the web timer restarts at `WebDuration` plus that, unclamped, unless
-    ///   more is left ([`GameEntity::renew_web`]);
-    /// - a forced Struggle that starts at a random stage (`0x004D2493`,
-    ///   vt+0x3C0); its answer is ignored.
-    ///
-    /// Answers whether it webbed him, which makes the hit's damage 0, so the
-    /// rest of the receiver does nothing (`0x004D24D4`). Not ported: the tag's
-    /// TEvent 53 (Paralyzed, `0x0061E6D0`), whose number is another event in
-    /// gamemd.
-    pub(crate) fn infantry_take_web(
-        &mut self,
-        id: u64,
-        web: &crate::rules::warhead_type::WarheadWeb,
-        rules: &crate::rules::ruleset::RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(target) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        // VERA's receivers can find a man killed earlier in the same batch;
-        // Firestorm's callers reach only one above zero strength
-        // (`0x004467D6`), and a forced Struggle must not replace his death.
-        if target.infantry.is_none()
-            || target.health.current() <= 0
-            || self
-                .interner
-                .object_type(target.type_ref(), rules)
-                .is_none_or(|object| object.is_web_immune)
-        {
-            return false;
-        }
-        let variation = web.duration_variation;
-        let extra = self
-            .scenario_rng
-            .next_range_i32_inclusive(variation.wrapping_neg(), variation);
-        let duration = web.duration.wrapping_add(extra);
-        let frame = self.session.binary_frame() as i32;
-        if let Some(target) = self.substrate.entities.get_mut(id) {
-            target.renew_web(frame, duration);
-        }
-        let struggle = crate::sim::movement::infantry_action::DO_STRUGGLE;
-        if let Err(cause) = self.infantry_do_action_random_start(id, struggle, true, rules, effects)
-        {
-            log::debug!("infantry {id} Struggle: {cause}");
-        }
-        true
+/// Firestorm 2.0 `InfantryClass::Take_Damage` 0x004D2380, its web arm
+/// (`0x004D23D1..0x004D24A0`), after the prone head: a `Webby=` warhead
+/// webs an infantryman whose type is not `IsWebImmune=`. In order:
+/// - one Scenario call for `-WebDurationVariation..=WebDurationVariation`
+///   (`0x004D2410`, Scenario `+0x218`), made even when the web is not
+///   renewed;
+/// - the web timer restarts at `WebDuration` plus that, unclamped, unless
+///   more is left ([`GameEntity::renew_web`]);
+/// - a forced Struggle that starts at a random stage (`0x004D2493`,
+///   vt+0x3C0); its answer is ignored.
+///
+/// Answers whether it webbed him, which makes the hit's damage 0, so the
+/// rest of the receiver does nothing (`0x004D24D4`). Not ported: the tag's
+/// TEvent 53 (Paralyzed, `0x0061E6D0`), whose number is another event in
+/// gamemd.
+pub(crate) fn infantry_take_web(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &crate::sim::houses::Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    web: &crate::rules::warhead_type::WarheadWeb,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    let Some(target) = substrate.entities.get(id) else {
+        return false;
+    };
+    // VERA's receivers can find a man killed earlier in the same batch;
+    // Firestorm's callers reach only one above zero strength
+    // (`0x004467D6`), and a forced Struggle must not replace his death.
+    if target.infantry.is_none()
+        || target.health.current() <= 0
+        || interner
+            .object_type(target.type_ref(), rules)
+            .is_none_or(|object| object.is_web_immune)
+    {
+        return false;
     }
+    let variation = web.duration_variation;
+    let extra = rng.next_range_i32_inclusive(variation.wrapping_neg(), variation);
+    let duration = web.duration.wrapping_add(extra);
+    let frame = session.binary_frame() as i32;
+    if let Some(target) = substrate.entities.get_mut(id) {
+        target.renew_web(frame, duration);
+    }
+    let struggle = crate::sim::movement::infantry_action::DO_STRUGGLE;
+    if let Err(cause) = infantry_do_action_random_start(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        id,
+        struggle,
+        true,
+        rules,
+    ) {
+        log::debug!("infantry {id} Struggle: {cause}");
+    }
+    true
+}
 
+impl crate::sim::world::Simulation {
     /// gamemd.exe `InfantryClass__Fear_Decay_Handler @ 0x005200B0`, called by InfantryAI at
     /// 51BF0B after Foot Process and before FireAtTarget5206B0/sequencer520AE0.
     /// Caller owns survival/warped admission. Returns the existing NULL Scatter
@@ -514,7 +576,36 @@ impl crate::sim::world::Simulation {
             if !matches!(doing, 27..=30) {
                 if prone && fear < PRONE_THRESHOLD {
                     //520150..158: neither NavCom nor motion gates Up.
-                    let _accepted = self.infantry_do_action(id, 7, false, rules, effects)?;
+                    let answer = infantry_do_action(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.trigger_runtime,
+                        id,
+                        7,
+                        false,
+                        rules,
+                    );
+                    self.apply_stop_follow_ups(rules, effects);
+                    answer?;
                 } else if !prone && fear >= PRONE_THRESHOLD {
                     let human = self
                         .houses
@@ -547,7 +638,36 @@ impl crate::sim::world::Simulation {
                     if !under_way && !fraidycat && !wet {
                         //5201CE..1D6: Crawls and accepted/refused prone/clock
                         // writes belong solely to Infantry51D6F0.
-                        let _accepted = self.infantry_do_action(id, 5, false, rules, effects)?;
+                        let answer = infantry_do_action(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.debug_tools,
+                            &mut self.scenario_rng,
+                            &self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &self.team_script_vm,
+                            &self.houses,
+                            self.zone_grid.as_ref(),
+                            &self.path_grid,
+                            &self.resolved_terrain,
+                            &self.shared_cell_dummy,
+                            self.overlay_grid.as_ref(),
+                            &self.ares_firestorm,
+                            &self.trigger_runtime,
+                            id,
+                            5,
+                            false,
+                            rules,
+                        );
+                        self.apply_stop_follow_ups(rules, effects);
+                        answer?;
                     }
                 }
             }
@@ -792,7 +912,36 @@ impl crate::sim::world::Simulation {
             IdleTurn::Fidget(action) => {
                 //51CEEA/51CF4C pass action9/10, force0, random-stage0 for
                 // every Infantry class, including ordinary ground E1.
-                let _accepted = self.infantry_do_action(id, action, false, rules, effects)?;
+                let answer = infantry_do_action(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    action,
+                    false,
+                    rules,
+                );
+                self.apply_stop_follow_ups(rules, effects);
+                answer?;
                 if action == crate::sim::movement::infantry_action::DO_IDLE2 {
                     self.infantry_idle_comment(id, rules, effects);
                 }

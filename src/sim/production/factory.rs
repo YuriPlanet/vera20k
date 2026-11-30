@@ -3468,9 +3468,8 @@ mod tests {
             "land Unit independently binds HouseClass Primary_ForVehicles"
         );
     }
-    #[cfg(feature = "debug-tools")]
     #[test]
-    fn debug_completion_preserves_payment_and_explicit_hold() {
+    fn complete_now_preserves_payment_and_explicit_hold() {
         let owner = InternedId::from_index(1);
         let mut reg = reg_with(owner, ProductionCategory::Infantry, armed_factory(540));
         let mut houses = crate::sim::houses::Houses::default();
@@ -3481,7 +3480,8 @@ mod tests {
             .get_mut(&FactoryHolder::House(owner, ProductionCategory::Infantry))
             .unwrap()
             .suspended = false;
-        reg.edit().debug_complete(&mut houses, 10, owner);
+        reg.edit()
+            .complete_now(&mut houses, 10, owner, ALL_FACTORY_KINDS);
         assert_eq!(
             reg.view(owner, ProductionCategory::Infantry)
                 .unwrap()
@@ -3499,7 +3499,8 @@ mod tests {
         let mut held = armed_factory(540);
         held.suspended = true;
         let mut reg = reg_with(owner, ProductionCategory::Infantry, held);
-        reg.edit().debug_complete(&mut houses, 10, owner);
+        reg.edit()
+            .complete_now(&mut houses, 10, owner, ALL_FACTORY_KINDS);
         assert_eq!(
             reg.view(owner, ProductionCategory::Infantry)
                 .unwrap()

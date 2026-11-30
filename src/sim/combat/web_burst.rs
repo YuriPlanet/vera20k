@@ -25,7 +25,7 @@ use crate::sim::particles::spawn::spawn_particle_system;
 ///   warhead, no source)` (`0x00446803`) before the next cell is visited, so
 ///   each man's web draw follows his own cell's particle in the Scenario
 ///   stream. The Infantry receiver's web arm does the rest
-///   ([`Simulation::infantry_take_web`]).
+///   ([`crate::sim::infantry::infantry_take_web`]).
 ///
 /// Residuals: off-map cells are skipped (Firestorm visits its dummy cell
 /// and spawns the particle system there); Firestorm passes no house to the

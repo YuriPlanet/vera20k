@@ -1295,10 +1295,17 @@ fn per_cell_release_matches_the_original_track_end_arm() {
                 .mission_host_promote(s.miner, s.sim.session.binary_frame(), &s.rules);
         }
         crate::sim::miner::per_cell_release_dock_contact(
-            &mut s.sim,
+            &mut s.sim.substrate,
+            &s.sim.interner,
+            &s.sim.terrain_objects,
+            &s.sim.house_alliances,
+            &mut s.sim.lifecycle_test_events,
+            &s.sim.houses,
+            s.sim.resolved_terrain.as_ref(),
+            &s.sim.ares_tunnels,
+            s.sim.session.binary_frame(),
             &s.rules,
             s.miner,
-            &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(sends(&s), oracle_sends(row), "{context}: transmit sequence");
         compare_state(&s, row, &context);

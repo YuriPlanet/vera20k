@@ -927,12 +927,7 @@ mod receiver {
             if line == UnderAttackLine::OreMiner {
                 self.submit_under_attack_warning(event, rules, effects);
             } else {
-                self.notify_house_under_attack(
-                    event,
-                    rules,
-                    Some(rules.overlay_registry()),
-                    effects,
-                );
+                self.notify_house_under_attack(event, rules, effects);
             }
         }
         fn disable_ares_emp(

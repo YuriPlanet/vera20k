@@ -18,11 +18,13 @@ use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_limbo;
+use crate::sim::movement::foot_stop_driver;
 use crate::sim::radar_jammer::remove_radar_jammer;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
 use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::placement::clear_building_base_reservation_and_repair;
+use crate::sim::world::lifecycle::placement::unmark_entity_remove;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::object_sound::object_sound_conceal;
@@ -203,7 +205,20 @@ impl Simulation {
             //44EED0 repeats OVER_OUT after production, independently of
             //RadioLimbo65AA91's earlier contact pass. Repeated Conceal
             //returns before this BuildingDetach arm.
-            crate::sim::radio::broadcast_break(self, stable_id, context.rules(), context.effects());
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                stable_id,
+                crate::sim::radio::RadioMessage::Break,
+                context.rules(),
+            );
         }
         // The Foot prelude leaves the object's team before Limbo is set, so
         // the object still takes its idle mode. It skips that inside an
@@ -217,16 +232,29 @@ impl Simulation {
         // turn kamikaze on the wing's target (`0x006B7100`).
         self.notify_pointer_expired(stable_id, context.reborrow());
 
-        let unmarked = self.unmark_entity_remove(stable_id, context.reborrow())
-            || self
-                .substrate
-                .voxel_anims
-                .get_mut(stable_id)
-                .is_some_and(|piece| {
-                    // Voxel OccupyList74AB40 is null. Generic Mark(UP) still
-                    // clears Object+74 before Display and sound concealment.
-                    piece.lifecycle_mut().admit_mark_up()
-                });
+        let unmarked = unmark_entity_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            stable_id,
+            context.reborrow(),
+        ) || self
+            .substrate
+            .voxel_anims
+            .get_mut(stable_id)
+            .is_some_and(|piece| {
+                // Voxel OccupyList74AB40 is null. Generic Mark(UP) still
+                // clears Object+74 before Display and sound concealment.
+                piece.lifecycle_mut().admit_mark_up()
+            });
         if unmarked {
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
@@ -569,10 +597,37 @@ impl Simulation {
                 .is_some_and(|entity| {
                     entity.category() != EntityCategory::Structure && !entity.lifecycle.in_limbo
                 })
-            && let Err(cause) =
-                self.foot_stop_driver(stable_id, rules, context.registry(), context.effects())
         {
-            log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
+            let answer = foot_stop_driver(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                stable_id,
+                rules,
+            );
+            self.apply_stop_follow_ups(rules, context.effects());
+            if let Err(cause) = answer {
+                log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
+            }
         }
         // 0x004DB324: only the admitted Foot prelude calls +9C(0). Keep
         // the entry admission across Stop_Driver's synchronous callbacks.
@@ -855,7 +910,20 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| !entity.lifecycle.in_limbo)
         {
-            crate::sim::radio::broadcast_break(self, stable_id, context.rules(), context.effects());
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                stable_id,
+                crate::sim::radio::RadioMessage::Break,
+                context.rules(),
+            );
         }
         let outcome = self.object_conceal_with_context(stable_id, context.reborrow());
         // Ares 3.0 UnitClass_Remove (1005D610, hook 0x7440BD), after a Foot
@@ -875,12 +943,7 @@ impl Simulation {
                 .get(bunker)
                 .is_some_and(|building| building.category() == EntityCategory::Structure)
         {
-            crate::sim::docking::bunker_link::clear_bunker(
-                self,
-                bunker,
-                context.rules(),
-                context.effects(),
-            );
+            crate::sim::docking::bunker_link::clear_bunker(self, bunker, context.rules());
         }
         // Ares 3.0 BuildingClass_Remove_FirestormWall (10014A70, hook
         // 0x445DF4) after the base Limbo disconnects a firestorm wall

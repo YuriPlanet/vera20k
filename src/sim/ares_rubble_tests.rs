@@ -87,7 +87,6 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64, selected: bool) 
         },
         rules,
         None,
-        &mut FrameEffects::default(),
     );
     let result = sim
         .infantry_per_cell_building_entry(engineer, rules, None, &mut FrameEffects::default())

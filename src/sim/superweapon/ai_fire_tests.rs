@@ -772,23 +772,13 @@ fn the_genetic_mutator_target_matches_native() {
                 "{object} high-flying"
             );
             if extra["bridge"].as_bool().unwrap_or(false) {
-                assert!(sim.foot_mark_remove(
-                    id,
-                    &rules,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default()
-                ));
+                assert!(sim.foot_mark_remove_for_test(id, &rules, None));
                 sim.substrate
                     .entities
                     .get_mut(id)
                     .unwrap()
                     .set_on_bridge(true);
-                assert!(sim.foot_mark_put(
-                    id,
-                    &rules,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default()
-                ));
+                assert!(sim.foot_mark_put(id, &rules, None));
             }
             if extra["limbo"].as_bool().unwrap_or(false) {
                 sim.techno_limbo(id);
@@ -1376,23 +1366,13 @@ fn the_psychic_dominator_target_matches_native() {
                 );
             }
             if fact("bridge") {
-                assert!(sim.foot_mark_remove(
-                    id,
-                    &rules,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default()
-                ));
+                assert!(sim.foot_mark_remove_for_test(id, &rules, None));
                 sim.substrate
                     .entities
                     .get_mut(id)
                     .unwrap()
                     .set_on_bridge(true);
-                assert!(sim.foot_mark_put(
-                    id,
-                    &rules,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default()
-                ));
+                assert!(sim.foot_mark_put(id, &rules, None));
             }
             if fact("limbo") {
                 sim.techno_limbo(id);

@@ -22,6 +22,7 @@ use crate::sim::world::FrameContinuation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::master_frame::pending_network_wait;
 use crate::sim::world::shroud_refresh::network_player_maps;
+use crate::sim::world::shroud_refresh::offline_player_map;
 use crate::sim::world::{DiscoveryFollowUp, FrameEffects};
 
 /// A DiscoveredBy's answer ([`record_techno_discovery`]).
@@ -683,12 +684,13 @@ impl Simulation {
     }
 }
 
-/// [`Self::discover_techno`] for the sight walk's cell notification
+/// [`Simulation::discover_techno`] for the sight walk's cell notification
 /// (CellChangeNotify `0x005865F0`) and a Foot's cell entry
-/// (`0x006F5140..0x006F516C`), which leave what waits for the world
+/// (`0x006F5140..0x006F516C`) and Place_Down (`0x005683C0`), which leave
+/// what waits for the world
 /// ([`DiscoveryFollowUp`], sim-scale deviation): a Tag's "discovered"
-/// event and an opening admitted from sight run after the walk's or the
-/// move's turn, in the same frame.
+/// event and an opening admitted from sight run after the turn or the step
+/// that made the discovery, in the same frame.
 pub(crate) fn leave_techno_discovery(
     object_placement_scope_depth: u32,
     entities: &mut EntityStore,
@@ -701,6 +703,7 @@ pub(crate) fn leave_techno_discovery(
     id: u64,
     viewer: InternedId,
     rules: &RuleSet,
+    admitted_network_views: u32,
 ) -> bool {
     match discover_techno_with_tail(
         object_placement_scope_depth,
@@ -713,7 +716,7 @@ pub(crate) fn leave_techno_discovery(
         id,
         viewer,
         rules,
-        0,
+        admitted_network_views,
     ) {
         DiscoveryOutcome::Known => false,
         DiscoveryOutcome::Finished => true,
@@ -738,55 +741,113 @@ impl Simulation {
         cell_put: Option<(u16, u16)>,
         context: UninitContext<'_>,
     ) {
-        if self.session.execution_topology().is_lockstep() {
-            let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner()) else {
-                return;
-            };
-            // Usually empty, and then no list is allocated.
-            let fresh: Vec<_> = network_player_maps(&self.houses)
-                .filter(|&viewer| {
-                    !techno_discovered_by_viewer(
-                        &self.substrate.entities,
-                        &self.session,
-                        &self.houses,
-                        id,
-                        viewer,
-                    )
-                })
-                .collect();
-            let Some(viewer) = fresh
-                .iter()
-                .copied()
-                .find(|&viewer| viewer != owner)
-                .or_else(|| fresh.first().copied())
-            else {
-                return;
-            };
-            let mask = fresh.into_iter().fold(0, |mask, viewer| {
-                mask | network_discovery_view_bit(&self.session, &self.houses, viewer)
-                    .expect("represented human")
-            });
-            // Each call has one shared gameplay receiver. Its represented
-            // maps are admitted atomically; choose a foreign new viewer when
-            // present so the native Tag4/House1F4 side effects are not lost.
-            self.discover_techno_in_views(id, viewer, context, mask);
-            return;
-        }
-        // Outside a network game one map is represented, so no list is built.
-        let Some(viewer) = self.offline_player_map() else {
+        let Some((viewer, views)) = player_discovery_viewer(
+            &self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            id,
+            cell_put,
+            context.terrain(),
+        ) else {
             return;
         };
-        if let Some(cell) = cell_put
-            && self.session.uses_local_player_shroud()
-        {
-            let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref()) else {
-                return;
-            };
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            if crate::sim::vision::cell_is_shrouded(&self.fog, &cells, viewer, cell) {
-                return;
-            }
-        }
-        self.discover_techno(id, viewer, context);
+        self.discover_techno_in_views(id, viewer, context, views);
     }
+}
+
+/// [`Simulation::discover_by_player`] for a Foot's CellPUT in its Place_Down
+/// ([`Simulation::foot_place_down`]), which leaves what waits for the world
+/// ([`leave_techno_discovery`], sim-scale deviation): a Foot's discovery
+/// leaves at most its Tag's "discovered" event, never an opening.
+pub(crate) fn leave_foot_player_discovery(
+    object_placement_scope_depth: u32,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    cell: (u16, u16),
+    rules: &RuleSet,
+) {
+    let Some((viewer, views)) = player_discovery_viewer(
+        &*entities,
+        session,
+        fog,
+        &*houses,
+        terrain,
+        id,
+        Some(cell),
+        None,
+    ) else {
+        return;
+    };
+    leave_techno_discovery(
+        object_placement_scope_depth,
+        &mut *entities,
+        &mut *discovery_follow_ups,
+        interner,
+        session,
+        &mut *houses,
+        &mut *power_states,
+        triggers,
+        id,
+        viewer,
+        rules,
+        views,
+    );
+}
+
+/// The viewer DiscoveredBy(PlayerPtr) discovers `id` for, with the other
+/// represented network maps it admits in the same call (none outside a
+/// network game), or `None` when no represented map is new to it or, in
+/// a campaign's CellPUT, the Cell is shrouded. `terrain` stands in for
+/// the world's own, as the caller's context does.
+fn player_discovery_viewer(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell_put: Option<(u16, u16)>,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> Option<(InternedId, u32)> {
+    if session.execution_topology().is_lockstep() {
+        let owner = entities.get(id)?.owner();
+        // Usually empty, and then no list is allocated.
+        let fresh: Vec<_> = network_player_maps(houses)
+            .filter(|&viewer| !techno_discovered_by_viewer(entities, session, houses, id, viewer))
+            .collect();
+        let viewer = fresh
+            .iter()
+            .copied()
+            .find(|&viewer| viewer != owner)
+            .or_else(|| fresh.first().copied())?;
+        let mask = fresh.into_iter().fold(0, |mask, viewer| {
+            mask | network_discovery_view_bit(session, houses, viewer).expect("represented human")
+        });
+        // Each call has one shared gameplay receiver. Its represented
+        // maps are admitted atomically; choose a foreign new viewer when
+        // present so the native Tag4/House1F4 side effects are not lost.
+        return Some((viewer, mask));
+    }
+    // Outside a network game one map is represented, so no list is built.
+    let viewer = offline_player_map(session)?;
+    if let Some(cell) = cell_put
+        && session.uses_local_player_shroud()
+    {
+        let terrain = terrain.or(resolved_terrain)?;
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        if crate::sim::vision::cell_is_shrouded(fog, &cells, viewer, cell) {
+            return None;
+        }
+    }
+    Some((viewer, 0))
 }

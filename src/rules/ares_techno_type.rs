@@ -310,7 +310,8 @@ pub(crate) struct ResidualTypeRules {
     can_be_reversed: bool,
     reversed_as: Option<crate::rules::superweapon_type::TechnoTypeReference>,
     /// `Unsellable` (+0x644, Nullable<bool>, unset), consumed by the unit
-    /// sale at a depot (`production::foot_can_be_sold`).
+    /// sale at a depot (`production::player_unit_sale_type_admits`, which
+    /// the SellUnit cursor and the SELL receiver ask).
     #[serde(default)]
     unsellable: Option<bool>,
     /// `Carryall.Allowed` (+0x2F8, Nullable<bool>) and `Carryall.SizeLimit`

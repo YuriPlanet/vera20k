@@ -1705,13 +1705,7 @@ fn a_full_bio_reactor_takes_an_arriving_contact() {
         Some(reactor)
     );
     absorb(&mut sim, &rules, reactor, 5);
-    sim.foot_set_location_marked(
-        foot,
-        cell_centre(16, 10),
-        &rules,
-        None,
-        &mut FrameEffects::default(),
-    );
+    sim.foot_set_location_marked(foot, cell_centre(16, 10), &rules, None);
 
     sim.per_cell_process(
         foot,
@@ -1764,13 +1758,7 @@ fn a_unit_absorber_takes_a_unit_arriving_on_its_foundation() {
         entity(&sim, tank).mission.effective(),
         MissionId::from_known(MissionType::Enter)
     );
-    sim.foot_set_location_marked(
-        tank,
-        cell_centre(16, 10),
-        &rules,
-        None,
-        &mut FrameEffects::default(),
-    );
+    sim.foot_set_location_marked(tank, cell_centre(16, 10), &rules, None);
 
     sim.per_cell_process(
         tank,
