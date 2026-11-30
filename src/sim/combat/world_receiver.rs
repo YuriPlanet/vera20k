@@ -2023,7 +2023,7 @@ fn commit_entity(
                     .get(bunker)
                     .is_some_and(|building| building.category() == EntityCategory::Structure)
             {
-                crate::sim::docking::bunker_link::clear_bunker(world, bunker, rules, run.effects());
+                crate::sim::docking::bunker_link::clear_bunker(world, bunker, rules);
             }
             let mut nested = handle_death(
                 world,

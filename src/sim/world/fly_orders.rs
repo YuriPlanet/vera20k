@@ -10,12 +10,15 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::aircraft_find_docking_bay;
 use crate::sim::aircraft::aircraft_may_leave_map;
 use crate::sim::aircraft::aircraft_nearest_friendly_airfield_cell;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_ready_to_commence;
@@ -37,6 +40,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
 use crate::sim::world::fly_landing::fly_building_at;
+use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::trace_lifecycle_for_test;
 use crate::sim::world::planning::planning_start_actor;
@@ -105,7 +109,20 @@ impl Simulation {
             }
             None => Some(requested),
         };
-        self.aircraft_pad_departure(id, destination, rules, frame_effects);
+        aircraft_pad_departure(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.ares_tunnels,
+            self.session.binary_frame(),
+            id,
+            destination,
+            rules,
+        );
         let Some(destination) = destination else {
             self.foot_null_destination(id, rules, frame_effects);
             return;
@@ -219,7 +236,20 @@ impl Simulation {
             {
                 return ControlFlow::Break(());
             }
-            radio::transmit_to_contact(self, id, RadioMessage::Break, rules, frame_effects);
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
             if services {
                 archive(self, Some(dock));
                 return ControlFlow::Continue(None);
@@ -238,7 +268,20 @@ impl Simulation {
                 frame_effects,
             );
             if answer != RadioResponse::Roger {
-                radio::transmit_to_contact(self, id, RadioMessage::Break, rules, frame_effects);
+                crate::sim::radio::transmit_object_message_to_contact(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
+                    id,
+                    crate::sim::radio::RadioMessage::Break,
+                    rules,
+                );
                 if services {
                     archive(self, Some(dock));
                     destination = None;
@@ -261,7 +304,23 @@ impl Simulation {
         archive(self, Some(dock));
         let mut destination = Some(dock);
         if helipad {
-            let pad = self.aircraft_find_docking_bay(id, rules, frame_effects);
+            let pad = aircraft_find_docking_bay(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.production,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                &self.ares_tunnels,
+                id,
+                rules,
+            );
             self.assign_aircraft_destination(id, None, rules, frame_effects);
             let accepted = pad.filter(|&pad| {
                 radio::transmit(
@@ -339,63 +398,77 @@ impl Simulation {
         }
         ControlFlow::Continue(destination)
     }
+}
 
-    /// `0x0041ACC0..0x0041ADA6`: the class setter's tail for an aircraft on
-    /// a `UnitRepair=` or `UnitReload=` Building's cell, off a bridge
-    /// (cell flag `0x100`): its locomotor powers on, and the building, when
-    /// it is contact 0 and not `destination`, gets OVER_OUT (vt+0x274).
-    fn aircraft_pad_departure(
-        &mut self,
-        id: u64,
-        destination: Option<NavTargetRef>,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .expect("aircraft destination owner");
-        let coord = ground_pose::position_world_coord(&entity.position);
-        let bridge = self.resolved_terrain.as_ref().is_some_and(|terrain| {
-            let cell =
-                terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16));
-            terrain.native_cell_flags(cell) & 0x100 != 0
+/// `0x0041ACC0..0x0041ADA6`: the class setter's tail for an aircraft on
+/// a `UnitRepair=` or `UnitReload=` Building's cell, off a bridge
+/// (cell flag `0x100`): its locomotor powers on, and the building, when
+/// it is contact 0 and not `destination`, gets OVER_OUT (vt+0x274).
+fn aircraft_pad_departure(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    id: u64,
+    destination: Option<NavTargetRef>,
+    rules: &RuleSet,
+) {
+    let entity = substrate
+        .entities
+        .get(id)
+        .expect("aircraft destination owner");
+    let coord = ground_pose::position_world_coord(&entity.position);
+    let bridge = resolved_terrain.is_some_and(|terrain| {
+        let cell = terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16));
+        terrain.native_cell_flags(cell) & 0x100 != 0
+    });
+    let pad = (!bridge)
+        .then(|| fly_building_at(&substrate.occupancy, resolved_terrain, coord))
+        .flatten()
+        .filter(|&building| {
+            substrate
+                .entities
+                .get(building)
+                .and_then(|e| interner.object_type(e.type_ref(), rules))
+                .is_some_and(|o| o.unit_repair || o.unit_reload)
         });
-        let pad = (!bridge)
-            .then(|| {
-                fly_building_at(
-                    &self.substrate.occupancy,
-                    self.resolved_terrain.as_ref(),
-                    coord,
-                )
-            })
-            .flatten()
-            .filter(|&building| {
-                self.substrate
-                    .entities
-                    .get(building)
-                    .and_then(|e| self.interner.object_type(e.type_ref(), rules))
-                    .is_some_and(|o| o.unit_repair || o.unit_reload)
-            });
-        let Some(pad) = pad else {
-            return;
-        };
-        let entity = self.substrate.entities.get_mut(id).unwrap();
-        let locomotor = entity
-            .locomotor
-            .as_mut()
-            .expect("aircraft destination owner has a locomotor");
-        if !locomotor.is_powered() {
-            locomotor.power_on();
-        }
-        if entity.seldom.radio_contacts.slot(0) == Some(pad)
-            && destination != Some(NavTargetRef::object(pad))
-        {
-            radio::transmit_to_contact(self, id, RadioMessage::Break, rules, frame_effects);
-        }
+    let Some(pad) = pad else {
+        return;
+    };
+    let entity = substrate.entities.get_mut(id).unwrap();
+    let locomotor = entity
+        .locomotor
+        .as_mut()
+        .expect("aircraft destination owner has a locomotor");
+    if !locomotor.is_powered() {
+        locomotor.power_on();
     }
+    if entity.seldom.radio_contacts.slot(0) == Some(pad)
+        && destination != Some(NavTargetRef::object(pad))
+    {
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            resolved_terrain,
+            binary_frame,
+            &mut *lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Break,
+            rules,
+        );
+    }
+}
 
+impl Simulation {
     /// An aircraft's `ILocomotion::Move_To` (`+0x44`), as Foot4D94B0 and
     /// Mission_Move state 1 call it: the installed Jumpjet (`0x0054B1C0`)
     /// during a lift, a spawned missile's Rocket (`0x006632E0`), or the

@@ -596,7 +596,20 @@ impl Simulation {
                 .is_some_and(|contact| contact.category() == EntityCategory::Structure)
         });
         if building_contact {
-            crate::sim::radio::broadcast_break(self, target, rules, effects);
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                target,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
         }
         let _ = mission_queue_exact(
             &self.substrate.occupancy,

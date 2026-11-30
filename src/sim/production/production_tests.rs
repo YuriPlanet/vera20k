@@ -1,7 +1,6 @@
 //! Production integration tests — end-to-end tests for build completion, unit spawning,
 //! harvester auto-creation, and sell/undeploy flows through the full production pipeline.
 
-use super::production_spawn::mark_war_factory_spawn_contact;
 use super::{ProductionCategory, STARTING_CREDITS, credits_for_owner};
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::ini_parser::IniFile;
@@ -717,13 +716,7 @@ fn war_factory_spawn_contact_is_marked_per_produced_mover() {
         .spawn_object("MTNK", "Americans", 30, 30, 64, &rules)
         .expect("unrelated tank should spawn");
 
-    mark_war_factory_spawn_contact(
-        &mut sim,
-        &rules,
-        10,
-        produced,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.mark_war_factory_spawn_contact_for_test(&rules, 10, produced);
     assert!(
         sim.substrate
             .entities

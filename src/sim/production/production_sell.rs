@@ -950,7 +950,20 @@ pub(crate) fn sell_stage_one(
     id: u64,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    crate::sim::radio::broadcast_break(sim, id, rules, frame_effects);
+    crate::sim::radio::broadcast_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
+        id,
+        crate::sim::radio::RadioMessage::Break,
+        rules,
+    );
     if sim
         .substrate
         .entities

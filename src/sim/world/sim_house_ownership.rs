@@ -23,6 +23,7 @@ use super::enter_idle_mode;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_tiberium_storage::ares_storage_added_to_game;
 use crate::sim::ares_tiberium_storage::ares_storage_removed_from_game;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::phobos_attach_effects_on_owner_change;
@@ -30,6 +31,7 @@ use crate::sim::cell_neighbors::foot_neighbors_after_owner_change;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::spatial_threat_after_owner_change;
 use crate::sim::house_threat::spatial_threat_before_owner_change;
 #[cfg(feature = "phobos")]
@@ -39,6 +41,7 @@ use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radar_jammer::clear_registered_jammers;
 use crate::sim::radar_jammer::unjam_all;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::gap_generator::reapply_building_gap_after_owner_change;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_base::cost_of;
@@ -1410,7 +1413,20 @@ impl Simulation {
             stable_id,
             rules,
         );
-        self.relink_docked_after_owner_change(stable_id, &taken_along, rules, effects);
+        relink_docked_after_owner_change(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.ares_tunnels,
+            self.session.binary_frame(),
+            stable_id,
+            &taken_along,
+            rules,
+        );
         // Building449267/449284: old House then new House, after lists,
         // primary and opening moved. Literal BuildCat0 selects the yard's
         // Building slot; Defense has no extra capture callback.
@@ -1576,39 +1592,53 @@ fn docked_at_dock_coord(
     })
 }
 
-impl Simulation {
-    /// `BuildingClass::ChangeOwner`'s re-link (`0x00449289..0x004492D7`),
-    /// after the owner swap: HELLO (`2`) to each object taken along, then,
-    /// when that object was tethered, the tether set on the building
-    /// (`0x004492B7`) and on the object (`0x004492C3`).
-    fn relink_docked_after_owner_change(
-        &mut self,
-        building: u64,
-        taken: &[(u64, bool)],
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        for &(contact, tethered) in taken {
-            crate::sim::radio::transmit(
-                self,
-                building,
-                contact,
-                crate::sim::radio::RadioMessage::Hello,
-                crate::sim::radio::RadioPayload::default(),
-                rules,
-                effects,
-            );
-            if tethered {
-                if let Some(entity) = self.substrate.entities.get_mut(building) {
-                    entity.seldom.tether.attach(contact);
-                }
-                if let Some(entity) = self.substrate.entities.get_mut(contact) {
-                    entity.seldom.tether.attach(building);
-                }
+/// `BuildingClass::ChangeOwner`'s re-link (`0x00449289..0x004492D7`),
+/// after the owner swap: HELLO (`2`) to each object taken along, then,
+/// when that object was tethered, the tether set on the building
+/// (`0x004492B7`) and on the object (`0x004492C3`).
+fn relink_docked_after_owner_change(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    building: u64,
+    taken: &[(u64, bool)],
+    rules: &RuleSet,
+) {
+    for &(contact, tethered) in taken {
+        crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            &mut *lifecycle_test_events,
+            building,
+            contact,
+            crate::sim::radio::RadioMessage::Hello,
+            crate::sim::radio::RadioPayload::default(),
+            rules,
+        );
+        if tethered {
+            if let Some(entity) = substrate.entities.get_mut(building) {
+                entity.seldom.tether.attach(contact);
+            }
+            if let Some(entity) = substrate.entities.get_mut(contact) {
+                entity.seldom.tether.attach(building);
             }
         }
     }
+}
 
+impl Simulation {
     /// The mission half of `TechnoClass::ChangeOwner @ 0x007014A0`, every
     /// class. The early setters/Guard queue are inline before the house swap
     /// in `change_owner_impl`; this consumer handles only the new-house tail:

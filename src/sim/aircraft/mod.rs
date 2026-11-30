@@ -56,6 +56,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::aircraft_begin_attack;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
+pub(crate) use airfield::aircraft_find_docking_bay;
 pub(crate) use airfield::aircraft_nearest_friendly_airfield_cell;
 pub(crate) use leave_map::aircraft_may_leave_map;
 pub(crate) use trailer::emit_aircraft_trailer;

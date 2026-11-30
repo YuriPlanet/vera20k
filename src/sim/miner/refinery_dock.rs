@@ -53,7 +53,6 @@ use crate::sim::components::BaleDepositEvent;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::radio::{self, RadioMessage};
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -61,8 +60,10 @@ use crate::sim::world::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_tiberium_storage::ares_deposit_tiberium;
 use crate::sim::ares_tiberium_storage::give_tiberium;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_host_promote;
@@ -80,6 +81,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 /// The type whose model a harvester shows while its unload latch
 /// (Unit+0x6D1) is set: the type's `UnloadingClass=`, which raising the latch
@@ -214,7 +216,7 @@ pub(crate) fn mission_unload(
         return epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
     }
     match entity.mission.handler_state() {
-        UNLOAD_DUMPING => unload_dumping(sim, rules, id, effects),
+        UNLOAD_DUMPING => unload_dumping(sim, rules, id),
         UNLOAD_FINISHING => unload_finishing(sim, rules, id, effects),
         _ => epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id),
     }
@@ -222,12 +224,7 @@ pub(crate) fn mission_unload(
 
 /// E 0x0073E2BF: the dump state, re-reading the building west of the miner
 /// on every dispatch.
-fn unload_dumping(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    id: u64,
-    effects: &mut FrameEffects<'_>,
-) -> i32 {
+fn unload_dumping(sim: &mut Simulation, rules: &RuleSet, id: u64) -> i32 {
     let now = sim.session.binary_frame();
     let Some(building) = unload_building(
         &sim.substrate.occupancy,
@@ -236,7 +233,20 @@ fn unload_dumping(
         id,
     ) else {
         // 0x0073E311..0x0073E350: no building → OVER_OUT, Queue(Harvest, 1).
-        radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Break,
+            rules,
+        );
         let _ = mission_queue_exact(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
@@ -454,7 +464,20 @@ fn unload_finishing(
             id,
             rules,
         ) {
-            radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.ares_tunnels,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &mut sim.lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
             let _ = sim.substrate.mission_commence_exact(id, now);
         }
     }
@@ -473,19 +496,26 @@ fn unload_finishing(
 /// queued Enter first. Evidence: tools/spatial_oracle/refinery_dock.json
 /// `per_cell_release` rows.
 pub(crate) fn per_cell_release_dock_contact(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
     rules: &RuleSet,
     id: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
     let unload = MissionId::from_known(MissionType::Unload);
     let enter = MissionId::from_known(MissionType::Enter);
     // The Harvester arm, then the Weeder arm; each reads Contacts[0] afresh.
     for weeder in [false, true] {
-        let Some(entity) = sim.substrate.entities.get(id) else {
+        let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        let armed = sim
+        let armed = interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
                 if weeder {
@@ -506,9 +536,9 @@ pub(crate) fn per_cell_release_dock_contact(
                 .seldom
                 .radio_contacts
                 .slot(0)
-                .and_then(|contact| sim.substrate.entities.get(contact))
+                .and_then(|contact| substrate.entities.get(contact))
                 .filter(|contact| contact.category() == EntityCategory::Structure)
-                .and_then(|contact| sim.object_type(contact.type_ref(), rules))
+                .and_then(|contact| interner.object_type(contact.type_ref(), rules))
                 .is_some_and(|building| {
                     if weeder {
                         building.weeder
@@ -517,7 +547,20 @@ pub(crate) fn per_cell_release_dock_contact(
                     }
                 });
         if dock {
-            radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut *substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                binary_frame,
+                &mut *lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
         }
     }
 }
