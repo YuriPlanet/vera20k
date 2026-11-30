@@ -292,9 +292,10 @@ impl Simulation {
                 "pending frame must be resumed before another Logic visit".to_owned(),
             ));
         }
-        // Nothing an anim left for the world waits between frames: the frame's
-        // producers applied theirs, and none runs in the pending-delete drain
-        // or outside a frame ([`Self::apply_world_follow_ups`]).
+        // Nothing an anim or a discovery left for the world waits between
+        // frames: the frame's producers applied theirs, and none runs in the
+        // pending-delete drain or outside a frame
+        // ([`Self::apply_world_follow_ups`]).
         debug_assert!(
             !has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups),
             "an anim or discovery follow-up was left between frames"

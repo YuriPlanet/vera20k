@@ -721,7 +721,7 @@ fn a_shroud_reset_shows_a_computer_superweapon_still_building_up() {
 }
 
 #[test]
-fn whole_map_reentry_skips_a_later_site_limboed_by_discovery() {
+fn whole_map_reentry_releases_the_sites_its_discovery_limbos() {
     use crate::map::map_file::MapFile;
     use crate::sim::scenario_session::ScenarioGameMode;
     use crate::sim::world::PlacementEvidence;
@@ -802,15 +802,23 @@ fn whole_map_reentry_skips_a_later_site_limboed_by_discovery() {
     }
     sim.session.publish_started();
     // Run the actual pre-object trigger poll. Action51 calls4ADCD0; the
-    // first site's discovery fires shared Tag32/6E2050. Its C4 receiver
-    // synchronously UnInits both sites (44269A), before the later ordinal.
+    // first site's discovery leaves shared Tag32/6E2050 for the world, which
+    // runs it at the trigger step's end, after the walk (sim-scale deviation:
+    // gamemd's C4 receiver UnInits both sites (44269A) inside the walk,
+    // before the later ordinal, so the later site's sight is not restored).
     sim.poll_triggers_for_master_frame(&rules, None, &mut FrameEffects::default());
+    assert!(
+        sites
+            .iter()
+            .all(|&id| sim.fog.holds_alternate_sight(id, americans))
+    );
+    sim.apply_world_follow_ups(&rules, &mut FrameEffects::default());
     for &id in &sites {
         let site = sim.substrate.entities.get(id).unwrap();
         assert!(site.lifecycle.in_limbo() && site.health.current() <= 0);
         assert!(
             !sim.fog.holds_alternate_sight(id, americans),
-            "the live map visitor must not restore sight for a limboed site {id}"
+            "a limboed site {id} holds no sight"
         );
     }
     // A saved pending-delete frame must not persist the stale contribution.

@@ -1823,7 +1823,6 @@ fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
         0,
         &mut FrameEffects::default(),
     );
-
     assert!(techno_discovered_by_viewer(
         &sim.substrate.entities,
         &sim.session,
@@ -1831,6 +1830,10 @@ fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
         enemy,
         player
     ));
+    // The walk recorded the discovery and left its due Tag event for the
+    // world, which runs it after the walk's turn.
+    assert_eq!(crates(&sim), 0);
+    sim.apply_world_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(crates(&sim), 1, "the Discovered Tag's crate");
 }
 
