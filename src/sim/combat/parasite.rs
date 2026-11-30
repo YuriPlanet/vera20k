@@ -561,7 +561,8 @@ impl Simulation {
     /// `+0x432` reselect memo, consumed only by successful releases
     /// (`0x0062A71C`, `0x0062A37F`) for a human player's house
     /// (`HouseClass::IsHumanPlayer @ 0x0050B6F0`), then Select (vt+0x14C,
-    /// `0x0062A744`/`0x0062A3A7`) with the current voice latch.
+    /// `0x0062A744`/`0x0062A3A7`) with the current voice latch, whose Tag
+    /// event and tail the caller applies right after this returns.
     fn parasite_reselect(&mut self, owner: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
         let Some(entity) = self.substrate.entities.get(owner) else {
             return;
@@ -904,6 +905,7 @@ impl Simulation {
         });
         if placed {
             self.parasite_reselect(owner, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             self.parasite_rejoin_team(owner, rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(owner) {
@@ -1055,6 +1057,7 @@ impl Simulation {
         });
         if placed {
             self.parasite_reselect(owner, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             self.parasite_rejoin_team(owner, rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
         } else {

@@ -103,6 +103,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::trigger_runtime::TagNote;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
@@ -428,8 +429,9 @@ impl Simulation {
     ///   is planted: the infantryman becomes C4AppliedBy (`+0x540`), the
     ///   building flashes for half of [`RuleSet::c4_delay_frames`] (integer
     ///   halving, vt+0x148) and its C4Timer starts for the whole, then its
-    ///   Tag hears event 1 with the infantryman as actor. Answers true:
-    ///   the caller consumes the infantryman (`0x0051A010`).
+    ///   Tag hears event 1 with the infantryman as actor, left for the
+    ///   caller to raise right after this returns. Answers true: the caller
+    ///   consumes the infantryman (`0x0051A010`).
     ///
     /// Answering false, it has rearmed ([`Self::rearm_c4_planter`]) and the
     /// caller turns it away (`0x0051A03E`). RNG: the rearm's GetROF draw;
@@ -439,7 +441,6 @@ impl Simulation {
         id: u64,
         building: u64,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let frame = self.session.binary_frame();
         let Some(target) = self.substrate.entities.get(building) else {
@@ -473,8 +474,9 @@ impl Simulation {
                     .pending_c4_detonation
                     .plant(frame as i32, fuse, id, note);
             }
-            let context = UninitContext::new(rules).with_effects(effects);
-            self.dispatch_object_tag_event(building, 1, Some(id), None, context);
+            self.substrate
+                .call_follow_ups
+                .tag(TagNote::object(building, 1, Some(id), None));
             return true;
         }
         Self::rearm_c4_planter(

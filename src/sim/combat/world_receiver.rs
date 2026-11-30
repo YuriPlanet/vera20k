@@ -2033,6 +2033,7 @@ fn commit_entity(
             && event.warhead_ref == world.interner.intern(&rules.bridge_warheads.c4_name)
         {
             world.building_c4_alarm(target_id, rules, run.effects());
+            world.apply_call_follow_ups(rules, run.effects());
         }
         if entered_techno_death {
             // 0x00737D97: the dying unit's own bunker link (`+0x2E4`) names a
@@ -2416,6 +2417,7 @@ fn commit_entity(
                 rules,
                 run.effects(),
             );
+            world.apply_call_follow_ups(rules, run.effects());
         }
         finish_building_art_receiver(
             world.object_placement_scope_depth(),

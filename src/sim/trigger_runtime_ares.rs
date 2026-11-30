@@ -9,7 +9,9 @@
 //! is owned elsewhere: HouseTracking's KeepAlive counts and the power owner's
 //! AuxPower.
 
-use super::{AresEventSource, RuntimeAction, TagEventInput, TriggerActionContext, TriggerEffect};
+use super::{
+    AresEventSource, RuntimeAction, TagEventInput, TagNote, TriggerActionContext, TriggerEffect,
+};
 use crate::map::entities::EntityCategory;
 use crate::map::events::EventCondition;
 use crate::rules::ruleset::RuleSet;
@@ -282,8 +284,25 @@ impl Simulation {
 
     /// RaiseOwnerTagEvent (inlined in SWTypeExt::Activate 10032020 and
     /// Deactivate 100325D0): `kind` with no object and the empty Cell on each
-    /// of `owner`'s House Tags, first to last, rereading the list.
+    /// of `owner`'s House Tags, first to last, rereading the list. Each raise
+    /// ends its native caller's work on the Super: left for the world caller
+    /// ([`TagNote::AresSuper`], [`Self::raise_ares_owner_tags`]).
     pub(crate) fn raise_ares_super_event(
+        &mut self,
+        owner: InternedId,
+        kind: i32,
+        source: AresEventSource,
+    ) {
+        self.substrate.call_follow_ups.tag(TagNote::AresSuper {
+            owner,
+            kind,
+            source,
+        });
+    }
+
+    /// The raise [`Self::raise_ares_super_event`] left, which the world
+    /// caller makes.
+    pub(super) fn raise_ares_owner_tags(
         &mut self,
         owner: InternedId,
         kind: i32,

@@ -1757,6 +1757,8 @@ impl Simulation {
                 stable_id,
                 super::UninitContext::new(rules).with_effects(&mut object_ctx.effects),
             );
+            // Its raise runs before Process, as natively.
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
         }
 
         // Foot4DA80C captures +538 before locomotor Process. The sound tail

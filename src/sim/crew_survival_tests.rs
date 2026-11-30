@@ -1957,6 +1957,7 @@ fn selection_ejects_partner_passenger(power_loss: bool) {
             actor,
             crate::sim::world::UninitContext::new(&rules).with_effects(&mut effects),
         ));
+        sim.apply_call_follow_ups(&rules, &mut effects);
     }
     let selected = |sim: &Simulation, id: u64| {
         sim.substrate
@@ -1993,12 +1994,12 @@ fn selection_ejects_partner_passenger(power_loss: bool) {
         .seldom
         .selection
         .set_selected_for_test(false);
+    let mut effects = crate::sim::world::FrameEffects::default().with_local_planning(&mut boundary);
     assert!(sim.techno_select(
         passenger,
-        crate::sim::world::UninitContext::new(&rules).with_effects(
-            &mut crate::sim::world::FrameEffects::default().with_local_planning(&mut boundary)
-        ),
+        crate::sim::world::UninitContext::new(&rules).with_effects(&mut effects),
     ));
+    sim.apply_call_follow_ups(&rules, &mut effects);
     assert!(selected(&sim, escapee_partner));
     assert!(passenger_spoke(&sim));
 }

@@ -228,6 +228,7 @@ fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
             sim.mapgen_rng.logical_state(),
         );
         sim.dispatch_airborne_cell_tag_event(id, UninitContext::new(&rules));
+        sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         let raised = row["raised"].as_bool().unwrap();
         assert_eq!(
             !tag_dispatch_trace_for_test(&sim.trigger_runtime).is_empty(),
@@ -297,6 +298,7 @@ fn ground_foot_and_buildings_do_not_enter_the_periodic_flight_path() {
         );
         sim.session.set_binary_frame_for_test(16);
         sim.dispatch_airborne_cell_tag_event(id, UninitContext::new(&rules));
+        sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         assert!(tag_dispatch_trace_for_test(&sim.trigger_runtime).is_empty());
         assert!(!global_variables(&sim.trigger_runtime)[7]);
     }

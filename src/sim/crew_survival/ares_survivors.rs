@@ -208,6 +208,7 @@ impl Simulation {
         }
         if selected {
             self.techno_select(id, UninitContext::new(rules).with_effects(effects));
+            self.apply_call_follow_ups(rules, effects);
         }
         true
     }

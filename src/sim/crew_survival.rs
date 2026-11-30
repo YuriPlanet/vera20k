@@ -897,6 +897,7 @@ impl Simulation {
         if selected_by_player {
             // `0x0073835E`: Select (vt+0x14C) inherits the current voice latch.
             self.techno_select(id, UninitContext::new(rules).with_effects(effects));
+            self.apply_call_follow_ups(rules, effects);
         }
         //738364..73837A, after Unlimbo, health, Scatter, mission and Select.
         self.trigger_runtime.transfer_object_tag(unit_id, id);
@@ -1157,6 +1158,7 @@ impl Simulation {
             // `0x00738174..0x00738180`: Select (vtable `+0x14C`) inherits the voice latch.
             if dying.selected_by_player {
                 sim.techno_select(passenger, UninitContext::new(rules).with_effects(effects));
+                sim.apply_call_follow_ups(rules, effects);
             }
         });
     }

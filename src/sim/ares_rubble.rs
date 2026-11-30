@@ -275,6 +275,7 @@ impl Simulation {
             if exit == crate::sim::ai_base_building::BuildingExit::Placed {
                 if selected {
                     self.techno_select(foot, context.reborrow());
+                    self.apply_call_follow_ups(context.rules(), context.effects());
                 }
             } else {
                 self.uninit_with_context(foot, context.reborrow());
@@ -332,7 +333,8 @@ impl Simulation {
             context.effects(),
         );
         if selected {
-            self.techno_select(engineer_id, context);
+            self.techno_select(engineer_id, context.reborrow());
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         true
     }

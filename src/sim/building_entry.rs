@@ -365,7 +365,8 @@ impl Simulation {
         // Ares 3.0 100498D0 (hook 0x5198AD) / 1004C460 (hook 0x73A1BC), first
         // in the Grinding arm: reverse engineering and the hijacker refund.
         if rules.ares_form() && grinding {
-            self.ares_entered_grinder(id, building_id, rules, context.reborrow());
+            self.ares_entered_grinder(id, building_id, rules);
+            self.apply_call_follow_ups(rules, context.effects());
         }
         if grinding
             && let Some(building) = self.substrate.entities.get(building_id)

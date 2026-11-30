@@ -3,8 +3,8 @@
 //! ([`crate::sim::anim_class::AnimFollowUp`], held by the `AnimStore`), the
 //! discoveries' ([`DiscoveryFollowUp`], held by [`DiscoveryFollowUps`]) and
 //! what a call leaves for the world caller that made it: the locomotors'
-//! stops, head commits' crate pickups and damage ([`CallFollowUp`], held by
-//! [`CallFollowUps`]).
+//! stops, head commits' crate pickups, damage and Tag raises
+//! ([`CallFollowUp`], held by [`CallFollowUps`]).
 
 use std::collections::VecDeque;
 
@@ -169,9 +169,11 @@ impl Simulation {
 /// reaches damage or the aircraft setter, the Fly, Jumpjet and Tunnel stops'
 /// self-destruct and Fly's re-target, and the tails that follow a stop in
 /// Foot's null destination and Fly's Power_Off; the crate pickup a head
-/// commit asks for ([`CallFollowUp::PickupCrate`]); and a `ReceiveDamage` or
+/// commit asks for ([`CallFollowUp::PickupCrate`]); a `ReceiveDamage` or
 /// `Apply_area_damage` a callee leaves as its last act
-/// ([`CallFollowUp::Damage`]). Every function holding the world applies them
+/// ([`CallFollowUp::Damage`]); and a Tag raise a callee leaves as its last
+/// act ([`CallFollowUp::Tag`]), with the rest of its caller's native body
+/// where that reads what the raise's actions change. Every function holding the world applies them
 /// right after its call into such a chain returns
 /// ([`Simulation::apply_call_follow_ups`]), before it reads the owner
 /// again: a unit its stop destroys is dead when the caller looks.
@@ -247,6 +249,23 @@ pub(crate) enum CallFollowUp {
     /// damage call it left, so it keeps its place among the lights that
     /// damage's deaths request.
     Light(crate::sim::combat::CombatLightRequest),
+    /// A Tag raise its callee made as its last act
+    /// ([`crate::sim::trigger_runtime::TagNote`]). The world caller raises
+    /// it right after the call returns, as gamemd raises it before the call
+    /// returns, so nothing runs between.
+    Tag(crate::sim::trigger_runtime::TagNote),
+    /// The rest of `TechnoClass::Select @ 0x006FBFA0` after its Tag event 33
+    /// (`0x006FBFCE`), for the object `id` it selected: VoiceSelect
+    /// (`0x006FBFF4..0x006FC018`) as the frame's voice latch admits it, then
+    /// the planning-node add (`0x006FC020`).
+    SelectTail { id: u64 },
+    /// The rest of a surviving building's hit response after
+    /// NotifyUnderAttack (`0x00442980` on): building `id`'s retaliation
+    /// against `source` ([`Simulation::building_hit_retaliation`]).
+    BuildingHitTail { id: u64, source: u64 },
+    /// Ares' grinder refund for the hijacker of the ground `vehicle` it ate,
+    /// after the grinder's Tag events (Ares.dll 100498D0 / 1004C460).
+    HijackerRefund { vehicle: u64, grinder: u64 },
 }
 
 /// One damage call a callee leaves for its world caller
@@ -317,6 +336,11 @@ impl CallFollowUps {
     /// Leave a damage call for the world caller ([`CallFollowUp::Damage`]).
     pub(crate) fn damage(&mut self, note: DamageNote) {
         self.push(CallFollowUp::Damage(note));
+    }
+
+    /// Leave a Tag raise for the world caller ([`CallFollowUp::Tag`]).
+    pub(crate) fn tag(&mut self, note: crate::sim::trigger_runtime::TagNote) {
+        self.push(CallFollowUp::Tag(note));
     }
 
     /// How many wait: compared around a call, whether it left any.
@@ -425,6 +449,27 @@ impl Simulation {
                 }
                 CallFollowUp::Damage(note) => self.commit_damage_note(note, rules, frame_effects),
                 CallFollowUp::Light(request) => self.combat_light_requests.emit(request),
+                CallFollowUp::Tag(note) => self.raise_tag_note(note, rules, frame_effects),
+                CallFollowUp::SelectTail { id } => {
+                    self.techno_select_voice(id, rules, frame_effects);
+                    self.planning_select_tail_node(
+                        id,
+                        super::UninitContext::new(rules).with_effects(frame_effects),
+                    );
+                }
+                CallFollowUp::BuildingHitTail { id, source } => {
+                    self.building_hit_retaliation(id, source, rules);
+                }
+                CallFollowUp::HijackerRefund { vehicle, grinder } => {
+                    crate::sim::reverse_engineering::refund_ground_hijacker(
+                        &self.substrate.entities,
+                        &self.session,
+                        &mut self.houses,
+                        vehicle,
+                        grinder,
+                        rules,
+                    );
+                }
             }
             for nested in self.substrate.call_follow_ups.take().into_iter().rev() {
                 pending.push_front(nested);

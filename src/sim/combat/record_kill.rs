@@ -627,11 +627,8 @@ impl crate::sim::world::Simulation {
                         && kind == 7
                         && let KillSource::Techno(Some(destroyer)) = source
                     {
-                        self.raise_ares_destroyed_by_house(
-                            victim_id,
-                            destroyer,
-                            context.reborrow(),
-                        );
+                        self.raise_ares_destroyed_by_house(victim_id, destroyer);
+                        self.apply_call_follow_ups(rules, context.effects());
                     }
                     if kind != 7 || source.is_present() {
                         self.dispatch_object_tag_event(
@@ -796,7 +793,8 @@ impl crate::sim::world::Simulation {
         if context.rules().ares()
             && let KillSource::Techno(Some(destroyer)) = source
         {
-            self.raise_ares_destroyed_by_house(victim, destroyer, context.reborrow());
+            self.raise_ares_destroyed_by_house(victim, destroyer);
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         for kind in [7, 48, 29] {
             if kind == 7 && !source.is_present() {
@@ -820,16 +818,16 @@ impl crate::sim::world::Simulation {
     }
 
     /// Event 85 from E0: the source slot holds `destroyer->Owner`, read now.
-    fn raise_ares_destroyed_by_house(
-        &mut self,
-        victim: u64,
-        destroyer: u64,
-        context: crate::sim::world::UninitContext<'_>,
-    ) {
+    /// The raise is left for the caller to make right after this returns.
+    fn raise_ares_destroyed_by_house(&mut self, victim: u64, destroyer: u64) {
         let house = self.substrate.entities.get(destroyer).map(|destroyer| {
             crate::sim::trigger_runtime::AresEventSource::House(destroyer.owner())
         });
-        self.dispatch_object_ares_event(victim, 85, house, context);
+        self.substrate
+            .call_follow_ups
+            .tag(crate::sim::trigger_runtime::TagNote::ares(
+                victim, 85, house,
+            ));
     }
 }
 

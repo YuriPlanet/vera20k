@@ -436,6 +436,7 @@ impl Simulation {
             let mut silent = effects.without_selection_voice();
             let context = crate::sim::world::UninitContext::new(rules).with_effects(&mut silent);
             self.techno_select(id, context);
+            self.apply_call_follow_ups(rules, &mut silent);
         }
         if let Some(focus) = focus
             && let Some(entity) = self.substrate.entities.get_mut(id)

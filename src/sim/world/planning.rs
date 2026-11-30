@@ -2110,6 +2110,8 @@ impl Simulation {
                 .is_some_and(|entity| entity.seldom.selection.is_selected());
             if !selected {
                 self.techno_select(member, context.reborrow());
+                // Its Tag event and the rest of its Select, inside the guard.
+                self.apply_call_follow_ups(context.rules(), context.effects());
             }
         }
         self.planning.select_expanding = false;

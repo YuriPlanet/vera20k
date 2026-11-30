@@ -855,6 +855,8 @@ mod receiver {
                 manager.suspend_work();
             }
             self.announce_ares_emp_attack(target, rules, effects);
+            // NotifyUnderAttack's House Tag walk, before 100624C5 reads Alive.
+            self.apply_call_follow_ups(rules, effects);
             false
         }
         /// Installed EMPulse::announceAttack10062150, the last call of

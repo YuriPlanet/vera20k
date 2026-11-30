@@ -2147,31 +2147,29 @@ pub(super) fn deactivate_ares_handler(
         owner,
         76,
         crate::sim::trigger_runtime::AresEventSource::Super(typ),
-        rules,
-        effects,
     );
+    sim.apply_call_follow_ups(rules, effects);
 }
 
 /// SWTypeExt::Activate10032020 after its Launch10032ED0 accepted the Super:
 /// trigger event 77 (fired near a waypoint, source the Super and its target
 /// Cell), then 75 (activated, source the Super), each on every House Tag of
-/// the owner.
+/// the owner. They end Activate: left for the caller, which raises them
+/// right after this returns.
 pub(super) fn raise_ares_activation_events(
     sim: &mut Simulation,
-    rules: &RuleSet,
     owner: InternedId,
     typ: InternedId,
     (rx, ry): (u16, u16),
-    effects: &mut FrameEffects<'_>,
 ) {
     use crate::sim::trigger_runtime::AresEventSource;
     let launch = AresEventSource::Launch {
         sw_type: typ,
         cell: (rx as i16, ry as i16),
     };
-    sim.raise_ares_super_event(owner, 77, launch, rules, effects);
+    sim.raise_ares_super_event(owner, 77, launch);
     let activated = AresEventSource::Super(typ);
-    sim.raise_ares_super_event(owner, 75, activated, rules, effects);
+    sim.raise_ares_super_event(owner, 75, activated);
 }
 
 /// `HouseClass::HouseClass` builds the House's whole Supers vector, one

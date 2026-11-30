@@ -121,6 +121,7 @@ fn scene() -> (Simulation, RuleSet, OverlayTypeRegistry, u64) {
 
 fn raise(sim: &mut Simulation, rules: &RuleSet, actor: u64) {
     sim.dispatch_airborne_cell_tag_event(actor, super::super::UninitContext::new(rules));
+    sim.apply_call_follow_ups(rules, &mut super::super::FrameEffects::default());
 }
 
 #[test]

@@ -240,14 +240,17 @@ fn the_block_matches_the_original() {
         let mut expected_rng = sim.scenario_rng.clone();
         assert_eq!(indices(&sim.scenario_rng), row["rng"][0], "{name} indices");
 
+        let mut effects = crate::sim::world::FrameEffects::default();
         let ping = sim.building_hit_response(
             building,
             source,
             result(input["result"].as_i64().unwrap_or(1)),
             true,
             &rules,
-            &mut crate::sim::world::FrameEffects::default(),
+            &mut effects,
         );
+        // The House Tag walk and the retaliation it left.
+        sim.apply_call_follow_ups(&rules, &mut effects);
 
         let after = sim.substrate.entities.get(building).unwrap();
         assert_eq!(
@@ -448,11 +451,9 @@ fn npatch_c4_demolition_alarm_reaches_the_owner() {
     let mut rules = production_rules("");
     rules.set_npatch_for_test(true);
     let (mut sim, building, _source) = production_fixture(&rules, "DEF", false, OUT_OF_RANGE);
-    sim.building_c4_alarm(
-        building,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    let mut effects = crate::sim::world::FrameEffects::default();
+    sim.building_c4_alarm(building, &rules, &mut effects);
+    sim.apply_call_follow_ups(&rules, &mut effects);
     assert_eq!(
         sim.sound_events
             .iter()

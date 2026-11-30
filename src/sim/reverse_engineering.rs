@@ -34,11 +34,12 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TagNote;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::house_is_human_player;
-use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
+use crate::sim::world::{CallFollowUp, SimSoundEvent, Simulation};
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "reverse_engineering_tests.rs"]
@@ -47,14 +48,10 @@ mod tests;
 impl Simulation {
     /// The grinder hooks' body (Ares.dll 100498D0, hook 0x5198AD; 1004C460,
     /// hook 0x73A1BC) for `victim` entering the `Grinding=` building
-    /// `grinder`.
-    pub(crate) fn ares_entered_grinder(
-        &mut self,
-        victim: u64,
-        grinder: u64,
-        rules: &RuleSet,
-        mut context: UninitContext<'_>,
-    ) {
+    /// `grinder`. Its Tag events and the hijacker refund after them, which
+    /// reads the owners their actions may change, are left for the caller in
+    /// that order, to apply right after this returns.
+    pub(crate) fn ares_entered_grinder(&mut self, victim: u64, grinder: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(victim) else {
             return;
         };
@@ -95,24 +92,17 @@ impl Simulation {
             }
             // RaiseEvent(0x50, grinder, -, false, victim), then 0x4F with
             // no source while the grinder still has a Tag.
-            self.dispatch_object_tag_event(
-                grinder,
-                80,
-                Some(grinder),
-                Some(victim),
-                context.reborrow(),
-            );
-            self.dispatch_object_tag_event(grinder, 79, Some(grinder), None, context);
+            let follow_ups = &mut self.substrate.call_follow_ups;
+            follow_ups.tag(TagNote::object(grinder, 80, Some(grinder), Some(victim)));
+            follow_ups.tag(TagNote::object(grinder, 79, Some(grinder), None));
         }
         if vehicle {
-            refund_ground_hijacker(
-                &self.substrate.entities,
-                &self.session,
-                &mut self.houses,
-                victim,
-                grinder,
-                rules,
-            );
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::HijackerRefund {
+                    vehicle: victim,
+                    grinder,
+                });
         }
     }
 }
@@ -219,7 +209,7 @@ fn ares_reverse_engineer(
 /// vehicle whose captor InfantryType index (Techno `+0x338`) is not
 /// negative credits the grinder's owner that type's refund to the
 /// vehicle's owner (`GetRefund(owner, 0)`).
-fn refund_ground_hijacker(
+pub(crate) fn refund_ground_hijacker(
     entities: &EntityStore,
     session: &ScenarioSession,
     houses: &mut Houses,

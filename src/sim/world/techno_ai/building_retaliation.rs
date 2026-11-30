@@ -72,7 +72,8 @@ impl Simulation {
     /// NPatch (NPExt item 81, #2939): a C4 demolition is one fatal packet,
     /// so the receiver's non-fatal hit response never runs. NPExt still
     /// warns the owner; this emits the same NotifyUnderAttack ping without
-    /// the retaliation tail a dying building cannot use.
+    /// the retaliation tail a dying building cannot use. Its House Tag walk
+    /// is left for the world caller ([`Self::notify_house_under_attack`]).
     pub(crate) fn building_c4_alarm(
         &mut self,
         id: u64,
@@ -110,6 +111,10 @@ impl Simulation {
     /// The block for building `id`, alive after a hit whose ReceiveDamage
     /// `result` is not PostMortem. Returns the already submitted
     /// NotifyUnderAttack ping for component observations.
+    /// NotifyUnderAttack's House Tag walk and the retaliation after it
+    /// (`0x00442980` on, [`Self::building_hit_retaliation`]) are left for the
+    /// world caller in that order, which applies them right after this
+    /// returns: the retaliation reads what the walk's actions changed.
     ///
     /// `source` is the source object; one no longer in the store is NULL, as
     /// native detaches a destroyed object (a bullet's source is cleared when
@@ -153,8 +158,19 @@ impl Simulation {
         if let Some(ping) = ping {
             self.notify_house_under_attack(ping, rules, effects);
         }
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::BuildingHitTail { id, source });
+        ping
+    }
+
+    /// The rest of [`Self::building_hit_response`] after NotifyUnderAttack
+    /// (`0x00442980..`), for building `id` hit by `source`: the source's House
+    /// index, then turning to face or targeting the source. The source is
+    /// read again, as the House Tag walk before it may have removed it.
+    pub(crate) fn building_hit_retaliation(&mut self, id: u64, source: u64, rules: &RuleSet) {
         let Some(source_entity) = self.substrate.entities.get(source) else {
-            return ping;
+            return;
         };
         let source_owner = source_entity.owner();
         let source_category = source_entity.category();
@@ -167,7 +183,7 @@ impl Simulation {
             building.record_building_damage_house_index(index as i32);
         }
         let Some(building) = self.substrate.entities.get(id) else {
-            return ping;
+            return;
         };
         if building.mission.current().known() == Some(MissionType::Selling)
             || is_ally_by_object(
@@ -211,7 +227,7 @@ impl Simulation {
                 )
             })
         {
-            return ping;
+            return;
         }
         let human = owner_is_human(&self.session, &self.houses, building.owner());
         if source_category == EntityCategory::Aircraft
@@ -242,7 +258,6 @@ impl Simulation {
                 &mut crate::sim::world::FrameEffects::default(),
             );
         }
-        ping
     }
 }
 

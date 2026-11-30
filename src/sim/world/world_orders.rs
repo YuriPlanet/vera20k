@@ -3500,8 +3500,11 @@ impl Simulation {
             }
             true
         } else {
-            action == Some(InfiltrateAction::Sabotage)
-                && self.infantry_per_cell_sabotage(infantry_id, building_id, rules, frame_effects)
+            let planted = action == Some(InfiltrateAction::Sabotage)
+                && self.infantry_per_cell_sabotage(infantry_id, building_id, rules);
+            // The building's event 1 the plant left.
+            self.apply_call_follow_ups(rules, frame_effects);
+            planted
         };
         if consumed {
             self.dispatch_object_tag_event(

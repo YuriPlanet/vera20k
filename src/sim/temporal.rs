@@ -547,6 +547,8 @@ impl Simulation {
                     link.warp_remaining = warp;
                 }
                 self.temporal_warp_start_notice(target, rules, effects);
+                // Its House Tag walk runs before the warp goes on.
+                self.apply_call_follow_ups(rules, effects);
             }
             Some(head) => {
                 // 0x0071B0D1..0x0071B0E4: insert right after the head.
@@ -631,7 +633,8 @@ impl Simulation {
     /// that is not `Insignificant=` and not a 1x1 undeployer (`vtable+0x80`,
     /// `0x00465D40`, as on the damage path) notifies its house it is under
     /// attack (`0x0071B0CA`), whose call ends by raising event 6 on that
-    /// House's Tags ([`Self::raise_house_attacked_tags`]).
+    /// House's Tags, left for the caller
+    /// ([`Self::notify_house_under_attack`]).
     fn temporal_warp_start_notice(
         &mut self,
         target: u64,

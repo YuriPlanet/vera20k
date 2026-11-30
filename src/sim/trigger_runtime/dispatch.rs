@@ -6,8 +6,8 @@
 use super::TriggerTraceEvent;
 use super::{
     EVENT_ANY, EVENT_ATTACKED, EVENT_BRIDGE_COLLAPSED, MAX_TRIGGER_SPRING_ACTIONS,
-    MAX_TRIGGER_SPRING_DEPTH, SCENARIO_GLOBAL_COUNT, TagAttachment, TagEventInput, TeamTagOrder,
-    TriggerActionContext, TriggerEffect, TriggerRuntime, resolve_trigger_house,
+    MAX_TRIGGER_SPRING_DEPTH, SCENARIO_GLOBAL_COUNT, TagAttachment, TagEventInput, TagNote,
+    TeamTagOrder, TriggerActionContext, TriggerEffect, TriggerRuntime, resolve_trigger_house,
 };
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::sim::houses::Houses;
@@ -85,6 +85,47 @@ impl Simulation {
         #[cfg(any(test, feature = "dev-overlays"))]
         trace_house(self, true);
         self.publish_trigger_effects(effects);
+    }
+
+    /// Raise what a callee left ([`TagNote`]), as its direct call would.
+    pub(crate) fn raise_tag_note(
+        &mut self,
+        note: TagNote,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        match note {
+            TagNote::Object { subject, input } => {
+                let context =
+                    crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
+                self.dispatch_object_tag_input(subject, input, context);
+            }
+            TagNote::Live { tag, input } => {
+                let mut effects = Vec::new();
+                self.dispatch_live_tag_event(
+                    tag,
+                    input,
+                    &mut effects,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                );
+                self.publish_trigger_effects(effects);
+            }
+            TagNote::HouseAttacked(house) => {
+                self.raise_house_attacked_tags(
+                    house,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                );
+            }
+            TagNote::AresSuper {
+                owner,
+                kind,
+                source,
+            } => self.raise_ares_owner_tags(owner, kind, source, rules, frame_effects),
+        }
     }
 
     /// `HouseClass::NotifyUnderAttack @ 0x004F93E0`'s Tag raise
@@ -304,11 +345,12 @@ impl Simulation {
     /// shared query comparisons: spatial_oracle/object_get_cell and
     /// object_flight_height; caller/getter and live Tag histories:
     /// spatial_oracle/tag_lifecycle.py --periodic-cell-events.
-    /// No own RNG, timer or detach operation.
+    /// No own RNG, timer or detach operation. The raise is its last act:
+    /// left for the world caller ([`TagNote::Live`]).
     pub(crate) fn dispatch_airborne_cell_tag_event(
         &mut self,
         actor: u64,
-        mut context: crate::sim::world::UninitContext<'_>,
+        context: crate::sim::world::UninitContext<'_>,
     ) {
         if self.session.binary_frame() & 15 != 0 {
             return;
@@ -347,21 +389,15 @@ impl Simulation {
             };
             (tag, cell)
         };
-        let mut effects = Vec::new();
-        self.dispatch_live_tag_event(
+        self.substrate.call_follow_ups.tag(TagNote::Live {
             tag,
-            TagEventInput {
+            input: TagEventInput {
                 kind: 59,
                 actor: Some(actor),
                 cell,
                 ..Default::default()
             },
-            &mut effects,
-            context.rules(),
-            context.registry(),
-            context.effects(),
-        );
-        self.publish_trigger_effects(effects);
+        });
     }
 
     /// Bridge575EE0's per-cell ingress: each visited CellClass whose +3C Tag

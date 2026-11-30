@@ -1236,6 +1236,9 @@ impl Simulation {
     /// HouseClass::NotifyUnderAttack4F93E0 submits its radar/EVA/Voc before
     /// the dynamic House Tag walk4F95D4. Callbacks may change alliances or
     /// client admission state, so both selection and delivery precede them.
+    /// The walk ends the call: left for the world caller
+    /// ([`crate::sim::trigger_runtime::TagNote::HouseAttacked`]), which raises
+    /// it right after this returns.
     pub(crate) fn notify_house_under_attack(
         &mut self,
         event: crate::sim::combat::UnderAttackEvent,
@@ -1256,7 +1259,11 @@ impl Simulation {
             rules,
             effects,
         );
-        self.raise_house_attacked_tags(event.owner, rules, Some(rules.overlay_registry()), effects);
+        self.substrate
+            .call_follow_ups
+            .tag(crate::sim::trigger_runtime::TagNote::HouseAttacked(
+                event.owner,
+            ));
     }
 }
 

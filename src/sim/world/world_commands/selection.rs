@@ -318,9 +318,11 @@ impl Simulation {
     pub(crate) fn try_select_object(
         &mut self,
         stable_id: u64,
-        context: super::super::UninitContext<'_>,
+        mut context: super::super::UninitContext<'_>,
     ) -> bool {
-        self.object_select(stable_id, false, context)
+        let selected = self.object_select(stable_id, false, context.reborrow());
+        self.apply_call_follow_ups(context.rules(), context.effects());
+        selected
     }
 
     /// `TechnoClass::Select @ 0x006FBFA0`'s gate (`0x006FBFA3..0x006FBFC3`):
@@ -507,16 +509,27 @@ impl Simulation {
         }
         // Selection has already changed when the synchronous Tag actions run.
         // They may change ownership, remove the Tag, or retire the object.
+        // The raise ends the Select: left for the world caller.
         if !self.session.execution_topology().is_lockstep() {
-            self.dispatch_object_tag_event(stable_id, 33, Some(stable_id), None, context);
+            self.substrate
+                .call_follow_ups
+                .tag(crate::sim::trigger_runtime::TagNote::object(
+                    stable_id,
+                    33,
+                    Some(stable_id),
+                    None,
+                ));
         }
         true
     }
 
     /// `TechnoClass::Select @ 0x006FBFA0` (vt+0x14C) for a logic caller: an
     /// object [`Self::techno_select_admits`] refuses is not selected; then
-    /// ObjectClass::Select and the tag event ([`Self::object_select`]);
-    /// then, for a human player's
+    /// ObjectClass::Select and the tag event ([`Self::object_select`]),
+    /// left for the world caller with the rest of the Select after it
+    /// ([`crate::sim::world::CallFollowUp::SelectTail`]), which reads what the
+    /// event's actions changed: so the caller applies both right after this
+    /// returns. The rest is, for a human player's
     /// or passive house's object while the selection-voice latch
     /// `0x00822CF2` is set (`0x006FBFF4..0x006FC018`), VoiceSelect (vt+0x360)
     /// through [`Self::selection_voice_request`]; last, the planning-node add
@@ -528,18 +541,31 @@ impl Simulation {
     pub(crate) fn techno_select(
         &mut self,
         stable_id: u64,
-        mut context: super::super::UninitContext<'_>,
+        context: super::super::UninitContext<'_>,
     ) -> bool {
         if !techno_select_admits(
             &self.substrate.entities,
             &self.session,
             &self.houses,
             stable_id,
-        ) || !self.object_select(stable_id, true, context.reborrow())
+        ) || !self.object_select(stable_id, true, context)
         {
             return false;
         }
-        let rules = context.rules();
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::SelectTail { id: stable_id });
+        true
+    }
+
+    /// VoiceSelect after a Select's Tag event (`0x006FBFF4..0x006FC018`),
+    /// through [`selection_voice_request`] with the frame's voice latch.
+    pub(crate) fn techno_select_voice(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
         if let Some(sound_id) = selection_voice_request(
             &self.substrate.entities,
             &self.interner,
@@ -548,7 +574,7 @@ impl Simulation {
             &self.houses,
             rules,
             stable_id,
-            context.effects().selection_voice_enabled(),
+            effects.selection_voice_enabled(),
         ) {
             let sound_id = rules.sound_name(sound_id);
             self.sound_events.emit(SimSoundEvent::UnitVoiceRequested {
@@ -556,8 +582,6 @@ impl Simulation {
                 sound_id,
             });
         }
-        self.planning_select_tail_node(stable_id, context);
-        true
     }
 }
 
