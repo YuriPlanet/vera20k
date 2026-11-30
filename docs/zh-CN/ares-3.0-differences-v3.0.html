@@ -310,7 +310,7 @@
   </div>
 </header>
 <main id="top" tabindex="-1"><span id="ares-3.0-v2.0"></span><span id="ares-3.0-v2.5"></span><h1 id="ares-3.0-v3.0">Ares 3.0p1 差异词典 V3.0</h1>
-<p class="doc-baseline">VERA <code>Base-for-modders</code> · 核对基线 <code>39963c32d</code> 及本分支后续修复 · 2026-11-25 · <a href="#v2.5">DLL 核对说明</a> · <a href="#ares-p1">16 项修复</a></p>
+<p class="doc-baseline">VERA <code>Base-for-modders</code> · 核对基线 <code>39963c32d</code> 及本分支后续修复 · 2026-11-30 · <a href="#v2.5">DLL 核对说明</a> · <a href="#ares-p1">16 项修复</a></p>
 <section class="category-index" aria-labelledby="section">
 <h2 id="section">目录分类索引</h2>
 <p>按条目所述的效果和触发条件分类。同一个键涉及不同游戏流程时，可在不同目录找到相应条目。</p>
@@ -854,7 +854,7 @@
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
 <span class="category-count">0 项 · 0 项已核</span>
 </div>
-<p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
+<p>本目录当前没有条目。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
 <ul class="category-entries">
 </ul>
@@ -3922,7 +3922,7 @@
 <h3 id="ini-1" class="entry-heading kind-difference"><span class="status-label kind-difference">行为有差异</span> 任意 INI：<code>+=</code> 自动编号</h3>
 <p><strong><code>[Section]►+=</code></strong>（注册项）</p>
 <p class="dll-evidence" data-dll-kind="verified"><strong>Ares 3.0p1 DLL 指令</strong> 新读入节和并入已有 INI 的两个 <code>+</code> 钩子分别位于 <code>0x10066200</code> 与 <code>0x10066270</code>。它们递增同一个 DLL 全局计数器，并生成 <code>var_%d</code>。VERA 将计数归到各个根 INI。对照<a href="../ares-ini-syntax.md#residuals">两种编号范围</a>。</p>
-<p><strong>VERA现状</strong> Ares 关闭时也可用。启动规则选择将 <code>rulesmd.ini</code>、其包含文件、选中的 <code>langrule.ini</code> 和 <code>artmd.ini</code> 放在同一编号序列。独立地图和其他单独读取有自己的确定性序列，不受预览顺序影响。只在显式引用 <code>var_&lt;n&gt;</code> 或与同名键冲突时，跨独立读取的编号差别才会影响结果。</p>
+<p><strong>VERA现状</strong> 普通新对局按 Full_Init 清零后的规则文件顺序共享自动编号。战役依次处理附属 INI、<code>MISSIONMD</code> 和 <code>LANGRULE</code>，普通遭遇战的模式 INI 和选用的 <code>TMCJ4F</code> 接续前面已读取文件。联机规则摘要覆盖正式读取的编号，已解析地图、独立预览和随机地图保留各自的编号。原版 LAN/WOL 校验会提前缓存模式，跨局还可能重复使用已解析的模式或地形；这类缓存会改变 P1 的后续编号。VERA 保持一套联机双方可复现的编号。</p>
 <p>见 <a href="../ares-ini-syntax.md#residuals">INI 差异</a>。</p>
 <p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-difference-067"></a></p>
@@ -16986,6 +16986,7 @@ VERA 直接使用指定色盘的颜色，
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
+<p>本目录当前没有条目。</p>
 <p><a id="ares-not-supported"></a></p>
 <h2 id="section-95" class="section-heading kind-missing">四、未实现</h2>
 <p><a id="ares-not-needed"></a></p>

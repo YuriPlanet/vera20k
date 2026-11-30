@@ -12,7 +12,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use crate::assets::asset_manager::AssetManager;
+use crate::assets::asset_manager::{AssetManager, AssetResolutionRef};
 use crate::assets::mix_archive::MixArchive;
 use crate::assets::mix_hash::mix_hash;
 use crate::assets::pal_file::Palette;
@@ -1046,7 +1046,20 @@ fn tile_files(pristine: &str, mut exists: impl FnMut(&str) -> bool) -> Vec<Strin
 /// filenames.
 /// The AssetManager is mutable because theater MIX archives are loaded on demand.
 pub fn load_theater(asset_manager: &mut AssetManager, theater_name: &str) -> Option<TheaterData> {
-    let def: &TheaterDef = theater_def(theater_name)?;
+    load_theater_with_control_read(asset_manager, theater_name, |_, _, _| ()).0
+}
+
+/// Expose the actual theater INI read to Full_Init before fallible tile and
+/// palette binding. The callback borrows the VFS winner while its theater
+/// archives are active, including when theater data cannot be built.
+pub fn load_theater_with_control_read<T>(
+    asset_manager: &mut AssetManager,
+    theater_name: &str,
+    read_control: impl FnOnce(&AssetManager, &str, AssetResolutionRef<'_>) -> T,
+) -> (Option<TheaterData>, Option<T>) {
+    let Some(def) = theater_def(theater_name) else {
+        return (None, None);
+    };
 
     if let Err(err) = asset_manager.activate_theater_archives(theater_name, def.mix_archives) {
         log::warn!(
@@ -1054,7 +1067,7 @@ pub fn load_theater(asset_manager: &mut AssetManager, theater_name: &str) -> Opt
             theater_name,
             err
         );
-        return None;
+        return (None, None);
     }
 
     let selected = asset_manager.ini_roots().theater_ini(def.control_name);
@@ -1062,17 +1075,29 @@ pub fn load_theater(asset_manager: &mut AssetManager, theater_name: &str) -> Opt
     if ini_name != selected {
         log::warn!("Theater {theater_name}: INI '{selected}' not found; reading '{ini_name}'");
     }
-    let Some((ini_data, ini_source)) = asset_manager.get_with_source(&ini_name) else {
+    let Some(root) = asset_manager.resolve_ref(&ini_name) else {
         log::warn!("Theater {theater_name}: INI '{ini_name}' not found");
-        return None;
+        return (None, None);
     };
     log::info!(
-        "Theater {}: INI '{}' from {}",
-        theater_name,
-        ini_name,
-        ini_source
+        "Theater {theater_name}: INI '{ini_name}' from {}",
+        root.source_archive
     );
+    let control = read_control(asset_manager, &ini_name, root);
+    let ini_data = root.bytes.to_vec();
+    (
+        bind_theater_data(asset_manager, theater_name, def, &ini_name, ini_data),
+        Some(control),
+    )
+}
 
+fn bind_theater_data(
+    asset_manager: &AssetManager,
+    theater_name: &str,
+    def: &TheaterDef,
+    ini_name: &str,
+    ini_data: Vec<u8>,
+) -> Option<TheaterData> {
     // TileSet rows and General metadata share the native INI parser. Original
     // 545535..545C3F uses exact-case General keys and ReadInt5276D0 syntax;
     // tools/rules_oracle/theater_general_reader.md preserves executed results.

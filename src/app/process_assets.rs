@@ -804,7 +804,7 @@ impl ProcessAssets {
         switches: bool,
     ) -> Result<Vec<Vec<AgreedIni>>, String> {
         use crate::rules::ini_parser::IniFile;
-        use crate::rules::retail_sources::{select_ini, select_mode_ini};
+        use crate::rules::retail_sources::select_ini;
         let roots = assets.ini_roots();
         let ai = select_ini(assets, roots.ai())?;
         let [root, langrule, art] = rules.multiplayer_source_digests();
@@ -846,14 +846,9 @@ impl ProcessAssets {
         modes
             .iter()
             .map(|mode| {
-                let selected_mode = select_mode_ini(assets, Some(*mode))?;
+                let mode_digest = rules.multiplayer_scenario_mode_digest(assets, mode)?;
                 let mut inis = before_mode.to_vec();
-                inis.push(ini(
-                    "mode",
-                    *mode,
-                    selected_mode.as_ref().map(IniFile::multiplayer_digest),
-                    true,
-                ));
+                inis.push(ini("mode", *mode, mode_digest, true));
                 inis.extend(theaters.iter().cloned());
                 Ok(inis)
             })

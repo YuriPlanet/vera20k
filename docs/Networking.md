@@ -96,6 +96,11 @@ optional `langrule.ini` is neither loaded nor included in agreement or changed-f
 checks, even when it comes from a language archive. Selected mods retain that
 layer and compare it. Translated `.csf` text still loads. Mixed builds are refused
 by the existing build check; a rollback restores that build's LANGRULE selection.
+The LANGRULE and mode parts also cover the INI as read during a new match when
+its automatic `+=` keys differ from the startup read. The new match numbers
+these files from the same scenario sequence on each peer. Files whose readings
+agree keep their original digest. Mixed builds use the existing refusal, and
+a rollback restores the old startup-only comparison.
 The agreement also covers each theater's INI as the theater
 loader reads it (`map::theater::theater_ini_names`: the file
 [`theater_suffix`](ini-roots.md) selects, else the stock name such as `snowmd.ini`),

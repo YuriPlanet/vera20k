@@ -435,7 +435,7 @@ impl LoadingRequest {
         &self,
         ra2_dir: std::path::PathBuf,
         asset_manager: &mut AssetManager,
-        native_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
+        mut native_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
         resident: Option<&mut crate::sim::world::Simulation>,
         map_additions: Option<&crate::app::mod_additions::MapAdditions>,
         progress: &mut dyn LoadingProgressSink,
@@ -457,7 +457,7 @@ impl LoadingRequest {
         let mut loaded = init::load_map_initial_with_assets(
             ra2_dir,
             asset_manager,
-            native_rules,
+            native_rules.as_deref_mut(),
             resident,
             Some(map_file),
             self.startup()
@@ -495,6 +495,12 @@ impl LoadingRequest {
                     "network map include files changed after admission"
                 );
             }
+        }
+        if let Some(campaign) = self.startup().campaign() {
+            let rules = native_rules
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("campaign loading requires the Rules owner"))?;
+            loaded.select_campaign_inis(asset_manager, campaign, rules)?;
         }
         // The client applies the code for its mode to the map it launches.
         // The native mode object and the normal Rules layers still own their
@@ -2946,8 +2952,8 @@ pub(crate) fn ensure_native_loading_atlas(state: &mut AppState) -> anyhow::Resul
         // Original Full_Init686D46 opens MISSIONMD for the current filename.
         // Missing keys retain SetDefaults' zero/empty values. Missing metadata
         // suppresses DrawLoading552D60 without inventing a generic screen.
-        if let Ok(selected) =
-            crate::rules::retail_sources::select_ini(assets, assets.ini_roots().mission())
+        if let LoadingStage::Prepared(prepared) = &session.stage
+            && let Some(selected) = prepared.initial.campaign_mission_ini()
         {
             log::info!(
                 "Campaign MISSION source: {}",

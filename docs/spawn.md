@@ -90,6 +90,8 @@ agree.
   or `unknown`; `changed` whether it differs from the retail copy. A changed INI names in
   `sections` the sections that differ from the retail copy (added, removed or changed), sorted, at
   most 20, and counts the rest in `sections_more`.
+  When `+=` assigns different keys at startup and in a new match, the existing
+  `langrule` and `mode` parts cover both readings. The launcher uses the same part IDs.
 - `settings`: the Options switches the game plays (`terrain_deformation`, `superweapon_limit`, and
   `building_production_queue`, which is left out while off and is only ever on in a single-player
   game: a network launch plays it off, as the probe reports it), the Ares setting (`auto`, `on`, `off`), whether
