@@ -531,3 +531,111 @@ fn ui_reinforcements_round_trip() {
     assert_eq!(rhinos(&scene), before + 1, "a second purchase is refused");
     assert_eq!(notified, 1);
 }
+
+/// The house-control demo (`sdk/examples/house-control`, RFC 0001 0.3.0),
+/// when `VERA20K_TEST_HOUSE_CONTROL` names its `rules.wasm|ui.wasm`: the
+/// client module loads, and each panel message switches its control for
+/// the sender. The Kirov grant opens the ZEP past the sender's side; the
+/// other toggles set `InstantProduction`, `IgnorePrerequisites`, a house
+/// `BuildTimeMultiplier` of 0.25 and the live `[General] BuildSpeed=`.
+#[test]
+fn house_control_demo_switches_its_controls() {
+    use vera20k_wasm_ext::{SimHost, Status};
+    let Some(paths) = std::env::var("VERA20K_TEST_HOUSE_CONTROL").ok() else {
+        return;
+    };
+    let (rules_path, ui_path) = paths
+        .split_once('|')
+        .expect("VERA20K_TEST_HOUSE_CONTROL is rules.wasm|ui.wasm");
+    let ui = std::fs::read(ui_path.trim()).expect("ui.wasm reads");
+    let client = vera20k_wasm_ext::ClientModule::load(&ui, vera20k_wasm_ext::Limits::MAP)
+        .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
+    for export in ["client_on_start", "client_on_render", "client_on_events"] {
+        assert!(client.has_export(export), "ui.wasm exports {export}");
+    }
+    let Some(mut scene) = scenario() else { return };
+    let bytes = std::fs::read(rules_path.trim()).expect("rules.wasm reads");
+    scene
+        .runtime
+        .simulation
+        .install_ext_module(&scene.runtime.resources.rules, ModuleSource::Map, &bytes)
+        .expect("rules.wasm installs");
+    let (house, _) = house_and_unit(&scene);
+    let reference = house_ref(house_index(&scene, house));
+    let send = |scene: &mut HeadlessScenario, op: u8| {
+        let sim = &mut scene.runtime.simulation;
+        let record = encode_module_message_record(&sim.session, &sim.houses, house, 1, &[op])
+            .expect("the message encodes");
+        let tick = sim.session.tick();
+        sim.queue_command(CommandEnvelope::synchronized(record, tick));
+        for _ in 0..8 {
+            scene.tick();
+        }
+    };
+    let read = |scene: &mut HeadlessScenario, name: &str| {
+        let runtime = &mut scene.runtime;
+        runtime
+            .simulation
+            .with_module_host(&runtime.resources.rules, ModuleSource::Map, |host| {
+                host.get(reference, super::tests::prop(name))
+            })
+            .expect("a valid read")
+    };
+    let zep_buildable = |scene: &HeadlessScenario| {
+        let sim = scene.sim();
+        let rules = &scene.runtime.resources.rules;
+        crate::sim::production::buildable_by_player(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            house,
+            rules.object("ZEP").expect("ZEP"),
+        )
+    };
+    assert!(!zep_buildable(&scene), "no Kirov before the grant");
+    send(&mut scene, 5);
+    assert!(zep_buildable(&scene), "the grant opens the Kirov");
+    send(&mut scene, 1);
+    assert_eq!(
+        read(&mut scene, "InstantProduction"),
+        (0b11_1111, Status::Ok)
+    );
+    send(&mut scene, 2);
+    assert_eq!(read(&mut scene, "IgnorePrerequisites"), (1, Status::Ok));
+    send(&mut scene, 3);
+    assert_eq!(
+        read(&mut scene, "BuildTimeMultiplier"),
+        (1 << 14, Status::Ok)
+    );
+    send(&mut scene, 3);
+    assert_eq!(
+        read(&mut scene, "BuildTimeMultiplier"),
+        (1 << 16, Status::Ok)
+    );
+    let speed = scene.runtime.resources.rules.production.build_speed;
+    send(&mut scene, 4);
+    assert_ne!(
+        scene
+            .sim()
+            .production
+            .live_rules()
+            .build_speed(&scene.runtime.resources.rules),
+        speed
+    );
+    send(&mut scene, 4);
+    assert_eq!(
+        scene
+            .sim()
+            .production
+            .live_rules()
+            .build_speed(&scene.runtime.resources.rules),
+        speed
+    );
+}
