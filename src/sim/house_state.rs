@@ -2296,9 +2296,6 @@ impl HouseState {
         self.lost_building
     }
 
-    /// Shared House+1FC writer. Constructor4F5746 requests the first tail;
-    /// House4F927C/4F92ED consumes it before strips, hold/revoke50AF10 and
-    /// grant50B1D0. Lifecycle/discovery and changed Super status reuse it.
     /// The module `BuildTimeMultiplier` a build's time is scaled by, raw
     /// `fixed` (Q16.16): 1.0 without one.
     pub(crate) fn module_build_time_factor(&self) -> i64 {
@@ -2311,6 +2308,9 @@ impl HouseState {
         self.module_build_time = factor;
     }
 
+    /// Shared House+1FC writer. Constructor4F5746 requests the first tail;
+    /// House4F927C/4F92ED consumes it before strips, hold/revoke50AF10 and
+    /// grant50B1D0. Lifecycle/discovery and changed Super status reuse it.
     pub(crate) fn request_tech_recheck(&mut self) {
         self.tech_recheck = true;
     }
