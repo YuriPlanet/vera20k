@@ -1835,6 +1835,7 @@ impl ApplicationHandler for App {
                 let scale = state.platform.window.scale_factor();
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 if matches!(touch.phase, winit::event::TouchPhase::Started) {
+                    let hud = crate::app::mobile_hud::active() && in_game;
                     let pans = crate::app::mobile_hud::one_finger_pans(
                         state,
                         touch.location.x,
@@ -1844,7 +1845,7 @@ impl ApplicationHandler for App {
                         .match_state
                         .input
                         .touch_mapper
-                        .set_one_finger_pan(pans);
+                        .set_touch_hud(hud, pans);
                 }
                 let output = state.match_state.input.touch_mapper.translate(
                     touch,
@@ -1892,9 +1893,38 @@ impl ApplicationHandler for App {
                 {
                     pan_touch_camera(&mut state.match_state.input, dx, dy);
                 }
+                // The browser touch HUD aims a building or a superweapon
+                // with taps and fires from its own button.
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let output = crate::app::mobile_hud::aim_touch(state, output);
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let (held, tapped) = (output.held, output.tapped);
                 self.dispatching_touch = true;
                 for event in output.events.into_iter().flatten() {
                     self.window_event(event_loop, _id, event);
+                }
+                // The touch HUD's long press shows what is under the finger
+                // or draws the select box; its taps pair into double taps.
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                if (held || tapped)
+                    && let Some(state) = self.state.as_mut()
+                {
+                    if held {
+                        if crate::app::mobile_hud::long_press(state) {
+                            state.match_state.input.touch_mapper.end_held();
+                        } else {
+                            let events = state
+                                .match_state
+                                .input
+                                .touch_mapper
+                                .begin_held_box(touch.device_id);
+                            for event in events.into_iter().flatten() {
+                                self.window_event(event_loop, _id, event);
+                            }
+                        }
+                    } else {
+                        crate::app::mobile_hud::tapped(state);
+                    }
                 }
                 self.dispatching_touch = false;
                 return;

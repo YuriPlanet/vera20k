@@ -34,12 +34,44 @@ Float=yes
 Parts=Radar
 
 [TouchHud.Radar]
-X=0
-Y=0
+X=6
+Y=6
 
 [TouchHud.Field]
 Parts=Messages,Timers,Banner,Powers
 ";
+
+/// The overlay's own layout size: it scales itself to the canvas by the
+/// smaller of the two ratios, kept within `0.75..=1.8` (`touchHud.ts`).
+const DESIGN_W: f64 = 844.0;
+const DESIGN_H: f64 = 390.0;
+/// How wide the radar's frame is in the overlay's pixels.
+const RADAR_DESIGN_W: f64 = 125.0;
+/// The radar frame's width in the original sidebar's pixels.
+const RADAR_SIDEBAR_W: f64 = 168.0;
+
+/// The sidebar's size (frame pixels per 100 sidebar pixels) that draws the
+/// radar as large as the overlay around it, on a frame `frame_width` wide:
+/// the overlay's scale times its radar width, in the window's pixels, over
+/// the frame's zoom. `None` while the HUD is off.
+pub(crate) fn sidebar_percent(
+    platform: &crate::app::PlatformState,
+    frame_width: u32,
+) -> Option<u32> {
+    if !active() {
+        return None;
+    }
+    let window = platform.window.inner_size();
+    let dpr = platform.window.scale_factor().max(0.5);
+    let (css_w, css_h) = (
+        f64::from(window.width.max(1)) / dpr,
+        f64::from(window.height.max(1)) / dpr,
+    );
+    let scale = (css_w / DESIGN_W).min(css_h / DESIGN_H).clamp(0.75, 1.8);
+    let window_px = RADAR_DESIGN_W * scale * dpr;
+    let frame_px = window_px * f64::from(frame_width.max(1)) / f64::from(window.width.max(1));
+    Some(((frame_px / RADAR_SIDEBAR_W * 100.0).round() as u32).max(50))
+}
 
 pub(crate) fn active() -> bool {
     crate::web::mobile_hud::active()
@@ -74,8 +106,33 @@ enum Command {
     },
     Order {
         order: String,
+        /// Attack move and force fire stay armed after each order until the
+        /// button is pressed again.
+        #[serde(default)]
+        lock: bool,
     },
-    Combat,
+    /// Place the aimed building, or fire the aimed superweapon.
+    Confirm,
+    /// Stop aiming a building or a superweapon.
+    CancelAim,
+    CloseInfo,
+    /// Every own unit of the info card's type, across the map.
+    SelectAllType {
+        id: String,
+    },
+    SelectObject {
+        id: u64,
+    },
+    /// The one selected own building: `repair`, `sell` or `primary`.
+    Building {
+        action: String,
+    },
+    /// Every combatant (the key's), or only its infantry, vehicles or
+    /// aircraft (`kind`: `infantry`, `vehicle`, `aircraft`).
+    Combat {
+        #[serde(default)]
+        kind: Option<String>,
+    },
     Group {
         n: usize,
         #[serde(default)]
@@ -107,8 +164,36 @@ struct Published {
     in_game: Option<bool>,
 }
 
+/// Attack move or force fire kept armed after each order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OrderLock {
+    AttackMove,
+    ForceFire,
+}
+
+/// The overlay's own input state: none of it is the match's.
+#[derive(Default)]
+struct Hud {
+    /// The object a long press shows, while it lives.
+    info: Option<u64>,
+    /// The last tap on an own unit (wall-clock ms, its type), which a second
+    /// tap on the same type within [`DOUBLE_TAP_MS`] pairs with.
+    last_tap: Option<(f64, String)>,
+    lock: Option<OrderLock>,
+    /// A building or a superweapon was being aimed at the last tick.
+    aiming: bool,
+}
+
+/// Two taps on a unit type this close select every one on the screen.
+const DOUBLE_TAP_MS: f64 = 350.0;
+
 thread_local! {
     static PUBLISHED: std::cell::RefCell<Published> = std::cell::RefCell::default();
+    static HUD: std::cell::RefCell<Hud> = std::cell::RefCell::default();
+}
+
+fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
+    HUD.with(|hud| f(&mut hud.borrow_mut()))
 }
 
 /// Apply the overlay's queued buttons and publish what it shows. Runs once
@@ -127,6 +212,13 @@ pub(crate) fn tick(state: &mut AppState) {
             Ok(command) => apply(state, command),
             Err(error) => log::warn!("Touch HUD: bad command {line}: {error}"),
         }
+    }
+    if in_game {
+        draw_pictures(state);
+        poll_long_press(state);
+        keep_modes(state);
+    } else {
+        hud(|hud| *hud = Hud::default());
     }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
     let due = PUBLISHED.with(|published| {
@@ -188,7 +280,35 @@ fn apply(state: &mut AppState, command: Command) {
                 right: false,
             },
         ),
-        Command::Order { order } => {
+        Command::Order { order, lock } => {
+            let wanted = match order.as_str() {
+                "attackMove" => Some(OrderLock::AttackMove),
+                "forceFire" => Some(OrderLock::ForceFire),
+                _ => None,
+            };
+            if let Some(mode) = wanted {
+                let input = &mut state.match_state.input;
+                let armed = match mode {
+                    OrderLock::AttackMove => {
+                        input.queued_order_mode == crate::app::types::OrderMode::AttackMove
+                    }
+                    OrderLock::ForceFire => input.touch_force_fire,
+                };
+                // A press on the armed button disarms it, locked or not.
+                let disarm = !lock && (armed || hud(|hud| hud.lock == Some(mode)));
+                hud(|hud| hud.lock = (lock && !disarm).then_some(mode));
+                input.queued_order_mode = crate::app::types::OrderMode::Move;
+                input.touch_force_fire = false;
+                if !disarm {
+                    match mode {
+                        OrderLock::AttackMove => {
+                            input.queued_order_mode = crate::app::types::OrderMode::AttackMove;
+                        }
+                        OrderLock::ForceFire => input.touch_force_fire = true,
+                    }
+                }
+                return;
+            }
             let bar = match order.as_str() {
                 "attackMove" => Some(5),
                 "guard" => Some(6),
@@ -212,13 +332,14 @@ fn apply(state: &mut AppState, command: Command) {
                 );
             } else if order == "scatter" {
                 dispatch_hud_hotkey(state, HotkeyCommand::ScatterObject);
-            } else if order == "forceFire" {
-                let input = &mut state.match_state.input;
-                input.touch_force_fire = !input.touch_force_fire;
-                input.queued_order_mode = crate::app::types::OrderMode::Move;
             }
         }
-        Command::Combat => dispatch_hud_hotkey(state, HotkeyCommand::CombatantSelect),
+        Command::Combat { kind } => {
+            dispatch_hud_hotkey(state, HotkeyCommand::CombatantSelect);
+            if let Some(kind) = kind {
+                keep_category(state, &kind);
+            }
+        }
         Command::Group { n, assign } if n < 10 => dispatch_hud_hotkey(
             state,
             if assign {
@@ -230,6 +351,10 @@ fn apply(state: &mut AppState, command: Command) {
         Command::Group { .. } => {}
         Command::SelectType { id } => select_type(state, &id),
         Command::Deselect => {
+            hud(|hud| hud.lock = None);
+            let input = &mut state.match_state.input;
+            input.queued_order_mode = crate::app::types::OrderMode::Move;
+            input.touch_force_fire = false;
             crate::app::input::dispatch::unselect_all(
                 &state.platform,
                 &state.renderer,
@@ -251,6 +376,26 @@ fn apply(state: &mut AppState, command: Command) {
         }
         Command::Repair => sidebar(state, SidebarAction::ToggleRepairMode),
         Command::Sell => sidebar(state, SidebarAction::ToggleSellMode),
+        Command::Confirm => {
+            if state.match_state.input.targeting_mode.is_some() {
+                click(state, winit::event::MouseButton::Left);
+            }
+        }
+        Command::CancelAim => {
+            if state.match_state.input.targeting_mode.is_some() {
+                click(state, winit::event::MouseButton::Right);
+            }
+        }
+        Command::CloseInfo => hud(|hud| hud.info = None),
+        Command::SelectAllType { id } => {
+            hud(|hud| hud.info = None);
+            select_all_type(state, &id);
+        }
+        Command::SelectObject { id } => {
+            hud(|hud| hud.info = None);
+            select(state, vec![id]);
+        }
+        Command::Building { action } => building_order(state, &action),
         Command::Scroll { up } => dispatch_hud_hotkey(
             state,
             if up {
@@ -324,6 +469,318 @@ fn select_type(state: &mut AppState, type_name: &str) {
     );
 }
 
+/// Replace the selection with `ids`.
+fn select(state: &mut AppState, ids: Vec<u64>) {
+    crate::app::input::dispatch::queue_selection_snapshot_command(
+        &state.platform,
+        &state.renderer,
+        &state.diag,
+        &state.frontend,
+        &mut state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        &state.persistence,
+        ids,
+        false,
+    );
+}
+
+/// Keep only the selected objects of one kind: `infantry`, `vehicle` or
+/// `aircraft`.
+fn keep_category(state: &mut AppState, kind: &str) {
+    use crate::map::entities::EntityCategory;
+    let category = match kind {
+        "infantry" => EntityCategory::Infantry,
+        "vehicle" => EntityCategory::Unit,
+        "aircraft" => EntityCategory::Aircraft,
+        _ => return,
+    };
+    let selected =
+        crate::app::input::dispatch::selected_in_order(&state.frontend, &state.match_state);
+    let Some(sim) = state
+        .match_state
+        .sim_runtime
+        .runtime()
+        .map(|rt| &rt.simulation)
+    else {
+        return;
+    };
+    let keep: Vec<u64> = selected
+        .into_iter()
+        .filter(|&id| {
+            sim.entities()
+                .get(id)
+                .is_some_and(|entity| entity.category() == category)
+        })
+        .collect();
+    select(state, keep);
+}
+
+/// Every own unit of `type_name` the player may select, across the map.
+fn select_all_type(state: &mut AppState, type_name: &str) {
+    let Some(runtime) = state.match_state.sim_runtime.runtime() else {
+        return;
+    };
+    let sim = &runtime.simulation;
+    let control = sim.control_projection();
+    let rules = crate::app::state::active_rules(&state.frontend, &state.match_state);
+    let ids: Vec<u64> = sim
+        .entities()
+        .values_sorted()
+        .filter(|entity| {
+            sim.interner()
+                .resolve(entity.type_ref())
+                .eq_ignore_ascii_case(type_name)
+                && control.can_select(entity.owner())
+                && crate::app::input::entity_pick::is_local_player_selectable_object(
+                    sim.interner(),
+                    &control,
+                    rules,
+                    entity,
+                )
+        })
+        .map(|entity| entity.stable_id())
+        .collect();
+    if !ids.is_empty() {
+        select(state, ids);
+    }
+}
+
+/// A press and release of `button` where the cursor is, as the mouse gives.
+fn click(state: &mut AppState, button: winit::event::MouseButton) {
+    use winit::event::ElementState;
+    crate::app::input::dispatch::handle_mouse_input(state, button, ElementState::Pressed);
+    crate::app::input::dispatch::handle_mouse_input(state, button, ElementState::Released);
+}
+
+/// The one selected object when it is an own building.
+fn selected_building(state: &AppState) -> Option<u64> {
+    let selected =
+        crate::app::input::dispatch::selected_in_order(&state.frontend, &state.match_state);
+    let [id] = selected[..] else {
+        return None;
+    };
+    let sim = &state.match_state.sim_runtime.runtime()?.simulation;
+    let owner = crate::app::input::commands::preferred_local_owner_name(&state.match_state)?;
+    let entity = sim.entities().get(id)?;
+    (entity.category() == crate::map::entities::EntityCategory::Structure
+        && sim.interner().get(&owner) == Some(entity.owner()))
+    .then_some(id)
+}
+
+/// Repair, sell or make primary the selected own building, as its sidebar
+/// mode's click or the primary click sends it.
+fn building_order(state: &mut AppState, action: &str) {
+    use crate::sim::command::Command as SimCommand;
+    let Some(entity_id) = selected_building(state) else {
+        return;
+    };
+    let payload = match action {
+        "repair" => SimCommand::ToggleRepair { entity_id },
+        "sell" => SimCommand::SellBuilding { entity_id },
+        "primary" => SimCommand::TogglePrimaryFactory { entity_id },
+        _ => return,
+    };
+    let Some(owner) =
+        crate::app::input::commands::preferred_command_owner(&state.match_state.sim_runtime)
+    else {
+        return;
+    };
+    crate::app::input::commands::schedule_command(
+        &state.platform,
+        &state.renderer,
+        &state.diag,
+        &state.frontend,
+        &mut state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        &state.persistence,
+        &owner,
+        payload,
+    );
+}
+
+/// Each tick: a locked order mode is armed again after the order it gave, and
+/// a building or a superweapon starts its aim at the middle of the screen.
+fn keep_modes(state: &mut AppState) {
+    let input = &mut state.match_state.input;
+    match hud(|hud| hud.lock) {
+        Some(OrderLock::AttackMove) => {
+            input.queued_order_mode = crate::app::types::OrderMode::AttackMove;
+        }
+        Some(OrderLock::ForceFire) => input.touch_force_fire = true,
+        None => {}
+    }
+    let aiming = input.targeting_mode.is_some();
+    if aiming && !hud(|hud| hud.aiming) {
+        let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            &state.match_state.match_presentation,
+            &state.persistence,
+        );
+        let input = &mut state.match_state.input;
+        input.cursor_x = x as f32 + w as f32 / 2.0;
+        input.cursor_y = y as f32 + h as f32 / 2.0;
+    }
+    hud(|hud| hud.aiming = aiming);
+}
+
+/// While a building or a superweapon is aimed, a finger only moves the aim:
+/// its clicks are dropped, and the overlay's button places or fires.
+pub(crate) fn aim_touch(
+    state: &AppState,
+    mut output: crate::app::input::touch::TouchOutput,
+) -> crate::app::input::touch::TouchOutput {
+    if active() && state.match_state.input.targeting_mode.is_some() {
+        for event in &mut output.events {
+            if matches!(event, Some(winit::event::WindowEvent::MouseInput { .. })) {
+                *event = None;
+            }
+        }
+        output.tapped = false;
+    }
+    output
+}
+
+/// The object under the cursor, when the player can see it.
+fn object_under_cursor(state: &AppState) -> Option<u64> {
+    crate::app::input::entity_pick::cursor_hover_object(
+        &state.platform,
+        &state.frontend,
+        &state.match_state,
+    )?
+    .techno()
+    .map(|target| target.stable_id)
+}
+
+/// Draw the cameos the page asked for (`web::mobile_hud::touch_hud_picture`).
+fn draw_pictures(state: &AppState) {
+    let wanted = crate::web::mobile_hud::take_wanted_pictures();
+    if wanted.is_empty() {
+        return;
+    }
+    let (Some(assets), Some(runtime)) = (
+        state.process_assets.manager(),
+        state.match_state.sim_runtime.runtime(),
+    ) else {
+        return;
+    };
+    let palette = crate::app::loading::init_helpers::load_sidebar_cameo_palette(assets);
+    for id in wanted {
+        let picture = palette.as_ref().and_then(|palette| {
+            crate::render::sidebar_cameo_atlas::cameo_picture(
+                &id,
+                assets,
+                &runtime.resources.rules,
+                palette,
+            )
+        });
+        crate::web::mobile_hud::keep_picture(id, picture);
+    }
+}
+
+/// A finger resting without a move reaches the long press here, from the
+/// frame service: the same answer as a held touch (`handler`), with the select
+/// box's press given straight to the mouse input.
+fn poll_long_press(state: &mut AppState) {
+    let now = crate::util::time::Instant::now();
+    let Some(origin) = state.match_state.input.touch_mapper.poll_held(now) else {
+        return;
+    };
+    crate::app::state::set_cursor_from_window(
+        &state.platform,
+        &state.renderer,
+        &state.frontend.screen,
+        &mut state.match_state.input,
+        origin.x as f32,
+        origin.y as f32,
+    );
+    if long_press(state) {
+        state.match_state.input.touch_mapper.end_held();
+        return;
+    }
+    // The mapper's own events would only move the cursor there and press.
+    let _ = state
+        .match_state
+        .input
+        .touch_mapper
+        .begin_held_box(winit::event::DeviceId::dummy());
+    crate::app::input::dispatch::handle_mouse_input(
+        state,
+        winit::event::MouseButton::Left,
+        winit::event::ElementState::Pressed,
+    );
+}
+
+/// A long press: the object under it gets an info card (true); on empty
+/// ground the caller draws the select box (false). Aiming, it does nothing.
+pub(crate) fn long_press(state: &mut AppState) -> bool {
+    if state.match_state.input.targeting_mode.is_some() {
+        return true;
+    }
+    match object_under_cursor(state) {
+        Some(id) => {
+            hud(|hud| hud.info = Some(id));
+            true
+        }
+        None => false,
+    }
+}
+
+/// A tap that clicked: a second one on the same own unit type soon after
+/// selects every one of them on the screen.
+pub(crate) fn tapped(state: &mut AppState) {
+    let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
+    let own_type = object_under_cursor(state).and_then(|id| {
+        let sim = &state.match_state.sim_runtime.runtime()?.simulation;
+        let owner = crate::app::input::commands::preferred_local_owner_name(&state.match_state)?;
+        let entity = sim.entities().get(id)?;
+        (entity.category() != crate::map::entities::EntityCategory::Structure
+            && sim.interner().get(&owner) == Some(entity.owner()))
+        .then(|| sim.interner().resolve(entity.type_ref()).to_owned())
+    });
+    let double = hud(|hud| {
+        let double = own_type.as_ref().is_some_and(|kind| {
+            hud.last_tap
+                .as_ref()
+                .is_some_and(|(at, last)| now - at <= DOUBLE_TAP_MS && last == kind)
+        });
+        hud.last_tap = if double {
+            None
+        } else {
+            own_type.map(|kind| (now, kind))
+        };
+        double
+    });
+    if double {
+        crate::app::input::dispatch::dispatch_hud_type_select(state);
+    }
+}
+
+/// Where the newest attack on the player's base or harvesters is, as
+/// fractions of the frame (off the screen when below 0 or above 1).
+fn attack_fraction(state: &AppState) -> Option<[f32; 2]> {
+    let match_state = &state.match_state;
+    let (rx, ry) = match_state
+        .match_presentation
+        .minimap
+        .as_ref()?
+        .newest_attack_cell()?;
+    let z = match_state
+        .resolved_terrain()
+        .and_then(|terrain| terrain.cell(rx, ry))
+        .map_or(0, |cell| cell.level);
+    let (wx, wy) = crate::app::input::camera::cell_centre_world_point(rx, ry, z);
+    let input = &match_state.input;
+    let (w, h) = state.renderer.render_size(&state.frontend.screen);
+    Some([
+        (wx - input.camera_x) * input.zoom_level / w.max(1) as f32,
+        (wy - input.camera_y) * input.zoom_level / h.max(1) as f32,
+    ])
+}
+
 /// The radar's map picture as fractions of the frame (`x, y, w, h`), where a
 /// one-finger drag stays the radar's own and the overlay leaves room.
 pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
@@ -369,9 +826,19 @@ fn snapshot(state: &mut AppState) -> Value {
     let presentation = &match_state.match_presentation;
     let csf = state.process_assets.csf.as_ref();
 
+    let aim = input.targeting_mode.as_ref().map(|mode| match mode {
+        crate::app::types::TargetingMode::BuildingPlacement(_) => "building",
+        crate::app::types::TargetingMode::SuperWeapon(_) => "super",
+    });
+    let lock = hud(|hud| hud.lock).map(|lock| match lock {
+        OrderLock::AttackMove => "attackMove",
+        OrderLock::ForceFire => "forceFire",
+    });
     let mut out = json!({
         "v": crate::web::mobile_hud::PROTOCOL,
         "inGame": true,
+        "aim": aim,
+        "orderLock": lock,
         "boxSelect": input.touch_box_select,
         "attackMove": input.queued_order_mode == crate::app::types::OrderMode::AttackMove,
         "forceFire": input.touch_force_fire,
@@ -394,6 +861,9 @@ fn snapshot(state: &mut AppState) -> Value {
                 .collect(),
         );
     }
+    if let Some(alert) = attack_fraction(state) {
+        out["alert"] = json!(alert);
+    }
     if let Some(radar) = radar_fraction(state) {
         out["radar"] = json!(radar);
     }
@@ -405,36 +875,113 @@ fn snapshot(state: &mut AppState) -> Value {
     if let Some(runtime) = match_state.sim_runtime.runtime() {
         let sim = &runtime.simulation;
         let rules = &runtime.resources.rules;
-        let mut groups: Vec<(String, String, usize)> = Vec::new();
+        // Per type: its id, name, count, summed health ratio, whether it is
+        // a building and whether it deploys.
+        let mut groups: Vec<(String, String, usize, f32, bool, bool)> = Vec::new();
         for id in &selected {
             let Some(entity) = sim.entities().get(*id) else {
                 continue;
             };
             let type_name = sim.interner().resolve(entity.type_ref());
+            let object = rules.object(type_name);
+            let ratio = health_ratio(entity, object);
             if let Some(group) = groups
                 .iter_mut()
-                .find(|(name, _, _)| name.eq_ignore_ascii_case(type_name))
+                .find(|group| group.0.eq_ignore_ascii_case(type_name))
             {
                 group.2 += 1;
+                group.3 += ratio;
                 continue;
             }
-            let ui_name = rules
-                .object(type_name)
-                .map(|object| crate::assets::csf_file::type_ui_name(object.ui_name.as_deref(), csf))
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| type_name.to_owned());
-            groups.push((type_name.to_owned(), ui_name, 1));
+            let building = entity.category() == crate::map::entities::EntityCategory::Structure;
+            let deploys = object.is_some_and(|object| {
+                object.deploys_into.is_some() || object.deployer || object.undeploys_into.is_some()
+            });
+            groups.push((
+                type_name.to_owned(),
+                ui_name(object, type_name, csf),
+                1,
+                ratio,
+                building,
+                deploys,
+            ));
         }
         out["selection"] = Value::Array(
             groups
                 .into_iter()
-                .map(|(id, name, count)| json!({ "id": id, "name": name, "count": count }))
+                .map(|(id, name, count, ratio, building, deploys)| {
+                    json!({
+                        "id": id,
+                        "name": name,
+                        "count": count,
+                        "hp": ratio / count as f32,
+                        "building": building,
+                        "deploy": deploys,
+                    })
+                })
                 .collect(),
         );
+        if let Some(id) = selected_building(state)
+            && let Some(entity) = sim.entities().get(id)
+        {
+            let type_name = sim.interner().resolve(entity.type_ref());
+            let object = rules.object(type_name);
+            out["building"] = json!({
+                "id": id,
+                "name": ui_name(object, type_name, csf),
+                "factory": object.is_some_and(|object| object.factory_type().is_some()),
+            });
+        }
+        let owner = crate::app::input::commands::preferred_local_owner_name(match_state)
+            .and_then(|owner| sim.interner().get(&owner));
+        let shown = hud(|hud| hud.info)
+            .and_then(|id| Some((id, sim.entities().get(id)?)))
+            .filter(|(_, entity)| entity.health.current() > 0);
+        match shown {
+            Some((id, entity)) => {
+                let type_name = sim.interner().resolve(entity.type_ref());
+                let object = rules.object(type_name);
+                out["info"] = json!({
+                    "id": id,
+                    "type": type_name,
+                    "name": ui_name(object, type_name, csf),
+                    "hp": entity.health.current().max(0),
+                    "max": object.map_or(0, |object| object.strength),
+                    "mine": owner == Some(entity.owner()),
+                    "building": entity.category() == crate::map::entities::EntityCategory::Structure,
+                    "cost": object.map(|object| object.cost),
+                });
+            }
+            None => hud(|hud| hud.info = None),
+        }
         let teams = sim.projected_control_groups();
         out["groups"] = Value::Array((1..=5).map(|n| json!(teams[n].len())).collect());
     }
     out
+}
+
+/// The type's name as the game shows it, or its id.
+fn ui_name(
+    object: Option<&crate::rules::object_type::ObjectType>,
+    type_name: &str,
+    csf: Option<&crate::assets::csf_file::CsfFile>,
+) -> String {
+    object
+        .map(|object| crate::assets::csf_file::type_ui_name(object.ui_name.as_deref(), csf))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| type_name.to_owned())
+}
+
+/// Health over the type's Strength, 0 to 1.
+fn health_ratio(
+    entity: &crate::sim::game_entity::GameEntity,
+    object: Option<&crate::rules::object_type::ObjectType>,
+) -> f32 {
+    let max = object.map_or(0, |object| object.strength);
+    if max <= 0 {
+        return 1.0;
+    }
+    (entity.health.current() as f32 / max as f32).clamp(0.0, 1.0)
 }
 
 /// Every strip's whole order, each cameo with its live drawn state, and the

@@ -80,7 +80,7 @@ pub(crate) use dev_tools::{
     toggle_pathgrid_overlay,
 };
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use hotkey_dispatch::dispatch_hud_hotkey;
+pub(crate) use hotkey_dispatch::{dispatch_hud_hotkey, dispatch_hud_type_select};
 use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
 pub(crate) use hotkey_dispatch::{
     dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
