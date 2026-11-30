@@ -195,7 +195,15 @@ from the retail copy; a copy from a retail
 archive (`langmd.mix`, `language.mix`, `expandmd01.mix`, `ra2md.mix`, `ra2.mix`) counts as
 the original, and another INI is compared with the retail archives' own entry, else
 `ra2md.mix`'s `localmd.mix` (`retail_sources::files_changing_shipped_inis`), found at
-startup; the message names three and counts the rest, which the log lists. Terrain files
+startup; the message names three and counts the rest, which the log lists; and last the
+retail archives themselves where they are not the original game's. Each INI the join's
+rules hash reads is held against the CRC of Yuri's Revenge with patch 1.001
+(`NativeIniCrcs::not_original`), and one that differs though no game-folder file changes
+it comes from a retail archive (`retail_sources::original_files`): a Rules root from
+`ra2md.mix`'s `localmd.mix` means patch 1.001 is missing (`VERA:QuickMatchUnpatched`),
+and any other names its archive, such as `expandmd01.mix`, as holding other rules
+(`VERA:QuickMatchEditedFiles`). Neither is looked for with a mod, RA2 Mode, other INI
+roots or the Ares reader, whose hashes are not the original game's anyway. Terrain files
 in the game folder do not count: Quick Match's matches read the original terrain (above). Personal
 rules, Terrain Deformation, the Superweapon Limit and the Building Production Queue
 need nothing: Quick Match's room has no
@@ -1079,10 +1087,15 @@ the start. This is kept on purpose: the door is gamemd's admission check, which
 released games rely on. When the door
 still refuses a join because the rules files differ, or the digest a start, each game
 says what it changes from the original game, its mod, `config.toml`'s INI roots, its
-Ares setting where it decides which game opens and changed game files (`agreement::original_game_changes`),
+Ares setting where it decides which game opens, changed game files, and a missing patch
+1.001 or retail archives that hold other rules, with what to do about those two
+(`agreement::original_game_changes`),
 or that it plays the original (`agreement::rules_differ_text`);
 retail's text for it sends the player to Westwood. Nothing more is exchanged for
-that. A game of another build is refused at the build check first, so no released
+that. A player with either of the last two also reads it in red on opening the online
+lobby (`agreement::original_files_notice`): a host learns of it from no refused join. A
+released game names neither, and its sign-in header no retail archive, so a room with
+it names those as before; a rollback does the same. A game of another build is refused at the build check first, so no released
 game reads `host_rules`; a lobby from before it refuses the field with 400
 `invalid_options`, and the host's game drops the room's rules, says so, and its room
 plays without them. A rollback past it plays every room without them. The Superweapon Limit came later, as

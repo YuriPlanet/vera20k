@@ -1281,6 +1281,24 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
             );
         }
     }
+    // VERA: a player whose own original game files keep them out of the
+    // original game's rooms hears it on arrival, before any join or Quick
+    // Match is refused (`agreement::original_files_notice`).
+    if let Some(notice) = (!postmatch)
+        .then(|| setup::agreement::original_files_notice(&state.process_assets))
+        .flatten()
+    {
+        crate::app::shell_lan::append_chat(
+            &state.renderer,
+            &mut state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            LanChatLine {
+                text: notice.encode_utf16().collect(),
+                color: wol_chat::WARNING_COLOR,
+            },
+        );
+    }
     show_wait(
         &mut state.frontend,
         &state.process_assets,
