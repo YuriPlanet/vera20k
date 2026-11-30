@@ -199,10 +199,7 @@ impl AresSideState {
                 section.read_ares_int("Sidebar.MixFileIndex", fields.sidebar_mix_file_index);
             fields.sidebar_yuri_file_names =
                 section.read_ares_bool("Sidebar.YuriFileNames", fields.sidebar_yuri_file_names);
-            if let Some(raw) = section.raw_value("ToolTipColor") {
-                // `Valueable<ColorStruct>`: present-empty/invalid retains.
-                fields.tooltip_color = IniSection::read_color_rgb_value(raw, fields.tooltip_color);
-            }
+            read_side_tooltip_color(fields, section);
             fields.survivor_divisor =
                 section.read_ares_nullable_int("SurvivorDivisor", fields.survivor_divisor);
             // `ValueableIdx<ColorScheme>` 0x1001CC70 over `0x1001BB30(name, 1)`.
@@ -253,8 +250,6 @@ impl AresSideState {
                     "MultiplayerScore.LoseTheme",
                     &mut fields.multiplayer_score_lose_theme,
                 ),
-                ("GraphicalText.Image", &mut fields.graphical_text_image),
-                ("GraphicalText.Palette", &mut fields.graphical_text_palette),
                 (
                     "DialogBackground.Image",
                     &mut fields.dialog_background_image,
@@ -273,6 +268,7 @@ impl AresSideState {
                     });
                 }
             }
+            read_side_graphical_text(fields, section);
         }
         self.phase = 2;
     }
@@ -345,6 +341,34 @@ impl AresSideState {
         fields.campaign_score_over_par_theme = Some("SCORE".to_owned());
         fields.multiplayer_score_win_theme = Some("SCORE".to_owned());
         fields.multiplayer_score_lose_theme = Some("SCORE".to_owned());
+    }
+}
+
+/// P1 SideExt 1002F0BB -> 1002F720 reads all three color channels.
+pub(super) fn read_side_tooltip_color(
+    fields: &mut crate::rules::ares_side_extension::AresSideExtension,
+    section: &IniSection,
+) {
+    if let Some(color) = section.read_ares_nullable_color("ToolTipColor", None) {
+        fields.tooltip_color = color;
+        fields.tooltip_color_authored = true;
+    }
+}
+
+/// P1 SideExt 1002F490/1002F4D0 retain each graphical text filename.
+pub(super) fn read_side_graphical_text(
+    fields: &mut crate::rules::ares_side_extension::AresSideExtension,
+    section: &IniSection,
+) {
+    for (key, target) in [
+        ("GraphicalText.Image", &mut fields.graphical_text_image),
+        ("GraphicalText.Palette", &mut fields.graphical_text_palette),
+    ] {
+        if let Some(value) = section.read_name(key, 0x800) {
+            *target = (!is_native_none_type_name(value)).then(|| {
+                crate::rules::ini_value::truncate_native_bytes(value, 0x1f).to_owned()
+            });
+        }
     }
 }
 

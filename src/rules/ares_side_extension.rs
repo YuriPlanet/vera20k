@@ -42,6 +42,7 @@ pub struct AresSideExtension {
     pub parachute_anim: Option<Option<String>>,
     /// `+0x80` `ToolTipColor=` (three bytes).
     pub tooltip_color: [u8; 3],
+    pub(crate) tooltip_color_authored: bool,
     /// `+0x84` `MessageTextColor=` (runtime ColorScheme array index). The
     /// reader resolves a scheme name through the shared kind-1 lookup
     /// `0x1001BB30`; the defaults are 11 (Nod), 25 (ThirdSide), 21 (others).
@@ -156,6 +157,7 @@ impl Default for AresSideExtension {
             // at their zero/-1 member defaults; `SideExt::initialize`
             // overwrites them by stored Side ID on the first reached pass.
             tooltip_color: [0, 0, 0],
+            tooltip_color_authored: false,
             message_text_color_index: 0,
             sidebar_mix_file_index: 0,
             sidebar_yuri_file_names: false,

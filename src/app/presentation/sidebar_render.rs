@@ -1055,6 +1055,16 @@ pub(crate) fn current_sidebar_theme(
     crate::render::sidebar_chrome::sidebar_theme_for_side(current_sidebar_side(state), ares)
 }
 
+/// P1 72F440 -> 1002FEA0 writes the scenario Side color to B0FA1C.
+pub(crate) fn current_sidebar_text_tint(state: &AppState) -> [f32; 3] {
+    state.match_state.sim_runtime.presentation()
+        .and_then(|rt| rt.resources.rules.side_tooltip_color(rt.simulation.session().scenario_side()))
+        .map_or_else(
+            || crate::render::sidebar_text::native_radar_outline_color(current_sidebar_theme(state)),
+            crate::render::sidebar_text::packed_sidebar_tint,
+        )
+}
+
 /// When Ares plays in the game (`RuleSet::ares`), the active native
 /// Scenario.Side owns Ares MIX selection. Otherwise the retail sandbox retains
 /// its development owner switch. Neither path rewrites House identity.

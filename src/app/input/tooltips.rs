@@ -13,7 +13,7 @@ use crate::app::input::gadget_input::{
     ID_DIPLOMACY, ID_OPTIONS, ID_SCROLL_DOWN, ID_SCROLL_UP, ID_TAB_BASE,
 };
 use crate::app::presentation::sidebar_render::{
-    current_sidebar_side, current_sidebar_theme, current_sidebar_view,
+    current_sidebar_text_tint, current_sidebar_view,
 };
 use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::map::entities::EntityCategory;
@@ -872,24 +872,8 @@ pub(crate) fn build_tooltip_instances(
     if state.frontend.screen != GameScreen::InGame {
         return (Vec::new(), Vec::new(), Vec::new());
     }
-    // gamemd draws the tip in the current sidebar text colour, so the same
-    // side-dependent colour the cameo labels use — not a fixed yellow. Ares
-    // `[Side] ToolTipColor=` (`SideExt+80`, applied by
-    // `Game_InitializeToolTipColor @ 0x1002F360`) replaces it.
-    let tint = state
-        .match_state
-        .sim_runtime
-        .runtime()
-        .and_then(|runtime| {
-            runtime
-                .resources
-                .rules
-                .side_tooltip_color(current_sidebar_side(state))
-        })
-        .map(|rgb| rgb.map(|channel| f32::from(channel) / 255.0))
-        .unwrap_or_else(|| {
-            crate::render::sidebar_text::side_highlight_color(current_sidebar_theme(state))
-        });
+    // ToolTip drawing at 478FB1 uses the same packed B0FA1C color as the sidebar.
+    let tint = current_sidebar_text_tint(state);
     tooltip_quads(
         &state.renderer.bit_font,
         &tip.text,

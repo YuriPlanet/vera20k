@@ -847,12 +847,9 @@ impl RuleSet {
     /// `[Side] ToolTipColor=` as RGB (initialized 255,255,0 for Nod/ThirdSide,
     /// 164,210,255 otherwise; `SideExt+80`).
     pub fn side_tooltip_color(&self, side: i32) -> Option<[u8; 3]> {
-        if self.ares {
-            self.side_extension(side)
-                .map(|extension| extension.tooltip_color)
-        } else {
-            None
-        }
+        let extension = self.side_extensions.get(usize::try_from(side).ok()?)?;
+        (extension.tooltip_color_authored || (self.ares && self.reads_ares_way))
+            .then_some(extension.tooltip_color)
     }
 
     /// `[Side] MessageTextColor=` as the runtime ColorScheme index
@@ -896,17 +893,14 @@ impl RuleSet {
 
     /// `[Side] GraphicalText.Image=` (SideExt `+0x1F8`) and
     /// `[Side] GraphicalText.Palette=` (`+0x218`).
-    /// `Game_LoadUI_LoadSideData` (`0x1002F4A0`) loads each into its own
-    /// tactical-overlay slot, and `TacticalClass_DrawOverlay_GraphicalText`
-    /// (`0x1002FAD0`, patch site `0x6D4E79`) reads them through `0x1002DF10` /
-    /// `0x1002DF00`, which fall back to InitGame's literal `GRFXTXT` files per
-    /// slot. `None` when the game has no SideExt for this index.
+    /// P1 `0x53534C` -> `0x1002FFE0` loads each slot and `0x6D4E79` ->
+    /// `0x10030610` reads them through the getters at `0x1002EA30/40`.
+    /// Unset slots keep their literal GRFXTXT asset.
     pub fn side_graphical_text(&self, side: i32) -> Option<(Option<&str>, Option<&str>)> {
-        let extension = self.side_extension(side)?;
-        Some((
-            extension.graphical_text_image.as_deref(),
-            extension.graphical_text_palette.as_deref(),
-        ))
+        let extension = self.side_extensions.get(usize::try_from(side).ok()?)?;
+        let image = extension.graphical_text_image.as_deref();
+        let palette = extension.graphical_text_palette.as_deref();
+        (image.is_some() || palette.is_some() || self.reads_ares_way).then_some((image, palette))
     }
 
     /// Return the country's effective side after its optional `Side=`
