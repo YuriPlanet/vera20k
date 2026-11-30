@@ -69,7 +69,16 @@ pub(crate) use registry_state::{
 /// native bytes as characters, so this cut is shared by Type and Campaign
 /// registries without UTF-8 byte-boundary differences.
 pub(crate) fn abstract_type_stored_id(incoming: &str) -> String {
-    incoming.chars().take(0x18).collect()
+    const MAX_TYPE_ID_BYTES: usize = 0x18;
+    let stored = crate::rules::ini_value::truncate_native_bytes(incoming, MAX_TYPE_ID_BYTES);
+    // P1 AbstractTypeClass_CTOR_IDTooLong (0x41088D -> 0x1005F020) reports
+    // the full input before returning to the original 24-byte copy.
+    if stored != incoming {
+        log::warn!(
+            "Type identifier {incoming:?} exceeds {MAX_TYPE_ID_BYTES} bytes. Its stored identifier is {stored:?}."
+        );
+    }
+    stored.to_owned()
 }
 
 /// Runtime identity for one retained AnimType array slot. AbstractType410800
