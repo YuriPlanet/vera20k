@@ -17,16 +17,26 @@ pub(super) fn refresh(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
     unavailable.extend(brain.crate_claims.keys().copied());
     unavailable.extend(brain.crate_returns.keys().copied());
     unavailable.extend(brain.specialist_shuttles.keys().copied());
-    unavailable.extend(brain.specialist_shuttles.values().map(|trip| trip.passenger));
+    unavailable.extend(brain.specialist_shuttles.values().flat_map(|trip|trip.passenger_ids()));
+    brain.census.ferry_capture_prizes=brain.specialist_shuttles.iter()
+        .filter(|(carrier,_)|obs.owns_object(**carrier)&&!obs.owned_by_hand(**carrier))
+        .filter_map(|(_,trip)|trip.capture_prize(obs)).collect();
     let mut borrowed: BTreeSet<_> = brain.escorts.values().map(|escort| escort.guard).collect();
     borrowed.extend(brain.asset_guards.keys().copied());
     borrowed.extend(brain.outpost_guards.keys().copied());
     unavailable.extend(brain.tracked.tasks.entries().map(|(actor, _)| actor));
+    unavailable.extend(super::super_ops::reserved_actors(brain));
+    unavailable.extend(brain.specialist_waypoints.keys().copied());
+    unavailable.extend(brain.census.units.iter().filter(|u|
+        (u.traits.engineer||u.traits.spy)&&brain.safety.specialist_returning(u.entity_id))
+        .map(|u|u.entity_id));
     unavailable.extend(brain.cover_detail.values().map(|(actor,_,_)|*actor));
     borrowed.extend(brain.mine_clearance.iter().filter(|(_,(_,end))|now<*end)
         .map(|(actor,_)|*actor));
     unavailable.extend(brain.repair_ifv_pending.iter().filter(|(_, until)| now < **until)
         .map(|(id, _)| *id));
+    unavailable.extend(brain.census.units.iter().filter(|u|
+        u.slot==Slot::Vehicle&&obs.own_tank_bunker(u.entity_id).is_some()).map(|u|u.entity_id));
     let mut exclusive=unavailable.clone();
     let mut detached = BTreeSet::new();
     for unit in brain.census.combat_units().filter(|unit| unit.controllable()) {
@@ -56,6 +66,17 @@ pub(super) fn refresh(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
     brain.recon.reconcile_owners(now,&exclusive,&detached,&mut brain.tracked);
     exclusive.extend(brain.recon.actors());
     unavailable.extend(brain.recon.actors());
+    for unit in &brain.census.units {
+        // A planned source click is a temporary hold. Native warp transit
+        // itself is exclusive until the real arrival; an old ordinary
+        // roster must not continue owning it simply because it is alive.
+        if obs.own_warp_in_progress(unit.entity_id){
+            exclusive.insert(unit.entity_id);
+            unavailable.insert(unit.entity_id);
+        }else if super::super_ops::transitioning(brain,obs,unit.entity_id){
+            unavailable.insert(unit.entity_id);
+        }
+    }
     brain.census.exclusive=exclusive;
     brain.census.unavailable = unavailable;
     brain.census.detached = detached;

@@ -197,7 +197,12 @@ pub(super) fn blast_radius(rules: &RuleSet, ty: &ObjectType) -> i32 {
             .map_or(0, |wh| wh.cell_spread_f64.ceil() as i32);
         radius = radius.max(splash);
     }
-    radius.clamp(1, 32) + 1
+    if duty(rules,ty)==Duty::BombPlanter {
+        radius=radius.max(rules.combat_damage.ivan_warhead.as_deref()
+            .and_then(|id|rules.warhead(id))
+            .map_or(0,|wh|wh.cell_spread_f64.ceil() as i32));
+    }
+    radius.clamp(1,32)+1
 }
 
 /// A radiation deploy emits an area hazard from the *unit's* cell, not from
@@ -245,12 +250,15 @@ pub(super) fn target_ok(rules: &RuleSet, obs: &Observation<'_>,
     match actor_duty(rules,obs,attacker).unwrap_or_else(||duty(rules,ty)) {
         Duty::Line | Duty::Controller => true,
         Duty::Scout | Duty::Marksman => victim.category == ObjectCategory::Infantry,
-        Duty::Parasite | Duty::TankHunter => victim.category == ObjectCategory::Vehicle,
+        Duty::Parasite=>obs.parasite_reach_against(rules,attacker,target)>0
+            ||(ty.naval&&obs.fire_estimate(rules,attacker,target).output90_milli>0),
+        Duty::TankHunter=>victim.category==ObjectCategory::Vehicle,
         Duty::Disposable => valuable(ty,victim) && friends_clear(rules,obs,Some(attacker),
             obs.object_cell_and_type(target).map_or((0,0), |(cell,_)|cell),
             blast_radius(rules,ty)),
         Duty::BombPlanter => valuable(ty,victim) && friends_clear(rules,obs,Some(attacker),
-            obs.object_cell_and_type(target).map_or((0,0), |(cell,_)|cell), 4),
+            obs.object_cell_and_type(target).map_or((0,0), |(cell,_)|cell),
+            blast_radius(rules,ty)),
         Duty::Radiation => {
             // A RadBeam still creates a hazard near its impact, even when the
             // deploy-only large eruption is not currently active.

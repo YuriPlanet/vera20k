@@ -98,6 +98,16 @@ pub(super) fn choose_focused(
     remembered_search: Option<(u16,u16)>,
     deferred: Option<(u64,(u16,u16))>,
 ) -> (Answer, (u64, usize)) {
+    choose_committed(census,tracked,tick,progress,anchor,fighters,rules,obs,
+        preferred,remembered_search,deferred,None)
+}
+
+pub(super) fn choose_committed(
+    census:&Census,tracked:&Tracker,tick:u64,mut progress:(u64,usize),
+    anchor:(u16,u16),fighters:&[&Unit],rules:&RuleSet,obs:&Observation<'_>,
+    preferred:Option<InternedId>,remembered_search:Option<(u16,u16)>,
+    deferred:Option<(u64,(u16,u16))>,committed:Option<u64>,
+)->(Answer,(u64,usize)) {
     // Clear urgent local contact before selecting strategic buildings.
     // The resource chain is a priority both to protect and to pressure.
     //
@@ -172,6 +182,9 @@ pub(super) fn choose_focused(
         visible_ids.contains(&e.entity_id) && !obs.visible_enemy_invulnerable(e.entity_id)
             && super::super::convergence::mobile_threat(rules,obs,e))
         .filter_map(|e| {
+            if committed.is_some()&&!fighters.iter().any(|u|cell_distance(u.cell,e.cell)<=16) {
+                return None;
+            }
             let original=super::super::convergence::local_rank(census,anchor,e);
             let mut local=fighters.iter().filter(|u|cell_distance(u.cell,e.cell)<=12
                 && u.controllable() && !u.in_service() && u.health_permille>=550
@@ -364,7 +377,13 @@ pub(super) fn choose_focused(
                     .then_some((d,cell_distance(anchor,e.cell),e.entity_id,*e))
             }).min_by_key(|(d,l,id,_)|(*d,*l,*id)).map(|(_,_,_,e)|e)
     }else{None};
-    let nearest = local_raider.or(perimeter).or(prize_cover).or(focused).unwrap_or(nearest);
+    // Keep a real reachable regional objective while its operation makes
+    // progress. A front-review deferral always wins over this preference.
+    let established=committed.and_then(|id|targets.iter().copied().find(|e|
+        e.entity_id==id&&!obs.visible_enemy_invulnerable(id)
+        &&super::super::convergence::outside_deferred(e,deferred)
+        &&target_reachable(e,fighters,rules,obs)));
+    let nearest=established.or(local_raider).or(perimeter).or(prize_cover).or(focused).unwrap_or(nearest);
     // The enemy's defenses before its economy while they cover the target: a
     // tesla coil or a pillbox in range of the structure the fist walks at is
     // what kills the fist before it fires a shot, and a spy's blackout only

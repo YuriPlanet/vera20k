@@ -52,7 +52,10 @@ pub struct Outbox {
     /// test. Admission is unchanged — the domain switch, the budget and the
     /// order gate apply exactly as they do to an order — so this is a shorter
     /// path to the same door, not a second one.
-    pub commands: Vec<Command>,
+    pub commands:Vec<Command>,
+    /// Optional primary selection tied to a specific new queue request.
+    /// L2 must not toggle a primary on behalf of a refused purchase.
+    pub(crate) primary_for_queue:BTreeMap<u64,crate::sim::intern::InternedId>,
     /// Objects handed to a managed routine this frame. Consumed before the
     /// orders below, so an object a routine just took owns no second issuer.
     pub attachments: Vec<Attachment>,
@@ -72,6 +75,7 @@ pub struct Outbox {
     /// about the order, not about who asked first, so the strongest ask wins
     /// wherever it appears in the frame.
     wants: BTreeMap<u64, (u8, usize)>,
+    pub(crate) disengagements:BTreeMap<u64,Goal>,
 }
 
 /// The rank of an order nobody ranked: the march's own. A source that does
@@ -111,6 +115,13 @@ impl Outbox {
     /// Whether this frame already holds an order for `actor`, at any rank.
     pub fn ordered_this_frame(&self, actor: u64) -> bool {
         self.wants.contains_key(&actor)
+            ||(self.wants.is_empty()&&self.orders.iter().any(|o|o.actor==actor))
+    }
+
+    /// Ephemeral permission for a *specific* safety-selected movement to
+    /// interrupt a live shot. A different winning Goal cannot inherit it.
+    pub(crate) fn allow_disengagement(&mut self,actor:u64,goal:Goal){
+        if matches!(goal,Goal::Move{..}){self.disengagements.insert(actor,goal);}
     }
 
     /// Drop the orders a stronger ask replaced, leaving one per object.
@@ -124,12 +135,14 @@ impl Outbox {
         if self.wants.is_empty() {
             return Vec::new();
         }
-        let keep: std::collections::BTreeSet<usize> =
-            self.wants.values().map(|(_, index)| *index).collect();
+        let mut keep=vec![false;self.orders.len()];
+        for (_,index) in self.wants.values() {
+            if let Some(slot)=keep.get_mut(*index){*slot=true;}
+        }
         let mut index = 0usize;
         let mut dropped = Vec::new();
         self.orders.retain(|order| {
-            let held = keep.contains(&index);
+            let held=keep[index];
             index += 1;
             if !held {
                 dropped.push((order.actor, order.goal));
@@ -167,6 +180,11 @@ impl Outbox {
     /// Name one command directly, for a command-level source.
     pub fn command(&mut self, command: Command) {
         self.commands.push(command);
+    }
+
+    pub(crate) fn primary_after_queue(&mut self,entity_id:u64,type_id:crate::sim::intern::InternedId){
+        self.primary_for_queue.insert(entity_id,type_id);
+        self.command(Command::TogglePrimaryFactory{entity_id});
     }
 
     pub fn is_empty(&self) -> bool {
@@ -209,9 +227,8 @@ mod tests {
         );
     }
 
-    /// The ask a stronger one replaced is a refusal: the caller recorded an
-    /// intent for an order that never left, and without hearing about it the
-    /// unit waits out a term for nothing.
+    /// The arbiter reports losing asks for diagnostics. These are not
+    /// native refusals and cannot revoke the winning ask's receipt.
     #[test]
     fn a_replaced_ask_comes_back_as_a_refusal() {
         let mut out = Outbox::default();
@@ -262,6 +279,16 @@ pub trait Brain {
     /// that keeps no memory has nothing to forget.
     fn orders_refused(&mut self, _refused: &[(u64, Goal)]) {}
 
+    /// L2 did not send this order: duplicate guard, preservation of a
+    /// live shot, native transition wait, or exhausted frame budget.
+    /// Neither a successful request nor evidence that the task failed.
+    fn orders_deferred(&mut self, _deferred: &[(u64, Goal)]) {}
+
+    /// A command joined the native queue, or the native condition was
+    /// already satisfied. These are admission receipts, never proof of
+    /// damage, arrival, occupancy, deployment or task completion.
+    fn orders_admitted(&mut self, _queued: &[(u64, Goal)], _standing: &[(u64, Goal)]) {}
+
     /// House-level intents rejected by L2 *before* joining the native command
     /// queue. A waiting building may keep its candidate instead of skipping
     /// it as though a placement had been attempted. This is not a native
@@ -276,4 +303,27 @@ pub trait Brain {
     }
 
 
+}
+
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn u19_primary_selection_has_an_exact_queue_dependency(){
+    let mut out=Outbox::default();
+    let ty=crate::sim::intern::InternedId::from_index(3);
+    out.primary_after_queue(77,ty);
+    assert_eq!(out.primary_for_queue.get(&77),Some(&ty));
+    assert_eq!(out.commands,vec![Command::TogglePrimaryFactory{entity_id:77}]);
+    assert!(out.intents.is_empty(),"selection cannot create a purchase");
+}
+
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn u24_disengagement_is_tied_to_the_exact_goal(){
+    let mut out=Outbox::default();
+    let retreat=Goal::Move{cell:(4,5)};
+    out.allow_disengagement(7,retreat);
+    assert_eq!(out.disengagements.get(&7),Some(&retreat));
+    assert_ne!(out.disengagements.get(&7),Some(&Goal::Move{cell:(8,9)}));
+    out.allow_disengagement(8,Goal::Attack{target:20});
+    assert!(!out.disengagements.contains_key(&8));
 }

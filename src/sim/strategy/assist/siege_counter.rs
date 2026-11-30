@@ -25,7 +25,6 @@ use super::squads::Role;
 use super::tracked::TrackedKind;
 use super::advance::cell_distance;
 
-const BATTERY_LOOK: usize = 160;
 const COUNTER_CAP: usize = 4;
 const AIR_RAID_ORDERS: usize = 3;
 
@@ -91,7 +90,8 @@ pub(super) fn effective_ground_warhead(
 ) -> bool {
     let normal_head = || weapon.warhead.as_deref().and_then(|n| rules.warhead(n));
     let interaction = |head: &crate::rules::warhead_type::WarheadType| {
-        !head.mind_control && !head.is_locomotor && !head.ivan_bomb && !head.parasite
+        !head.mind_control&&!head.is_locomotor&&!head.ivan_bomb&&!head.parasite
+            &&!head.bomb_disarm&&!head.temporal
             && head.interaction(target.armor_id()).can_fire()
             && f64::from_bits(head.interaction(target.armor_id()).multiplier().bits()) > 0.0
     };
@@ -148,17 +148,14 @@ fn viable(rules: &RuleSet, ty: &ObjectType, target: &ObjectType,
 /// The high-value tower currently visible in the *same* strategic theatre as
 /// the attacking team. A faraway isolated gun does not consume the economy.
 /// No perception memory is used to look up invisible entity types or status.
-pub(super) fn focus(brain: &AssistBrain, rules: &RuleSet,
-    obs: &Observation<'_>) -> Option<Battery> {
+fn batteries(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->Vec<Battery>{
     let mut fronts:Vec<_>=super::advance::ordinary::front_targets(brain,obs)
         .into_iter().map(|(_,cell)|cell).collect();
     if let Some((_,_,cell))=brain.push_target {fronts.push(cell);}
     fronts.sort_unstable();
     fronts.dedup();
-    let squad = brain.squads.squad(Role::Attack);
-    let front_units: Vec<_> = brain.census.units.iter().filter(|unit|
-        squad.is_some_and(|s| s.members.contains(&unit.entity_id)))
-        .map(|unit| unit.cell).take(96).collect();
+    // Read local combat presence from the shared spatial census rather
+    // than the first 96 IDs of the global attack squad.
     let mut guns: Vec<_> = obs.visible_enemy_entities()
         .filter_map(|enemy| {
             let ty = obs.entity_type(rules, enemy.entity_id)?;
@@ -169,23 +166,27 @@ pub(super) fn focus(brain: &AssistBrain, rules: &RuleSet,
                 && super::tactics::actor_control_reach(rules,obs,enemy.entity_id).is_none()
                 { return None; }
             let near_front = fronts.iter().any(|cell|cell_distance(*cell,enemy.cell)<=22);
-            let near_army = front_units.iter().any(|cell|
-                cell_distance(*cell, enemy.cell) <= 30);
+            let near_army=brain.census.near_controllable_combat(enemy.cell,
+                reach.saturating_add(10).clamp(18,64) as u16);
             let mining_incident=brain.mine_incidents.get(&enemy.entity_id)
                 .is_some_and(|(_,end)|obs.tick()<*end);
             (near_front || near_army || mining_incident || brain.asset_ops.clearance_gun(enemy.entity_id))
                 .then_some((enemy.entity_id, enemy.cell, reach))
-        }).take(BATTERY_LOOK).collect();
-    if guns.is_empty() { return None; }
+        }).collect();
     // Prefer the battery covering the current push; then its actual reach.
     guns.sort_unstable_by_key(|(id,cell,reach)| (
         !brain.mine_incidents.get(id).is_some_and(|(_,end)|obs.tick()<*end),
         !brain.asset_ops.clearance_gun(*id),
         fronts.iter().map(|at|cell_distance(*cell,*at)).min().unwrap_or(0),
         std::cmp::Reverse(*reach), *id));
-    let (id, cell, reach) = guns[0];
-    let nearby_guns = guns.iter().filter(|(_, at, _)| cell_distance(*at, cell) <= 16).count();
-    Some(Battery { id, cell, reach, nearby_guns })
+    guns.into_iter().map(|(id,cell,reach)|Battery{id,cell,reach,nearby_guns:0}).collect()
+}
+
+pub(super) fn focus(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->Option<Battery>{
+    let guns=batteries(brain,rules,obs);
+    let mut focus=*guns.first()?;
+    focus.nearby_guns=guns.iter().filter(|e|cell_distance(e.cell,focus.cell)<=16).count();
+    Some(focus)
 }
 
 /// An enemy AA weapon is relevant only if it has a real AA projectile and a
@@ -499,8 +500,7 @@ pub(super) fn procurement<'r>(
 ) -> Option<(ProductionCategory, &'r ObjectType, InternedId)> {
     if brain.mobilization.active() || brain.census.refineries == 0
         || brain.census.harvesters == 0 || brain.director.under_attack_now()
-        || brain.director.recovering_income() || brain.director.recovering_under_fire()
-        || brain.campaign.economy_resting() || brain.siege_charge.is_some() {
+        || brain.director.recovering_income() || brain.director.recovering_under_fire() || brain.siege_charge.is_some() {
         return None;
     }
     let battery = focus(brain,rules,obs)?;
@@ -576,31 +576,57 @@ pub(super) fn work_battery(tracker: &mut super::tracked::Tracker, trace: Option<
 /// not sit there idle waiting for the whole army to be released.
 pub(super) fn standoff_strike(brain: &mut AssistBrain, rules: &RuleSet,
     obs: &Observation<'_>, out: &mut Outbox) {
-    if brain.director.under_attack_now() { return; }
-    let Some(battery) = focus(brain,rules,obs) else { return; };
-    let Some(attack) = brain.squads.squad(Role::Attack) else { return; };
-    let members = attack.members.clone();
-    let mut issued = 0;
-    for unit in &brain.census.units {
+    let now=obs.tick();
+    let guns=batteries(brain,rules,obs);
+    if guns.is_empty(){return;}
+    let Some(attack)=brain.squads.squad(Role::Attack)else{return;};
+    let members=attack.members.clone();
+    let mut issued=0;
+    let len=brain.census.units.len();
+    for unit in brain.census.units.iter().cycle().skip(now as usize%len.max(1)).take(len){
         if issued >= 3 { break; }
         if !members.contains(&unit.entity_id) || brain.joint_ops.reserves(unit.entity_id)
             || !brain.census.main_available(unit)
-            || unit.health_permille < 500
-            || obs.is_deployed(unit.entity_id)
-            || orders::ordered_this_frame(out,unit.entity_id)
-        { continue; }
-        let Some(ty) = obs.entity_type(rules,unit.entity_id) else { continue; };
-        if is_flying(ty) || ty.naval || ty.gunner { continue; }
-        let Some(tower) = obs.entity_type(rules,battery.id) else { continue; };
-        let max = valid_ground_reach(rules,ty,tower);
-        if max <= battery.reach + 1 || !obs.can_hurt(rules,unit.entity_id,battery.id) { continue; }
+            || unit.health_permille<500
+            ||orders::ordered_this_frame(out,unit.entity_id)
+            ||brain.tracked.tasks.get(unit.entity_id).is_some()
+        {continue;}
+        let id=unit.entity_id;
+        let Some(ty)=obs.entity_type(rules,id)else{continue;};
+        if is_flying(ty)||ty.naval{continue;}
+        if super::advance::fire_support::live_battery_shot(rules,obs,unit){continue;}
+        // Review new approaches on the existing staggered cadence;
+        // ready shots remain eligible without a search.
+        let search_due=now%15==id%15;
+        let authored=obs.observed_weapon_ranges(rules,id).0;
+        let battery=guns.iter().filter(|battery|
+            authored>battery.reach+1
+            &&!super::advance::ordinary::committed_elsewhere(brain,id,battery.cell)
+            &&(cell_distance(unit.cell,battery.cell)<=battery.reach.saturating_add(24)
+                ||super::advance::ordinary::assigned_target(brain,id)==Some(battery.id))
+            &&(search_due||obs.engage(rules,id,battery.id)==crate::sim::control::observation::Engage::Ready))
+            .filter(|battery|{
+                let Some(tower)=obs.entity_type(rules,battery.id)else{return false;};
+                let max=(0..if ty.gunner{1}else{ty.weapon_record_count()})
+                    .filter_map(|slot|obs.observed_actor_weapon(rules,id,slot))
+                    .filter(|w|!w.never_use&&!w.suicide&&w.damage>0
+                        &&w.minimum_range_leptons<w.range_leptons
+                        &&rules.weapon_projectile(w).is_some_and(|p|p.ag)
+                        &&effective_ground_warhead(rules,ty,w,tower))
+                    .map(max_range_cells).max().unwrap_or(0);
+                max>battery.reach+1&&obs.can_hurt(rules,id,battery.id)
+            }).min_by_key(|battery|(
+                obs.engage(rules,id,battery.id)!=crate::sim::control::observation::Engage::Ready,
+                cell_distance(unit.cell,battery.cell),battery.id));
+        let Some(battery)=battery else{continue;};
+        if obs.is_deployed(id)&&!super::safety::firing_here(rules,obs,unit,battery.id){continue;}
         let preparing=brain.campaign.preparation().is_some_and(|p|
             cell_distance(p.front,battery.cell)<=16);
         if preparing && !super::safety::firing_here(rules,obs,unit,battery.id) {continue;}
-        let search = !brain.director.recovering_under_fire() && !brain.mobilization.active() && !brain.campaign.economy_resting()
+        let search = !brain.director.recovering_under_fire() && !brain.mobilization.active()
             && !preparing && obs.tick()%15 == unit.entity_id%15;
         // During recovery preserve safe fire, but do not advance the gun.
-        if (brain.director.recovering_under_fire() || brain.mobilization.active() || brain.campaign.economy_resting())
+        if (brain.director.recovering_under_fire() || brain.mobilization.active())
             && !super::safety::firing_here(rules,obs,unit,battery.id) { continue; }
         if work_battery(&mut brain.tracked,brain.trace,rules,obs,out,
             unit,battery.id,battery.cell,search) { issued += 1; }
@@ -623,24 +649,48 @@ pub(super) fn air_strike(brain: &mut AssistBrain, rules: &RuleSet,
             && !brain.census.factory_handoffs.contains_key(&u.entity_id)).collect();
     if !planes.is_empty() {
         let visible:Vec<_>=obs.visible_enemy_entities().collect();
+        let mut committed=std::collections::BTreeMap::<u64,u64>::new();
+        for u in brain.census.units.iter().filter(|u|
+            u.controllable()&&fixed_wing_actor(rules,obs,u.entity_id)&&!obs.out_of_ammo(u.entity_id)){
+            if let Some(target)=obs.attack_target(u.entity_id).filter(|t|
+                obs.visible_enemy_contains(*t)&&obs.can_hurt(rules,u.entity_id,*t)){
+                let shot=obs.fire_estimate(rules,u.entity_id,target).output90_milli;
+                let total=committed.entry(target).or_default();
+                *total=total.saturating_add(shot);
+            }
+        }
         for unit in planes {
             let id=unit.entity_id;
             if super::orders::ordered_this_frame(out,id) || obs.out_of_ammo(id)
                 || brain.tracked.tasks.get(id).is_some()
                 || brain.tracked.held(now,id)
                 || brain.specialist_shuttles.contains_key(&id)
-                || brain.specialist_shuttles.values().any(|t|t.passenger==id)
+                || brain.specialist_shuttles.values().any(|t|t.has_passenger(id))
                 || obs.own_factory_handoff(rules,id).is_some()
                 || unit.health_permille<500
+                || (unit.mission.known()==Some(crate::sim::mission::MissionType::Enter)
+                    &&obs.own_air_sortie_dock(rules,id).is_some_and(|(dock,_)|
+                        obs.own_destination_object(id)==Some(dock)))
             {continue;}
             // A live valid native target owns the sortie, including turn,
             // approach, attack animation and release. Do not restart it.
-            if obs.attack_target(id).is_some_and(|target|
-                obs.is_hostile(target) && obs.observed_object_cell(target).is_some()
-                    && obs.can_hurt(rules,id,target)) {continue;}
             let guns=super::safety::sortie_envelopes(brain,rules,obs,id);
+            if obs.attack_target(id).is_some_and(|target|
+                obs.is_hostile(target)&&obs.can_hurt(rules,id,target)
+                &&!brain.safety.air_attempt_stalled(id,target)
+                &&obs.observed_object_cell(target).is_some_and(|cell|
+                    brain.safety.air_target_allowed(obs,unit.type_id,target,cell)
+                    &&(air_contact_safe(rules,obs,id,target,unit.cell,cell,&guns)
+                    ||air_sortie_safe(rules,obs,id,unit.cell,cell,&guns)))) {continue;}
+            if let Some(target)=obs.attack_target(id).filter(|t|
+                obs.visible_enemy_contains(*t)&&obs.can_hurt(rules,id,*t)){
+                if let Some(total)=committed.get_mut(&target){
+                    *total=total.saturating_sub(obs.fire_estimate(rules,id,target).output90_milli);
+                }
+            }
             let mut targets:Vec<_>=visible.iter().copied().filter(|e|
-                cell_distance(unit.cell,e.cell)<=72
+                brain.safety.air_target_allowed(obs,unit.type_id,e.entity_id,e.cell)
+                    &&!brain.safety.air_attempt_stalled(id,e.entity_id)
                     && !obs.visible_enemy_invulnerable(e.entity_id)
                     && obs.visible_liberation_target(e.entity_id).is_none()
                     && !orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
@@ -650,14 +700,25 @@ pub(super) fn air_strike(brain: &mut AssistBrain, rules: &RuleSet,
                     if super::tactics::actor_control_reach(rules,obs,e.entity_id).is_some(){0}
                     else if ty.is_base_defense || ty.factory_type().is_some() || ty.resource_destination {1}
                     else if ty.category==ObjectCategory::Vehicle {2}else{3});
-                (priority,cell_distance(unit.cell,e.cell),e.entity_id)
+                let hp=obs.health(e.entity_id).unwrap_or(1).max(1) as u64;
+                let enough=committed.get(&e.entity_id).copied().unwrap_or(0)>=hp.saturating_mul(1000);
+                (enough,priority,cell_distance(unit.cell,e.cell),e.entity_id)
             });
+            // Review a rotating suffix as well as the first choices. A
+            // defended nearby target must not permanently mask a distant
+            // reachable sortie.
+            let head=targets.len().min(16);
+            let tail=targets.len()-head;
+            if tail>0{targets[head..].rotate_left(((now/30) as usize).wrapping_mul(8)%tail);}
             for e in targets.into_iter().take(24) {
                 if !(air_contact_safe(rules,obs,id,e.entity_id,unit.cell,e.cell,&guns)
                     || air_sortie_safe(rules,obs,id,unit.cell,e.cell,&guns)) {continue;}
                 let goal=Goal::Attack{target:e.entity_id};
                 if orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
                     id,TrackedKind::Attack,Some(e.entity_id),Some(e.cell),goal) {
+                    let shot=obs.fire_estimate(rules,id,e.entity_id).output90_milli;
+                    let total=committed.entry(e.entity_id).or_default();
+                    *total=total.saturating_add(shot);
                     log::debug!("auto play: stable_u3_sortie tick={now} actor={id} target={}",e.entity_id);
                     break;
                 }
@@ -666,7 +727,7 @@ pub(super) fn air_strike(brain: &mut AssistBrain, rules: &RuleSet,
     }
     // Persistent air units keep the old standoff/AA counter owner.
     if brain.director.under_attack_now() || brain.director.recovering_under_fire()
-        || brain.mobilization.active() || brain.campaign.economy_resting() { return; }
+        || brain.mobilization.active() { return; }
     let Some(battery) = focus(brain,rules,obs) else { return; };
     let Some(squad) = brain.squads.squad(Role::Attack) else { return; };
     let attack_members = squad.members.clone();

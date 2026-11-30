@@ -251,6 +251,36 @@ struct RestoreRequest {
     at: u64,
 }
 
+/// Changes made by one not-yet-observed engineer purchase. Roll back
+/// only the exact values this proposal installed; later real task changes
+/// must not be undone by an unrelated production refusal.
+#[derive(Debug)]
+struct CaptureReservation {
+    target:u64,
+    related:bool,
+    previous:Option<(u64,u64)>,
+    proposed:(u64,u64),
+}
+
+/// The small per-actor state that an order proposal may replace. A
+/// strategic proposal cannot become a standing primary merely because it
+/// was provisionally accepted by Outbox.
+#[derive(Debug,Clone,Copy)]
+struct OrderState {
+    runtime:Option<UnitRuntime>,
+    primary:Option<Goal>,
+    paused:Option<PausedMission>,
+    restoring:Option<RestoreRequest>,
+}
+
+#[derive(Debug,Clone,Copy)]
+struct PendingOrder {
+    at:u64,
+    kind:TrackedKind,
+    goal:Goal,
+    before:OrderState,
+}
+
 /// Every unit's standing intent, and the units a routine is busy with.
 #[derive(Debug, Default)]
 pub(super) struct Tracker {
@@ -260,7 +290,10 @@ pub(super) struct Tracker {
     // plan must not indefinitely prevent victory against the last structure.
     capture_purchases: BTreeMap<u64,(u64,u64)>,
     capture_related: BTreeMap<u64,(u64,u64)>,
+    capture_provisional:Option<Vec<CaptureReservation>>,
     intents: BTreeMap<u64, UnitRuntime>,
+    pending_orders:BTreeMap<u64,PendingOrder>,
+    superseded_orders:Vec<(u64,Goal)>,
     /// The standing strategic order beneath temporary tactical overrides.
     ///
     /// Dodge, kite, engage, avoidance and breach may replace the engine's
@@ -287,7 +320,10 @@ impl Tracker {
             tasks: super::tasks::TaskLedger::new(),
             capture_purchases: BTreeMap::new(),
             capture_related: BTreeMap::new(),
+            capture_provisional:None,
             intents: BTreeMap::new(),
+            pending_orders:BTreeMap::new(),
+            superseded_orders:Vec::new(),
             primary: BTreeMap::new(),
             paused: BTreeMap::new(),
             restoring: BTreeMap::new(),
@@ -305,12 +341,36 @@ impl Tracker {
             || self.capture_related.get(&target).is_some_and(|(until,_)|now<*until)
     }
 
+    pub(super) fn begin_capture_proposal(&mut self){
+        debug_assert!(self.capture_provisional.is_none());
+        self.capture_provisional=Some(Vec::new());
+    }
+
+    pub(super) fn settle_capture_proposal(&mut self,confirmed:bool){
+        let Some(changes)=self.capture_provisional.take()else{return;};
+        if confirmed{return;}
+        for change in changes.into_iter().rev(){
+            let map=if change.related{&mut self.capture_related}else{&mut self.capture_purchases};
+            if map.get(&change.target).copied()!=Some(change.proposed){continue;}
+            if let Some(old)=change.previous{map.insert(change.target,old);}
+            else{map.remove(&change.target);}
+        }
+    }
+
+    fn write_capture_reservation(&mut self,target:u64,related:bool,value:(u64,u64)){
+        let map=if related{&mut self.capture_related}else{&mut self.capture_purchases};
+        let previous=map.insert(target,value);
+        if let Some(changes)=self.capture_provisional.as_mut(){
+            changes.push(CaptureReservation{target,related,previous,proposed:value});
+        }
+    }
+
     pub(super) fn reserve_related_prize(&mut self,now:u64,target:u64,travel:u64) {
         self.capture_related.retain(|_,(_,retry)|now<*retry);
         if self.capture_related.get(&target).is_none_or(|(_,retry)|now>=*retry)
             && self.capture_purchase_due(now,target) {
             let until=now.saturating_add(travel.clamp(900,2250));
-            self.capture_related.insert(target,(until,until.saturating_add(900)));
+            self.write_capture_reservation(target,true,(until,until.saturating_add(900)));
         }
     }
 
@@ -318,7 +378,7 @@ impl Tracker {
         self.capture_purchases.retain(|_,(_,retry)|now<*retry);
         if self.capture_purchase_due(now,target) {
             let until=now.saturating_add(travel.clamp(900,2250));
-            self.capture_purchases.insert(target,(until,until.saturating_add(900)));
+            self.write_capture_reservation(target,false,(until,until.saturating_add(900)));
         }
     }
 
@@ -452,6 +512,109 @@ impl Tracker {
         }
     }
 
+    fn order_state(&self,id:u64)->OrderState{
+        OrderState{
+            runtime:self.intents.get(&id).copied(),
+            primary:self.primary.get(&id).copied(),
+            paused:self.paused.get(&id).copied(),
+            restoring:self.restoring.get(&id).copied(),
+        }
+    }
+
+    fn restore_order_state(&mut self,id:u64,state:OrderState){
+        fn restore<T>(map:&mut BTreeMap<u64,T>,id:u64,value:Option<T>){
+            if let Some(v)=value{map.insert(id,v);}else{map.remove(&id);}
+        }
+        restore(&mut self.intents,id,state.runtime);
+        restore(&mut self.primary,id,state.primary);
+        restore(&mut self.paused,id,state.paused);
+        restore(&mut self.restoring,id,state.restoring);
+    }
+
+    /// Provisional write after the rank arbiter accepted a request. Later
+    /// winners see the provisional state, but a temporary winner may only
+    /// suspend the earlier committed primary, not a losing same-frame ask.
+    pub(super) fn propose_goal(&mut self,now:u64,id:u64,kind:TrackedKind,
+        target:Option<u64>,cell:Option<(u16,u16)>,goal:Goal){
+        if let Some(old)=self.pending_orders.remove(&id){
+            if old.at==now{
+                self.restore_order_state(id,old.before);
+                if old.goal!=goal{
+                    self.tasks.discard_unsubmitted(now,id,old.goal);
+                    self.superseded_orders.push((id,old.goal));
+                }
+            }
+        }
+        let before=self.order_state(id);
+        self.record_goal(now,id,kind,target,cell,goal);
+        self.pending_orders.insert(id,PendingOrder{at:now,kind,goal,before});
+    }
+
+    pub(super) fn recorded_kind_for(&self,now:u64,id:u64,goal:Goal)->Option<TrackedKind>{
+        if let Some(p)=self.pending_orders.get(&id){
+            return (p.at==now&&p.goal==goal).then_some(p.kind);
+        }
+        let r=self.intents.get(&id)?;
+        if r.issued_at!=now||!kinds_for(goal).contains(&r.kind){return None;}
+        let same=match goal{
+            Goal::Attack{target}|Goal::Capture{target}|Goal::Enter{target}
+            |Goal::Grind{target}|Goal::MoveToObject{target}=>r.target==Some(target),
+            Goal::Move{cell}|Goal::AttackMove{cell}|Goal::GuardAt{cell}
+            |Goal::AttackCell{cell}|Goal::Harvest{cell}=>r.cell==Some(cell),
+            Goal::Guard|Goal::Deploy=>true,
+            _=>false,
+        };
+        same.then_some(r.kind)
+    }
+
+    pub(super) fn proposal_matches(&self,now:u64,id:u64,goal:Goal)->bool{
+        self.pending_orders.get(&id).is_some_and(|p|p.at==now&&p.goal==goal)
+    }
+
+    /// A positive L2 receipt only settles the proposal. Native task
+    /// completion still belongs to the observation/owner lifecycle.
+    pub(super) fn admit_proposal(&mut self,now:u64,id:u64,goal:Goal){
+        if self.proposal_matches(now,id,goal){self.pending_orders.remove(&id);}
+        self.tasks.settle_request(now,id,goal,true);
+    }
+
+    /// The request did not join the queue. Roll back only its exact
+    /// provisional tracker state. Do not restore explicit safety releases,
+    /// scope changes or separate task ownership.
+    pub(super) fn reject_proposal(&mut self,now:u64,id:u64,goal:Goal,refused:bool)->bool{
+        if !self.proposal_matches(now,id,goal){return false;}
+        let Some(p)=self.pending_orders.remove(&id)else{return false;};
+        let resume=self.restoring.get(&id).copied().filter(|r|r.at==now&&r.goal==goal);
+        self.restore_order_state(id,p.before);
+        if refused{
+            // Backoff belongs to the rejected kind, not to the older
+            // runtime which has just been restored.
+            self.refused.insert((id,p.kind),now.saturating_add(REFUSED_FRAMES));
+            if let Some(r)=resume{
+                self.restoring.insert(id,r);
+                self.restore_refused(now,id,goal);
+            }
+        }
+        self.tasks.discard_unsubmitted(now,id,goal);
+        true
+    }
+
+    /// Final filters may remove or change a rank winner without L2 ever
+    /// seeing it. Settle those requests before leaving think.
+    pub(super) fn reconcile_proposals(&mut self,now:u64,
+        orders:&[crate::sim::control::intent::Order])->Vec<(u64,Goal)>{
+        let mut superseded=std::mem::take(&mut self.superseded_orders);
+        if self.pending_orders.is_empty()&&superseded.is_empty(){return superseded;}
+        let output:BTreeMap<_,_>=orders.iter().map(|o|(o.actor,o.goal)).collect();
+        // A later exact proposal may have returned to the same Goal.
+        superseded.retain(|(id,goal)|output.get(id)!=Some(goal));
+        let lost:Vec<_>=self.pending_orders.iter().filter_map(|(&id,p)|
+            (p.at==now&&output.get(&id)!=Some(&p.goal)).then_some((id,p.goal))).collect();
+        for &(id,goal) in &lost{self.reject_proposal(now,id,goal,false);}
+        superseded.extend(lost);
+        superseded
+    }
+
     /// Read the last standing goal, excluding temporary tactical movement.
     pub(super) fn primary_goal(&self, unit: u64) -> Option<Goal> {
         self.primary.get(&unit).copied()
@@ -518,18 +681,60 @@ impl Tracker {
     /// accepted and must not retain a phantom pending-ack marker.
     pub(super) fn expire_restore_feedback(&mut self, now: u64) {
         self.restoring.retain(|_, request| request.at >= now);
+        // Board delivers receipts synchronously. Drop stale metadata if an
+        // external test drove think without running the board.
+        self.pending_orders.retain(|_,p|p.at>=now);
+        self.superseded_orders.clear();
     }
 
     /// Release all standing strategic state when the actor leaves automation.
     pub(super) fn forget_primary(&mut self, unit: u64) {
+        self.pending_orders.remove(&unit);
         self.primary.remove(&unit);
         self.paused.remove(&unit);
         self.restoring.remove(&unit);
     }
 
+    /// Reconcile the player/script scope even when the actor did not
+    /// submit an order this frame. This is an explicit ownership transfer,
+    /// never an admission refusal.
+    pub(super) fn release_scope(&mut self,actors:&std::collections::BTreeSet<u64>){
+        if actors.is_empty(){return;}
+        for &id in actors{
+            self.cancel_for_safety(id);
+            self.held.remove(&id);
+        }
+        self.refused.retain(|(id,_),_|!actors.contains(id));
+    }
+
+    /// A new ownership/relocation lifecycle cannot inherit an old hold
+    /// or a rejected command from the actor's previous assignment.
+    pub(super) fn reset_actor(&mut self,actor:u64) {
+        self.cancel_for_safety(actor);
+        self.held.remove(&actor);
+        self.refused.retain(|(id,_),_|*id!=actor);
+    }
+
+    /// Reject a new proposal without treating a still-running native
+    /// mission as failed. The exact primary and timestamp prevent an
+    /// unrelated older command from losing its lease.
+    pub(super) fn discard_unsubmitted(&mut self,now:u64,actor:u64,goal:Goal){
+        if self.reject_proposal(now,actor,goal,false){return;}
+        if self.intents.get(&actor).is_some_and(|r|
+            r.issued_at==now&&self.primary_goal(actor)==Some(goal)
+            &&kinds_for(goal).contains(&r.kind)){
+            self.intents.remove(&actor);
+            self.forget_primary(actor);
+        }
+        self.tasks.discard_unsubmitted(now,actor,goal);
+    }
+
     /// A safety abort is not a temporary dodge. Never resume its old target
     /// or keep a task reservation for an order that was vetoed.
     pub(super) fn cancel_for_safety(&mut self, unit: u64) {
+        if let Some(p)=self.pending_orders.remove(&unit){
+            self.superseded_orders.push((unit,p.goal));
+        }
         self.intents.remove(&unit);
         self.forget_primary(unit);
         self.tasks.release(unit);
@@ -554,6 +759,7 @@ impl Tracker {
             .is_some_and(|tracked| tracked.kind == kind)
         {
             self.intents.remove(&unit);
+            self.pending_orders.remove(&unit);
         }
     }
 
@@ -576,6 +782,10 @@ impl Tracker {
 
     /// How many units are holding an order the world refused at least once:
     /// the reading that says whether a pass is asking for the impossible.
+    pub(super) fn retry_due(&self,now:u64,id:u64,kind:TrackedKind)->bool{
+        self.refused.get(&(id,kind)).is_none_or(|until|now>=*until)
+    }
+
     pub(super) fn refused_units(&self) -> usize {
         self.intents
             .values()
@@ -592,6 +802,9 @@ impl Tracker {
         target: Option<u64>,
         cell: Option<(u16, u16)>,
     ) {
+        // Direct records are observed/legacy records, not the provisional
+        // request they may replace.
+        self.pending_orders.remove(&unit);
         // A command that was taken is no longer refused: clear the term so a
         // later refusal starts a fresh one.
         self.refused.remove(&(unit, kind));
@@ -622,7 +835,7 @@ impl Tracker {
     }
 
     /// Extend a long-distance native navigation order only while the unit is
-    /// *actually changing cells* toward the same destination. An unconditional
+    /// actually improves its closest observed distance to the same destination. An unconditional
     /// 450-tick lease is too short for a huge map, but blindly making it 5000
     /// would trap stuck units. Stationary orders keep their original expiry.
     pub(super) fn observe_travel_progress(
@@ -633,10 +846,18 @@ impl Tracker {
         if !matches!(intent.kind, TrackedKind::Move | TrackedKind::AttackMove)
             || intent.cell != native_destination || native_destination.is_none()
         { return; }
-        if intent.observed_cell.is_some_and(|cell| cell != at) {
-            intent.until = intent.until.max(now.saturating_add(180));
-        }
-        intent.observed_cell = Some(at);
+        let Some(destination)=native_destination else{return;};
+        let distance=|cell:(u16,u16)|{
+            let dx=i64::from(cell.0)-i64::from(destination.0);
+            let dy=i64::from(cell.1)-i64::from(destination.1);
+            dx*dx+dy*dy
+        };
+        if let Some(best)=intent.observed_cell{
+            if distance(at)<distance(best){
+                intent.until=intent.until.max(now.saturating_add(180));
+                intent.observed_cell=Some(at);
+            }
+        }else{intent.observed_cell=Some(at);}
     }
 
     /// Drop the units the house no longer has, so the table stays the size of
@@ -656,6 +877,7 @@ impl Tracker {
             .filter(|id| !live.contains(id))
             .map(|id| (*id, self.intents.get(id).map(|tracked| tracked.kind)))
             .collect();
+        self.pending_orders.retain(|id,_|live.contains(id));
         self.intents.retain(|id, _| live.contains(id));
         self.primary.retain(|id, _| live.contains(id));
         self.paused.retain(|id, _| live.contains(id));
@@ -764,14 +986,33 @@ fn moved(was: Option<(u16, u16)>, now: Option<(u16, u16)>) -> bool {
     let (Some(was), Some(now)) = (was, now) else {
         return was != now;
     };
-    let dx = i32::from(was.0) - i32::from(now.0);
-    let dy = i32::from(was.1) - i32::from(now.1);
-    dx * dx + dy * dy > REISSUE_CELLS * REISSUE_CELLS
+    let dx = i64::from(was.0) - i64::from(now.0);
+    let dy = i64::from(was.1) - i64::from(now.1);
+    dx * dx + dy * dy > i64::from(REISSUE_CELLS).pow(2)
 }
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn u19_refused_purchase_rolls_back_only_its_own_reservations(){
+        let mut t=Tracker::new();
+        t.reserve_capture_purchase(100,7,1200);
+        t.begin_capture_proposal();
+        t.reserve_capture_purchase(101,8,900);
+        t.reserve_related_prize(101,9,900);
+        t.reserve_related_prize(101,7,900);
+        t.settle_capture_proposal(false);
+        assert!(t.capture_purchase_live(102,7));
+        assert!(!t.capture_purchase_live(102,8));
+        assert!(!t.capture_purchase_live(102,9));
+        assert!(t.capture_purchase_due(102,8));
+        t.begin_capture_proposal();
+        t.reserve_capture_purchase(103,8,900);
+        t.settle_capture_proposal(true);
+        assert!(t.capture_purchase_live(104,8));
+    }
 
     #[test]
     fn v61_capture_plan_is_finite_and_related_prizes_do_not_count_as_purchases() {
@@ -1094,4 +1335,109 @@ fn u1_tactical_step_without_primary_is_observable() {
     assert_eq!(step.cell,Some((12,10)));
     tracker.complete_resume(9);
     assert!(tracker.paused_override(9).is_none());
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod u23_proposal_regression {
+    use super::*;
+    #[test]
+    fn veto_new_capture_preserves_older_native_job(){
+        use super::super::tasks::JobKind;
+        let mut t=Tracker::new();
+        let old=Goal::Capture{target:101};
+        let new=Goal::Capture{target:102};
+        t.record_goal(10,1,TrackedKind::Capture,Some(101),Some((2,2)),old);
+        t.tasks.claim(10,1,JobKind::Engineer,Some(101),Some((2,2)),(1,1));
+        t.discard_unsubmitted(11,1,new);
+        assert_eq!(t.primary_goal(1),Some(old));
+        assert_eq!(t.tasks.get(1).unwrap().target,Some(101));
+        t.record_goal(12,1,TrackedKind::Capture,Some(102),Some((3,3)),new);
+        t.tasks.claim_requested(12,1,JobKind::Engineer,Some(102),Some((3,3)),(1,1),new);
+        t.discard_unsubmitted(12,1,new);
+        assert!(t.primary_goal(1).is_none());
+        assert_eq!(t.tasks.get(1).unwrap().target,Some(101));
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod u24_receipt_regression {
+    use super::*;
+    #[test]
+    fn losing_same_frame_primary_never_becomes_the_dodges_resume_target(){
+        let mut tracker=Tracker::new();
+        let old=Goal::Attack{target:10};
+        let new=Goal::Move{cell:(90,90)};
+        let dodge=Goal::Move{cell:(12,12)};
+        tracker.record_goal(1,7,TrackedKind::Attack,Some(10),Some((40,40)),old);
+        tracker.propose_goal(2,7,TrackedKind::Move,None,Some((90,90)),new);
+        tracker.propose_goal(2,7,TrackedKind::Dodge,None,Some((12,12)),dodge);
+        assert_eq!(tracker.primary_goal(7),Some(old));
+        tracker.admit_proposal(2,7,dodge);
+        assert!(!tracker.proposal_matches(2,7,dodge));
+        assert_eq!(tracker.primary_goal(7),Some(old));
+    }
+
+    #[test]
+    fn deferred_move_restores_prior_attack_without_new_refusal(){
+        let mut tracker=Tracker::new();
+        let old=Goal::Attack{target:10};
+        let new=Goal::Move{cell:(90,90)};
+        tracker.record_goal(1,7,TrackedKind::Attack,Some(10),Some((40,40)),old);
+        tracker.propose_goal(2,7,TrackedKind::Move,None,Some((90,90)),new);
+        assert!(tracker.reject_proposal(2,7,new,false));
+        assert_eq!(tracker.primary_goal(7),Some(old));
+        assert!(tracker.stands(2,7,&[TrackedKind::Attack]));
+        assert!(!tracker.refused.contains_key(&(7,TrackedKind::Move)));
+    }
+
+    #[test]
+    fn late_refusal_cannot_restore_deliberately_cancelled_owner(){
+        let mut tracker=Tracker::new();
+        let old=Goal::Attack{target:10};
+        let new=Goal::Move{cell:(90,90)};
+        tracker.record_goal(1,7,TrackedKind::Attack,Some(10),Some((40,40)),old);
+        tracker.propose_goal(2,7,TrackedKind::Move,None,Some((90,90)),new);
+        tracker.cancel_for_safety(7);
+        assert!(!tracker.reject_proposal(2,7,new,true));
+        assert!(tracker.primary_goal(7).is_none());
+    }
+
+    #[test]
+    fn final_filter_settles_a_removed_proposal(){
+        let mut tracker=Tracker::new();
+        let new=Goal::Move{cell:(90,90)};
+        tracker.propose_goal(2,7,TrackedKind::Move,None,Some((90,90)),new);
+        assert_eq!(tracker.reconcile_proposals(2,&[]),vec![(7,new)]);
+        assert!(tracker.primary_goal(7).is_none());
+        assert!(!tracker.stands(2,7,&[TrackedKind::Move]));
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod u25_progress {
+    use super::*;
+    #[test]
+    fn oscillation_does_not_renew_long_range_movement(){
+        let mut t=Tracker::new();
+        let dest=(180,180);
+        t.record_goal(0,7,TrackedKind::Move,None,Some(dest),Goal::Move{cell:dest});
+        t.observe_travel_progress(100,7,(20,20),Some(dest));
+        t.observe_travel_progress(400,7,(80,80),Some(dest));
+        assert!(t.stands(500,7,&[TrackedKind::Move]));
+        t.observe_travel_progress(550,7,(79,79),Some(dest));
+        t.observe_travel_progress(575,7,(80,80),Some(dest));
+        assert!(!t.stands(581,7,&[TrackedKind::Move]));
+    }
+    #[test]
+    fn scope_transfer_clears_runtime_and_backoff_without_a_proposal(){
+        let mut t=Tracker::new();
+        t.record_goal(10,7,TrackedKind::Attack,Some(8),Some((30,30)),Goal::Attack{target:8});
+        t.hold(7,100);
+        t.refuse(10,7,TrackedKind::Move);
+        t.release_scope(&std::collections::BTreeSet::from([7]));
+        assert!(t.primary_goal(7).is_none());
+        assert!(!t.held(11,7));
+        assert!(t.retry_due(11,7,TrackedKind::Move));
+        assert!(t.live_kind(11,7).is_none());
+    }
 }

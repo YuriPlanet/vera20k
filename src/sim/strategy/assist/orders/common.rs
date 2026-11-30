@@ -76,12 +76,15 @@ pub(in crate::sim::strategy::assist) fn admits(
 ) -> bool {
     match *goal {
         Goal::Attack { target } => {
+            if obs.can_disarm_own_bomb(rules,unit,target){return true;}
             // A remembered position may be searched by AttackMove, but an
             // entity-id Attack is a click on a currently visible object.
             !super::protected_neutral(rules,obs,target)
                 && ((obs.is_hostile(target)
-                && obs.visible_enemy_entities().any(|enemy| enemy.entity_id == target))
+                && obs.visible_enemy_contains(target))
                 || obs.can_control_neutral(rules, unit, target))
+                && (!obs.entity_type(rules,target).is_some_and(|ty|ty.underwater)
+                    || obs.naval_contact_visible(target) || obs.owns_object(target))
                 && obs.can_engage(rules, unit, target)
                 && super::super::doctrine::target_ok(rules,obs,unit,target)
                 && (obs.can_control_neutral(rules, unit, target)
@@ -112,14 +115,14 @@ pub(in crate::sim::strategy::assist) fn admits(
             // Capture click, including neutral assets and empty garrisons.
             obs.observed_object_cell(target).is_some()
                 && (!obs.is_hostile(target)
-                    || obs.visible_enemy_entities().any(|enemy| enemy.entity_id==target))
+                    || obs.visible_enemy_contains(target))
                 && obs.can_take_building(rules, unit, target)
         }
         Goal::Grind { target } => obs.controlled_by_own_controller(unit)
             && obs.can_enter_grinder(rules, unit, target),
         Goal::MoveToObject { target } | Goal::Enter { target }
             if obs.is_hostile(target) => {
-                obs.visible_enemy_entities().any(|enemy| enemy.entity_id == target)
+                obs.visible_enemy_contains(target)
             }
         _ => true,
     }
@@ -323,7 +326,7 @@ pub(in crate::sim::strategy::assist) fn issue_tracked(
     ) {
         return false;
     }
-    tracker.record_goal(tick, unit, kind, target, cell, goal);
+    tracker.propose_goal(tick, unit, kind, target, cell, goal);
     true
 }
 

@@ -52,15 +52,26 @@ fn observed_defense_front(
     type_id: InternedId, anchor: Option<(u16, u16)>,
 ) -> Option<((u16, u16), (u16, u16))> {
     let ty = obs.object_type(rules, type_id)?;
-    if !ty.is_base_defense || ty.wall { return None; }
-    let guns = armament(rules, ty);
-    if !guns.anti_air && !guns.anti_ground { return None; }
-    let home = anchor.or(brain.census.base_cell)?;
-    let threat = brain.perception.enemies().into_iter()
-        .filter(|enemy| enemy.cell != home)
-        .min_by_key(|enemy| (super::squared_distance(home, enemy.cell),
-            enemy.entity_id))?;
-    Some((home, threat.cell))
+    if ty.wall||!(ty.is_base_defense||ty.bunker||ty.can_be_occupied){return None;}
+    let guns=armament(rules,ty);
+    let cover=ty.bunker||ty.can_be_occupied;
+    if !cover&&!guns.anti_air&&!guns.anti_ground{return None;}
+    let home=anchor.or(brain.census.base_cell)?;
+    let compatible=|enemy:&ObjectType|{
+        let air=crate::rules::combat_capability::UnitProfile::of(enemy).airborne_type;
+        if cover&&!air{return true;}
+        (0..ty.weapon_record_count()).filter_map(|slot|rules.weapon(ty.weapon_at(slot)?))
+            .any(|w|matches!(crate::rules::combat_capability::weapon_match(rules,w,enemy,air),
+                crate::rules::combat_capability::WeaponMatch::Direct(_)
+                    |crate::rules::combat_capability::WeaponMatch::Unmodeled(_)))
+    };
+    let current=obs.visible_enemy_entities().filter(|enemy|
+        enemy.cell!=home&&obs.object_type(rules,enemy.type_id).is_some_and(compatible))
+        .min_by_key(|e|(super::squared_distance(home,e.cell),e.entity_id)).map(|e|e.cell);
+    let remembered=||brain.perception.enemies().into_iter()
+        .filter(|e|e.cell!=home&&obs.object_type(rules,e.type_id).is_some_and(compatible))
+        .min_by_key(|e|(super::squared_distance(home,e.cell),e.entity_id)).map(|e|e.cell);
+    Some((home,current.or_else(remembered)?))
 }
 
 /// Retry after two seconds of movement/search time. A finished structure
@@ -243,6 +254,7 @@ pub(super) fn spend(
     // Preserve a previously selected advanced unit against optional building
     // spending. Real power, income and production recovery still outrank it.
     brain.quality_reserve = super::composition::prior_quality_reserve(brain,rules,obs);
+    super::investment::observe(brain,rules,obs,budget);
     if brain.quality_reserve == 0 { brain.quality_bank.interrupt(obs.tick()); }
     // One serviced income chain must lead to a real vehicle factory,
     // before optional income expansion can buy a second/third bay.
@@ -266,7 +278,9 @@ pub(super) fn spend(
     // A poor trailing income sample must not make a fully paid first lab
     // impossible. The shared wallet protects the next basic miner and tank.
     // Use the existing placement/preflight and construction funnel.
-    if foundation_tech(brain,rules,obs,budget,out) {return;}
+    if foundation_tech(brain,rules,obs,budget,out) {
+        queue_defense_in_parallel(brain,rules,obs,budget,out);return;
+    }
     // Protect one additional productive miner before competing optional
     // expansion/research/repair infrastructure. Composition owns the buy.
     if let Some(price)=super::composition::basic_miner_floor(brain,rules,obs)
@@ -303,14 +317,28 @@ pub(super) fn spend(
         queue_defense_in_parallel(brain,rules,obs,&defense_budget,out);
         return;
     }
-    if brain.research_bank.active(obs.tick()).is_some()
-        && v89_development(brain,rules,obs,budget,out) {return;}
-    if income_investment(brain,rules,obs,budget,out) {
+    // A legal, justified economic investment can displace optional research
+    // rather than waiting until a superweapon reservation has expired.
+    if income_investment(brain,rules,obs,budget,out){
         brain.expansion_bank.interrupt(obs.tick());
+        queue_defense_in_parallel(brain,rules,obs,budget,out);
         return;
     }
-    if v89_development(brain,rules,obs,budget,out) {return;}
-    if invest_second_base(brain,rules,obs,budget,out) {return;}
+    if invest_second_base(brain,rules,obs,budget,out){
+        queue_defense_in_parallel(brain,rules,obs,budget,out);return;
+    }
+    if v89_development(brain,rules,obs,budget,out) {
+        queue_defense_in_parallel(brain,rules,obs,budget,out);return;
+    }
+    if !brain.census.line(ProductionCategory::Building).busy()
+        && let Some(choice)=proactive_strike_step(brain,rules,obs,budget) {
+        build_next(brain,rules,obs,budget,out,Some(choice));
+        if plan::line_proposed(rules,obs,out,ProductionCategory::Building)
+            ||brain.yard_reserve>0 {
+            queue_defense_in_parallel(brain,rules,obs,budget,out);
+            return;
+        }
+    }
     build_next(brain, rules, obs, budget, out, None);
     // An optional research plan which did not hold any money this frame has
     // been completed or displaced, not silently renewed on its next visit.
@@ -324,8 +352,8 @@ pub(super) fn spend(
     // An existing two-tower defensive screen permits gradual protection of
     // actual `ProtectWithWall=` sites. Queue it *before* the generic second
     // strip's endless tower request, or the wall strip can never run at all.
-    queue_safe_walls(brain, rules, obs, budget, out);
-    queue_defense_in_parallel(brain, rules, obs, budget, out);
+    queue_defense_in_parallel(brain,rules,obs,budget,out);
+    queue_safe_walls(brain,rules,obs,budget,out);
     // Expansion has its own bounded appointment before optional spending.
     // Do not reserve a second, conflicting amount after the build pass.
 }
@@ -409,7 +437,7 @@ fn v89_development(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     budget:&Budget,out:&mut Outbox)->bool {
     if brain.director.under_attack_now() || brain.director.recovering_income()
         || brain.director.recovering_under_fire() || brain.director.rebuilding_force()
-        || brain.mobilization.active() || brain.campaign.economy_resting()
+        || brain.mobilization.active()
         || obs.power_blackout_active() || plan::power_short(rules,obs,&brain.census)
         || brain.census.refineries==0 || brain.census.harvesters<2
         || !brain.census.harvesters_served()
@@ -430,7 +458,7 @@ fn v89_development(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let choice=proactive_tech_step(brain,rules,obs,budget)
         .or(vision)
         .or_else(||proactive_strike_step(brain,rules,obs,budget)
-            .filter(|p|p.item==Item::Superweapon));
+            );
     let Some(chosen)=choice else {
         brain.quality_reserve=quality;return false;
     };
@@ -480,8 +508,8 @@ fn scatter_blockers(obs: &Observation<'_>, out: &mut Outbox, blockers: &[u64]) {
 fn protected_core_structure(rules:&RuleSet,ty:&ObjectType)->bool {
     ty.ore_purifier || ty.factory_plant || ty.spy_sat || ty.cloning
         || rules.build_tech_types.iter().any(|name|*name==ty.id)
-        || ((ty.super_weapon.is_some() || ty.super_weapon2.is_some() || ty.nuke_silo)
-            && ty.factory_type().is_none())
+        || ((crate::sim::superweapon::type_super_weapons(ty).next().is_some()||ty.nuke_silo)
+            &&ty.factory_type().is_none())
 }
 
 fn core_plot(home:Option<(u16,u16)>,cell:(u16,u16))->bool {
@@ -563,7 +591,12 @@ fn place_finished(
         let mut asset_anchor=brain.asset_defense_builds.get(&type_id).copied()
             .filter(|id|obs.owns_object(*id))
             .and_then(|id|obs.observed_object_cell(id));
+        let fortification=obs.object_type(rules,type_id).is_some_and(|ty|
+            (ty.bunker||ty.can_be_occupied)&&!ty.wall);
         let asset_safe=asset_anchor.is_some_and(|at|{
+            // For a fortification the actual plot, not the threatened
+            // asset itself, is reviewed by PlotSurvey below.
+            if fortification{return true;}
             let visible:Vec<_>=obs.visible_enemy_entities().collect();
             obs.object_type(rules,type_id).is_some_and(|ty|
                 super::site_risk::prospective_ground_leg(rules,obs,ty,&visible,at,at))
@@ -576,6 +609,12 @@ fn place_finished(
             brain.outpost_builds.remove(&type_id);
             asset_anchor=None;
         }
+        let pinned=if fortification&&asset_anchor.is_some(){
+            brain.outpost_builds.get(&type_id).copied()
+        }else{None};
+        let fortification_survey=pinned.and_then(|_|asset_anchor).and_then(|anchor|
+            obs.object_type(rules,type_id).map(|ty|
+                super::fortifications::PlotSurvey::read(brain,rules,obs,ty,anchor,false)));
         let core=obs.object_type(rules,type_id).filter(|ty|protected_core_structure(rules,ty))
             .map(|ty|super::site_risk::YardSurvey::read(rules,obs,ty,None));
         let service=obs.object_type(rules,type_id).filter(|ty|service_structure(ty))
@@ -587,7 +626,8 @@ fn place_finished(
             && core.as_ref().is_none_or(|risk|core_plot(census.base_cell,cell)
                 && risk.settled_site(census,None,cell,4))
             && service.as_ref().is_none_or(|risk|service_plot(census,cell,&safe_yards)
-                && risk.settled_site(census,None,cell,4));
+                && risk.settled_site(census,None,cell,4))
+            &&fortification_survey.as_ref().is_none_or(|survey|survey.useful(cell));
         let mut placement = Placement::new(obs, rules).reserving(reserved.clone());
         let outpost=if core.is_some(){None}else{
             brain.outpost_builds.get(&type_id).copied().filter(|anchor|
@@ -597,9 +637,9 @@ fn place_finished(
             placement = placement.preferring(anchor);
         }
         if let Some((home, threat)) = observed_defense_front(
-            brain, rules, obs, type_id, outpost,
-        ) {
-            placement = placement.defending_front(home, threat);
+            brain,rules,obs,type_id,asset_anchor.or(outpost),
+        ){
+            placement=placement.defending_front(home,threat);
         }
         // An Enslaves= refinery must be close enough to a legally observed
         // seam for its spawned workers to collect. General structures keep
@@ -674,8 +714,23 @@ fn place_finished(
             });
         // A ready wall must *never* fall back to an arbitrary build site:
         // that bypasses the traffic safeguards and can close the miner road.
-        let cell = if is_wall { planned } else {
-            placement.cell_for_where(type_id, attempt, |cell| allowed(cell, &brain.census))
+        // Keep the exact planned plot through production. If it is
+        // temporarily occupied, clear only its real native blockers first.
+        if let Some(plot)=pinned.filter(|_|attempt==0){
+            if !placement.pinned_cell_where(type_id,plot,|at|allowed(at,&brain.census))
+                &&obs.forces_enabled()
+                &&let Some((blocked,units))=placement.site_blocked_by_own_units(type_id,|at|
+                    at==plot&&allowed(at,&brain.census)){
+                scatter_blockers(obs,out,&units);
+                job.clear(blocked,now);
+                brain.site_jobs.insert(type_id,job);
+                continue;
+            }
+        }
+        let cell=if is_wall{planned}else{
+            pinned.filter(|cell|attempt==0&&placement.pinned_cell_where(type_id,*cell,
+                |at|allowed(at,&brain.census)))
+                .or_else(||placement.cell_for_where(type_id,attempt,|at|allowed(at,&brain.census)))
         };
         let Some(cell) = cell else {
             if is_wall && release_stalled_wall(brain, obs, type_id, out) {
@@ -693,7 +748,11 @@ fn place_finished(
                 scatter_blockers(obs, out, &units);
                 job.clear(blocked, now);
             } else {
-                job.no_space(now);
+                if pinned.is_some(){
+                    job.advance(now);
+                    job.retry_at=now.saturating_add(SITE_RETRY_FRAMES);
+                    log::info!("auto play: stable_u17_fortification_replan tick={now} type={type_id} plot={pinned:?}");
+                }else{job.no_space(now);}
                 log::warn!(
                     "auto play: no site for {}; retaining finished structure for later survey",
                     obs.object_type(rules, type_id).map_or("?", |ty| ty.id.as_str())
@@ -713,6 +772,9 @@ fn place_finished(
                 job.advance(now);
             }
         } else {
+            if let Some(plot)=pinned{
+                log::info!("auto play: stable_u17_fortification_place tick={now} type={type_id} planned={plot:?} submitted={cell:?}");
+            }
             log::debug!("auto play: place {} at {cell:?} (attempt {attempt})",
                 obs.object_type(rules, type_id).map_or("?", |ty| ty.id.as_str()));
             out.intent(Intent::PlaceBuilding { type_id, cell });
@@ -833,8 +895,8 @@ fn capital_roster_value(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     capital:&ObjectType,category:ObjectCategory)->i64 {
     let mut values=std::collections::BTreeMap::new();
     let mut total=0i64;
-    for u in brain.census.units.iter().filter(|u|brain.census.available(u)
-        && super::census::ground_combatant(rules,obs,u)) {
+    for u in brain.census.units.iter().filter(|u|!u.hand&&u.traits.combat
+        &&u.health_permille>0) {
         let value=*values.entry(u.type_id).or_insert_with(||{
             let Some(ty)=obs.object_type(rules,u.type_id) else{return 0i64;};
             if ty.category!=category || ty.naval
@@ -872,14 +934,10 @@ fn capital_candidate<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<'
     raw:&Budget,ready:impl Fn(&ObjectType,InternedId)->bool)
     ->Option<(Item,&'r ObjectType,InternedId)> {
     let now=obs.tick();
-    let rate=raw.income.filter(|rate|*rate>=900)?;
-    if brain.census.harvesters==0 || brain.census.refineries==0
-        || brain.census.available_ground_fighters(rules,obs)<6
-        || brain.director.emergency_spending(obs) || brain.director.recovering_under_fire()
-        || brain.director.rebuilding_force() || brain.mobilization.active()
-        || brain.campaign.economy_resting()
-        || count_in(obs,rules,&brain.census,&rules.build_barracks_types)==0
-        || count_in(obs,rules,&brain.census,&rules.build_weapons_types)==0
+    let rate=raw.income.filter(|rate|*rate>0)?;
+    if brain.census.harvesters==0||brain.census.refineries==0
+        ||brain.director.emergency_spending(obs)||brain.director.recovering_under_fire()
+        ||brain.director.rebuilding_force()||brain.mobilization.active()
     {return None;}
     let has_ore=count_ore_purifiers(rules,obs)>0;
     let has_plant=count_industrial_plants(rules,obs)>0;
@@ -889,14 +947,13 @@ fn capital_candidate<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<'
     let bonus=f32::from_bits(rules.general.purifier_bonus.bits());
     let active=brain.income_bank.active(now);
     all_class_types(rules,obs,ObjectCategory::Building).filter_map(|(ty,id)|{
-        let item=if ty.ore_purifier && !has_ore && brain.census.harvesters>=2 {
+        let item=if ty.ore_purifier && !has_ore {
             Item::Purifier
         } else if ty.factory_plant && !has_plant {Item::IndustrialPlant}
         else if ty.cloning && !has_clones {Item::CloningVats}
         else {return None;};
         let price=obs.cost_of(rules,ty);
-        if !brain.director.permits_build(item) || !ready(ty,id) || price<=0
-            || raw.free<price/3 {return None;}
+        if !brain.director.permits_build(item)||!ready(ty,id)||price<=0{return None;}
         // A useful investment may require a real generator first.
         // Recognize the actual bank's generator appointment rather than
         // invalidating it on the very next frame.
@@ -972,9 +1029,8 @@ fn income_investment(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     // Two trucks per bay is enough to justify the next unloading bay if
     // observed ore supports it. Do not wait for the entire three-truck quota.
     // A second bay also supplies the native free miner when rules grant one.
-    let refinery=(screen && targets.is_some_and(|t|bays<t.refineries)
-        && miners>=2*bays
-        && raw.income.is_some_and(|rate|rate>=500))
+    let refinery=(screen && bays<brain.census.investment.refineries
+        && raw.income.is_some_and(|rate|rate>0))
         .then(||first_buildable(rules,obs,&rules.build_refinery_types))
         .flatten().filter(|(ty,id)|ready(ty,*id));
     let miner=targets.is_some_and(|t|miners<t.harvesters)
@@ -1099,7 +1155,7 @@ fn build_next<'r>(
     // An MCV that already unfolded by a known ore seam is not yet an
     // operational mining base. A second local unloading bay and a guard
     // factory outrank optional luxuries at the original yard.
-    let frontier = (income.is_none() && !power_short && !emergency && !brain.campaign.economy_resting() && !obs.power_blackout_active()).then(|| super::frontier::needed(
+    let frontier = (income.is_none() && !power_short && !emergency && !obs.power_blackout_active()).then(|| super::frontier::needed(
         rules, obs, &brain.census, &brain.ore_known, budget.free,
     )).flatten().and_then(|(item, anchor)| {
         if !brain.director.permits_build(item)
@@ -1123,13 +1179,11 @@ fn build_next<'r>(
         held.map(|(step, _)| step),
         // The Defense factory is planned separately in the same frame.
         // A busy Defense strip must never hide a ready main construction strip.
-        |item| item != Item::Defense && brain.director.permits_build(item)
+        |item| item!=Item::Defense
+            && !matches!(item,Item::Purifier|Item::IndustrialPlant|Item::CloningVats)
+            && brain.director.permits_build(item)
             && (item!=Item::Shipyard || brain.naval_demand)
             && (emergency || brain.mobilization.admits(item, rules, obs, &brain.census, budget.free))
-            && (!brain.campaign.economy_resting() || matches!(item, Item::Power)
-                || (item == Item::Refinery && brain.census.refineries == 0)
-                || (item == Item::Weapons && count_in(obs,rules,&brain.census,&rules.build_weapons_types)==0)
-                || (item == Item::Barracks && count_in(obs,rules,&brain.census,&rules.build_barracks_types)==0))
             && (!emergency || match item {
                 Item::Refinery => brain.census.refineries == 0,
                 Item::Weapons => count_in(obs, rules, &brain.census, &rules.build_weapons_types) == 0,
@@ -1145,8 +1199,7 @@ fn build_next<'r>(
         let urgent = power_short || brain.census.refineries == 0 || brain.census.harvesters == 0
             || count_in(obs,rules,&brain.census,&rules.build_weapons_types)==0
             || count_in(obs,rules,&brain.census,&rules.build_barracks_types)==0;
-        if urgent || emergency || brain.director.under_attack_now()
-            || brain.campaign.economy_resting() || obs.power_blackout_active() || brain.mobilization.active()
+        if urgent || emergency || brain.director.under_attack_now() || obs.power_blackout_active() || brain.mobilization.active()
             || plan::needs_power_reserve(rules,obs,&brain.census,budget.free)
         {
             regular
@@ -1157,8 +1210,9 @@ fn build_next<'r>(
                     obs.can_build(rules,plan.ty,true)==CanBuild::Yes && obs.has_producer(rules,plan.ty),
                     brain.site_preflight_after.get(&plan.type_id).copied(),tick)
             };
-            let maritime=if brain.census.available_fighters()>=6
-                && brain.census.harvesters>=2 && brain.census.refineries>0
+            let maritime=if (!brain.maritime.contacts.is_empty() || !brain.maritime.unexplained.is_empty()
+                    || brain.census.available_fighters()>=6 && brain.census.harvesters>=2)
+                && brain.census.refineries>0
                 && brain.census.units.iter().all(|u|obs.object_type(rules,u.type_id).is_none_or(|ty|
                     ty.category!=ObjectCategory::Building || ty.factory_type()!=Some(FactoryType::UnitType)
                     || (!ty.naval && !rules.shipyard_types.iter().any(|name|name==&ty.id))))
@@ -1175,7 +1229,6 @@ fn build_next<'r>(
                 .filter(&viable))
                 .or_else(|| proactive_tech_step(brain,rules,obs,budget).filter(&viable))
                 .or_else(|| proactive_strike_step(brain,rules,obs,budget))
-                .or_else(|| foreign_strategic_choice(brain,rules,obs,budget))
                 .or(regular)
         }
     }) else {
@@ -1187,6 +1240,10 @@ fn build_next<'r>(
     if brain.quality_reserve > 0 && !emergency
         && matches!(chosen.item, Item::Radar | Item::Aircraft | Item::Tech)
     { return; }
+    if matches!(chosen.item,Item::Superweapon|Item::SupportSuperweapon)
+        && (!obs.super_weapons()||!strategic_funds(brain,rules,obs,budget,chosen.ty)) {
+        return;
+    }
     // The proactive research answer bypasses next_building_for's power splice.
     // Include the generator in the same bounded funding sequence.
     let mut research_power = false;
@@ -1268,7 +1325,9 @@ fn build_next<'r>(
     //
     // The Defense line is deliberately left out: its repeat is what keeps the
     // tower count up (see below), and that is a separate balance.
-    if ty.category == ObjectCategory::Building && obs.in_production(rules, type_id) {
+    let request=Intent::QueueProduction{type_id};
+    if obs.intent_on_cooldown(&request)||obs.in_production(rules,type_id)
+        ||plan::line_proposed(rules,obs,out,crate::sim::production::category_for_object(ty)){
         return;
     }
     let price = obs.cost_of(rules, ty);
@@ -1320,19 +1379,10 @@ fn build_next<'r>(
             if !brain.director.under_attack_now() => {
             brain.research_bank.hold(tick,type_id,budget.free,price,budget.income)
         }
-        Item::Superweapon if brain.quality_reserve==0
-            && brain.census.available_ground_fighters(rules,obs)>=12
-            && !brain.director.under_attack_now()
-            && !brain.director.recovering_under_fire()
-            && brain.census.harvesters_served()
-            && budget.income.is_some_and(|rate|rate>=1200
-                && i64::from(price)-i64::from(budget.free)<=i64::from(rate)*2) => {
-            brain.research_bank.hold_income(tick,type_id,budget.free,price,budget.income,false)
-        }
-        Item::Superweapon | Item::SupportSuperweapon
-            if brain.quality_reserve==0 && optional_tech_admissible(budget,price,true,None,obs.tick()) => {
-            brain.research_bank.hold(tick,type_id,budget.free,price,budget.income)
-        }
+        Item::Superweapon|Item::SupportSuperweapon
+            if brain.quality_reserve==0 => {
+                brain.research_bank.hold(tick,type_id,budget.free,price,budget.income)
+            }
         _ => 0,
     };
     // The budget, not the wallet: what a line has been promised is spent
@@ -1353,7 +1403,8 @@ fn build_next<'r>(
     // While the harvesters are still short, only what earns or powers waits
     // for nothing else: a radar bought before the second harvester is the
     // money the second harvester needed.
-    if !earns_its_keep(rules, ty) && harvester_reserve(rules, obs, &brain.census) > 0 {
+    if !earns_its_keep(rules,ty)
+        && budget.free.saturating_sub(price)<harvester_reserve(rules,obs,&brain.census) {
         return;
     }
     // Prevent the worst placement deadlock before paying for a building.
@@ -1434,7 +1485,7 @@ fn build_next<'r>(
     if let Some(anchor) = focused {
         brain.outpost_builds.insert(type_id, anchor);
     }
-    out.intent(Intent::QueueProduction { type_id });
+    out.intent(request);
 }
 
 /// Ask the independent Defense factory after the normal construction strip.
@@ -1506,6 +1557,12 @@ fn queue_defense_in_parallel(
     brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
     budget: &Budget, out: &mut Outbox,
 ) {
+    // A busy strip or an existing same-frame proposal cannot consume
+    // another defence decision. Check before scanning enemies or Rules.
+    if brain.census.line(ProductionCategory::Defense).busy()
+        ||obs.power_blackout_active()
+        ||plan::line_proposed(rules,obs,out,ProductionCategory::Defense)
+    {return;}
     // An approaching aircraft is a base survival problem, even while the
     // long-term director saves for a lab. A free native Defense strip can
     // answer it without cancelling the Building strip. Never spend the last
@@ -1524,11 +1581,7 @@ fn queue_defense_in_parallel(
             ty.category == ObjectCategory::Building && !ty.construction_yard
                 && armament(rules, ty).anti_ground)).count();
     let urgent_air = approaching_air > 0 && aa < if approaching_air >= 2 { 2 } else { 1 };
-    let has_ground = brain.census.units.iter().any(|unit| {
-        obs.object_type(rules, unit.type_id).is_some_and(|ty|
-            ty.category == ObjectCategory::Building
-                && !ty.construction_yard && armament(rules, ty).anti_ground)
-    });
+    let has_ground=ground_towers>0;
     let psychic_near = obs.visible_enemy_entities().any(|enemy| {
         obs.entity_type(rules, enemy.entity_id).is_some_and(|ty|
             super::tactics::mind_control_reach(rules, ty).is_some())
@@ -1555,24 +1608,13 @@ fn queue_defense_in_parallel(
     let urgent_ground = psychic_near && !has_ground;
     let asset_income=budget.free>=3000 && obs.own_entities().any(|o|
         obs.object_type(rules,o.type_id).is_some_and(|ty|ty.produce_cash_amount>0));
-    if brain.census.line(ProductionCategory::Defense).busy()
-        || (brain.census.refineries==0 || brain.census.harvesters==0) && !asset_income
-        || obs.power_blackout_active()
+    if (brain.census.refineries==0 || brain.census.harvesters==0) && !asset_income
         || (brain.director.emergency_spending(obs) && !urgent_air && !urgent_ground)
         || (!urgent_air && !urgent_ground && !baseline_air && !baseline_ground
             && !brain.director.permits_build(Item::Defense)
             && !asset_income && budget.free<4000)
         || plan::power_short(rules, obs, &brain.census)
     { return; }
-    let already_queued = out.intents.iter().any(|intent| {
-        if let Intent::QueueProduction { type_id } = intent {
-            return obs.object_type(rules, *type_id).is_some_and(|ty|
-                crate::sim::production::category_for_object(ty)
-                    == ProductionCategory::Defense);
-        }
-        false
-    });
-    if already_queued { return; }
     // The outpost planner may need a *local* defense even while the normal
     // Building strip is busy with a refinery. Do not require the idle Building
     // strip for a remote defense that the separate native Defense strip owns.
@@ -1592,9 +1634,16 @@ fn queue_defense_in_parallel(
         asset_defense_site(brain,rules,obs,budget.free
             .saturating_sub(brain.yard_reserve).saturating_sub(brain.quality_reserve))
     }else{None};
-    let asset_id=asset.as_ref().map(|(_,_,id)|*id);
-    let focused=if urgent_air || urgent_ground || baseline_air || baseline_ground {None}
-        else {asset.as_ref().map(|(_,anchor,_)|*anchor)
+    let fortification=if !urgent_air&&!urgent_ground&&!baseline_air&&!baseline_ground
+        &&obs.tick()%30==0 {
+        super::fortifications::construction_need(brain,rules,obs,
+            budget.free.saturating_sub(brain.yard_reserve).saturating_sub(brain.quality_reserve))
+    }else{None};
+    let asset_id=fortification.as_ref().map(|(_,_,_,id)|*id)
+        .or_else(||asset.as_ref().map(|(_,_,id)|*id));
+    let focused=if urgent_air||urgent_ground||baseline_air||baseline_ground{None}
+        else{fortification.as_ref().map(|(_,_,site,_)|*site)
+            .or_else(||asset.as_ref().map(|(_,anchor,_)|*anchor))
             .or_else(||frontier.as_ref().map(|(_,anchor)|*anchor))};
     let specialized = if urgent_air {
         specialized_defense(rules, obs, true)
@@ -1608,14 +1657,20 @@ fn queue_defense_in_parallel(
     let emergency = specialized.map(|(ty, type_id)| plan::Chosen {
         step: None, item: Item::Defense, ty, type_id,
     });
-    let Some(chosen) = emergency.or_else(||asset.map(|(plan,_,_)|plan))
-        .or_else(|| frontier.map(|(plan, _)| plan)).or_else(||
+    let Some(chosen)=emergency.or_else(||fortification.map(|(ty,type_id,_,_)|plan::Chosen{
+            step:None,item:Item::Defense,ty,type_id}))
+        .or_else(||asset.map(|(plan,_,_)|plan))
+        .or_else(||frontier.map(|(plan,_)|plan)).or_else(||
         plan::answer_where(rules, obs, &brain.census, budget, None,
             |item| item == Item::Defense)
     ) else { return; };
-    if plan::consumer_breaks_reserve(rules, obs, &brain.census, chosen.ty.power)
-        || obs.in_production(rules, chosen.type_id)
-    { return; }
+    let request=Intent::QueueProduction{type_id:chosen.type_id};
+    let extra_draw=plan::proposed_power_draw(rules,obs,out);
+    if plan::consumer_breaks_reserve(rules,obs,&brain.census,
+        chosen.ty.power.min(0).saturating_sub(extra_draw))
+        ||obs.in_production(rules,chosen.type_id)||obs.intent_on_cooldown(&request)
+        ||obs.can_build(rules,chosen.ty,true)!=CanBuild::Yes||!obs.has_producer(rules,chosen.ty)
+    {return;}
     let committed = plan::proposed_cost(rules,obs,out);
     let price = obs.cost_of(rules, chosen.ty).max(0);
     // A speculative tower must not consume the first vehicle budget.
@@ -1627,17 +1682,17 @@ fn queue_defense_in_parallel(
     } else { 0 };
     let bank = if urgent_air || urgent_ground || brain.director.under_attack_now() { 0 }
         else { brain.yard_reserve.saturating_add(brain.quality_reserve) };
-    if !urgent_air && !urgent_ground && !brain.director.under_attack_now()
-        && brain.campaign.economy_resting() { return; }
     if !two_strip_budget_admits(budget.free.saturating_sub(bank)
         .saturating_sub(opening_reserve), committed, price) {
         return;
     }
     // A second queue can only help if its finished building also has a site.
     // Never buy an endless backlog of towers without land for them.
-    if Placement::new(obs, rules).cell_for(chosen.type_id, 0).is_none() {
-        return;
-    }
+    let tactical=chosen.ty.bunker||chosen.ty.can_be_occupied;
+    let legal=if tactical&&asset_id.is_some(){
+        focused.is_some_and(|plot|obs.placement_admits(rules,chosen.ty,plot.0,plot.1))
+    }else{Placement::new(obs,rules).cell_for(chosen.type_id,0).is_some()};
+    if !legal{return;}
     if let Some(anchor) = focused {
         brain.outpost_builds.insert(chosen.type_id, anchor);
     }
@@ -1646,7 +1701,7 @@ fn queue_defense_in_parallel(
         log::info!("auto play: v66_asset_defense tick={} asset={id} type={} anchor={focused:?}",
             obs.tick(),chosen.ty.id);
     }
-    out.intent(Intent::QueueProduction { type_id: chosen.type_id });
+    out.intent(request);
 }
 
 /// Choose the *actual* AA/ground weapon rather than asking the default tower
@@ -1686,7 +1741,7 @@ fn queue_safe_walls(
     budget: &Budget, out: &mut Outbox,
 ) {
     if brain.census.refineries < 1 || brain.census.harvesters < 1
-        || brain.mobilization.active() || brain.campaign.economy_resting()
+        || brain.mobilization.active()
         || obs.tick() < brain.wall_order_after
         || brain.director.emergency_spending(obs)
         || obs.power_blackout_active() || plan::power_short(rules, obs, &brain.census)
@@ -1697,8 +1752,12 @@ fn queue_safe_walls(
             if obs.object_type(rules, *type_id).is_some_and(|ty|
                 crate::sim::production::category_for_object(ty) == ProductionCategory::Defense)))
     { return; }
-    let (_, total) = armed_defenses(rules, obs, &brain.census);
-    if total < 2 { return; }
+    let (_,total)=armed_defenses(rules,obs,&brain.census);
+    if total<2{return;}
+    let infiltration_risk=obs.visible_enemy_entities().any(|e|
+        obs.object_type(rules,e.type_id).is_some_and(|ty|ty.engineer||ty.agent||ty.c4)
+        &&brain.census.home_cells.iter().any(|at|super::advance::cell_distance(*at,e.cell)<=24));
+    if !infiltration_risk{return;}
     let Some(segment) = super::walls::next_segment(brain, rules, obs) else { return; };
     if obs.in_production(rules, segment.type_id)
         || !obs.object_type(rules, segment.type_id).is_some_and(|ty|
@@ -1714,7 +1773,9 @@ fn queue_safe_walls(
     if obs.has_pending_production_commands() {
         return;
     }
-    out.intent(Intent::QueueProduction { type_id: segment.type_id });
+    let request=Intent::QueueProduction{type_id:segment.type_id};
+    if obs.intent_on_cooldown(&request){return;}
+    out.intent(request);
     brain.wall_build = Some(WallBuild {
         type_id: segment.type_id, entity_id: None, ready_since: None, release_requested_at: None,
     });
@@ -1751,9 +1812,8 @@ fn invest_second_base(brain:&mut AssistBrain,rules:&RuleSet,
     let interrupt=|brain:&mut AssistBrain|{brain.expansion_bank.interrupt(now);false};
     if brain.director.emergency_spending(obs) || obs.power_blackout_active()
         || brain.mobilization.active() || brain.director.under_attack_now()
-        || brain.director.recovering_income() || brain.director.rebuilding_force()
-        || brain.quality_reserve>0 || brain.research_bank.active(now).is_some()
-        || brain.campaign.preparation().is_some()
+        || brain.director.recovering_income() || brain.director.recovering_under_fire()
+        || brain.quality_reserve>0
         || count_in(obs,rules,&brain.census,&rules.build_power_types)==0
         || count_in(obs,rules,&brain.census,&rules.build_barracks_types)==0
         || count_in(obs,rules,&brain.census,&rules.build_weapons_types)==0
@@ -1778,6 +1838,7 @@ fn invest_second_base(brain:&mut AssistBrain,rules:&RuleSet,
                 build_next(brain,rules,obs,&free,out,Some(plan::Chosen{
                     step:None,item:Item::Support,ty,type_id:id}));
                 if plan::line_proposed(rules,obs,out,ProductionCategory::Building) {
+                    brain.research_bank.interrupt(now);
                     log::info!("auto play: v64_expansion_prerequisite tick={now} type={}",ty.id);
                     return true;
                 }
@@ -1787,12 +1848,10 @@ fn invest_second_base(brain:&mut AssistBrain,rules:&RuleSet,
     };
     let price=obs.cost_of(rules,ty).max(1);
     let needed=price.saturating_add(800);
-    if obs.in_production(rules,id)
-        || brain.census.line(ProductionCategory::Vehicle).busy()
-        || plan::line_proposed(rules,obs,out,ProductionCategory::Vehicle) {
-        return interrupt(brain);
-    }
-    if free.free<needed/3 || !super::economy::can_save_for(free.free,needed,free.income) {
+    if obs.in_production(rules,id){brain.expansion_bank.clear();return false;}
+    let waiting=brain.census.line(ProductionCategory::Vehicle).busy()
+        ||plan::line_proposed(rules,obs,out,ProductionCategory::Vehicle);
+    if !super::economy::can_save_for(free.free,needed,free.income) {
         return interrupt(brain);
     }
     // Both a purchase and a saving decision must have a legal reachable
@@ -1800,10 +1859,11 @@ fn invest_second_base(brain:&mut AssistBrain,rules:&RuleSet,
     if !super::expand::wants_a_maker(brain,rules,obs,&Budget {
         free:needed.max(super::expand::expansion_price(rules,obs)),..free
     }) {return interrupt(brain);}
-    if free.free>=needed {
+    if free.free>=needed&&!waiting {
         let mut funds=free;
         if super::composition::queue_unit(rules,obs,&mut funds,out,Some((ty,id))) {
             brain.expansion_bank.clear();
+            brain.research_bank.interrupt(now);
             brain.yard_reserve=800;
             log::info!("auto play: v64_expansion_purchase tick={now} type={} price={price} site={:?}",
                 ty.id,brain.expansion_probe);
@@ -1811,7 +1871,7 @@ fn invest_second_base(brain:&mut AssistBrain,rules:&RuleSet,
         }
         return interrupt(brain);
     }
-    let hold=brain.expansion_bank.hold(now,id,free.free,needed,free.income);
+    let hold=brain.expansion_bank.hold_income(now,id,free.free,needed,free.income,waiting);
     if hold==0 {return false;}
     brain.yard_reserve=hold;
     brain.research_bank.interrupt(now);
@@ -1903,67 +1963,43 @@ fn proactive_vision_step<'r>(brain:&AssistBrain,rules:&'r RuleSet,
 /// foreign tree. This is a surplus purchase, not a new technology bank.
 /// In stock rules all three sides' strategic structures list all Owners;
 /// their direct yard prerequisite, not Owner= alone, identifies the tree.
-fn foreign_strategic_choice<'r>(brain:&AssistBrain,rules:&'r RuleSet,
-    obs:&Observation<'_>,budget:&Budget)->Option<plan::Chosen<'r>> {
-    if !obs.super_weapons() || brain.director.under_attack_now()
-        || brain.director.recovering_income() || brain.director.recovering_under_fire()
-        || brain.director.rebuilding_force() || brain.mobilization.active()
-        || brain.campaign.economy_resting() || obs.power_blackout_active()
-        || brain.census.refineries<2 || brain.census.harvesters<2
-        || !brain.census.harvesters_served()
-        || super::composition::healthy_ground_hulls(brain,rules,obs)<3
-        || brain.census.available_ground_fighters(rules,obs)<12
-        || brain.research_bank.active(obs.tick()).is_some()
-        || !obs.own_entities().any(|e|obs.object_type(rules,e.type_id)
-            .is_some_and(|ty|foreign_yard(rules,obs,ty))) {return None;}
-    let free=budget.free.saturating_sub(brain.quality_reserve);
-    all_class_types(rules,obs,ObjectCategory::Building).filter_map(|(ty,id)|{
-        let item=if damages_a_base(rules,ty){Item::Superweapon}else{Item::SupportSuperweapon};
-        let price=obs.cost_of(rules,ty);
-        if !strategic_facility(rules,ty) || !foreign_tech_for_yard(rules,ty,obs)
-            || !brain.director.permits_build(item)
-            || count_building_type(rules,obs,|own|own.id==ty.id)>0
-            || obs.in_production(rules,id) || obs.can_build(rules,ty,true)!=CanBuild::Yes
-            || !obs.has_producer(rules,ty) || price<=0 || free<price.saturating_add(700)
-            || plan::power_deficit(rules,obs,&brain.census,ty.power.min(0))>0
-            || brain.site_preflight_after.get(&id).is_some_and(|end|obs.tick()<*end)
-        {return None;}
-        Some((ty,id,item,price))
-    }).min_by_key(|(ty,id,_,price)|(!damages_a_base(rules,ty),*price,*id))
-        .map(|(ty,type_id,item,_)|plan::Chosen{step:None,item,ty,type_id})
+fn strategic_funds(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    budget:&Budget,ty:&ObjectType)->bool {
+    // Native power shortage is part of the same investment, not a veto
+    // that prevents the candidate from ever reaching the generator splice.
+    let mut price=obs.cost_of(rules,ty);
+    if price<=0{return false;}
+    if plan::power_deficit(rules,obs,&brain.census,ty.power.min(0))>0 {
+        let Some((plant,_))=emergency_generator(rules,obs) else{return false;};
+        if obs.can_build(rules,plant,true)!=CanBuild::Yes||!obs.has_producer(rules,plant){return false;}
+        price=price.saturating_add(obs.cost_of(rules,plant).max(0));
+    }
+    let miner=harvester_reserve(rules,obs,&brain.census);
+    let free=budget.free.saturating_sub(brain.quality_reserve).saturating_sub(miner);
+    optional_tech_admissible(&Budget{free,..*budget},price,true,None,obs.tick())
 }
 
 fn proactive_strike_step<'r>(brain:&AssistBrain,rules:&'r RuleSet,
     obs:&Observation<'_>,budget:&Budget)->Option<plan::Chosen<'r>> {
-    if !obs.super_weapons() || brain.director.under_attack_now()
-        || brain.director.recovering_income() || brain.director.recovering_under_fire()
-        || brain.mobilization.active() || brain.campaign.economy_resting()
-        || brain.census.yards==0 || brain.census.refineries==0
-        || brain.census.harvesters==0 || !brain.census.harvesters_served()
-        || brain.census.available_fighters()<8
-        || super::composition::healthy_ground_hulls(brain,rules,obs)<3
+    if !obs.super_weapons()||brain.director.under_attack_now()
+        ||brain.director.recovering_income()||brain.director.recovering_under_fire()
+        ||brain.mobilization.active()
+        ||obs.power_blackout_active()||brain.census.yards==0
+        ||brain.census.refineries==0||brain.census.harvesters==0
     {return None;}
-    let first=!obs.own_entities().any(|u|obs.object_type(rules,u.type_id)
-        .is_some_and(|ty|damages_a_base(rules,ty)));
-    let item=if first {Item::Superweapon}else{Item::SupportSuperweapon};
-    if !brain.director.permits_build(item) {return None;}
-    if !first && (count_strategic_facilities(rules,obs)>=2
-        || brain.census.refineries<2 || brain.census.harvesters<2
-        || brain.census.available_fighters()<12) {return None;}
-    let free=budget.free.saturating_sub(brain.quality_reserve);
-    all_class_types(rules,obs,ObjectCategory::Building)
-        .filter(|(ty,id)|{
-            (if first {damages_a_base(rules,ty)}else{strategic_facility(rules,ty)})
-            && count_building_type(rules,obs,|own|own.id==ty.id)==0
-            && obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty)
-            && obs.cost_of(rules,ty)>0
-            && !brain.site_preflight_after.get(id).is_some_and(|end|obs.tick()<*end)
-            && (free>=obs.cost_of(rules,ty) || (first && brain.quality_reserve==0
-                && super::economy::can_save_for(free,obs.cost_of(rules,ty),budget.income)))
-        })
-        .min_by_key(|(ty,id)| (brain.research_bank.active(obs.tick())!=Some(*id),
-            !damages_a_base(rules,ty),obs.cost_of(rules,ty),*id))
-        .map(|(ty,type_id)|plan::Chosen{step:None,item,ty,type_id})
+    let held=brain.research_bank.active(obs.tick());
+    let owned=provided_strategic_powers(rules,obs);
+    strategic_candidates(rules,obs,&owned)
+        .filter(|(ty,id,_)| !obs.in_production(rules,*id)
+            && brain.site_preflight_after.get(id).is_none_or(|end|obs.tick()>=*end)
+            && strategic_funds(brain,rules,obs,budget,ty))
+        .filter_map(|(ty,id,missing)| {
+            let item=if damages_a_base(rules,ty){Item::Superweapon}else{Item::SupportSuperweapon};
+            brain.director.permits_build(item).then_some((ty,id,missing,item))
+        }).min_by_key(|(ty,id,missing,_)|
+            (held!=Some(*id),!damages_a_base(rules,ty),std::cmp::Reverse(*missing),
+                obs.cost_of(rules,ty),*id))
+        .map(|(ty,type_id,_,item)|plan::Chosen{step:None,item,ty,type_id})
 }
 
 /// The structure to start now.
@@ -2125,7 +2161,8 @@ fn next_building_for<'r>(
     // `Power=` is the type's net contribution: negative is what it draws, and
     // the plant that would feed it is counted at the output it will have. The
     // lab's own `-100` is a plant the base needs before it starts the lab.
-    if plan::power_deficit(rules, obs, census, chosen.ty.power.min(0)) > 0 {
+    if !matches!(chosen.item,Item::Superweapon|Item::SupportSuperweapon)
+        && plan::power_deficit(rules,obs,census,chosen.ty.power.min(0))>0 {
         if let Some((ty, type_id)) = first_buildable(rules, obs, &rules.build_power_types) {
             return Some(plan::Chosen {
                 step: None,
@@ -2253,36 +2290,9 @@ fn foreign_tech_building<'r>(
 ) -> Option<plan::Chosen<'r>> {
     let native_yard=obs.own_entities().any(|own|
         obs.object_type(rules,own.type_id).is_some_and(|ty|
-            ty.build_const_eligible() && !foreign_yard(rules,obs,ty)));
-    if native_yard && (census.refineries==0 || census.harvesters==0
-        || census.available_fighters()<5
-        || (budget.free<1200 && budget.income.is_none_or(|rate|rate<900))) {
-        return None;
-    }
-    // A surviving foreign yard is our primary tree, not a second luxury
-    // tree. When the native yard is gone, the ordinary emergency permissions
-    // and the actual legal building price protect income, not a 6000 floor.
-    // Never finance another technology tree while the home economy is
-    // collapsing. In early games build the starting tech first, except when
-    // the wallet is already large enough to develop both in parallel.
-    let native_lab = obs.own_entities().any(|owned| {
-        let Some(ty) = obs.object_type(rules, owned.type_id) else { return false; };
-        rules.build_tech_types.iter().any(|name| *name == ty.id)
-            && !foreign_tech_for_yard(rules, ty, obs)
-    });
-    // Once the home economy has two independent mining lines, a captured
-    // yard can start its own cheap power/barracks chain before our first lab.
-    // Requiring 6000 credits unconditionally kept the foreign tech line
-    // dormant in ordinary 10K matches, even with an already captured yard.
-    let established_mining = census.refineries >= 2 && census.harvesters >= 2
-        && budget.income.is_none_or(|income| income >= 500);
-    // Once V37 confirms ownership of a *foreign* yard, temporarily finance
-    // its first legal power/barracks/factory chain before surplus riflemen.
-    // The original income/harvester floor still applies, and this is never a
-    // bypass of native CanBuild or prerequisites.
-    let startup_reserve=if established_mining || freshly_acquired {1800}else{3500};
-    if native_yard && !native_lab && budget.free<startup_reserve
-        && budget.income.is_none_or(|rate|rate<1200) {return None;}
+            ty.build_const_eligible()&&!foreign_yard(rules,obs,ty)));
+    if native_yard&&(census.refineries==0||census.harvesters==0){return None;}
+    let _=freshly_acquired;
     let yards: Vec<_> = obs.own_entities().filter_map(|owned| {
         let yard = obs.object_type(rules, owned.type_id)?;
         if !foreign_yard(rules, obs, yard) { return None; }
@@ -2316,7 +2326,7 @@ fn foreign_tech_building<'r>(
                 }
                 if obs.can_build(rules,ty,true)!=CanBuild::Yes || !obs.has_producer(rules,ty)
                     || obs.in_production(rules,id)
-                    || !super::economy::can_save_for(budget.free,obs.cost_of(rules,ty),budget.income)
+                    || !optional_tech_admissible(budget,obs.cost_of(rules,ty),true,None,obs.tick())
                 {continue;}
                 // With the last yard of another side, start a genuinely
                 // affordable prerequisite now, or let the ordinary budget
@@ -2839,9 +2849,7 @@ pub(super) fn tech_building<'r>(
 /// to.
 pub(super) fn grants_a_strike(rules: &RuleSet, ty: &ObjectType) -> bool {
     ty.nuke_silo
-        || [ty.super_weapon.as_deref(), ty.super_weapon2.as_deref()]
-            .into_iter()
-            .flatten()
+        || crate::sim::superweapon::type_super_weapons(ty)
             .filter_map(|name| rules.super_weapon(name))
             .any(|power| {
                 // The offensive ones. Iron Curtain and Force Shield are left
@@ -2863,61 +2871,89 @@ pub(super) fn grants_a_strike(rules: &RuleSet, ty: &ObjectType) -> bool {
 /// The building that would put a strike in the sidebar, when one may be built
 /// now. None before the tree is open, which is the same answer the sidebar
 /// gives.
+/// Strategic abilities that this controller can actually use. Additional
+/// Ares definitions follow the native type iterator, not a second name list.
+fn strategic_kind(kind:SuperWeaponKind)->bool {
+    matches!(kind,SuperWeaponKind::MultiMissile|SuperWeaponKind::LightningStorm
+        |SuperWeaponKind::ChronoSphere|SuperWeaponKind::PsychicDominator
+        |SuperWeaponKind::GeneticConverter|SuperWeaponKind::IronCurtain)
+}
+
+fn strategic_power_ids(rules:&RuleSet,obs:&Observation<'_>,ty:&ObjectType)
+    ->BTreeSet<InternedId>
+{
+    crate::sim::superweapon::type_super_weapons(ty).filter_map(|name|{
+        let sw=rules.super_weapon(name)?;
+        if !strategic_kind(sw.kind){return None;}
+        // For stock rules a provider can satisfy its own auxiliary building
+        // requirement. Extended availability remains conservatively native.
+        let self_aux=!rules.ares_form()&&!cfg!(feature="phobos")
+            &&sw.aux_building.as_ref().is_some_and(|aux|aux.eq_ignore_ascii_case(&ty.id));
+        if !self_aux&&!obs.strategic_power_available(rules,name){return None;}
+        obs.type_id(name)
+    }).collect()
+}
+
+fn provided_strategic_powers(rules:&RuleSet,obs:&Observation<'_>)->BTreeSet<InternedId> {
+    let mut types:BTreeSet<_>=obs.own_entities().filter(|e|e.health>0)
+        .filter(|e|obs.object_type(rules,e.type_id).is_some_and(|ty|ty.category==ObjectCategory::Building))
+        .map(|e|e.type_id).collect();
+    types.extend(obs.ready_buildings().map(|e|e.type_id));
+    types.into_iter().filter_map(|id|obs.object_type(rules,id))
+        .flat_map(|ty|strategic_power_ids(rules,obs,ty)).collect()
+}
+
+fn missing_powers(owned:&BTreeSet<InternedId>,provided:&BTreeSet<InternedId>)->usize {
+    provided.difference(owned).count()
+}
+
+fn strategic_candidates<'r>(
+    rules:&'r RuleSet,obs:&Observation<'_>,owned:&BTreeSet<InternedId>,
+)->std::vec::IntoIter<(&'r ObjectType,InternedId,usize)> {
+    if !obs.super_weapons(){return Vec::new().into_iter();}
+    let owned_types:BTreeSet<_>=obs.own_entities().filter(|e|e.health>0).map(|e|e.type_id).collect();
+    all_class_types(rules,obs,ObjectCategory::Building).filter_map(move |(ty,id)|{
+        if owned_types.contains(&id)||!strategic_facility(rules,ty){return None;}
+        let missing=missing_powers(owned,&strategic_power_ids(rules,obs,ty));
+        if missing==0||obs.can_build(rules,ty,true)!=CanBuild::Yes
+            ||!obs.has_producer(rules,ty)||obs.in_production(rules,id)
+            ||obs.cost_of(rules,ty)<=0{return None;}
+        (missing>0).then_some((ty,id,missing))
+    }).collect::<Vec<_>>().into_iter()
+}
+
 pub(super) fn superweapon_building<'r>(
-    rules: &'r RuleSet,
-    obs: &Observation<'_>,
-) -> Option<(&'r ObjectType, InternedId)> {
-    // The one that takes a base apart first. A Chronosphere is a strike by
-    // the rules' classification and a teleport by its kind: it moves an army
-    // and kills nothing, and it was the plot the house bought first because
-    // it comes first in the array. A storm or a missile is what a plot is
-    // bought for.
-    if !obs.super_weapons() {return None;}
-    all_class_types(rules, obs, ObjectCategory::Building)
-        .filter(|(ty, _)| grants_a_strike(rules, ty)
-            && count_building_type(rules,obs,|own|own.id==ty.id)==0
-            && obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty))
-        .min_by_key(|(ty, id)| (u8::from(!damages_a_base(rules, ty)), *id))
+    rules:&'r RuleSet,obs:&Observation<'_>,
+)->Option<(&'r ObjectType,InternedId)> {
+    let owned=provided_strategic_powers(rules,obs);
+    strategic_candidates(rules,obs,&owned).filter(|(ty,_,_)|grants_a_strike(rules,ty))
+        .min_by_key(|(ty,id,missing)|(!damages_a_base(rules,ty),std::cmp::Reverse(*missing),*id))
+        .map(|(ty,id,_)|(ty,id))
 }
 
-/// The second strategic facility is not the first one's duplicate. Allied
-/// Weather Control must not crowd out Chronosphere, the Soviet missile must
-/// not crowd out Iron Curtain, and Yuri's Dominator must not crowd out the
-/// Genetic Mutator. Follow actual SuperWeapon= relationships, not INI names.
-fn strategic_facility(rules: &RuleSet, ty: &ObjectType) -> bool {
-    grants_a_strike(rules, ty) || [ty.super_weapon.as_deref(), ty.super_weapon2.as_deref()]
-        .into_iter().flatten().filter_map(|name| rules.super_weapon(name))
-        .any(|power| power.kind == SuperWeaponKind::IronCurtain)
+fn strategic_facility(rules:&RuleSet,ty:&ObjectType)->bool {
+    grants_a_strike(rules,ty)||crate::sim::superweapon::type_super_weapons(ty)
+        .filter_map(|name|rules.super_weapon(name)).any(|sw|strategic_kind(sw.kind))
 }
 
-pub(super) fn count_strategic_facilities(rules: &RuleSet, obs: &Observation<'_>) -> usize {
-    count_building_type(rules, obs, |ty| strategic_facility(rules, ty))
+pub(super) fn count_strategic_facilities(rules:&RuleSet,obs:&Observation<'_>)->usize {
+    count_building_type(rules,obs,|ty|strategic_facility(rules,ty))
 }
 
 pub(super) fn additional_superweapon_building<'r>(
-    rules: &'r RuleSet, obs: &Observation<'_>,
-) -> Option<(&'r ObjectType, InternedId)> {
-    if !obs.super_weapons() {return None;}
-    all_class_types(rules, obs, ObjectCategory::Building)
-        .filter(|(ty, _)| strategic_facility(rules, ty)
-            && obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty))
-        .filter(|(ty, _)| count_building_type(rules, obs, |own| own.id == ty.id) == 0)
-        .min_by_key(|(ty, id)| (
-            u8::from(!ty.super_weapon.as_deref().into_iter()
-                .chain(ty.super_weapon2.as_deref())
-                .filter_map(|name| rules.super_weapon(name))
-                .any(|sw| matches!(sw.kind,
-                    SuperWeaponKind::IronCurtain | SuperWeaponKind::ChronoSphere
-                        | SuperWeaponKind::GeneticConverter))), *id))
+    rules:&'r RuleSet,obs:&Observation<'_>,
+)->Option<(&'r ObjectType,InternedId)> {
+    let owned=provided_strategic_powers(rules,obs);
+    strategic_candidates(rules,obs,&owned)
+        .min_by_key(|(ty,id,missing)|(!damages_a_base(rules,ty),std::cmp::Reverse(*missing),*id))
+        .map(|(ty,id,_)|(ty,id))
 }
 
 /// Whether a strike building's power takes hit points off a base rather than
 /// moving the house's own army: a storm, a missile, a dominator.
 fn damages_a_base(rules: &RuleSet, ty: &ObjectType) -> bool {
     ty.nuke_silo
-        || [ty.super_weapon.as_deref(), ty.super_weapon2.as_deref()]
-            .into_iter()
-            .flatten()
+        || crate::sim::superweapon::type_super_weapons(ty)
             .filter_map(|name| rules.super_weapon(name))
             .any(|power| {
                 matches!(
@@ -3972,4 +4008,15 @@ fn v84_capital_uses_a_bounded_positive_return() {
     assert!(capital_projection_worth(1250,2500));
     assert!(capital_projection_worth(2500,2500));
     assert!(!capital_projection_worth(1,0));
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn u12_portfolio_tracks_distinct_missing_powers() {
+    let a=InternedId::from_index(1);
+    let b=InternedId::from_index(2);
+    let c=InternedId::from_index(3);
+    let owned=BTreeSet::from([a,b]);
+    assert_eq!(missing_powers(&owned,&BTreeSet::from([a,b])),0);
+    assert_eq!(missing_powers(&owned,&BTreeSet::from([b,c])),1);
 }

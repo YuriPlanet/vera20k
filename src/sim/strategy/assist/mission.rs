@@ -110,8 +110,21 @@ fn u1_native_motion_not_short_intent_term_ends_the_step() {
 /// The owner, rather than this helper, chooses the next strategic goal.
 pub(super) fn owner_ready(brain:&mut AssistBrain,obs:&Observation<'_>,
     actor:u64,cell:(u16,u16))->bool {
+    owner_ready_for(brain,obs,actor,cell,None)
+}
+
+/// Same tactical settlement, but the named specialist may resume its own
+/// ledger entry. This does not allow a different owner to bypass it.
+pub(super) fn counter_ready(brain:&mut AssistBrain,obs:&Observation<'_>,
+    actor:u64,cell:(u16,u16))->bool {
+    owner_ready_for(brain,obs,actor,cell,Some(super::tasks::JobKind::Counter))
+}
+
+fn owner_ready_for(brain:&mut AssistBrain,obs:&Observation<'_>,actor:u64,cell:(u16,u16),
+    owner:Option<super::tasks::JobKind>)->bool {
     let now=obs.tick();
-    if brain.tracked.held(now,actor) || brain.tracked.tasks.get(actor).is_some()
+    if brain.tracked.held(now,actor)
+        ||brain.tracked.tasks.get(actor).is_some_and(|j|Some(j.kind)!=owner)
         || brain.tracked.live_intent(now,actor).is_some_and(|(kind,_)|
             kind.temporary() || matches!(kind,
                 TrackedKind::Capture|TrackedKind::Enter|TrackedKind::Deploy))
@@ -136,14 +149,17 @@ fn valid_goal(
 ) -> bool {
     use super::orders;
     match goal {
-        Goal::Attack { target } => obs.health(target).is_some()
+        Goal::Attack { target } => obs.visible_enemy_contains(target)
+            &&obs.health(target).is_some()
             && orders::admits(rules, obs, actor, &goal),
-        Goal::Capture { target } => obs.health(target).is_some()
+        Goal::Capture { target } => obs.observed_object_cell(target).is_some()
+            &&obs.health(target).is_some()
             && !brain.tracked.claimed_by_other(
                 obs.tick(), TrackedKind::Capture, target, actor,
             )
             && orders::admits(rules, obs, actor, &goal),
-        Goal::Enter { target } => obs.health(target).is_some()
+        Goal::Enter { target } => obs.observed_object_cell(target).is_some()
+            &&obs.health(target).is_some()
             && orders::admits(rules, obs, actor, &goal),
         Goal::Grind { target } => obs.controlled_by_own_controller(actor)
             && obs.can_enter_grinder(rules, actor, target),
@@ -185,7 +201,16 @@ pub(super) fn resume(
             break;
         }
         let actor = unit.entity_id;
-        if super::advance::ordinary::member(brain,actor) {continue;}
+        if super::super_ops::owns_strike_actor(brain,actor)
+            ||brain.safety.specialist_returning(actor)
+            ||brain.specialist_waypoints.contains_key(&actor)
+            ||brain.recon.sweeping(actor)||brain.maritime.tasks.contains_key(&actor)
+            ||brain.asset_guards.contains_key(&actor)||brain.outpost_guards.contains_key(&actor)
+            ||brain.specialist_shuttles.contains_key(&actor)
+            ||brain.specialist_shuttles.values().any(|t|t.has_passenger(actor))
+            ||super::advance::ordinary::member(brain,actor)
+            ||brain.tracked.tasks.active(actor,super::tasks::JobKind::Counter)
+            ||brain.tracked.tasks.active(actor,super::tasks::JobKind::Disarm){continue;}
         // The miner owner resumes its own expedition, not a stale Move
         // or Harvest from this legacy strategic restore pass.
         if super::orders::ore_truck(rules,obs,&unit) {continue;}

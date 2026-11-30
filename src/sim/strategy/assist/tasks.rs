@@ -30,8 +30,12 @@ pub(super) fn crate_trip_frames(from:(u16,u16),to:(u16,u16))->u64 {
 pub(super) enum JobKind {
     Crate,
     Engineer,
+    Bridge,
+    Disarm,
     Spy,
     Garrison,
+    Bunker,
+    Counter,
     Yard,
     Recycle,
 }
@@ -56,6 +60,7 @@ pub(super) struct Job {
     pub refusals: u8,
     pub expected_building: Option<InternedId>,
     crate_until:Option<u64>,
+    target_hp:Option<i32>,
 }
 
 impl Job {
@@ -67,10 +72,13 @@ impl Job {
         if cell==self.last_cell {return false;}
         // A crate's last_cell is the closest reached cell. Oscillation is
         // not progress; a detour may use the existing no-progress allowance.
-        if self.kind==JobKind::Crate && !self.cell.is_some_and(|at|
-            squared_distance(cell,at)<squared_distance(self.last_cell,at)) {return false;}
+        if matches!(self.kind,JobKind::Crate|JobKind::Engineer|JobKind::Bridge|JobKind::Disarm|JobKind::Spy
+            |JobKind::Garrison|JobKind::Bunker|JobKind::Counter|JobKind::Yard|JobKind::Recycle)
+            && !self.cell.is_some_and(|at|
+                squared_distance(cell,at)<squared_distance(self.last_cell,at)){return false;}
         self.last_cell=cell;
         self.last_progress=now;
+        self.refusals=0;
         self.phase=Phase::Traveling;
         true
     }
@@ -81,18 +89,29 @@ impl Job {
         let no_progress = now.saturating_sub(self.last_progress);
         match self.kind {
             JobKind::Crate => no_progress>=240 || self.crate_until.is_none_or(|until|now>=until),
-            JobKind::Garrison => no_progress >= 480,
-            JobKind::Engineer | JobKind::Spy => no_progress >= 450
-                || now.saturating_sub(self.assigned_at)>=3600,
+            JobKind::Garrison|JobKind::Bunker => no_progress>=480,
+            JobKind::Engineer|JobKind::Bridge|JobKind::Spy=>no_progress>=450,
+            JobKind::Disarm=>no_progress>=240,
+            JobKind::Counter=>no_progress>=450,
             JobKind::Yard => no_progress >= 720,
             JobKind::Recycle => no_progress >= 600,
         }
     }
 }
 
+#[derive(Clone,Copy,Debug)]
+struct JobProposal {
+    at:u64,
+    goal:Goal,
+    before:Option<Job>,
+}
+
 #[derive(Default, Debug)]
 pub(super) struct TaskLedger {
     jobs: BTreeMap<u64, Job>,
+    // Same-frame writes caused by an accepted Outbox proposal. An observed
+    // native job and a proposed replacement are not interchangeable.
+    proposed:BTreeMap<u64,JobProposal>,
 }
 
 impl TaskLedger {
@@ -119,10 +138,52 @@ impl TaskLedger {
     }
 
     pub fn release(&mut self, actor: u64) {
+        self.proposed.remove(&actor);
         self.jobs.remove(&actor);
     }
 
-    /// Call only after the frame outbox has accepted the proposed order.
+    pub(super) fn begin_request(&mut self,now:u64,actor:u64,goal:Goal){
+        if let Some(p)=self.proposed.get(&actor).copied(){
+            if p.at==now&&p.goal==goal{return;}
+            self.settle_request(p.at,actor,p.goal,false);
+        }
+        self.proposed.insert(actor,JobProposal{
+            at:now,goal,before:self.jobs.get(&actor).copied()});
+    }
+
+    /// Settle only the exact request. Explicit owner release has already
+    /// removed its journal, and therefore cannot resurrect an ended job.
+    pub(super) fn settle_request(&mut self,now:u64,actor:u64,goal:Goal,accepted:bool)->bool{
+        let Some(p)=self.proposed.get(&actor).copied()else{return false;};
+        if p.at!=now||p.goal!=goal{return false;}
+        self.proposed.remove(&actor);
+        if !accepted{
+            if let Some(job)=p.before{self.jobs.insert(actor,job);}
+            else{self.jobs.remove(&actor);}
+        }
+        true
+    }
+
+    pub(super) fn claim_requested(&mut self,now:u64,actor:u64,kind:JobKind,
+        target:Option<u64>,cell:Option<(u16,u16)>,from:(u16,u16),goal:Goal){
+        self.begin_request(now,actor,goal);
+        self.claim(now,actor,kind,target,cell,from);
+    }
+
+    /// Raw proposals (including a yard's Deploy) and tracked orders share
+    /// this settlement. A separate explicit owner release always wins.
+    pub(super) fn reconcile_requests(&mut self,now:u64,
+        orders:&[crate::sim::control::intent::Order])->Vec<(u64,Goal)>{
+        if self.proposed.is_empty(){return Vec::new();}
+        let final_goals:BTreeMap<_,_>=orders.iter().map(|o|(o.actor,o.goal)).collect();
+        let lost:Vec<_>=self.proposed.iter().filter_map(|(&id,p)|
+            (p.at==now&&final_goals.get(&id)!=Some(&p.goal)).then_some((id,p.goal))).collect();
+        for &(id,goal) in &lost{self.settle_request(now,id,goal,false);}
+        lost
+    }
+
+    /// Claim a durable job based on observation or on its owner's explicit
+    /// planning. Proposal-dependent callers use claim_requested instead.
     pub fn claim(&mut self, now: u64, actor: u64, kind: JobKind,
         target: Option<u64>, cell: Option<(u16, u16)>, from: (u16, u16)) {
         if self.jobs.get(&actor).is_some_and(|job| job.same(kind, target, cell)) {
@@ -136,7 +197,31 @@ impl TaskLedger {
             crate_until:if kind==JobKind::Crate {
                 cell.map(|at|now.saturating_add(crate_trip_frames(from,at)))
             }else{None},
+            target_hp:None,
         });
+    }
+
+    /// A counter may change from a firing post to direct attack without
+    /// restarting its progress clock. Only the owning response pass can
+    /// update the approach; all other passes read permits().
+    pub(super) fn counter_claim(&mut self,now:u64,actor:u64,target:u64,
+        post:(u16,u16),from:(u16,u16),hp:Option<i32>) {
+        if let Some(job)=self.jobs.get_mut(&actor)
+            &&job.kind==JobKind::Counter&&job.target==Some(target) {
+            if job.cell!=Some(post){job.cell=Some(post);job.last_cell=from;}
+            job.last_requested=now;
+            return;
+        }
+        self.claim(now,actor,JobKind::Counter,Some(target),Some(post),from);
+        if let Some(job)=self.jobs.get_mut(&actor){job.target_hp=hp;}
+    }
+
+    pub(super) fn counter_post(&mut self,actor:u64,target:u64,post:(u16,u16),from:(u16,u16)) {
+        if let Some(job)=self.jobs.get_mut(&actor)
+            &&job.kind==JobKind::Counter&&job.target==Some(target)&&job.cell!=Some(post) {
+            job.cell=Some(post);
+            job.last_cell=from;
+        }
     }
 
     /// Track which actual building type the mobile yard is expected to deploy.
@@ -148,9 +233,17 @@ impl TaskLedger {
     }
 
     pub fn yard_requested(&mut self, now: u64, actor: u64) {
+        self.begin_request(now,actor,Goal::Deploy);
         if let Some(job) = self.jobs.get_mut(&actor)
             && job.kind == JobKind::Yard
         { job.last_requested = now; job.phase = Phase::AwaitingResult; }
+    }
+
+    /// A native Deploy request owns the actual plot during its result window.
+    pub(super) fn yard_result_pending(&self,now:u64,actor:u64,submitted_at:Option<u64>)->bool{
+        self.jobs.get(&actor).is_some_and(|job|job.kind==JobKind::Yard
+            &&job.phase==Phase::AwaitingResult&&Some(job.last_requested)==submitted_at
+            &&now.saturating_sub(job.last_requested)<150)
     }
 
     pub fn yard_retry_due(&self, now: u64, actor: u64) -> bool {
@@ -166,9 +259,15 @@ impl TaskLedger {
         if let Some(job) = self.jobs.get_mut(&actor)
             && job.kind == JobKind::Yard
         {
-            if job.cell != Some(cell) {
-                job.cell = Some(cell);
-                job.last_progress = now;
+            if job.cell!=Some(cell){
+                // Explicit plot replacement ends the previous deployment
+                // proposal; its late receipt must not restore the old plot.
+                self.proposed.remove(&actor);
+                job.cell=Some(cell);
+                job.last_cell=from;
+                job.last_progress=now;
+                job.phase=Phase::Traveling;
+                job.refusals=0;
             }
         } else {
             self.claim(now, actor, JobKind::Yard, None, Some(cell), from);
@@ -179,21 +278,18 @@ impl TaskLedger {
     /// is a temporary interruption, not permission to erase the assigned job.
     pub fn permits(&self, actor: u64, kind: Option<TrackedKind>, goal: Goal) -> bool {
         let Some(job) = self.jobs.get(&actor) else { return true };
-        if matches!(kind, Some(TrackedKind::Dodge | TrackedKind::Avoid)) {
-            return true;
-        }
-        match job.kind {
-            JobKind::Crate => matches!(goal, Goal::Move { cell } if Some(cell) == job.cell),
-            JobKind::Engineer | JobKind::Spy | JobKind::Garrison =>
-                matches!(goal, Goal::Capture { target } if Some(target) == job.target),
-            JobKind::Yard => matches!(goal, Goal::Move { .. } | Goal::Deploy),
-            JobKind::Recycle => matches!(goal, Goal::Grind { target }
-                if Some(target) == job.target),
-        }
+        if matches!(kind,Some(TrackedKind::Dodge|TrackedKind::Avoid))
+            ||job.kind==JobKind::Counter&&matches!(kind,Some(TrackedKind::Kite))
+        {return true;}
+        Self::job_goal(job,goal)
     }
 
-    /// A native L2 refusal must never become a phantom running task. After a
-    /// small number of genuine refusals release the actor for fresh planning.
+    /// Only a matching journal proves a job mutation was provisional.
+    /// A native observation can also create a job in the current tick.
+    pub(super) fn discard_unsubmitted(&mut self,now:u64,actor:u64,goal:Goal){
+        self.settle_request(now,actor,goal,false);
+    }
+
     pub fn refused(&mut self, actor: u64, goal: Goal) {
         let Some(job) = self.jobs.get_mut(&actor) else { return };
         if !Self::job_goal(job, goal) { return; }
@@ -205,8 +301,12 @@ impl TaskLedger {
     fn job_goal(job: &Job, goal: Goal) -> bool {
         match job.kind {
             JobKind::Crate => matches!(goal, Goal::Move { cell } if Some(cell) == job.cell),
-            JobKind::Engineer | JobKind::Spy | JobKind::Garrison =>
+            JobKind::Engineer | JobKind::Bridge | JobKind::Spy | JobKind::Garrison =>
                 matches!(goal, Goal::Capture { target } if Some(target) == job.target),
+            JobKind::Bunker=>matches!(goal,Goal::Enter{target} if Some(target)==job.target),
+            JobKind::Disarm=>matches!(goal,Goal::Attack{target} if Some(target)==job.target),
+            JobKind::Counter=>matches!(goal,Goal::Attack{target} if Some(target)==job.target)
+                ||matches!(goal,Goal::Move{cell} if Some(cell)==job.cell),
             JobKind::Yard => matches!(goal, Goal::Move { .. } | Goal::Deploy),
             JobKind::Recycle => matches!(goal, Goal::Grind { target }
                 if Some(target) == job.target),
@@ -225,9 +325,36 @@ impl TaskLedger {
 
     pub fn reconcile(&mut self, now: u64, rules: &RuleSet,
         obs: &Observation<'_>, census: &Census) -> Vec<(u64,Job)> {
+        // Board receipts are synchronous. If an embedding skipped them,
+        // do not carry a provisional reservation into a later decision.
+        let stale:Vec<_>=self.proposed.iter().filter_map(|(&id,p)|
+            (p.at<now).then_some((id,p.at,p.goal))).collect();
+        for (id,at,goal) in stale{self.settle_request(at,id,goal,false);}
         let mut ended = Vec::new();
         let mut abandoned=Vec::new();
-        for (&actor, job) in &mut self.jobs {
+        for (&actor,job) in &mut self.jobs {
+            if job.kind==JobKind::Disarm {
+                let Some(target)=job.target else{ended.push(actor);continue;};
+                if !obs.own_visible_bomb(target)||!obs.owns_object(target){
+                    // Indicator disappearance is not proof of defusal:
+                    // detector visibility may change. Never credit destruction.
+                    if obs.owns_object(target)&&obs.observed_object_cell(target).is_some(){
+                        log::info!("auto play: stable_u16_bomb_no_longer_visible tick={now} actor={actor} target={target}");
+                    }
+                    ended.push(actor);continue;
+                }
+                if let Some(cell)=obs.observed_object_cell(target){job.cell=Some(cell);}
+            }
+            if job.kind==JobKind::Bridge
+                &&job.target.is_some_and(|id|obs.visible_bridge_needs_repair(rules,id)==Some(false)){
+                log::info!("auto play: stable_u16_bridge_repaired tick={now} actor={actor} hut={:?}",job.target);
+                ended.push(actor);continue;
+            }
+            if job.kind==JobKind::Bunker && obs.own_tank_bunker(actor)==job.target
+                && job.target.is_some() {
+                log::info!("auto play: stable_u11_bunker_installed tick={now} actor={actor} site={:?}",job.target);
+                ended.push(actor);continue;
+            }
             if job.kind==JobKind::Garrison && obs.owns_object(actor)
                 && job.target.is_some_and(|target|obs.inside_transport(actor)==Some(target)
                     && obs.owns_object(target)
@@ -240,7 +367,7 @@ impl TaskLedger {
                 ended.push(actor);
                 continue;
             }
-            let Some(unit) = census.units.iter().find(|unit| unit.entity_id == actor) else {
+            let Some(unit)=census.unit(actor) else {
                 // Do not call an MCV successful merely because it vanished:
                 // verify an owned yard of the *declared* type near the site.
                 if job.kind == JobKind::Yard {
@@ -283,11 +410,33 @@ impl TaskLedger {
             }
             if job.kind == JobKind::Engineer
                 && job.target.is_some_and(|id|
-                    obs.own_entities().any(|own|own.entity_id==id)
-                    && !obs.can_take_building(rules,actor,id))
+                    obs.owns_object(id)
+                    &&!obs.can_take_building(rules,actor,id))
             {
                 ended.push(actor);
                 continue;
+            }
+            if job.kind==JobKind::Counter {
+                if unit.in_service()||obs.own_repair_service(rules,actor) {
+                    ended.push(actor);continue;
+                }
+                let Some(target)=job.target.filter(|id|obs.visible_enemy_contains(*id)) else{
+                    abandoned.push((actor,*job));ended.push(actor);continue;
+                };
+                if !obs.is_hostile(target)
+                    || super::tactics::actor_control_reach(rules,obs,target).is_none() {
+                    abandoned.push((actor,*job));ended.push(actor);continue;
+                }
+                // Progress is confirmed target HP loss while our native
+                // attack is actually in range, not another order request.
+                let hp=obs.health(target);
+                if obs.attack_target(actor)==Some(target)
+                    &&obs.engage(rules,actor,target)==crate::sim::control::observation::Engage::Ready
+                    &&hp.zip(job.target_hp).is_some_and(|(new,old)|new<old) {
+                    job.last_progress=now;
+                    job.refusals=0;
+                }
+                job.target_hp=hp;
             }
             if job.kind == JobKind::Crate
                 && job.cell.is_some_and(|cell| obs.is_cell_visible(cell.0, cell.1)
@@ -305,13 +454,13 @@ impl TaskLedger {
             }
             if job.stale(now) {
                 log::debug!("auto play: {:?} job for {actor} made no progress; release", job.kind);
-                if matches!(job.kind,JobKind::Engineer|JobKind::Spy|JobKind::Garrison) {
+                if matches!(job.kind,JobKind::Engineer|JobKind::Bridge|JobKind::Disarm|JobKind::Spy|JobKind::Garrison|JobKind::Bunker|JobKind::Counter) {
                     abandoned.push((actor,*job));
                 }
                 ended.push(actor);
             }
         }
-        for actor in ended { self.jobs.remove(&actor); }
+        for actor in ended { self.release(actor); }
         abandoned
     }
 }
@@ -321,13 +470,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn v61_a_specialist_cannot_renew_a_wandering_job_forever() {
+    fn u11_specialist_progress_survives_long_travel_but_not_oscillation() {
         let mut tasks=TaskLedger::new();
         tasks.claim(10,8,JobKind::Engineer,Some(20),Some((40,40)),(2,2));
         let job=tasks.jobs.get_mut(&8).unwrap();
-        job.last_progress=3609;
-        assert!(!job.stale(3609));
-        assert!(job.stale(3610));
+        // Simulate sustained progress beyond the old absolute deadline.
+        assert!(job.observe_progress(3609,(20,20)));
+        assert!(!job.stale(3610));
+        assert!(!job.observe_progress(3900,(19,20)));
+        assert!(!job.observe_progress(4000,(20,20)));
+        assert!(job.stale(4059));
+    }
+
+    #[test]
+    fn u16_bridge_and_disarm_are_distinct_native_tasks(){
+        let mut tasks=TaskLedger::new();
+        tasks.claim(10,8,JobKind::Bridge,Some(20),Some((40,40)),(2,2));
+        assert!(tasks.permits(8,Some(TrackedKind::Capture),Goal::Capture{target:20}));
+        assert!(!tasks.permits(8,Some(TrackedKind::Capture),Goal::Capture{target:21}));
+        assert!(!tasks.permits(8,Some(TrackedKind::Attack),Goal::Attack{target:20}));
+        assert!(tasks.reserved(JobKind::Bridge,20,9));
+        tasks.release(8);
+        tasks.claim(20,8,JobKind::Disarm,Some(21),Some((4,4)),(2,2));
+        assert!(tasks.permits(8,Some(TrackedKind::Attack),Goal::Attack{target:21}));
+        assert!(!tasks.permits(8,Some(TrackedKind::Attack),Goal::Attack{target:22}));
+        assert!(!tasks.permits(8,Some(TrackedKind::Capture),Goal::Capture{target:21}));
+        assert!(tasks.permits(8,Some(TrackedKind::Avoid),Goal::Move{cell:(1,1)}));
+    }
+
+    #[test]
+    fn u15_counter_owns_only_its_controller_and_post() {
+        let mut tasks=TaskLedger::new();
+        tasks.counter_claim(10,8,20,(40,40),(2,2),Some(100));
+        assert!(tasks.permits(8,Some(TrackedKind::Engage),Goal::Attack{target:20}));
+        assert!(!tasks.permits(8,Some(TrackedKind::Attack),Goal::Attack{target:21}));
+        assert!(!tasks.permits(8,Some(TrackedKind::AttackMove),Goal::AttackMove{cell:(40,40)}));
+        assert!(tasks.permits(8,Some(TrackedKind::Dodge),Goal::Move{cell:(3,3)}));
+        tasks.counter_post(8,20,(41,40),(2,2));
+        tasks.counter_claim(400,8,20,(41,40),(2,2),Some(100));
+        assert_eq!(tasks.get(8).unwrap().assigned_at,10);
+        assert!(tasks.get(8).unwrap().stale(460));
+    }
+
+    #[test]
+    fn u11_bunker_reservation_is_not_an_infantry_capture_or_combat_job() {
+        let mut tasks=TaskLedger::new();
+        tasks.claim(10,8,JobKind::Bunker,Some(20),Some((40,40)),(2,2));
+        assert!(tasks.permits(8,Some(TrackedKind::Enter),Goal::Enter{target:20}));
+        assert!(!tasks.permits(8,Some(TrackedKind::Capture),Goal::Capture{target:20}));
+        assert!(!tasks.permits(8,Some(TrackedKind::Attack),Goal::Attack{target:30}));
+        assert!(tasks.permits(8,Some(TrackedKind::Dodge),Goal::Move{cell:(3,3)}));
     }
 
     #[test]
@@ -376,6 +568,17 @@ mod tests {
     }
 
     #[test]
+    fn u19_new_yard_plot_cannot_inherit_an_old_deployment_receipt(){
+        let mut ledger=TaskLedger::new();
+        ledger.yard_site(10,1,(30,30),(5,5));
+        ledger.yard_requested(20,1);
+        assert!(ledger.yard_result_pending(21,1,Some(20)));
+        ledger.yard_site(30,1,(40,40),(20,20));
+        assert!(!ledger.yard_result_pending(31,1,Some(20)));
+        assert_eq!(ledger.get(1).unwrap().last_cell,(20,20));
+    }
+
+    #[test]
     fn specialist_claim_survives_repeat_order_and_yard_has_multiple_steps() {
         let mut tasks = TaskLedger::new();
         tasks.claim(0, 12, JobKind::Engineer, Some(500), Some((40, 40)), (0, 0));
@@ -390,6 +593,18 @@ mod tests {
     }
 
     #[test]
+    fn u17_arrival_is_not_a_deployment_submission() {
+        let mut tasks=TaskLedger::new();
+        tasks.yard_site(100,17,(30,30),(30,30));
+        tasks.jobs.get_mut(&17).unwrap().phase=Phase::AwaitingResult;
+        assert!(!tasks.yard_result_pending(101,17,None));
+        tasks.yard_requested(120,17);
+        assert!(!tasks.yard_result_pending(121,17,Some(100)));
+        assert!(tasks.yard_result_pending(121,17,Some(120)));
+        assert!(!tasks.yard_result_pending(270,17,Some(120)));
+    }
+
+    #[test]
     fn rejection_releases_only_after_bounded_real_failures() {
         let mut tasks = TaskLedger::new();
         tasks.claim(0, 9, JobKind::Garrison, Some(80), Some((10, 10)), (2, 2));
@@ -397,5 +612,91 @@ mod tests {
         assert!(tasks.active(9, JobKind::Garrison));
         tasks.refused(9, Goal::Capture { target: 80 });
         assert!(!tasks.active(9, JobKind::Garrison));
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod u25_receipts {
+    use super::*;
+
+    #[test]
+    fn unsubmitted_replacement_restores_the_original_job_and_progress(){
+        let mut l=TaskLedger::new();
+        l.claim(10,7,JobKind::Engineer,Some(80),Some((30,30)),(2,2));
+        l.jobs.get_mut(&7).unwrap().observe_progress(50,(10,10));
+        let next=Goal::Capture{target:81};
+        l.claim_requested(60,7,JobKind::Engineer,Some(81),Some((40,40)),(10,10),next);
+        assert_eq!(l.get(7).unwrap().target,Some(81));
+        assert!(l.settle_request(60,7,next,false));
+        let j=l.get(7).unwrap();
+        assert_eq!(j.target,Some(80));
+        assert_eq!(j.assigned_at,10);
+        assert_eq!(j.last_progress,50);
+        assert_eq!(j.last_cell,(10,10));
+    }
+
+    #[test]
+    fn rejected_new_job_and_existing_observed_job_are_distinct(){
+        let mut l=TaskLedger::new();
+        let g=Goal::Capture{target:80};
+        l.claim_requested(10,7,JobKind::Engineer,Some(80),Some((30,30)),(2,2),g);
+        l.discard_unsubmitted(10,7,g);
+        assert!(l.get(7).is_none());
+        l.claim(10,7,JobKind::Engineer,Some(80),Some((30,30)),(2,2));
+        l.discard_unsubmitted(10,7,g);
+        assert!(l.active(7,JobKind::Engineer));
+    }
+
+    #[test]
+    fn proposed_counter_post_does_not_replace_native_post_on_rejection(){
+        let mut l=TaskLedger::new();
+        l.counter_claim(10,7,80,(12,12),(2,2),Some(300));
+        let g=Goal::Move{cell:(18,18)};
+        l.begin_request(15,7,g);
+        l.counter_post(7,80,(18,18),(4,4));
+        assert!(l.permits(7,Some(TrackedKind::Move),g));
+        l.discard_unsubmitted(15,7,g);
+        assert_eq!(l.get(7).unwrap().cell,Some((12,12)));
+        assert_eq!(l.get(7).unwrap().last_cell,(2,2));
+    }
+
+    #[test]
+    fn deploy_wait_does_not_become_a_native_result_receipt(){
+        let mut l=TaskLedger::new();
+        l.yard_site(10,7,(30,30),(30,30));
+        l.yard_requested(20,7);
+        assert!(l.yard_result_pending(21,7,Some(20)));
+        assert!(l.settle_request(20,7,Goal::Deploy,false));
+        assert!(!l.yard_result_pending(21,7,Some(20)));
+        assert_eq!(l.get(7).unwrap().phase,Phase::Traveling);
+        l.yard_requested(22,7);
+        l.yard_site(23,7,(40,40),(30,30));
+        assert!(!l.settle_request(22,7,Goal::Deploy,false));
+        assert_eq!(l.get(7).unwrap().cell,Some((40,40)));
+    }
+
+    #[test]
+    fn owner_release_prevents_any_late_job_restoration(){
+        let mut l=TaskLedger::new();
+        l.claim(10,7,JobKind::Engineer,Some(80),Some((30,30)),(2,2));
+        let g=Goal::Capture{target:81};
+        l.claim_requested(11,7,JobKind::Engineer,Some(81),Some((40,40)),(2,2),g);
+        l.release(7);
+        assert!(!l.settle_request(11,7,g,false));
+        assert!(l.get(7).is_none());
+    }
+
+    #[test]
+    fn final_filter_only_removes_the_exact_unsent_job(){
+        let mut l=TaskLedger::new();
+        let a=Goal::Capture{target:80};
+        let b=Goal::Capture{target:81};
+        l.claim_requested(20,7,JobKind::Engineer,Some(80),Some((30,30)),(2,2),a);
+        l.claim_requested(20,8,JobKind::Engineer,Some(81),Some((40,40)),(2,2),b);
+        let orders=[crate::sim::control::intent::Order{actor:8,goal:b}];
+        assert_eq!(l.reconcile_requests(20,&orders),vec![(7,a)]);
+        assert!(l.get(7).is_none());
+        assert!(l.settle_request(20,8,b,true));
+        assert_eq!(l.get(8).unwrap().target,Some(81));
     }
 }

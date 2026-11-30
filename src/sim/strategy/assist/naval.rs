@@ -1,0 +1,531 @@
+//! Maritime capability and task projection. A remembered submerged contact
+//! may request a detector or a water search, never a native attack by ID.
+use std::collections::BTreeMap;
+use crate::rules::combat_capability::{maritime_fire,maritime_weapon,naval_targeting_slot,MaritimeFire};
+use crate::rules::object_type::{ObjectCategory,ObjectType};
+use crate::rules::ruleset::RuleSet;
+use crate::sim::control::observation::Observation;
+use crate::sim::intern::InternedId;
+use crate::sim::production::CanBuild;
+use super::{AssistBrain,build,census::{Slot,Unit},orders};
+use super::advance::cell_distance;
+
+type Cell=(u16,u16);
+#[derive(Debug,Clone,Copy)]
+pub(super) struct Contact {
+    pub(super) type_id:InternedId,
+    pub(super) cell:Cell,
+    pub(super) hp:i32,
+    pub(super) seen:u64,
+}
+
+#[derive(Debug,Default)]
+pub(super) struct Director {
+    pub(super) contacts:BTreeMap<u64,Contact>,
+    pub(super) unexplained:BTreeMap<Cell,(Cell,u64)>,
+    own_hull_hp:BTreeMap<u64,i32>,
+    pub(super) tasks:BTreeMap<u64,(u64,Cell)>,
+    pub(super) next_buy:u64,
+    pub(super) cursor:usize,
+    observed_at:Option<u64>,
+}
+
+pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>) {
+    let now=obs.tick();
+    if brain.maritime.observed_at.is_some_and(|at|now.saturating_sub(at)<15){return;}
+    brain.maritime.observed_at=Some(now);
+    for row in obs.visible_enemy_entities() {
+        if !obs.object_type(rules,row.type_id).is_some_and(|ty|ty.naval||ty.underwater)
+            || !obs.naval_contact_visible(row.entity_id) {continue;}
+        let fresh=!brain.maritime.contacts.contains_key(&row.entity_id);
+        brain.maritime.contacts.insert(row.entity_id,Contact{type_id:row.type_id,cell:row.cell,
+            hp:obs.health(row.entity_id).unwrap_or(1).max(1),seen:now});
+        if fresh {
+            brain.naval_demand_at=None;
+            brain.maritime.next_buy=now;
+            log::info!("auto play: stable_u9_sea_contact tick={now} actor={} cell={:?}",row.entity_id,row.cell);
+        }
+    }
+    // Own HP is observable even when the source of damage is not. A loss
+    // at sea with no visible compatible attacker requests observation only;
+    // it is not evidence that a particular hidden submarine exists.
+    let mut samples=BTreeMap::new();
+    for u in brain.census.units.iter().filter(|u|u.slot==Slot::Ship&&u.controllable()
+        && obs.known_water_cell(u.cell.0,u.cell.1)) {
+        let Some(hp)=obs.health(u.entity_id) else{continue;};
+        samples.insert(u.entity_id,hp);
+        if !brain.maritime.own_hull_hp.get(&u.entity_id).is_some_and(|old|hp<*old)
+            || obs.naval_contact_sensed_at(u.cell) {continue;}
+        let explained=obs.visible_threat_candidates(rules,u.cell).into_iter().any(|e|
+            obs.naval_contact_visible(e.entity_id)
+            && obs.can_hurt(rules,e.entity_id,u.entity_id)
+            && cell_distance(e.cell,u.cell)<=super::tactics::danger_reach_against(
+                rules,obs,e.entity_id,u.entity_id)+2);
+        if !explained {
+            let key=(u.cell.0/24,u.cell.1/24);
+            if !brain.maritime.unexplained.contains_key(&key) {
+                brain.naval_demand_at=None;
+                brain.maritime.next_buy=now;
+                log::info!("auto play: stable_u9_unknown_sea_damage tick={now} own={} cell={:?}",u.entity_id,u.cell);
+            }
+            brain.maritime.unexplained.insert(key,(u.cell,now));
+        }
+    }
+    brain.maritime.own_hull_hp=samples;
+    brain.maritime.unexplained.retain(|_,(cell,seen)|now.saturating_sub(*seen)<=1800
+        && (now.saturating_sub(*seen)<=180 || !obs.naval_contact_sensed_at(*cell)));
+    // Search evidence expires, not the strategic enemy house or the fog.
+    // A swept last-known cell is not proof the submarine was destroyed.
+    brain.maritime.contacts.retain(|id,c| {
+        if obs.owns_object(*id){return false;}
+        let age=now.saturating_sub(c.seen);
+        age<=5400 && (age<=180 || !obs.naval_contact_sensed_at(c.cell))
+    });
+    brain.maritime.tasks.retain(|id,_|obs.owns_object(*id)&&!obs.owned_by_hand(*id));
+}
+
+pub(super) fn live_fire(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
+    target:&ObjectType)->MaritimeFire
+{
+    let Some(ty)=obs.entity_type(rules,actor) else{return MaritimeFire::default();};
+    let slot=naval_targeting_slot(ty,target,target.underwater);
+    if slot<0 {return MaritimeFire::default();}
+    let Some(gun)=obs.observed_actor_weapon(rules,actor,if ty.gunner{0}else{slot as usize})
+    else{return MaritimeFire::default();};
+    maritime_weapon(rules,ty,gun,target,target.underwater)
+}
+
+pub(super) fn sea_unit(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit)->bool {
+    u.controllable() && !u.in_service() && u.slot==Slot::Ship
+        && u.health_permille>0 && !u.traits.harvester && !u.traits.yard_maker
+        && !brain.census.exclusive.contains(&u.entity_id)
+        && !brain.census.factory_handoffs.contains_key(&u.entity_id)
+        && !brain.specialist_shuttles.contains_key(&u.entity_id)
+        && obs.object_type(rules,u.type_id).is_some_and(|ty|
+            orders::ferry_mode(rules,ty).is_none() && (u.traits.combat||ty.sensors_sight>0))
+}
+
+fn connected(obs:&Observation<'_>,ty:&ObjectType,from:Cell,to:Cell)->bool {
+    !obs.has_zone_grid() || (obs.known_water_cell(to.0,to.1)
+        && obs.can_reach(ty.movement_zone,from,to))
+}
+
+/// One actual producer in the appropriate known water component. Do not
+/// manufacture a fleet in an unrelated lake to answer an ocean contact.
+fn producer_water_entries(obs:&Observation<'_>,producer:u64)->Vec<Cell>{
+    let Some(from)=obs.observed_object_cell(producer)else{return Vec::new();};
+    let mut entries=Vec::new();
+    for r in [0i32,2,4,6,8]{
+        for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),(r,r),(-r,r),(r,-r),(-r,-r)]{
+            let (Ok(x),Ok(y))=(u16::try_from(i32::from(from.0)+dx),
+                u16::try_from(i32::from(from.1)+dy))else{continue;};
+            if obs.known_water_cell(x,y){entries.push((x,y));}
+        }
+    }
+    entries.sort_unstable();entries.dedup();entries
+}
+
+fn producer_connected(obs:&Observation<'_>,ty:&ObjectType,entries:&[Cell],to:Cell)->bool{
+    obs.has_zone_grid()&&obs.known_water_cell(to.0,to.1)
+        &&entries.iter().any(|from|obs.can_reach(ty.movement_zone,*from,to))
+}
+
+/// Water firing/escort posts around an observed coast or confirmed landing.
+fn water_posts(obs:&Observation<'_>,at:Cell)->Vec<Cell>{
+    let mut result=Vec::new();
+    for r in [1i32,2,4,6,8,10,12]{
+        for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),(r,r),(-r,r),(r,-r),(-r,-r)]{
+            let (Ok(x),Ok(y))=(u16::try_from(i32::from(at.0)+dx),
+                u16::try_from(i32::from(at.1)+dy))else{continue;};
+            if obs.known_water_cell(x,y){result.push((x,y));}
+        }
+    }
+    result.sort_unstable();result.dedup();result
+}
+
+fn landings(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->Vec<(u64,Cell)>{
+    brain.specialist_shuttles.iter().filter_map(|(&carrier,trip)|{
+        let ty=obs.entity_type(rules,carrier)?;
+        if !obs.owns_object(carrier)||obs.owned_by_hand(carrier)
+            ||orders::ferry_mode(rules,ty)!=Some(orders::FerryMode::Sea){return None;}
+        let (_,drop)=trip.sea_landing()?;
+        Some((carrier,drop))
+    }).collect()
+}
+
+/// Shore fire is a local demand from an active sea landing. An idle ship
+/// in another ocean does not satisfy it.
+pub(super) fn has_landing_demand(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->bool{
+    !landings(brain,rules,obs).is_empty()
+}
+
+pub(super) fn landing_threats(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)
+    ->Vec<crate::sim::control::observation::EnemyEntity>{
+    let landings=landings(brain,rules,obs);
+    if landings.is_empty(){return Vec::new();}
+    obs.visible_enemy_entities().filter(|e|
+        landings.iter().any(|(_,drop)|cell_distance(*drop,e.cell)<=18)
+        &&obs.naval_contact_visible(e.entity_id)
+        &&!obs.visible_enemy_invulnerable(e.entity_id)
+        &&obs.object_type(rules,e.type_id).is_some_and(|ty|
+            !ty.naval&&!ty.underwater&&!crate::rules::combat_capability::UnitProfile::of(ty).airborne_type)
+        &&!orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e))
+        .collect()
+}
+
+/// An unused ship can cover a real pending landing if it has a connected
+/// safe water post. No ferry commands or fictional shore movement here.
+pub(super) fn landing_support(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    unit:&Unit,visible:&[crate::sim::control::observation::EnemyEntity])->Option<(u64,Cell)>{
+    if !unit.traits.combat{return None;}
+    let landings=landings(brain,rules,obs);
+    if landings.is_empty(){return None;}
+    let ty=obs.entity_type(rules,unit.entity_id)?;
+    let guns=super::safety::envelopes(rules,obs,unit.entity_id,visible,true);
+    let mut best=None;
+    for (carrier,drop) in landings{
+        let contacts:Vec<_>=visible.iter().filter_map(|e|{
+            if cell_distance(e.cell,drop)>18||!obs.naval_contact_visible(e.entity_id)
+                ||!obs.can_hurt(rules,unit.entity_id,e.entity_id)
+                ||obs.visible_enemy_invulnerable(e.entity_id)
+                ||orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+            {return None;}
+            let reach=super::tactics::actual_threat_reach(rules,obs,unit.entity_id,e.entity_id);
+            (reach>0).then_some((e.cell,reach.saturating_add(2)))
+        }).collect();
+        if contacts.is_empty(){continue;}
+        for post in water_posts(obs,drop){
+            if !connected(obs,ty,unit.cell,post)
+                ||!super::safety::safe_leg(&guns,unit.cell,post,false){continue;}
+            // Only escort if a matching observed hostile threatens the
+            // landing, or a real maritime contact can be answered here.
+            let useful=contacts.iter().any(|(at,reach)|cell_distance(*at,post)<=*reach);
+            if !useful{continue;}
+            let rank=(obs.destination(unit.entity_id)!=Some(post),
+                brain.maritime.tasks.get(&unit.entity_id).is_none_or(|(old,_)|*old!=carrier),
+                cell_distance(unit.cell,post),cell_distance(drop,post),carrier,post);
+            if best.is_none_or(|old|rank<old){best=Some(rank);}
+        }
+    }
+    best.map(|(_,_,_,_,carrier,post)|(carrier,post))
+}
+
+/// Positive marginal maritime capacity, not the number of existing hulls.
+/// Estimate a ten-volley-window (900 ticks) clearing need; the minimum
+/// positive answer for an uncovered target is independent of army size.
+/// Sensors are an orthogonal capability and cannot substitute for weapons.
+pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observation<'_>,free:i32)
+    ->Option<(&'r ObjectType,InternedId)>
+{
+    if !brain.naval_demand && brain.maritime.contacts.is_empty()
+        && brain.maritime.unexplained.is_empty(){return None;}
+    if obs.tick()<brain.maritime.next_buy{return None;}
+    brain.maritime.next_buy=obs.tick().saturating_add(30);
+    let ships:Vec<_>=brain.census.units.iter().filter(|u|sea_unit(brain,rules,obs,u)).collect();
+    // Aggregate by contact type and connected district, not by all-map count.
+    // Each hull contributes only its actual selected weapon in that district.
+    let mut groups: BTreeMap<(InternedId,Cell), (Cell,i64,usize)> = BTreeMap::new();
+    for c in brain.maritime.contacts.values() {
+        let key=(c.type_id,(c.cell.0/24,c.cell.1/24));
+        let group=groups.entry(key).or_insert((c.cell,0,0));
+        group.1=group.1.saturating_add(i64::from(c.hp.max(1)));
+        group.2+=1;
+    }
+    let groups:Vec<_>=groups.into_iter().collect();
+    let mut outputs=vec![0u64;groups.len()];
+    let mut detectors:Vec<_>=groups.iter().map(|(_, (at,_,_))|
+        obs.naval_contact_sensed_at(*at)).collect();
+    // Credit a hull to one contact group. A destroyer assigned to a
+    // submarine hunt cannot simultaneously satisfy a distant fleet's DPS.
+    let mut allocated=std::collections::BTreeSet::new();
+    for u in &ships{
+        let Some(ty)=obs.object_type(rules,u.type_id)else{continue;};
+        if obs.attack_target(u.entity_id).is_some_and(|target|
+            !brain.maritime.contacts.contains_key(&target)
+            &&obs.engage(rules,u.entity_id,target)==crate::sim::control::observation::Engage::Ready){
+            continue;
+        }
+        let committed=obs.attack_target(u.entity_id)
+            .or_else(||brain.maritime.tasks.get(&u.entity_id).map(|(id,_)|*id))
+            .and_then(|id|brain.maritime.contacts.get(&id))
+            .map(|c|(c.type_id,(c.cell.0/24,c.cell.1/24)));
+        let choice=groups.iter().enumerate().filter_map(|(index,(key,(at,hp,_)))|{
+            let target=obs.object_type(rules,key.0)?;
+            if !connected(obs,ty,u.cell,*at){return None;}
+            let fire=live_fire(rules,obs,u.entity_id,target);
+            let sensor=target.underwater&&ty.sensors_sight>0&&!detectors[index];
+            if fire.output90_milli==0&&!sensor{return None;}
+            let required=((*hp).max(1) as u64).saturating_mul(1000).div_ceil(10);
+            let covered=outputs[index]>=required&&!sensor;
+            Some((covered,committed!=Some(*key),cell_distance(u.cell,*at),index,
+                fire.output90_milli,sensor))
+        }).min();
+        if let Some((_,_,_,index,output,sensor))=choice{
+            allocated.insert(u.entity_id);
+            outputs[index]=outputs[index].saturating_add(output
+                .saturating_mul(u64::from(u.health_permille))/1000);
+            detectors[index]|=sensor;
+        }
+    }
+    let demands:Vec<_>=groups.into_iter().enumerate().filter_map(|(index,((type_id,_),(at,hp,count)))|{
+        let target=obs.object_type(rules,type_id)?;
+        let required=(hp.max(1) as u64).saturating_mul(1000).div_ceil(10);
+        Some((target,at,required.saturating_sub(outputs[index]),target.underwater&&!detectors[index],count))
+    }).collect();
+    let unknown:Vec<_>=brain.maritime.unexplained.values().map(|(cell,_)|*cell)
+        .filter(|cell|!obs.naval_contact_sensed_at(*cell)
+            &&!ships.iter().any(|u|obs.object_type(rules,u.type_id).is_some_and(|ty|
+                ty.sensors_sight>0&&connected(obs,ty,u.cell,*cell)
+                &&(cell_distance(u.cell,*cell)<=i32::from(ty.sensors_sight.max(1))
+                    ||brain.maritime.tasks.get(&u.entity_id).is_some_and(|(_,at)|cell_distance(*at,*cell)<=4)))))
+        .collect();
+    let mut shore=landing_threats(brain,rules,obs);
+    if shore.is_empty()&&demands.is_empty()&&unknown.is_empty()&&brain.naval_demand
+        &&obs.has_zone_grid(){
+        let ground:Vec<_>=brain.census.units.iter().filter(|u|brain.census.main_available(u)
+            &&super::census::ground_combatant(rules,obs,u)).collect();
+        let home=brain.census.base_cell.unwrap_or((0,0));
+        let mut objectives:Vec<_>=obs.visible_enemy_entities().filter(|e|
+            obs.naval_contact_visible(e.entity_id)&&!obs.visible_enemy_invulnerable(e.entity_id)
+            &&obs.object_type(rules,e.type_id).is_some_and(|t|t.category==ObjectCategory::Building)
+            &&!orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+            &&!water_posts(obs,e.cell).is_empty()).collect();
+        objectives.sort_by_key(|e|(cell_distance(home,e.cell),e.entity_id));
+        let n=objectives.len();
+        if n>0{objectives.rotate_left((obs.tick()/30) as usize%n);}
+        shore.extend(objectives.into_iter().take(8).filter(|e|!ground.is_empty()
+            &&ground.iter().all(|u|obs.object_type(rules,u.type_id).is_none_or(|ty|
+                !orders::building_approachable(obs,ty.movement_zone,u.cell,e.cell)))));
+    }
+    let shore_demands:Vec<_>=shore.iter().filter_map(|e|{
+        let target=obs.object_type(rules,e.type_id)?;
+        let posts=water_posts(obs,e.cell);
+        if posts.is_empty(){return None;}
+        let hp=obs.health(e.entity_id).unwrap_or(1).max(1) as u64;
+        let required=hp.saturating_mul(1000).div_ceil(10);
+        let supplied=ships.iter().filter(|u|!allocated.contains(&u.entity_id)
+            &&obs.attack_target(u.entity_id).filter(|id|obs.visible_enemy_contains(*id))
+                .or_else(||brain.maritime.tasks.get(&u.entity_id).map(|(id,_)|*id))
+                ==Some(e.entity_id))
+            .map(|u|live_fire(rules,obs,u.entity_id,target).output90_milli
+                .saturating_mul(u64::from(u.health_permille))/1000)
+            .fold(0u64,u64::saturating_add);
+        Some((target,e.cell,posts,required.saturating_sub(supplied)))
+    }).collect();
+    let candidates:Vec<_>=build::class_types(rules,obs,ObjectCategory::Vehicle).filter(|(ty,_)|ty.naval
+        &&!ty.spawned&&!super::census::Traits::of(rules,ty).suicide&&!ty.harvester
+        &&orders::ferry_mode(rules,ty).is_none()
+        &&obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty)
+        &&obs.cost_of(rules,ty)>0&&obs.cost_of(rules,ty)<=free).collect();
+    let mut best=None;
+    let mut entries_by_producer=BTreeMap::<u64,Vec<Cell>>::new();
+    for (ty,id) in candidates{
+        let producers=super::regional_production::options(brain,rules,obs,ty);
+        let current=producers.first().copied();
+        for producer in producers{
+            let entries=entries_by_producer.entry(producer)
+                .or_insert_with(||producer_water_entries(obs,producer));
+            if entries.is_empty(){continue;}
+            let mut gain=0u64;
+            for (target,at,gap,detector,count) in &demands{
+                if !producer_connected(obs,ty,entries,*at){continue;}
+                let fire=maritime_fire(rules,ty,target,target.underwater);
+                let weapon=fire.output90_milli.min(*gap);
+                let sensor=if *detector&&ty.sensors_sight>0{
+                    25_000u64.saturating_mul((*count).max(1) as u64)
+                }else{0};
+                // The purchased ship can serve one district at a time.
+                gain=gain.max(weapon.saturating_add(sensor));
+            }
+            if ty.sensors_sight>0&&unknown.iter().any(|at|producer_connected(obs,ty,entries,*at)){
+                gain=gain.max(25_000);
+            }
+            for (target,at,posts,gap) in &shore_demands{
+                let fire=maritime_fire(rules,ty,target,false);
+                if fire.output90_milli>0&&posts.iter().any(|post|
+                    cell_distance(*post,*at)<=fire.reach_cells
+                    &&producer_connected(obs,ty,entries,*post)){
+                    gain=gain.max(fire.output90_milli.min(*gap)/2);
+                }
+            }
+            if gain==0{continue;}
+            let score=(gain.saturating_mul(1000)/obs.cost_of(rules,ty) as u64,
+                Some(producer)==current,std::cmp::Reverse(brain.census.type_count(id)),
+                std::cmp::Reverse(id),std::cmp::Reverse(producer));
+            if best.is_none_or(|(old,_,_,_)|score>old){best=Some((score,ty,id,producer));}
+        }
+    }
+    if let Some((_,ty,id,producer))=best{
+        super::regional_production::hint(brain,obs.tick(),id,producer);
+        log::debug!("auto play: stable_u18_naval_choice tick={} type={} producer={producer}",obs.tick(),ty.id);
+        return Some((ty,id));
+    }
+    None
+}
+
+/// Establish disjoint local sea objectives for actual compatible ships.
+/// The later executor still decides whether and when to issue a command.
+pub(super) fn plan_contacts(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    ships:&[Unit],visible:&[crate::sim::control::observation::EnemyEntity])
+{
+    let mut goals=BTreeMap::new();
+    let sea:Vec<_>=visible.iter().copied().filter(|e|obs.object_type(rules,e.type_id)
+        .is_some_and(|ty|ty.naval||ty.underwater)).collect();
+    if sea.is_empty(){return;}
+    let mut promised=BTreeMap::<u64,u64>::new();
+    for u in ships {
+        let Some(ty)=obs.object_type(rules,u.type_id) else{continue;};
+        let old=brain.maritime.tasks.get(&u.entity_id).map(|(target,_)|*target);
+        let candidate=sea.iter().filter_map(|e|{
+            let target=obs.object_type(rules,e.type_id)?;
+            let fire=live_fire(rules,obs,u.entity_id,target);
+            if fire.output90_milli==0 || !obs.can_engage(rules,u.entity_id,e.entity_id)
+                || !connected(obs,ty,u.cell,e.cell){return None;}
+            let hp=obs.health(e.entity_id).unwrap_or(1).max(1) as u64;
+            let covered=promised.get(&e.entity_id).copied().unwrap_or(0)>=hp*100;
+            let engaged=obs.attack_target(u.entity_id)==Some(e.entity_id)
+                &&obs.engage(rules,u.entity_id,e.entity_id)==crate::sim::control::observation::Engage::Ready;
+            Some((!engaged,covered,old!=Some(e.entity_id),cell_distance(u.cell,e.cell),
+                e.entity_id,e.cell,fire.output90_milli))
+        }).min();
+        if let Some((_,_,_,_,id,at,output))=candidate {
+            let total=promised.entry(id).or_default();
+            *total=total.saturating_add(output.saturating_mul(u64::from(u.health_permille))/1000);
+            goals.insert(u.entity_id,(id,at));
+        }
+    }
+    brain.maritime.tasks.extend(goals);
+}
+
+/// Can this actual local cohort close on a matching naval target?
+/// It is an estimate of the selected duel, not authority to cross other
+/// hostile batteries. Unknown hostile effects never justify entry.
+pub(super) fn local_entry(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    u:&Unit,enemy:crate::sim::control::observation::EnemyEntity,
+    visible:&[crate::sim::control::observation::EnemyEntity])->bool
+{
+    if !obs.naval_contact_visible(enemy.entity_id){return false;}
+    let (Some(our_ty),Some(their_ty))=(obs.object_type(rules,u.type_id),
+        obs.object_type(rules,enemy.type_id)) else{return false;};
+    let fire=live_fire(rules,obs,u.entity_id,their_ty);
+    let post=super::safety::approach_post(u.cell,enemy.cell,fire.reach_cells);
+    if !obs.known_water_cell(post.0,post.1)||!connected(obs,our_ty,u.cell,post)
+        ||(!super::tactics::psychic_immune(rules,obs,u.entity_id)
+            &&super::tactics::controller_covering_path(rules,obs,u.cell,post).is_some()){
+        return false;
+    }
+    let reply=live_fire(rules,obs,enemy.entity_id,our_ty);
+    if reply.indirect{return false;}
+    let hp=obs.health(u.entity_id).unwrap_or(0);
+    let enemy_hp=obs.health(enemy.entity_id).unwrap_or(0);
+    if hp<=0||enemy_hp<=0{return false;}
+    let other:Vec<_>=visible.iter().copied().filter(|e|e.entity_id!=enemy.entity_id).collect();
+    let guns=super::safety::envelopes(rules,obs,u.entity_id,&other,true);
+    if !super::safety::safe_leg(&guns,u.cell,post,false){return false;}
+    let mut output=fire.output90_milli;
+    if output==0{return false;}
+    for ally in brain.census.units.iter().filter(|ally|ally.entity_id!=u.entity_id
+        && sea_unit(brain,rules,obs,ally) && cell_distance(ally.cell,u.cell)<=8
+        && (obs.attack_target(ally.entity_id)==Some(enemy.entity_id)
+            || (obs.attack_target(ally.entity_id).is_none()
+                && brain.maritime.tasks.get(&ally.entity_id).is_some_and(|(id,_)|*id==enemy.entity_id)))
+        && obs.can_engage(rules,ally.entity_id,enemy.entity_id)
+        && !obs.out_of_ammo(ally.entity_id)
+        && !brain.tracked.held(obs.tick(),ally.entity_id))
+    {
+        if let Some(ty)=obs.object_type(rules,ally.type_id) {
+            let ally_guns=super::safety::envelopes(rules,obs,ally.entity_id,&other,true);
+            let fire=live_fire(rules,obs,ally.entity_id,their_ty);
+            let post=super::safety::approach_post(ally.cell,enemy.cell,fire.reach_cells);
+            if connected(obs,ty,ally.cell,post)
+                &&super::safety::safe_leg(&ally_guns,ally.cell,post,false)
+                &&(super::tactics::psychic_immune(rules,obs,ally.entity_id)
+                    ||super::tactics::controller_covering_path(rules,obs,ally.cell,post).is_none())
+            {
+                output=output.saturating_add(fire.output90_milli);
+            }
+        }
+    }
+    // A modeled zero reply is only an advantage if native compatibility
+    // also says the enemy cannot hurt us. Special weapons otherwise fail closed.
+    if reply.output90_milli==0 && obs.can_hurt(rules,enemy.entity_id,u.entity_id) {return false;}
+    let effective=output.saturating_mul(65)/100;
+    if effective==0{return false;}
+    let kill=(enemy_hp as u64*90_000).div_ceil(effective);
+    let gap=(cell_distance(u.cell,enemy.cell)-live_fire(rules,obs,u.entity_id,their_ty).reach_cells).max(0);
+    let travel=(gap as u64*150).div_ceil(our_ty.speed.max(1) as u64);
+    let loss=reply.output90_milli.saturating_mul(kill.saturating_add(travel).saturating_add(90))/90;
+    loss<=hp as u64*500
+}
+
+/// A remembered contact supplies a water search only. Use a sensor hull
+/// first, then a hull with a matching weapon to rendezvous locally.
+pub(super) fn search_cell(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit)
+    ->Option<(u64,Cell)>
+{
+    let ty=obs.object_type(rules,u.type_id)?;
+    let remembered=brain.maritime.contacts.iter().filter_map(|(&id,c)|{
+        let target=obs.object_type(rules,c.type_id)?;
+        if obs.naval_contact_visible(id)
+            && !(target.underwater && ty.sensors_sight>0 && !obs.naval_contact_sensed_at(c.cell))
+        {return None;}
+        if ty.sensors_sight==0 && live_fire(rules,obs,u.entity_id,target).output90_milli==0{return None;}
+        if !connected(obs,ty,u.cell,c.cell){return None;}
+        // No move into an unrevealed cell or into a guessed live target.
+        (obs.known_water_cell(c.cell.0,c.cell.1)
+            && cell_distance(u.cell,c.cell)>i32::from(ty.sensors_sight.max(1))/2)
+            .then_some((brain.maritime.tasks.get(&u.entity_id).is_none_or(|(old,_)|*old!=id),
+                cell_distance(u.cell,c.cell),id,c.cell))
+    }).min().map(|(_,_,id,cell)|(id,cell));
+    remembered.or_else(||{
+        if ty.sensors_sight==0{return None;}
+        brain.maritime.unexplained.values().map(|(at,_)|*at)
+            .filter(|at|connected(obs,ty,u.cell,*at) && !obs.naval_contact_sensed_at(*at))
+            .min_by_key(|at|(cell_distance(u.cell,*at),*at))
+            .map(|at|(0,at)) // internal search marker, never an entity attack
+    })
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_water_slots_distinguish_submarine_and_surface() {
+        let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=HULL\n1=SUB\n2=COUNTER\n\
+             [HULL]\nNaval=yes\nNavalTargeting=0\nPrimary=Gun\n\
+             [SUB]\nNaval=yes\nUnderwater=yes\nArmor=heavy\n\
+             [COUNTER]\nNaval=yes\nNavalTargeting=1\nPrimary=Gun\nSecondary=Depth\n\
+             [Gun]\nDamage=50\nROF=30\nRange=5\nWarhead=WH\nProjectile=Shot\n\
+             [Depth]\nDamage=100\nROF=30\nRange=5\nWarhead=WH\nProjectile=Shot\n\
+             [Shot]\nAG=yes\nAA=no\nInviso=yes\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )).unwrap();
+        let hull=rules.object("HULL").unwrap();
+        let sub=rules.object("SUB").unwrap();
+        let counter=rules.object("COUNTER").unwrap();
+        assert_eq!(naval_targeting_slot(hull,sub,true),-1);
+        assert_eq!(naval_targeting_slot(counter,sub,true),1);
+        assert_eq!(maritime_fire(&rules,hull,sub,true).output90_milli,0);
+        assert_eq!(maritime_fire(&rules,counter,sub,true).output90_milli,300_000);
+    }
+
+    #[test]
+    fn asw_rangefinder_is_not_the_child_weapon_damage() {
+        let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=CARRIER\n1=SUB\n[AircraftTypes]\n0=PATROL\n\
+             [CARRIER]\nNaval=yes\nNavalTargeting=1\nPrimary=Gun\nSecondary=Finder\nSpawns=PATROL\nSpawnsNumber=1\n\
+             [SUB]\nNaval=yes\nUnderwater=yes\nArmor=heavy\n\
+             [PATROL]\nSpawned=yes\nNavalTargeting=2\nPrimary=Depth\n\
+             [Gun]\nDamage=50\nROF=30\nRange=5\nWarhead=WH\nProjectile=Shot\n\
+             [Finder]\nDamage=1\nROF=30\nRange=8\nSpawner=yes\nWarhead=WH\nProjectile=Shot\n\
+             [Depth]\nDamage=100\nROF=30\nRange=5\nWarhead=WH\nProjectile=Shot\n\
+             [Shot]\nAG=yes\nAA=no\nInviso=yes\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )).unwrap();
+        let fire=maritime_fire(&rules,rules.object("CARRIER").unwrap(),rules.object("SUB").unwrap(),true);
+        assert!(fire.indirect);
+        assert_eq!(fire.reach_cells,8);
+        assert_eq!(fire.output90_milli,75_000);
+    }
+}

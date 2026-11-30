@@ -179,6 +179,15 @@ pub(super) fn proposed_cost(rules: &RuleSet, obs: &Observation<'_>, out: &crate:
 /// The native snapshot cannot see a QueueProduction proposed earlier in this
 /// same think. Route by the native factory category (including naval/Defense),
 /// not by ObjectCategory, so independent lines may still work in parallel.
+pub(super) fn proposed_power_draw(rules:&RuleSet,obs:&Observation<'_>,
+    out:&crate::sim::control::brain::Outbox)->i32 {
+    out.intents.iter().filter_map(|intent|match intent {
+        crate::sim::control::intent::Intent::QueueProduction{type_id}=>
+            obs.object_type(rules,*type_id).map(|ty|ty.power.saturating_neg().max(0)),
+        _=>None,
+    }).fold(0i32,i32::saturating_add)
+}
+
 pub(super) fn line_proposed(rules: &RuleSet, obs: &Observation<'_>,
     out: &crate::sim::control::brain::Outbox, category: ProductionCategory) -> bool {
     out.intents.iter().any(|intent| match intent {
@@ -566,7 +575,13 @@ pub(super) fn answer_where<'r>(
         .iter()
         .enumerate()
         .filter(|(_, step)| admits(step.item))
-        .filter(|(_, step)| open(step.gate, rules, obs, census, budget))
+        .filter(|(_,step)| {
+            // Measured, funded extra capacity replaces the old absolute
+            // surplus gate. Keep normal gates for first/essential facilities.
+            (step.want>1&&matches!(step.item,Item::Refinery|Item::Barracks|Item::Weapons
+                |Item::Repair|Item::Aircraft))
+                ||open(step.gate,rules,obs,census,budget)
+        })
         .filter(|(_, step)| owned(rules, obs, census, step.item) < want(step, census))
         .find_map(|(step, entry)| {
             pick(rules, obs, census, entry.item).map(|(ty, type_id)| Chosen {
@@ -594,21 +609,22 @@ fn want(step: &Step, census: &Census) -> usize {
         // six may make sense once three bays feed the army. If the last bay or
         // harvester dies, stop asking for nonessential defenses entirely.
         Item::Defense if census.refineries == 0 || census.harvesters == 0 => 0,
-        Item::Defense => (census.refineries.saturating_mul(2)).min(step.want)
-            + census.enemies.len() / 12,
+        Item::Defense => {
+            let local=census.enemies.iter().filter(|e|
+                census.yard_cells.iter().chain(census.refinery_cells.iter())
+                    .any(|at|super::squared_distance(*at,e.cell)<=18*18)).count();
+            step.want+local.div_ceil(6)
+        },
         // The opening refinery is always wanted. Every additional bay must
         // have enough known, reachable ore to pay for its unloading capacity.
-        Item::Refinery => census.ore_targets.map_or(step.want, |ore| {
-            if step.want == 1 { 1 } else { ore.refineries }
-        }),
-        Item::Repair if step.want > 1 => {
-            let vehicles: usize = census.tiers[super::census::Slot::Vehicle.index()].iter().sum();
-            if census.refineries >= 2 && vehicles >= 8 { 2 } else { 1 }
-        }
-        Item::Aircraft if step.want > 1 => {
-            let planes: usize = census.tiers[super::census::Slot::Aircraft.index()].iter().sum();
-            if census.refineries >= 2 && planes >= 3 { 2 } else { 1 }
-        }
+        Item::Refinery if step.want>1=>census.investment.refineries.max(1),
+        Item::Barracks if step.want>1=>census.investment.barracks.max(1),
+        Item::Weapons if step.want>1=>census.investment.weapons.max(1),
+        Item::Repair if step.want>1=>census.investment.repair.max(1),
+        Item::Aircraft if step.want>1=>census.investment.aircraft.max(1),
+        // The picker, not a house-wide building count, decides whether
+        // another distinct strategic power has a legal missing provider.
+        Item::SupportSuperweapon=>usize::MAX,
         _ => step.want,
     }
 }
@@ -755,10 +771,9 @@ fn open(
                     .is_some_and(|rate| rate >= super::economy::SURPLUS_INCOME_PER_MINUTE)
         }
         Gate::CanReplace => build::can_replace_units(rules, obs, census),
-        Gate::StrategicStrike => census.harvesters >= 2
-            && census.fighters >= 10
-            && (census.enemy_strike_sites > 0 && budget.free >= 3_000
-                || census.refineries >= 2 && budget.free >= 5_000),
+        Gate::StrategicStrike=>obs.super_weapons()
+            && census.yards>0&&census.refineries>0&&census.harvesters>0
+            && (budget.free>0||budget.income.is_some_and(|rate|rate>0)),
         // The wallet, and only the wallet: a house that waits to have an army
         // before it unlocks the tree is a house that pays for the whole army
         // with the opening's tech level. `build_next` already refuses a
@@ -932,11 +947,15 @@ mod tests {
             step.item == Item::Aircraft && step.want == 2).expect("second airfield step");
         assert_eq!(want(repair, &census), 1);
         assert_eq!(want(airport, &census), 1);
-        census.refineries = 2;
-        census.tiers[super::super::census::Slot::Vehicle.index()][0] = 8;
-        census.tiers[super::super::census::Slot::Aircraft.index()][0] = 3;
-        assert_eq!(want(repair, &census), 2);
-        assert_eq!(want(airport, &census), 2);
+        census.refineries=2;
+        census.tiers[super::super::census::Slot::Vehicle.index()][0]=20;
+        census.tiers[super::super::census::Slot::Aircraft.index()][0]=3;
+        assert_eq!(want(repair,&census),1);
+        assert_eq!(want(airport,&census),1);
+        census.investment.repair=3;
+        census.investment.aircraft=4;
+        assert_eq!(want(repair,&census),3);
+        assert_eq!(want(airport,&census),4);
     }
 
     #[test]
@@ -1196,15 +1215,18 @@ mod tests {
         let Some((sim, rules, owner)) = opening_base(0xA17) else {
             return;
         };
-        let census = ledger(&rules, &sim, owner);
-        let obs = Observation::new(&sim, owner);
-        let budget = budget(&rules, &obs, &census, None);
+        let mut census=ledger(&rules,&sim,owner);
+        let obs=Observation::new(&sim,owner);
+        let budget=budget(&rules,&obs,&census,None);
         assert!(
-            answer(&rules, &obs, &census, &budget, None)
-                .is_none_or(|chosen| chosen.item != Item::Weapons),
+            answer(&rules,&obs,&census,&budget,None)
+                .is_none_or(|chosen|chosen.item!=Item::Weapons),
             "a poor house with one war factory does not start another"
         );
-        let second_factory = step_of(Item::Weapons, 3);
+        let second_factory=step_of(Item::Weapons,3);
+        assert!(answer(&rules,&obs,&census,&budget,Some(second_factory))
+            .is_none_or(|choice|choice.step!=Some(second_factory)));
+        census.investment.weapons=2;
         let held = answer(&rules, &obs, &census, &budget, Some(second_factory))
             .expect("the hold answers the entry the house was saving for");
         assert_eq!(held.step, Some(second_factory), "the second war factory");

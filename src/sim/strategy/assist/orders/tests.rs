@@ -1910,3 +1910,20 @@ fn a_free_support_power_is_not_blocked_by_an_income_reserve() {
     assert!(super_launch_affordable(-1_000, 2_500, 1_000));
     assert!(!super_launch_affordable(i32::MIN, 1_000, 500));
 }
+
+#[test]
+fn u11_observed_asset_ownership_is_the_receipt_not_the_engineer() {
+    let Some((mut sim,rules))=snapshot_known(0xA17) else{return;};
+    let owner=sim.interner.intern("Americans");
+    let owned=sim.spawn_object("GACNST","Americans",12,12,255,&rules).unwrap();
+    let hostile=sim.spawn_object("NACNST","Russians",24,24,255,&rules).unwrap();
+    let obs=Observation::new(&sim,owner);
+    let mut brain=AssistBrain::new(42);
+    brain.capturable_last.insert(owned,(12,12));
+    brain.capturable_last.insert(hostile,(24,24));
+    observe_capture_receipts(&mut brain,&rules,&obs);
+    assert!(brain.captured_assets.contains_key(&owned));
+    assert!(!brain.captured_assets.contains_key(&hostile));
+    assert!(!brain.capturable_last.contains_key(&owned));
+    assert!(brain.capturable_last.contains_key(&hostile));
+}

@@ -53,21 +53,22 @@ pub(super) fn anti_infantry_standoff(rules:&RuleSet,ty:&ObjectType)->bool {
 /// A candidate can close on a personnel specialist when its actual armour
 /// makes even the enemy's best ordinary volley a small fraction of its HP.
 pub(super) fn personnel_resistant(rules:&RuleSet,enemy:&ObjectType,ours:&ObjectType)->bool {
+    use crate::rules::combat_capability::{UnitProfile, WeaponMatch, weapon_match};
     if !matches!(ours.category,ObjectCategory::Vehicle|ObjectCategory::Aircraft)
         || ours.strength<=0 || ours.speed<=0 {return false;}
-    let air=ours.category==ObjectCategory::Aircraft || ours.balloon_hover || ours.jumpjet;
-    let worst=(0..enemy.weapon_record_count()).filter_map(|slot|rules.weapon(enemy.weapon_at(slot)?))
-        .filter(|w|!w.never_use && rules.weapon_projectile(w).is_some_and(|p|
-            if air {p.aa}else{p.ag}))
-        .filter_map(|w|{
-            let head=rules.warhead(w.warhead.as_deref()?)?;
-            if head.mind_control || head.parasite || head.temporal || head.is_locomotor {
-                return Some(f64::from(ours.strength));
-            }
-            let mult=f64::from_bits(head.interaction(ours.armor_id()).multiplier().bits());
-            Some(f64::from(w.damage.max(0))*mult.max(0.0)*f64::from(w.burst.max(1)))
-        }).fold(0.0f64,f64::max);
-    worst<=f64::from(ours.strength)*0.10
+    let air=UnitProfile::of(ours).airborne_type;
+    // A fresh Gunner has only slot 0. An unresolved special/indirect
+    // mechanism must not be used as evidence of armor resistance.
+    if enemy.gunner || enemy.open_topped || enemy.spawns.is_some() {return false;}
+    let mut worst=0u64;
+    for weapon in (0..enemy.weapon_record_count()).filter_map(|slot|rules.weapon(enemy.weapon_at(slot)?)) {
+        match weapon_match(rules,weapon,ours,air) {
+            WeaponMatch::Direct(fire) => worst=worst.max(fire.volley_milli),
+            WeaponMatch::Incompatible => {}
+            WeaponMatch::Unmodeled(_) => return false,
+        }
+    }
+    worst<=ours.strength as u64*100
 }
 
 pub(super) fn psychic_immune(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->bool {
@@ -75,25 +76,24 @@ pub(super) fn psychic_immune(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->boo
 }
 
 pub(super) fn actor_control_reach(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->Option<i32> {
-    let ty=obs.entity_type(rules,actor)?;
-    if ty.category==crate::rules::object_type::ObjectCategory::Building
-        && obs.is_hostile(actor) && !obs.visible_enemy_building_operational(rules,actor)
-    {return None;}
-    (0..ty.weapon_record_count()).filter_map(|slot|obs.observed_actor_weapon(rules,actor,slot))
-        .filter(|weapon|!weapon.never_use && weapon.warhead.as_deref()
-            .and_then(|name|rules.warhead(name)).is_some_and(|head|head.mind_control))
-        .map(super::siege_counter::max_range_cells).max()
+    if !obs.owns_object(actor)&&!obs.visible_enemy_contains(actor){return None;}
+    if obs.entity_type(rules,actor).is_some_and(|ty|
+        ty.category==crate::rules::object_type::ObjectCategory::Building)
+        &&!obs.owns_object(actor)&&!obs.visible_enemy_building_operational(rules,actor){
+        return None;
+    }
+    obs.observed_weapon_ranges(rules,actor).1
 }
 
 pub(super) fn actor_reach(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->i32 {
-    let Some(ty)=obs.entity_type(rules,actor) else{return 0;};
-    // Preserve native deployed weapon selection for GIs and artillery.
-    if obs.is_deployed(actor) {
-        return super::advance::weapon_range_cells(rules,ty,true);
+    let live=obs.observed_weapon_ranges(rules,actor).0;
+    // Retain the deployed type's pre-existing range policy as an additional
+    // conservative bound, without bypassing the visible weapon projection.
+    if obs.is_deployed(actor) && (obs.owns_object(actor)||obs.visible_enemy_contains(actor)) {
+        return obs.entity_type(rules,actor).map_or(live,|ty|
+            live.max(super::advance::weapon_range_cells(rules,ty,true)));
     }
-    (0..ty.weapon_record_count()).filter_map(|slot|obs.observed_actor_weapon(rules,actor,slot))
-        .filter(|weapon|!weapon.never_use)
-        .map(super::siege_counter::max_range_cells).max().unwrap_or(0)
+    live
 }
 
 pub(super) fn mind_control_reach(rules: &RuleSet, ty: &ObjectType) -> Option<i32> {
@@ -252,9 +252,11 @@ pub(super) fn exposed_casualty(
     obs.visible_enemy_entities().any(|enemy| {
         if !obs.can_hurt(rules, enemy.entity_id, unit.entity_id) { return false; }
         let Some(attacker) = obs.entity_type(rules, enemy.entity_id) else { return false; };
-        let reach = effective_reach_against(rules, obs, enemy.entity_id, unit.entity_id);
-        if reach <= 0 || distance(enemy.cell, unit.cell) > reach + 1 { return false; }
-        let lethal = super::avoidance::kills_outright(rules, attacker, victim, health);
+        let reach=danger_reach_against(rules,obs,enemy.entity_id,unit.entity_id);
+        if reach<=0 || distance(enemy.cell,unit.cell)>reach+1 {return false;}
+        let fire=obs.fire_estimate(rules,enemy.entity_id,unit.entity_id);
+        let lethal=fire.volley_milli>=health as u64*1000
+            || (fire.uncertain && super::avoidance::kills_outright(rules,attacker,victim,health));
         // A gun that is firing at somebody else should not empty our entire
         // front just because it happens to cover the area. A lethal volley is
         // the exception: when it changes target there will be no second turn.
@@ -270,12 +272,16 @@ pub(super) fn effective_reach_against(
     rules: &RuleSet, obs: &Observation<'_>, attacker: u64, victim: u64,
 ) -> i32 {
     use crate::rules::object_type::ObjectCategory;
+    if !(obs.owns_object(attacker)||obs.visible_enemy_contains(attacker))
+        || !(obs.owns_object(victim)||obs.visible_enemy_contains(victim)) {return 0;}
     let Some(gun) = obs.entity_type(rules, attacker) else { return 0; };
     // An unpowered defense does not have a real weapon envelope; continue
     // treating its *building* as a hostile strategic target, not live fire.
-    if gun.category == ObjectCategory::Building
-        && !obs.visible_enemy_building_operational(rules, attacker)
+    if gun.category==ObjectCategory::Building && obs.is_hostile(attacker)
+        && !obs.visible_enemy_building_operational(rules,attacker)
     { return 0; }
+    let estimate=obs.fire_estimate(rules,attacker,victim);
+    if !estimate.uncertain {return estimate.direct_reach_cells;}
     let Some(target) = obs.entity_type(rules, victim) else { return 0; };
     let air = target.category == ObjectCategory::Aircraft || target.balloon_hover
         || (target.jumpjet && !obs.is_deployed(victim));
@@ -286,9 +292,9 @@ pub(super) fn effective_reach_against(
             if air { p.aa } else { p.ag });
         let verses_ok = super::siege_counter::effective_ground_warhead(
             rules,gun,weapon,target);
-        return if projectile_ok && verses_ok {
+        return estimate.direct_reach_cells.max(if projectile_ok && verses_ok {
             super::siege_counter::max_range_cells(weapon)
-        } else { 0 };
+        } else { 0 });
     }
     (0..gun.weapon_record_count()).filter_map(|slot| {
         let weapon = obs.observed_actor_weapon(rules,attacker,slot)?;
@@ -298,28 +304,23 @@ pub(super) fn effective_reach_against(
             && super::siege_counter::effective_ground_warhead(
                 rules,gun,weapon,target);
         viable.then_some(super::siege_counter::max_range_cells(weapon))
-    }).max().unwrap_or(0)
+    }).max().unwrap_or(0).max(estimate.direct_reach_cells)
+}
+
+/// Incoming danger is intentionally not the same as ordinary attack range.
+/// A compatible controller, parasite, temporal or indirect weapon cannot be
+/// declared harmless just because it has no ordinary direct-fire DPS.
+pub(super) fn danger_reach_against(rules:&RuleSet,obs:&Observation<'_>,attacker:u64,victim:u64)->i32 {
+    if !obs.visible_enemy_contains(attacker) || !obs.owns_object(victim) {return 0;}
+    let estimate=obs.fire_estimate(rules,attacker,victim);
+    effective_reach_against(rules,obs,attacker,victim).max(estimate.special_reach_cells)
 }
 
 /// A ranking estimate, not a damage receiver or a guaranteed kill. It
 /// only compares visible targets for ordinary positive-damage fire.
 pub(super) fn shots_to_finish(rules:&RuleSet,obs:&Observation<'_>,actor:u64,target:u64)->u32 {
-    let Some(ours)=obs.entity_type(rules,actor) else{return u32::MAX;};
-    let Some(enemy)=obs.entity_type(rules,target) else{return u32::MAX;};
-    let Some(hp)=obs.health(target).filter(|hp|*hp>0) else{return u32::MAX;};
-    let air=enemy.category==ObjectCategory::Aircraft || enemy.balloon_hover
-        || (enemy.jumpjet && !obs.is_deployed(target));
-    let volley=(0..ours.weapon_record_count()).filter_map(|slot|obs.observed_actor_weapon(rules,actor,slot))
-        .filter(|w|!w.never_use && w.damage>0 && !w.suicide && !w.spawner && !w.area_fire
-            && rules.weapon_projectile(w).is_some_and(|p|if air{p.aa}else{p.ag}))
-        .filter_map(|w|{
-            let head=rules.warhead(w.warhead.as_deref()?)?;
-            if head.mind_control || head.parasite || head.temporal || head.is_locomotor {return None;}
-            let mult=f64::from_bits(head.interaction(enemy.armor_id()).multiplier().bits());
-            if !mult.is_finite() || mult<=0.0 {return None;}
-            Some((f64::from(w.damage)*mult*f64::from(w.burst.max(1))).clamp(0.0,100000.0) as u32)
-        }).max().unwrap_or(0);
-    if volley==0 {u32::MAX}else{(hp as u32).div_ceil(volley)}
+    let Some(hp)=obs.health(target) else { return u32::MAX; };
+    obs.fire_estimate(rules,actor,target).shots_to_finish(hp)
 }
 
 /// A conservative opportunity to complete one already reachable exchange,
@@ -342,7 +343,7 @@ pub(super) fn finish_window(rules:&RuleSet,obs:&Observation<'_>,
     if visible.iter().any(|e|e.entity_id!=target
         && distance(e.cell,cell)<=24
         && obs.can_hurt(rules,e.entity_id,actor)
-        && {let reach=actual_threat_reach(rules,obs,e.entity_id,actor);
+        && {let reach=danger_reach_against(rules,obs,e.entity_id,actor);
             reach>0 && distance(e.cell,cell)<=reach+1})
     {return false;}
     // A loaded lethal opposing volley is not a reliable finish.
@@ -358,88 +359,142 @@ pub(super) fn actual_threat_reach(
     effective_reach_against(rules, obs, attacker, victim)
 }
 
-/// Best rule-driven sustained damage against a vehicle, using the actual
-/// weapon's warhead/armor multiplier and rate of fire. Avoid evaluating only
-/// nominal damage: an IFV's small rocket cannot trade evenly with heavy armor.
-fn vehicle_exchange_output(rules: &RuleSet, attacker: &ObjectType, defender: &ObjectType) -> i64 {
-    (0..attacker.weapon_record_count()).filter_map(|slot| {
-        let weapon = rules.weapon(attacker.weapon_at(slot)?)?;
-        if weapon.never_use || weapon.damage <= 0 { return None; }
-        let head = rules.warhead(weapon.warhead.as_deref()?)?;
-        let multiplier = f64::from_bits(
-            head.interaction(defender.armor_id()).multiplier().bits());
-        if multiplier <= 0.0 { return None; }
-        // Bounded output prevents modded weapon values from overflowing a
-        // tactical comparison; the engine still resolves real damage itself.
-        let burst = i64::from(weapon.burst.max(1));
-        let hit = ((f64::from(weapon.damage) * multiplier).clamp(0.0, 100_000.0)) as i64;
-        Some(hit.saturating_mul(burst).saturating_mul(90) /
-            i64::from(weapon.rof.max(15)))
-    }).max().unwrap_or(0)
-}
-
-/// An empty/loaded Gunner cannot claim the best DPS of *every* IFVMode.
-/// Use the native selected weapon for an existing instance; non-Gunner units
-/// retain their target-dependent primary/secondary selection estimate.
-fn vehicle_exchange_output_live(
-    rules: &RuleSet, obs: &Observation<'_>, id: u64,
-    attacker: &ObjectType, defender: &ObjectType,
-) -> i64 {
-    if !attacker.gunner { return vehicle_exchange_output(rules, attacker, defender); }
-    let Some(weapon) = obs.active_gunner_weapon(rules, id) else { return 0; };
-    if weapon.never_use || weapon.damage <= 0
-        || !rules.weapon_projectile(weapon).is_some_and(|p| p.ag) { return 0; }
-    let Some(head) = weapon.warhead.as_deref().and_then(|name| rules.warhead(name))
-    else { return 0; };
-    let multiplier = f64::from_bits(
-        head.interaction(defender.armor_id()).multiplier().bits());
-    if multiplier <= 0.0 { return 0; }
-    let hit = (f64::from(weapon.damage) * multiplier).clamp(0.0, 100_000.0) as i64;
-    hit.saturating_mul(i64::from(weapon.burst.max(1))).saturating_mul(90)
-        / i64::from(weapon.rof.max(15))
-}
-
 /// True only for a *pronounced* losing solo exchange, not an equal fight.
 /// An overwhelming allied tank group can still make a good coordinated push.
-fn losing_vehicle_trade(our_dps: i64, their_dps: i64, our_hp: i32, their_hp: i32,
+fn losing_direct_trade(our_dps: i64, their_dps: i64, our_hp: i32, their_hp: i32,
     our_reach: i32, their_reach: i32) -> bool {
     if their_dps <= 0 || our_hp <= 0 || their_hp <= 0 { return false; }
     if our_reach >= their_reach + 3 { return false; } // can standoff
     if our_dps <= 0 { return true; }
     // Time to kill them / time for them to kill us >= 1.8.
-    i64::from(their_hp).saturating_mul(their_dps).saturating_mul(10)
-        >= i64::from(our_hp).saturating_mul(our_dps).saturating_mul(18)
+    i128::from(their_hp)*i128::from(their_dps)*10
+        >= i128::from(our_hp)*i128::from(our_dps)*18
 }
 
-pub(super) fn unfavourable_vehicle_duel(
+/// The old name was vehicle-only. All ordinary direct-fire matchups now
+/// share the same trade estimate (including infantry and defenses).
+pub(super) fn unfavourable_direct_trade(
     rules: &RuleSet, obs: &Observation<'_>, actor: u64, enemy: u64,
 ) -> bool {
-    use crate::rules::object_type::ObjectCategory;
-    let (Some(ours), Some(theirs)) =
-        (obs.entity_type(rules, actor), obs.entity_type(rules, enemy))
-    else { return false; };
-    if ours.category != ObjectCategory::Vehicle || theirs.category != ObjectCategory::Vehicle
-        || !obs.can_hurt(rules, enemy, actor) { return false; }
     let (Some(own_hp), Some(enemy_hp)) = (obs.health(actor), obs.health(enemy))
     else { return false; };
-    losing_vehicle_trade(
-        vehicle_exchange_output_live(rules, obs, actor, ours, theirs),
-        vehicle_exchange_output_live(rules, obs, enemy, theirs, ours), own_hp, enemy_hp,
-        effective_reach_against(rules, obs, actor, enemy),
-        effective_reach_against(rules, obs, enemy, actor),
+    if !obs.can_hurt(rules,enemy,actor) { return false; }
+    let ours = obs.fire_estimate(rules,actor,enemy);
+    let theirs = obs.fire_estimate(rules,enemy,actor);
+    // A special effect, deployment or unknown capability is neither a losing
+    // nor winning DPS proof. Existing controller/parasite/dodge paths own it.
+    if ours.uncertain || theirs.uncertain { return false; }
+    if ours.finish_ticks(enemy_hp).is_some_and(|ticks|
+        ticks.saturating_add(30)<obs.own_invulnerability_left(actor))
+    {return false;}
+    losing_direct_trade(
+        ours.output90_milli.min(i64::MAX as u64) as i64,
+        theirs.output90_milli.min(i64::MAX as u64) as i64,
+        own_hp, enemy_hp, ours.range_cells, theirs.range_cells,
     )
 }
 
-pub(super) fn armored_support(
+/// An advantage is only a reason not to interrupt an already legal attack.
+/// It never authorizes entry into a controller, an unsafe path or lethal blast.
+/// The sum of all nearby compatible ordinary guns matters, not just the
+/// selected target. Unknown mechanisms deliberately fail closed here.
+pub(super) fn favourable_ready_trade(
+    rules:&RuleSet,obs:&Observation<'_>,actor:u64,target:u64,
+    at:(u16,u16),allies:impl Iterator<Item=u64>,
+)->bool {
+    use crate::sim::control::observation::Engage;
+    if !obs.visible_enemy_contains(target)
+        || obs.engage(rules,actor,target)!=Engage::Ready || !obs.can_hurt(rules,actor,target)
+        || obs.out_of_ammo(actor)
+        || (!psychic_immune(rules,obs,actor)&&controller_covering(rules,obs,at).is_some())
+    {return false;}
+    let (Some(own_hp),Some(enemy_hp))=(obs.health(actor),obs.health(target))
+    else{return false;};
+    let ours=obs.fire_estimate(rules,actor,target);
+    if ours.uncertain || ours.output90_milli==0 {return false;}
+    let mut output=ours.output90_milli;
+    for id in allies {
+        if id==actor || obs.attack_target(id)!=Some(target) || obs.out_of_ammo(id)
+            || obs.engage(rules,id,target)!=Engage::Ready || !obs.can_hurt(rules,id,target)
+        {continue;}
+        let support=obs.fire_estimate(rules,id,target);
+        if !support.uncertain {output=output.saturating_add(support.output90_milli);}
+    }
+    // Count only actual committed, in-range friendly guns, discounted for
+    // movement, imperfect simultaneous fire and target selection.
+    let effective=output.saturating_mul(65)/100;
+    if effective==0 || enemy_hp<=0 {return false;}
+    let ticks=(enemy_hp as u64*90_000).div_ceil(effective).saturating_add(20);
+    let mut volley=0u64;
+    let mut rate=0u64;
+    // No fixed 24-cell truncation here. The broad live weapon reach rejects
+    // distant contacts before the pair calculation. Include special carriers
+    // near the fight even if their chassis has no direct weapon record.
+    for e in obs.visible_threat_candidates(rules,at) {
+        let Some(ty)=obs.object_type(rules,e.type_id) else{return false;};
+        let gap=distance(e.cell,at);
+        let broad=obs.observed_weapon_ranges(rules,e.entity_id).0;
+        let complex=ty.open_topped || ty.bunker || ty.can_occupy_fire || ty.c4
+            || ty.spawns.is_some() || ty.naval || ty.explodes;
+        if gap>broad.saturating_add(2).max(if complex{24}else{0})
+            && obs.attack_target(e.entity_id)!=Some(actor) {continue;}
+        if ty.category==ObjectCategory::Building
+            && !obs.visible_enemy_building_operational(rules,e.entity_id) {continue;}
+        let reply=obs.fire_estimate(rules,e.entity_id,actor);
+        if reply.uncertain && (complex || gap<=broad.saturating_add(2)
+            || obs.attack_target(e.entity_id)==Some(actor)) {return false;}
+        if gap>reply.direct_reach_cells.saturating_add(1) {continue;}
+        volley=volley.saturating_add(reply.volley_milli);
+        rate=rate.saturating_add(reply.output90_milli);
+    }
+    // Native protection only discounts the known direct damage window.
+    // Keep the earlier uncertain/special-effect rejection and reserve a
+    // margin for the first volley after expiration.
+    let shield=obs.own_invulnerability_left(actor);
+    if shield>ticks.saturating_add(30){return true;}
+    favourable_exchange(own_hp,ticks.saturating_sub(shield.saturating_sub(30)),volley,rate)
+}
+
+fn favourable_exchange(own_hp:i32,ticks:u64,volley:u64,rate:u64)->bool {
+    if own_hp<=0 {return false;}
+    // Include one full opposing volley plus sustained damage while we finish.
+    // This is deliberately conservative: no hit/armor/shield prediction can
+    // be an invulnerability grant. Preserve half of current HP as margin.
+    let incoming=volley.saturating_add(rate.saturating_mul(ticks).div_ceil(90));
+    incoming <= own_hp as u64 * 500
+}
+
+/// Actual friendly guns already attacking the same target can change a
+/// losing solo trade into a viable exchange. Count useful output, not hulls.
+pub(super) fn supported_direct_trade(
     census: &super::census::Census, rules: &RuleSet,
     obs: &Observation<'_>, actor: u64, enemy: u64, at: (u16, u16),
 ) -> bool {
-    census.units.iter().filter(|unit| {
-        unit.entity_id != actor && unit.controllable()
-            && unit.slot == super::census::Slot::Vehicle && unit.traits.combat
-            && !unit.in_service() && distance(unit.cell, at) <= 9
-            && obs.can_hurt(rules, unit.entity_id, enemy)
-    }).take(2).count() >= 2
+    use crate::sim::control::observation::Engage;
+    let (Some(own_hp),Some(enemy_hp))=(obs.health(actor),obs.health(enemy))
+    else {return false;};
+    let own=obs.fire_estimate(rules,actor,enemy);
+    let reply=obs.fire_estimate(rules,enemy,actor);
+    if own.uncertain || reply.uncertain {return false;}
+    let mut output=own.output90_milli;
+    let mut support=0u64;
+    for unit in census.units.iter().filter(|unit|
+        unit.entity_id!=actor && unit.controllable() && unit.traits.combat
+        && !unit.in_service() && distance(unit.cell,at)<=9
+        && obs.attack_target(unit.entity_id)==Some(enemy)
+        && !obs.out_of_ammo(unit.entity_id)
+        && obs.engage(rules,unit.entity_id,enemy)==Engage::Ready)
+    {
+        let fire=obs.fire_estimate(rules,unit.entity_id,enemy);
+        if !fire.uncertain {
+            support=support.saturating_add(fire.output90_milli);
+        }
+    }
+    output=output.saturating_add(support);
+    support>0 && !losing_direct_trade(
+        output.min(i64::MAX as u64) as i64,
+        reply.output90_milli.min(i64::MAX as u64) as i64,
+        own_hp,enemy_hp,own.range_cells,reply.range_cells)
 }
 
 /// A short-ranged unit must not march through a visible weapon envelope
@@ -683,15 +738,15 @@ mod tests {
 
     #[test]
     fn a_light_vehicle_does_not_trade_its_life_for_heavy_armor() {
-        assert!(losing_vehicle_trade(12, 50, 200, 400, 5, 5));
-        assert!(!losing_vehicle_trade(100, 100, 400, 200, 5, 5));
-        assert!(!losing_vehicle_trade(12, 50, 200, 400, 12, 5));
+        assert!(losing_direct_trade(12, 50, 200, 400, 5, 5));
+        assert!(!losing_direct_trade(100, 100, 400, 200, 5, 5));
+        assert!(!losing_direct_trade(12, 50, 200, 400, 12, 5));
     }
 
     #[test]
     fn a_weaponless_vehicle_must_not_challenge_an_armed_tank() {
-        assert!(losing_vehicle_trade(0, 60, 250, 300, 5, 5));
-        assert!(!losing_vehicle_trade(0, 0, 250, 300, 5, 5));
+        assert!(losing_direct_trade(0, 60, 250, 300, 5, 5));
+        assert!(!losing_direct_trade(0, 0, 250, 300, 5, 5));
     }
 
     #[test]
@@ -801,5 +856,16 @@ mod v23_mind_control_route_tests {
         assert!(!path_enters_control_box((14, 14), (14, 14), (17, 17), 2));
         assert!(path_enters_control_box((0, 0), (20, 20), (12, 12), 1));
         assert!(!path_enters_control_box((0, 0), (20, 20), (12, 18), 1));
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod u7_trade_tests {
+    use super::*;
+    #[test]
+    fn advantage_accounts_for_the_whole_incoming_volley() {
+        assert!(favourable_exchange(400,90,50_000,60_000));
+        assert!(!favourable_exchange(400,90,150_000,100_000));
+        assert!(!favourable_exchange(0,90,0,0));
     }
 }

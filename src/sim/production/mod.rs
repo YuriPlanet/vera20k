@@ -34,6 +34,7 @@ pub use self::factory::{
     PendingObject, ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
     category_for_object, time_to_build, type_base_build_time, type_build_time,
 };
+pub(crate) use self::factory::extra_factory_duration;
 pub(crate) use self::factory_lifecycle::enqueue_selected;
 pub(crate) use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::factory_lifecycle::{FactoryRestoreError, ready_building_entity_for_owner};
@@ -98,7 +99,8 @@ pub use self::can_build::{
     AresObjectFactory, ares_object_factory, can_select_factory_primary, find_factory,
     object_find_factory,
 };
-pub(crate) use self::can_build::{initialize_factory_primary, toggle_factory_primary};
+pub(crate) use self::can_build::{eligible_factories,same_primary_group,
+    initialize_factory_primary,toggle_factory_primary};
 pub(crate) use self::factory_ai::{
     AiPlacementTimer, detach_all as detach_building_factory, factory_ai,
 };

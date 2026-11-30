@@ -215,6 +215,7 @@ pub mod building_extra_power;
 ///
 /// VERA's own model: the policy layers ask it instead of matching type names.
 pub mod capabilities;
+pub mod combat_capability;
 pub mod building_light;
 pub mod building_rubble;
 pub mod building_upgrade;

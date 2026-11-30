@@ -26,8 +26,6 @@ use super::tasks::JobKind;
 use super::tracked::{TrackedKind, Tracker};
 
 const SURVEY_INTERVAL: u64 = 30;
-const MAX_SITES: usize = 160;
-const SIGHTING_TTL: u64 = 5_400;
 const CAPTURE_SETTLE: u64 = 90;
 const RETRY_BASE: u64 = 360;
 const TECH_WINDOW: u64 = 3_600;
@@ -37,6 +35,7 @@ const MUSTER_COOLDOWN: u64 = 120;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Value {
     Public,
+    Utility,
     Technology,
     Barracks,
     Factory,
@@ -47,6 +46,7 @@ impl Value {
     fn score(self) -> i32 {
         match self {
             Self::Public => 25,
+            Self::Utility => 32,
             Self::Technology => 45,
             Self::Barracks => 60,
             Self::Factory => 80,
@@ -56,16 +56,25 @@ impl Value {
 }
 
 fn value_of(rules: &RuleSet, ty: &ObjectType) -> Option<Value> {
-    if !ty.capturable || ty.category != ObjectCategory::Building { return None; }
-    if ty.build_const_eligible() { Some(Value::Yard) }
+    let profile=crate::rules::combat_capability::UnitProfile::of(ty);
+    if !profile.capturable_building { return None; }
+    if profile.base_builder || profile.construction_yard { Some(Value::Yard) }
     else if ty.weapons_factory { Some(Value::Factory) }
     else if rules.build_barracks_types.iter().any(|id| *id == ty.id) {
         Some(Value::Barracks)
     } else if rules.build_tech_types.iter().any(|id| *id == ty.id) {
         Some(Value::Technology)
     } else if ty.factory_type().is_some() { Some(Value::Factory) }
-    else if orders::strategic_public_asset(ty) { Some(Value::Public) }
-    else { None }
+    else if orders::strategic_public_asset(ty) {Some(Value::Public)}
+    else if ty.super_weapon.is_some()||ty.super_weapon2.is_some()||ty.radar
+        ||ty.unit_repair||ty.resource_destination||ty.refinery||ty.power>0
+        ||ty.ore_purifier||ty.factory_plant||ty.cloning||ty.spy_sat
+    {Some(Value::Utility)}
+    else{None}
+}
+
+pub(super) fn strategic_capture_value(rules:&RuleSet,ty:&ObjectType)->bool{
+    value_of(rules,ty).is_some()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,7 +146,13 @@ pub(super) fn capture_priority(rules:&RuleSet,obs:&Observation<'_>,
             .clamp(0,6000) as i32
     }else{0};
     let foreign_yard=ty.build_const_eligible() && super::build::foreign_yard(rules,obs,ty);
-    value*100
+    // Capturing denies the enemy the same facility as destroying it, but
+    // preserves its remaining capital and usable rule-defined capabilities.
+    // Use the visible HP fraction, not an assumed pristine replacement.
+    let remaining=obs.health(target.entity_id).unwrap_or(0).clamp(0,ty.strength.max(0));
+    let capital=(i64::from(obs.cost_of(rules,ty).max(0))*i64::from(remaining)
+        /i64::from(ty.strength.max(1))).min(4000) as i32;
+    value*100+capital
         + if hostile && obs.easy_capture_candidate(rules,target.entity_id) {1800}else{0}
         + if foreign_yard {3500}else{0}
         + if public {4500}else{0}
@@ -148,32 +163,14 @@ pub(super) fn capture_priority(rules:&RuleSet,obs:&Observation<'_>,
         - distance.saturating_mul(120)
 }
 
-fn prize_ready(contested: bool, restricted: bool, remote: bool, income: bool, guards: usize) -> bool {
-    !contested && (!restricted || !remote || income || guards >= 2)
-}
-
-pub(super) fn capture_opportunity(brain: &AssistBrain, rules: &RuleSet,
-    obs: &Observation<'_>, target: &EnemyEntity, visible: &[EnemyEntity]) -> bool {
-    let Some(ty) = obs.object_type(rules,target.type_id) else { return false; };
-    // Do not interpret absence of a currently seen guard as a safe remote
-    // building in fog. Public assets still retain their normal recon path.
-    if !obs.is_cell_visible(target.cell.0,target.cell.1) { return false; }
-    if !super::site_risk::capture_site_safe(&brain.census,rules,obs,target.entity_id,visible) { return false; }
-    if value_of(rules,ty).is_none() { return true; }
-    let restricted = obs.is_hostile(target.entity_id) && brain.census.yards > 0
-        && !orders::strategic_public_asset(ty)
-        && (brain.campaign.economy_resting() || brain.director.recovering_under_fire()
-            || brain.director.under_attack_now());
-    let remote = brain.census.base_cell.is_none_or(|home| squared_distance(home,target.cell)>16*16)
-        && brain.census.refinery_cells.iter().all(|home| squared_distance(*home,target.cell)>16*16);
-    let income = ty.produce_cash_amount > 0 || ty.resource_destination;
-    let guards = if restricted && remote && !income { brain.census.units.iter().filter(|u|
-        brain.census.available(u) && u.health_permille >= 600 && !u.traits.aircraft
-            && matches!(u.slot,super::census::Slot::Infantry|super::census::Slot::Vehicle)
-            && squared_distance(u.cell,target.cell)<=10*10).take(2).count() } else { 0 };
-    // Destination/route danger is evaluated with real weapons. An otherwise
-    // clear neutral technology site need not wait for two idle guards.
-    prize_ready(false,restricted,remote,income,guards)
+pub(super) fn capture_opportunity(brain:&AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,target:&EnemyEntity,visible:&[EnemyEntity])->bool
+{
+    // The prospective asset's actual danger, support and native entry route
+    // own this decision. A fixed two-idle-guard quota cannot override a
+    // safe legal opportunity merely because a remote home raid exists.
+    obs.is_cell_visible(target.cell.0,target.cell.1)
+        && super::site_risk::capture_site_safe(&brain.census,rules,obs,target.entity_id,visible)
 }
 
 /// A map prior licenses navigation to a coordinate, NOT a hidden native
@@ -237,6 +234,7 @@ fn attempt_failed(site: &mut Site, now: u64) {
 #[derive(Debug, Default)]
 pub(super) struct Director {
     sites: BTreeMap<u64, Site>,
+    proposed_claims:BTreeMap<u64,(u64,u64,Phase,Option<u64>,u64)>,
     clearance_guns: BTreeSet<u64>,
     surveyed_at: Option<u64>,
     foreign_tech_until: u64,
@@ -260,11 +258,11 @@ impl Director {
 
     /// Select only *currently visible* valuable unowned sites that actually
     /// need a security operation. Never interrogate hidden enemy ownership.
-    pub(super) fn coalition_target(&self,rules:&RuleSet,obs:&Observation<'_>,
+    pub(super) fn coalition_targets(&self,rules:&RuleSet,obs:&Observation<'_>,
         home:(u16,u16),after:&BTreeMap<u64,u64>,front:&[(u16,u16)],
-    )->Option<(u64,(u16,u16))> {
+    )->Vec<(u64,(u16,u16))> {
         let now=obs.tick();
-        self.sites.iter().filter(|(id,site)|
+        let mut ranked:Vec<_>=self.sites.iter().filter(|(id,site)|
             site.phase==Phase::Secure
                 && now>=site.retry_after
                 && now>=after.get(*id).copied().unwrap_or(0)
@@ -273,19 +271,22 @@ impl Director {
             let ty=obs.object_type(rules,site.type_id)?;
             let local=front.iter().filter(|at|squared_distance(**at,site.cell)<=24*24)
                 .take(3).count();
-            let public=orders::strategic_public_asset(ty);
-            if site.hostile && !public && !(site.value>=Value::Technology && local>=3) {
-                return None;
-            }
+            // Clear for a real local asset or a high-value strategic seed,
+            // regardless of its original faction. Low-value infrastructure
+            // does not pull a distant force away merely for a speculative prize.
             let distance=squared_distance(home,site.cell);
+            let nearest=front.iter().copied().min_by_key(|at|squared_distance(*at,site.cell));
+            let from=nearest.unwrap_or(home);
             let priority=joint_security_priority(site.value,ty.produce_cash_amount>0
-                || ty.resource_destination,distance,local)?;
-            let effective_distance=if local>=3 {
-                front.iter().map(|at|squared_distance(*at,site.cell)).min().unwrap_or(distance)
-            }else{distance};
-            Some((priority*200-effective_distance/12,std::cmp::Reverse(*id),site.cell))
-        }).max_by_key(|(score,id,_)|(*score,*id))
-            .map(|(_,id,cell)|(id.0,cell))
+                ||ty.resource_destination,distance,local)
+                .or_else(||(local>0).then_some(site.value.score()))?;
+            let e=EnemyEntity{entity_id:*id,type_id:site.type_id,cell:site.cell};
+            let score=capture_priority(rules,obs,&e,from,false)
+                +priority*50-distance/24;
+            Some((std::cmp::Reverse(score),*id,site.cell))
+        }).collect();
+        ranked.sort_unstable();
+        ranked.into_iter().map(|(_,id,cell)|(id,cell)).collect()
     }
 
     pub(super) fn coalition_status(&self, obs: &Observation<'_>,
@@ -316,10 +317,9 @@ impl Director {
         self.sites.get(&target).is_none_or(|site|site.phase==Phase::Ready)
     }
 
-    pub(super) fn recon_request(&self, obs: &Observation<'_>) -> Option<(u16, u16)> {
+    pub(super) fn recon_request(&self, _obs: &Observation<'_>) -> Option<(u16, u16)> {
         self.sites.values().filter(|site|site.phase==Phase::Recon
-            && (!site.hostile || site.value==Value::Public)
-            && obs.tick().saturating_sub(site.last_seen)<SIGHTING_TTL)
+            && (!site.hostile || site.value>=Value::Factory || site.value==Value::Public))
             .max_by_key(|site| (site.value.score(), std::cmp::Reverse(site.cell)))
             .map(|site| site.cell)
     }
@@ -328,6 +328,7 @@ impl Director {
         obs: &Observation<'_>, census: &Census, tracked: &Tracker,
     ) {
         let now = obs.tick();
+        self.proposed_claims.retain(|_,(at,_,_,_,_)|*at>=now);
         if self.surveyed_at.is_some_and(|time| now.saturating_sub(time) < SURVEY_INTERVAL) {
             return;
         }
@@ -342,16 +343,24 @@ impl Director {
                 native_claims.entry(target).or_insert(unit.entity_id);
             }
         }
-        let threats: Vec<_> = obs.visible_enemy_entities().collect();
+        let threats:Vec<_>=obs.visible_enemy_entities().collect();
+        // fixed_capture_blockers itself excludes non-buildings. Project
+        // this exact subset once for all prizes in the survey.
+        let fixed:Vec<_>=threats.iter().copied().filter(|e|
+            obs.object_type(rules,e.type_id).is_some_and(|ty|ty.category==ObjectCategory::Building)).collect();
         let previous=std::mem::take(&mut self.clearance_guns);
         for prize in obs.visible_map_structures().filter(|e|
             obs.object_type(rules,e.type_id).is_some_and(|ty|
                 ty.capturable && !ty.can_be_occupied && !ty.bridge_repair_hut
-                    && (orders::strategic_public_asset(ty)
-                        || (!obs.owns_object(e.entity_id) && !obs.is_hostile(e.entity_id)))))
+                    && !obs.owns_object(e.entity_id)
+                    && (value_of(rules,ty).is_some_and(|value|value!=Value::Utility
+                        ||census.near_controllable_combat(e.cell,24)
+                        ||native_claims.contains_key(&e.entity_id)
+                        ||tracked.capture_purchase_live(now,e.entity_id))
+                        || !obs.is_hostile(e.entity_id))))
         {
             for gun in super::site_risk::fixed_capture_blockers(rules,obs,
-                prize.entity_id,prize.cell,&threats) {
+                prize.entity_id,prize.cell,&fixed){
                 self.clearance_guns.insert(gun.entity_id);
             }
         }
@@ -378,8 +387,9 @@ impl Director {
             site.last_seen = now;
             site.hostile = hostile;
             site.value = value;
-            if site.phase == Phase::Recon {
-                site.phase = if now < site.retry_after { Phase::Cooldown } else { Phase::Ready };
+            if matches!(site.phase,Phase::Recon|Phase::Owned) {
+                site.phase=if now<site.retry_after {Phase::Cooldown}else{Phase::Ready};
+                site.claimant=None;
             }
         }
         // A loss of visibility is not target destruction, nor permission to
@@ -450,18 +460,9 @@ impl Director {
             }
         }
         self.sites.retain(|_,site|
-            site.phase == Phase::Owned && now.saturating_sub(site.last_seen) < TECH_WINDOW
-            || site.retry_after != u64::MAX
-                && now.saturating_sub(site.last_seen) <= SIGHTING_TTL);
-        if self.sites.len() > MAX_SITES {
-            let mut ranks: Vec<_> = self.sites.iter().map(|(id, site)|
-                (site.phase == Phase::Capturing, site.phase == Phase::Ready,
-                    site.value.score(), site.last_seen, *id)).collect();
-            ranks.sort_unstable();
-            for (_,_,_,_,id) in ranks.into_iter().take(self.sites.len() - MAX_SITES) {
-                self.sites.remove(&id);
-            }
-        }
+            if site.phase==Phase::Owned {now.saturating_sub(site.last_seen)<TECH_WINDOW}
+            else {site.retry_after!=u64::MAX});
+
         if now % 600 == 0 && !self.sites.is_empty() {
             let count = |phase| self.sites.values()
                 .filter(|site| site.phase == phase).count();
@@ -491,11 +492,11 @@ impl Director {
                 let risk=super::site_risk::engineer_route_risk(rules,obs,victim,&visible,from,target.cell);
                 let bonus=if focus==Some(target.entity_id)
                     && super::advance::cell_distance(from,target.cell)<=18 {1000}else{0};
-                (std::cmp::Reverse(risk),
-                    capture_priority(rules,obs,target,from,home<2)+bonus
-                        + if obs.engineer_takes_in_one(rules,engineer,target.entity_id) {1800}else{0}
-                        + if tracked.capture_purchase_live(obs.tick(),target.entity_id) {3500}else{0},
-                    std::cmp::Reverse(target.entity_id))
+                (capture_priority(rules,obs,target,from,home<2)+bonus
+                        + if obs.engineer_takes_in_one(rules,engineer,target.entity_id){1800}else{0}
+                        + if tracked.capture_purchase_live(obs.tick(),target.entity_id){3500}else{0}
+                        -i32::from(risk)*600,
+                    std::cmp::Reverse(risk),std::cmp::Reverse(target.entity_id))
             }).copied()
     }
 
@@ -519,6 +520,7 @@ impl Director {
         if let Some(site)=self.sites.get_mut(&target)
             && site.phase==Phase::Capturing && site.claimant==Some(engineer)
         {
+            self.proposed_claims.remove(&target);
             site.phase=Phase::Cooldown;
             site.claimant=None;
             // A safety abort is not a lost engineer. Do not escalate the
@@ -530,11 +532,36 @@ impl Director {
     pub(super) fn submitted(&mut self, now: u64, engineer: u64, target: u64) {
         if let Some(site) = self.sites.get_mut(&target) {
             if site.phase != Phase::Capturing || site.claimant != Some(engineer) {
+                self.proposed_claims.insert(target,(now,engineer,site.phase,site.claimant,site.submitted_at));
                 site.submitted_at = now;
             }
             site.phase = Phase::Capturing;
             site.claimant = Some(engineer);
         }
+    }
+
+    /// A proposal that never left L3/L2 is not a failed capture attempt.
+    /// Restore only the provisional transition; a previously observed
+    /// native claimant is not in this table and remains protected.
+    pub(super) fn settle_proposal(&mut self,now:u64,engineer:u64,target:u64,accepted:bool)->bool{
+        let Some(&(at,actor,phase,claimant,submitted))=self.proposed_claims.get(&target)else{return false;};
+        if at!=now||actor!=engineer{return false;}
+        self.proposed_claims.remove(&target);
+        if accepted{return true;}
+        if let Some(site)=self.sites.get_mut(&target)
+            &&site.phase==Phase::Capturing&&site.claimant==Some(engineer)&&site.submitted_at==now{
+            site.phase=phase;site.claimant=claimant;site.submitted_at=submitted;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn reconcile_proposals(&mut self,now:u64,orders:&[crate::sim::control::intent::Order]){
+        if self.proposed_claims.is_empty(){return;}
+        let lost:Vec<_>=self.proposed_claims.iter().filter_map(|(&target,&(at,actor,_,_,_))|
+            (at==now&&!orders.iter().any(|o|o.actor==actor&&o.goal==(Goal::Capture{target})))
+                .then_some((actor,target))).collect();
+        for (actor,target) in lost{self.settle_proposal(now,actor,target,false);}
     }
 
     /// Stage one *spare* combat guard behind a threatened high-value asset.
@@ -548,7 +575,7 @@ impl Director {
         if brain.asset_ops.musters.is_empty() && now < brain.asset_ops.muster_after {
             return;
         }
-        let home_raid = brain.director.under_attack_now() || brain.campaign.economy_resting()
+        let home_raid = brain.director.under_attack_now()
             || brain.mobilization.active() || brain.director.recovering_under_fire();
         let defenders: BTreeSet<u64> = brain.squads.squad(Role::Defend)
             .map(|squad| squad.members.clone()).unwrap_or_default();
@@ -751,13 +778,6 @@ mod acquisition_tests {
         assert!(security_priority(Value::Public,false,21*21).is_none());
         assert!(security_priority(Value::Factory,false,60*60).is_some());
     }
-    #[test]
-    fn contested_prize_is_not_made_safe_by_a_large_escort() {
-        assert!(!prize_ready(true,false,false,true,10));
-        assert!(!prize_ready(false,true,true,false,1));
-        assert!(prize_ready(false,true,true,false,2));
-        assert!(prize_ready(false,true,true,true,0));
-    }
 }
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -766,4 +786,23 @@ fn v84_remote_prize_requires_a_real_nearby_screen() {
     assert!(joint_security_priority(Value::Public,true,28*28,0).is_some());
     assert!(joint_security_priority(Value::Public,true,56*56,2).is_none());
     assert!(joint_security_priority(Value::Public,true,56*56,3).is_some());
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn u24_unsubmitted_capture_restores_claim_without_failure(){
+    let mut op=Director::default();
+    let id=11;
+    op.sites.insert(id,Site{cell:(9,9),type_id:InternedId::default(),
+        value:Value::Yard,hostile:false,last_seen:10,phase:Phase::Ready,
+        claimant:None,submitted_at:0,retry_after:0,failures:0});
+    op.submitted(20,8,id);
+    assert!(op.settle_proposal(20,8,id,false));
+    assert!(op.purchase_ready(id));
+    assert_eq!(op.sites[&id].failures,0);
+    assert_eq!(op.sites[&id].retry_after,0);
+    op.submitted(21,9,id);
+    assert!(op.settle_proposal(21,9,id,true));
+    assert!(!op.settle_proposal(21,9,id,false));
+    assert!(op.permits_capture(9,id));
 }

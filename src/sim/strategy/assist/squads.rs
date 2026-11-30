@@ -266,6 +266,12 @@ impl Squads {
         Self::default()
     }
 
+    /// An ownership/relocation boundary invalidates this actor's old
+    /// regional role, not the other members or their current target.
+    pub(super) fn release_actor(&mut self,id:u64) {
+        for squad in &mut self.squads {squad.members.remove(&id);}
+    }
+
     /// Every object standing in a team, by stable id.
     ///
     /// The scope key asks for this once a frame so the board can drop the

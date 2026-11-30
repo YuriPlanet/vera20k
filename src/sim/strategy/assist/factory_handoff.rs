@@ -41,13 +41,14 @@ pub(super) fn observe(brain: &mut AssistBrain, tick: u64) {
 /// Direct commands currently used by AssistBrain are mostly building or
 /// infantry toggles. Also cover the ordinary actor-bearing command forms so
 /// a future tactical pass cannot evade the delivery guard by using raw clicks.
-fn command_actor(cmd: &Command) -> Option<u64> {
+pub(super) fn command_actor(cmd: &Command) -> Option<u64> {
     match cmd {
         Command::Move {entity_id,..} | Command::MoveToObject {entity_id,..}
         | Command::Stop {entity_id} | Command::AttackMove {entity_id,..}
         | Command::Guard {entity_id,..} | Command::DeployMcv {entity_id}
         | Command::ToggleInfantryDeploy {entity_id} | Command::Scatter {entity_id}
-        | Command::MegaMission {entity_id,..} | Command::ArchiveObject {entity_id,..} => Some(*entity_id),
+        | Command::MegaMission {entity_id,..} | Command::ArchiveObject {entity_id,..}
+        | Command::TogglePrimaryFactory {entity_id} => Some(*entity_id),
         Command::Attack {attacker_id,..} | Command::ForceAttackCell {attacker_id,..}
         | Command::PlantC4 {attacker_id,..} => Some(*attacker_id),
         Command::CaptureBuilding {engineer_id,..} => Some(*engineer_id),

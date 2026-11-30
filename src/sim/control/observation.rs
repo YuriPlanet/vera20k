@@ -3,8 +3,9 @@
 //!
 //! The decision layer reads the game only through this type, so its whole
 //! information set is one documented surface with one owner. It is a borrow, not
-//! a snapshot: nothing is copied or retained, and a decision that needs a value
-//! across frames holds the value, not the view.
+//! a persistent snapshot: the board may memoize repeated entity projections
+//! for one immutable decision borrow. No cache survives that borrow; a
+//! decision that needs a value across frames holds the value, not the view.
 //!
 //! The surface is `pub` and not crate-only because the layer above is the
 //! consumer these queries exist for: a `pub(crate)` hook is a hook only this
@@ -37,7 +38,12 @@
 //! decision built on it stays deterministic.
 
 use crate::map::entities::EntityCategory;
-use std::collections::BTreeSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+use crate::sim::control::intent::Intent;
+use crate::sim::combat::fire_error::FireError;
+use crate::rules::combat_capability::{FireEstimate,WeaponMatch};
 
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
@@ -89,6 +95,186 @@ pub struct Observation<'a> {
     production_enabled: bool,
     forces_enabled: bool,
     abilities_enabled: bool,
+    // Enabled only for the board's immutable decision phase; individual
+    // native admission views keep their original short-circuiting iterators.
+    decision_entities: Option<DecisionEntities>,
+    recent_intents: &'a [(Intent, u64)],
+}
+
+/// All rows retain the original iterator's order and visibility semantics.
+/// This is not a second world model, and it cannot outlive `Observation`.
+#[derive(Default)]
+struct DecisionEntities {
+    own: OnceLock<Vec<OwnEntity>>,
+    enemies: OnceLock<Vec<EnemyEntity>>,
+    visible: OnceLock<Vec<EnemyEntity>>,
+    neutral: OnceLock<Vec<EnemyEntity>>,
+    structures: OnceLock<Vec<EnemyEntity>>,
+    visible_ids: OnceLock<BTreeSet<u64>>,
+    visible_spatial: OnceLock<VisibleSpatialIndex>,
+    fire_estimates: Memo<(u64,u64),FireEstimate>,
+    weapon_ranges: Memo<u64,(i32,Option<i32>)>,
+    visible_weapon_bound:OnceLock<u16>,
+    pending_production:OnceLock<bool>,
+    pending_primary:OnceLock<bool>,
+    // New U13 caches are restricted to a single immutable Observation.
+    // No proposals, mutable task state or native command execution use them.
+    native_fire: Memo<(u64,u64,bool),Option<FireError>>,
+    damage_admission: Memo<(u64,u64),bool>,
+    build_admission: Memo<(InternedId,bool),CanBuild>,
+    producer: Memo<InternedId,Option<u64>>,
+    price: Memo<InternedId,i32>,
+    operational: Memo<u64,bool>,
+    immune: Memo<u64,bool>,
+    // Keys are canonical immutable rule record identities, never ordered
+    // for strategy or persisted. Different rules bypass the whole memo.
+    weapon_match: Memo<(usize,usize,bool),WeaponMatch>,
+    rules_identity: Cell<Option<usize>>,
+    disable_new: bool,
+    profile: bool,
+}
+
+/// Admission/estimate caches have finite memory; a full memo falls back
+/// to the exact original calculation, never drops a candidate.
+const PAIR_CACHE:usize=16_384;
+const TYPE_CACHE:usize=2_048;
+const ACTOR_CACHE:usize=8_192;
+
+#[derive(Debug,Default,Clone,Copy,PartialEq,Eq)]
+pub(crate) struct MemoStats {
+    pub(crate) hits:u64,
+    pub(crate) misses:u64,
+    pub(crate) bypass:u64,
+}
+
+struct Memo<K,V> {
+    rows:RefCell<BTreeMap<K,V>>,
+    stats:Cell<MemoStats>,
+}
+
+impl<K,V> Default for Memo<K,V> {
+    fn default()->Self {
+        Self{rows:RefCell::new(BTreeMap::new()),stats:Cell::new(MemoStats::default())}
+    }
+}
+
+impl<K:Ord+Copy,V:Copy> Memo<K,V> {
+    fn read(&self,key:K,limit:usize,profile:bool,scan:impl FnOnce()->V)->V {
+        let existing=self.rows.borrow().get(&key).copied();
+        if let Some(value)=existing {
+            if profile {
+                let mut s=self.stats.get();s.hits=s.hits.saturating_add(1);self.stats.set(s);
+            }
+            return value;
+        }
+        // The calculation may itself ask another memo; hold no RefCell
+        // borrow while invoking it.
+        let value=scan();
+        let mut rows=self.rows.borrow_mut();
+        let stored=rows.len()<limit;
+        if stored{rows.insert(key,value);}
+        if profile {
+            let mut s=self.stats.get();
+            s.misses=s.misses.saturating_add(1);
+            if !stored{s.bypass=s.bypass.saturating_add(1);}
+            self.stats.set(s);
+        }
+        value
+    }
+}
+
+impl DecisionEntities {
+    fn same_rules(&self,rules:&RuleSet)->bool {
+        let id=rules as *const RuleSet as usize;
+        match self.rules_identity.get(){
+            Some(old)=>old==id,
+            None=>{self.rules_identity.set(Some(id));true}
+        }
+    }
+
+    fn new_memos(&self,rules:&RuleSet)->bool {
+        !self.disable_new&&self.same_rules(rules)
+    }
+}
+
+/// Labels and order are shared with the optional aggregate profiler.
+pub(crate) const MEMO_NAMES:[&str;9]=[
+    "native_fire","can_hurt","fire_estimate","weapon_ranges","weapon_match",
+    "can_build","producer","cost","operational",
+];
+
+pub(crate) const MEMO_COUNT:usize=MEMO_NAMES.len();
+
+fn u13_settings()->(bool,bool) {
+    static SETTINGS:OnceLock<(bool,bool)>=OnceLock::new();
+    *SETTINGS.get_or_init(||(
+        std::env::var("AUTOPLAY_U13_CACHE").ok().as_deref()==Some("0"),
+        std::env::var("AUTOPLAY_U13_PROFILE").ok().as_deref()==Some("1"),
+    ))
+}
+
+/// Preserve lazy short-circuiting for non-decision views; within a decision
+/// borrow, materialize each projection at most once.
+fn decision_rows<'a, T: Copy + 'a, I: Iterator<Item = T> + 'a>(
+    cache: Option<&'a OnceLock<Vec<T>>>,
+    scan: impl FnOnce() -> I,
+) -> impl Iterator<Item = T> + 'a {
+    let (cached, uncached) = match cache {
+        Some(cache) => (Some(cache.get_or_init(|| scan().collect()).as_slice()), None),
+        None => (None, Some(scan())),
+    };
+    cached.into_iter().flatten().copied().chain(uncached.into_iter().flatten())
+}
+
+// One spatial index of currently visible enemies. Strategic enumeration
+// continues to use the complete storage-ordered visible projection.
+const VISIBLE_BUCKET: u16 = 16;
+
+#[derive(Default)]
+struct VisibleSpatialIndex {
+    buckets: BTreeMap<(u16, u16), Vec<EnemyEntity>>,
+}
+
+fn distance_sq_within(cell: (u16, u16), other: (u16, u16), radius: u16) -> Option<u64> {
+    let dx = u64::from(cell.0.abs_diff(other.0));
+    let dy = u64::from(cell.1.abs_diff(other.1));
+    let d = dx * dx + dy * dy;
+    (d <= u64::from(radius).pow(2)).then_some(d)
+}
+
+impl VisibleSpatialIndex {
+    fn from_rows(rows: impl Iterator<Item = EnemyEntity>) -> Self {
+        let mut index = Self::default();
+        for row in rows {
+            index.buckets.entry((row.cell.0 / VISIBLE_BUCKET, row.cell.1 / VISIBLE_BUCKET))
+                .or_default().push(row);
+        }
+        index
+    }
+
+    fn within_box(&self,cell:(u16,u16),radius:u16)->Vec<EnemyEntity> {
+        let min_x=cell.0.saturating_sub(radius)/VISIBLE_BUCKET;
+        let max_x=cell.0.saturating_add(radius)/VISIBLE_BUCKET;
+        let min_y=cell.1.saturating_sub(radius)/VISIBLE_BUCKET;
+        let max_y=cell.1.saturating_add(radius)/VISIBLE_BUCKET;
+        self.buckets.range((min_x,0)..=(max_x,u16::MAX))
+            .filter(|((_,y),_)|*y>=min_y && *y<=max_y)
+            .flat_map(|(_,rows)|rows.iter().copied())
+            .filter(|row|row.cell.0.abs_diff(cell.0).max(row.cell.1.abs_diff(cell.1))<=radius)
+            .collect()
+    }
+
+    fn nearest_sq(&self, cell: (u16, u16), radius: u16) -> Option<u64> {
+        let min_x = cell.0.saturating_sub(radius) / VISIBLE_BUCKET;
+        let max_x = cell.0.saturating_add(radius) / VISIBLE_BUCKET;
+        let min_y = cell.1.saturating_sub(radius) / VISIBLE_BUCKET;
+        let max_y = cell.1.saturating_add(radius) / VISIBLE_BUCKET;
+        self.buckets.range((min_x, 0)..=(max_x, u16::MAX))
+            .filter(|((_, y), _)| *y >= min_y && *y <= max_y)
+            .flat_map(|(_, rows)| rows)
+            .filter_map(|row| distance_sq_within(cell, row.cell, radius))
+            .min()
+    }
 }
 
 /// What [`Observation::player_kept`] is for a house with no player behind it:
@@ -132,6 +318,22 @@ pub struct EnemyEntity {
     pub entity_id: u64,
     pub type_id: InternedId,
     pub cell: (u16, u16),
+}
+
+/// Observation of a live superweapon area member. Non-owned rows require
+/// live sight and native cloak detection. Allied/civilian actors are risk,
+/// not offensive value. Type facts stay in Rules.
+#[derive(Debug,Clone,Copy)]
+pub(crate) struct SuperAreaActor {
+    pub id:u64,
+    pub type_id:InternedId,
+    pub cell:(u16,u16),
+    pub hp:i32,
+    pub own:bool,
+    pub hostile:bool,
+    pub ground:bool,
+    pub invulnerable:bool,
+    pub orderable:bool,
 }
 
 /// A building recorded before the native post-map startup tail. The
@@ -252,6 +454,8 @@ impl<'a> Observation<'a> {
             production_enabled: true,
             forces_enabled: true,
             abilities_enabled: true,
+            decision_entities: None,
+            recent_intents: &[],
         }
     }
 
@@ -283,6 +487,40 @@ impl<'a> Observation<'a> {
         self.forces_enabled = forces;
         self.abilities_enabled = abilities;
         self
+    }
+
+    /// Memoize only across the same read-only think() call. Admission and
+    /// native execution use new views after this one is dropped.
+    pub(crate) fn with_decision_context(mut self, recent: &'a [(Intent, u64)]) -> Self {
+        let (disable_new,profile)=u13_settings();
+        self.decision_entities=Some(DecisionEntities{disable_new,profile,..Default::default()});
+        self.recent_intents = recent;
+        self
+    }
+
+    pub(crate) fn decision_profile_enabled(&self)->bool {
+        self.decision_entities.as_ref().is_some_and(|cache|cache.profile)
+    }
+
+    pub(crate) fn decision_memo_stats(&self)->[MemoStats;MEMO_COUNT] {
+        let Some(c)=&self.decision_entities else{return [MemoStats::default();MEMO_COUNT];};
+        [c.native_fire.stats.get(),c.damage_admission.stats.get(),c.fire_estimates.stats.get(),
+            c.weapon_ranges.stats.get(),c.weapon_match.stats.get(),c.build_admission.stats.get(),
+            c.producer.stats.get(),c.price.stats.get(),c.operational.stats.get()]
+    }
+
+    // Noncanonical caller-supplied types (including test clones with edited
+    // rules) always run the native query. An ID must name this exact record.
+    fn canonical_type_id(&self,rules:&RuleSet,ty:&ObjectType)->Option<InternedId> {
+        let id=self.type_id(&ty.id)?;
+        self.object_type(rules,id).filter(|canonical|std::ptr::eq(*canonical,ty))?;
+        Some(id)
+    }
+
+    /// The board already admitted this exact request within its existing
+    /// debounce term. This is not proof that native production succeeded.
+    pub(crate) fn intent_on_cooldown(&self, intent: &Intent) -> bool {
+        super::board::intent_on_cooldown(self.recent_intents, self.tick(), intent)
     }
 
     pub fn production_enabled(&self) -> bool {
@@ -423,7 +661,7 @@ impl<'a> Observation<'a> {
     /// as guaranteed kills. Unavailable for unsupported mod receivers.
     pub(crate) fn visible_strike_building_damage(&self,rules:&RuleSet,id:u64,
         damage:i32,warhead:&str)->Option<i32> {
-        if !self.visible_enemy_entities().any(|e|e.entity_id==id)
+        if !self.visible_enemy_contains(id)
             || self.visible_enemy_invulnerable(id) {return Some(0);}
         crate::sim::combat::stock_strike_damage_on_building(self.sim,rules,id,damage,warhead)
     }
@@ -431,7 +669,35 @@ impl<'a> Observation<'a> {
     /// The same online producer that backs has_producer, for planning a
     /// prospective specialist's actual starting region.
     pub fn current_producer(&self,rules:&RuleSet,ty:&ObjectType)->Option<u64> {
-        crate::sim::production::find_factory(self.sim,rules,self.house,ty,false,true,true)
+        let scan=||crate::sim::production::find_factory(self.sim,rules,self.house,ty,false,true,true);
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules))
+            && let Some(id)=self.canonical_type_id(rules,ty) {
+            cache.producer.read(id,TYPE_CACHE,cache.profile,scan)
+        }else{scan()}
+    }
+
+    /// All currently eligible own producers, in native house order. Used
+    /// only for strategic output-location choice, not to create extra lines.
+    pub(crate) fn eligible_producers(&self,rules:&RuleSet,ty:&ObjectType)->Vec<u64>{
+        crate::sim::production::eligible_factories(self.sim,rules,self.house,ty)
+    }
+
+    pub(crate) fn own_primary_factory(&self,id:u64)->bool{
+        self.owns_object(id)&&self.sim.production().is_primary_factory(id)
+    }
+
+    /// Changing a primary also clears its native peers. Respect the scope
+    /// of every affected primary, not only the new selection.
+    pub(crate) fn can_switch_own_primary(&self,rules:&RuleSet,id:u64)->bool{
+        if !self.owns_object(id)||self.owned_by_hand(id)
+            ||!crate::sim::production::can_select_factory_primary(self.sim,rules,id)
+        {return false;}
+        let Some(ty)=self.entity_type(rules,id)else{return false;};
+        self.own_entities().filter(|peer|peer.entity_id!=id
+            &&self.own_primary_factory(peer.entity_id))
+            .all(|peer|!self.entity_type(rules,peer.entity_id).is_some_and(|other|
+                crate::sim::production::same_primary_group(ty,other))
+                ||!self.owned_by_hand(peer.entity_id))
     }
 
     /// The house's wallet: `HouseState::economy`, the authoritative balance.
@@ -480,6 +746,13 @@ impl<'a> Observation<'a> {
     pub fn visible_enemy_building_operational(
         &self, rules: &RuleSet, entity_id: u64,
     ) -> bool {
+        let scan=||self.scan_enemy_building_operational(rules,entity_id);
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules)){
+            cache.operational.read(entity_id,ACTOR_CACHE,cache.profile,scan)
+        }else{scan()}
+    }
+
+    fn scan_enemy_building_operational(&self,rules:&RuleSet,entity_id:u64)->bool {
         let Some(entity) = self.sim.entities().get(entity_id) else { return false; };
         if entity.category() != EntityCategory::Structure
             || entity.lifecycle.in_limbo() || entity.health.current() <= 0
@@ -613,6 +886,11 @@ impl<'a> Observation<'a> {
     /// or awaiting deletion, so "mine" does not imply "orderable": the host's
     /// gate applies `order_actor_admits` before a command is queued.
     pub fn own_entities(&self) -> impl Iterator<Item = OwnEntity> + '_ {
+        decision_rows(self.decision_entities.as_ref().map(|cache| &cache.own),
+            || self.scan_own_entities())
+    }
+
+    fn scan_own_entities(&self) -> impl Iterator<Item = OwnEntity> + '_ {
         let house = self.house;
         self.sim
             .entities()
@@ -688,7 +966,7 @@ impl<'a> Observation<'a> {
     /// both must be in the player's live sight. A victim originally belonging
     /// to another enemy must not become a rescue priority for this house.
     pub fn visible_liberation_target(&self, victim_id: u64) -> Option<u64> {
-        if !self.visible_enemy_entities().any(|enemy| enemy.entity_id == victim_id) {
+        if !self.visible_enemy_contains(victim_id) {
             return None;
         }
         let victim = self.sim.entities().get(victim_id)?;
@@ -697,7 +975,7 @@ impl<'a> Observation<'a> {
         let original = controller.capture_manager.as_ref()?
             .original_owner(victim_id)?;
         if original != self.house
-            || !self.visible_enemy_entities().any(|enemy| enemy.entity_id == controller_id)
+            || !self.visible_enemy_contains(controller_id)
         {
             return None;
         }
@@ -706,6 +984,13 @@ impl<'a> Observation<'a> {
 
     /// Native instance immunity for an owned actor. No enemy private state.
     pub(crate) fn own_control_immune(&self,rules:&RuleSet,actor:u64)->bool {
+        let scan=||self.scan_own_control_immune(rules,actor);
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules)){
+            cache.immune.read(actor,ACTOR_CACHE,cache.profile,scan)
+        }else{scan()}
+    }
+
+    fn scan_own_control_immune(&self,rules:&RuleSet,actor:u64)->bool {
         let Some(e)=self.sim.entities().get(actor) else{return false;};
         e.owner()==self.house && self.sim.object_type(e.type_ref(),rules).is_some_and(|ty|
             e.module_immune(crate::sim::ext_modules::modifiers::Immunity::MindControl,
@@ -735,8 +1020,154 @@ impl<'a> Observation<'a> {
         if ty.gunner {
             return if slot==0 {self.active_gunner_weapon(rules,actor)}else{None};
         }
-        crate::sim::combat::combat_weapon::weapon_for_index(ty,e.veterancy.rank(),
-            i32::try_from(slot).ok()?).and_then(|record|record.weapon(rules))
+        crate::sim::combat::combat_weapon::get_weapon(e,ty,i32::try_from(slot).ok()?,
+            self.sim.entities(),rules,self.sim.interner())
+    }
+
+    /// Broad authored firing reach and mind-control reach of the live weapon
+    /// records. These are conservative geometry, not target admission.
+    pub(crate) fn observed_weapon_ranges(&self,rules:&RuleSet,actor:u64)->(i32,Option<i32>) {
+        let scan=|| {
+            if !(self.owns_object(actor)||self.visible_enemy_contains(actor)) {
+                return (0,None);
+            }
+            let Some(ty)=self.entity_type(rules,actor) else{return (0,None);};
+            if self.is_hostile(actor) && ty.category==crate::rules::object_type::ObjectCategory::Building
+                && !self.visible_enemy_building_operational(rules,actor) {return (0,None);}
+            let count=if ty.gunner {1}else{ty.weapon_record_count().max(
+                if ty.category==crate::rules::object_type::ObjectCategory::Building{2}else{0})};
+            let mut reach=0i32;
+            let mut control=None::<i32>;
+            for slot in 0..count {
+                let Some(w)=self.observed_actor_weapon(rules,actor,slot) else{continue;};
+                if w.never_use {continue;}
+                let r=w.range_leptons.max(0).saturating_add(255)/256;
+                reach=reach.max(r);
+                if rules.weapon_warhead(w).is_some_and(|head|head.mind_control) {
+                    control=Some(control.map_or(r,|old|old.max(r)));
+                }
+            }
+            (reach,control)
+        };
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.same_rules(rules)){
+            cache.weapon_ranges.read(actor,ACTOR_CACHE,cache.profile,scan)
+        }else{scan()}
+    }
+
+    /// All rows in an exact Chebyshev radius. Iteration order is spatial;
+    /// callers needing a strategic tie break must rank the returned rows.
+    pub(crate) fn visible_enemies_in_box(&self,at:(u16,u16),radius:u16)->Vec<EnemyEntity> {
+        if let Some(cache)=&self.decision_entities {
+            cache.visible_spatial.get_or_init(||VisibleSpatialIndex::from_rows(
+                self.visible_enemy_entities())).within_box(at,radius)
+        }else{
+            self.visible_enemy_entities().filter(|e|
+                e.cell.0.abs_diff(at.0).max(e.cell.1.abs_diff(at.1))<=radius).collect()
+        }
+    }
+
+    /// Conservative broad phase for *local* exposure. The radius includes
+    /// the maximum visible live weapon reach; complex carriers have an
+    /// additional local uncertainty allowance, not fabricated direct DPS.
+    pub(crate) fn visible_threat_candidates(&self,rules:&RuleSet,at:(u16,u16))->Vec<EnemyEntity> {
+        let bound=||self.visible_enemy_entities().map(|enemy|{
+            let reach=self.observed_weapon_ranges(rules,enemy.entity_id).0;
+            let complex=self.object_type(rules,enemy.type_id).is_some_and(|ty|
+                ty.open_topped || ty.bunker || ty.can_occupy_fire || ty.c4
+                || ty.spawns.is_some() || ty.naval || ty.explodes);
+            reach.saturating_add(2).max(if complex{24}else{0})
+                .clamp(0,i32::from(u16::MAX)) as u16
+        }).max().unwrap_or(0);
+        let mut rows:Vec<_>=if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.same_rules(rules)){
+            let radius=*cache.visible_weapon_bound.get_or_init(bound);
+            cache.visible_spatial.get_or_init(||VisibleSpatialIndex::from_rows(
+                self.visible_enemy_entities())).within_box(at,radius)
+        }else{
+            let radius=bound();
+            self.visible_enemy_entities().filter(|row|
+                row.cell.0.abs_diff(at.0).max(row.cell.1.abs_diff(at.1))<=radius).collect()
+        };
+        rows.sort_unstable_by_key(|row|row.entity_id);
+        rows
+    }
+
+    /// Pairwise policy estimate from currently observable instances and the
+    /// actual rank/passenger weapon records. This never admits a native order.
+    /// The cache lives only inside the board's immutable think() borrow.
+    pub(crate) fn fire_estimate(&self, rules: &RuleSet, actor: u64, target: u64)
+        -> crate::rules::combat_capability::FireEstimate
+    {
+        let scan=||self.scan_fire_estimate(rules,actor,target);
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.same_rules(rules)){
+            cache.fire_estimates.read((actor,target),PAIR_CACHE,cache.profile,scan)
+        }else{scan()}
+    }
+
+    /// Static compatibility for immutable canonical weapon/type records.
+    /// Runtime rank, passengers, cloak, immunity, altitude and range are
+    /// still resolved by the instance query which calls this method.
+    pub(crate) fn cached_weapon_match(&self,rules:&RuleSet,
+        weapon:&crate::rules::weapon_type::WeaponType,target:&ObjectType,airborne:bool
+    )->WeaponMatch {
+        let scan=||crate::rules::combat_capability::weapon_match(rules,weapon,target,airborne);
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules))
+            && rules.weapon(&weapon.id).is_some_and(|w|std::ptr::eq(w,weapon))
+            && self.canonical_type_id(rules,target).is_some() {
+            cache.weapon_match.read((weapon as *const _ as usize,target as *const _ as usize,airborne),
+                TYPE_CACHE,cache.profile,scan)
+        }else{scan()}
+    }
+
+    fn scan_fire_estimate(&self, rules: &RuleSet, actor: u64, target: u64)
+        -> crate::rules::combat_capability::FireEstimate
+    {
+        use crate::rules::combat_capability::{FireEstimate, WeaponEffect, weapon_effect};
+        use crate::rules::object_type::ObjectCategory;
+        let unknown = FireEstimate { uncertain: true, ..Default::default() };
+        // The estimate must not resolve unseen live enemy types or weapons.
+        if !(self.owns_object(actor) || self.visible_enemy_contains(actor))
+            || !(self.owns_object(target) || self.visible_enemy_contains(target))
+            || self.observed_object_cell(actor).is_none() || self.observed_object_cell(target).is_none()
+        {
+            return unknown;
+        }
+        let (Some(firer), Some(victim)) = (self.entity_type(rules, actor), self.entity_type(rules, target))
+        else { return unknown; };
+        if self.is_hostile(actor) && firer.category == ObjectCategory::Building
+            && !self.visible_enemy_building_operational(rules, actor)
+        { return FireEstimate::default(); }
+        if self.visible_enemy_invulnerable(target) { return FireEstimate::default(); }
+        let airborne = victim.category == ObjectCategory::Aircraft || victim.balloon_hover
+            || (victim.jumpjet && !self.is_deployed(target));
+        let mut result = FireEstimate::default();
+        // Passenger fire, bunker guns, deploy-only modes, underwater weapon
+        // selection and spawned weapons need dedicated live effect evaluation.
+        // Never use a partial estimate as proof that a dangerous unit is weak.
+        result.uncertain = firer.open_topped || firer.bunker || firer.can_occupy_fire
+            || firer.deploy_fire || firer.naval || victim.underwater || firer.spawns.is_some()
+            || firer.c4 || firer.explodes;
+        let count = if firer.gunner { 1 } else { firer.weapon_record_count()
+            .max(if firer.category == ObjectCategory::Building { 2 } else { 0 }) };
+        for slot in 0..count {
+            if let Some(weapon)=self.observed_actor_weapon(rules,actor,slot) {
+                // Only the native own-instance immunity is authoritative.
+                // Do not assume an enemy's runtime immunity from type alone.
+                let effect=weapon_effect(rules,weapon);
+                if effect==WeaponEffect::MindControl&&self.own_control_immune(rules,target){continue;}
+                if effect==WeaponEffect::Parasite
+                    &&!self.sim.parasite_can_infect(actor,Some(target),rules){continue;}
+                result.add_weapon(self.cached_weapon_match(rules,weapon,victim,airborne),weapon);
+            }
+        }
+        result
+    }
+
+    /// Ordinary combat policy: native eligibility plus a modeled positive
+    /// contribution. Unknown/special effects retain their specialist path.
+    pub(crate) fn can_contribute_attack(&self,rules:&RuleSet,actor:u64,target:u64)->bool {
+        if !self.can_hurt(rules,actor,target) {return false;}
+        let fire=self.fire_estimate(rules,actor,target);
+        fire.uncertain || fire.output90_milli>0
     }
 
     /// Current Gunner weapon *on this specific vehicle*. Its passenger has
@@ -888,6 +1319,17 @@ impl<'a> Observation<'a> {
             .map(|object| (object.type_id, factory.suspended))
     }
 
+    pub(crate) fn extra_factory_duration(&self,rules:&RuleSet,ty:&ObjectType)->(i32,i32) {
+        crate::sim::production::extra_factory_duration(self.sim,rules,self.house,ty)
+    }
+
+    /// Whether a rule-defined super is available to this actual house.
+    /// Native ownership/country options and extension availability remain
+    /// authoritative; this is not a new grant.
+    pub(crate) fn strategic_power_available(&self,rules:&RuleSet,name:&str)->bool {
+        crate::sim::superweapon::super_weapon_available(self.sim,rules,self.house,name)
+    }
+
     /// What the house's factory of `category` holds right now, in one read.
     ///
     /// `None` when the house has no factory of that category. This is the
@@ -958,8 +1400,16 @@ impl<'a> Observation<'a> {
         self.sim.houses().get(&self.house).map_or(0, |h| h.economy().spent_credits())
     }
 
-    pub(crate) fn has_pending_production_commands(&self) -> bool {
-        self.sim.has_pending_production_commands(self.house)
+    pub(crate) fn has_pending_primary_commands(&self)->bool{
+        let scan=||self.sim.has_pending_primary_commands(self.house);
+        self.decision_entities.as_ref().filter(|c|!c.disable_new)
+            .map_or_else(scan,|c|*c.pending_primary.get_or_init(scan))
+    }
+
+    pub(crate) fn has_pending_production_commands(&self)->bool{
+        let scan=||self.sim.has_pending_production_commands(self.house);
+        self.decision_entities.as_ref().filter(|c|!c.disable_new)
+            .map_or_else(scan,|c|*c.pending_production.get_or_init(scan))
     }
 
     /// Enemy objects an order may name as its target, in storage order.
@@ -974,6 +1424,17 @@ impl<'a> Observation<'a> {
     /// map's tech buildings, garrisonable houses and parked cars, which the
     /// computer AI leaves alone and turns on only when they are made enemies.
     pub fn enemy_entities(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
+        decision_rows(self.decision_entities.as_ref().map(|cache| &cache.enemies),
+            || self.scan_enemy_entities())
+    }
+
+    fn scan_enemy_entities(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
+        self.scan_enemy_rows(false)
+    }
+
+    // Visibility is checked before expanding a hostile row. A normal honest
+    // controller never needs to allocate every unseen enemy on the map.
+    fn scan_enemy_rows(&self,visible_only:bool)->impl Iterator<Item=EnemyEntity>+'_ {
         let house = self.house;
         let houses = self.sim.houses();
         let allied = crate::map::houses::ally_test(
@@ -983,6 +1444,9 @@ impl<'a> Observation<'a> {
         self.sim.entities().values().filter_map(move |entity| {
             let owner = entity.owner();
             if owner == house || entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+                return None;
+            }
+            if visible_only&&!self.is_cell_visible(entity.position.rx(),entity.position.ry()){
                 return None;
             }
             let target = houses.get(&owner)?;
@@ -1109,10 +1573,55 @@ impl<'a> Observation<'a> {
     /// policy that wants a legal target asks for this one; memory of what has
     /// been seen (L1) is a further step, not this accessor's business.
     pub fn visible_enemy_entities(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
-        let house = self.house;
-        let fog = self.sim.fog();
-        self.enemy_entities()
-            .filter(move |enemy| fog.is_cell_visible(house, enemy.cell.0, enemy.cell.1))
+        decision_rows(self.decision_entities.as_ref().map(|cache| &cache.visible),
+            || self.scan_visible_enemy_entities())
+    }
+
+    fn scan_visible_enemy_entities(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
+        let existing=self.decision_entities.as_ref().and_then(|c|c.enemies.get());
+        let direct=existing.is_none().then(||self.scan_enemy_rows(true));
+        existing.into_iter().flatten().copied()
+            .filter(move |e|self.is_cell_visible(e.cell.0,e.cell.1))
+            .chain(direct.into_iter().flatten())
+    }
+
+    /// A maritime contact must be both in current cell vision and visible
+    /// under the native cloak/sensor rule. No hidden sub is a live objective.
+    pub(crate) fn naval_contact_visible(&self,id:u64)->bool {
+        if !self.visible_enemy_contains(id) {return false;}
+        self.sim.entities().get(id).is_some_and(|e|
+            !e.cloak.as_ref().is_some_and(|cloak|cloak.is_fully_cloaked())
+                || self.sim.fog().has_sensor_for_house(self.house,e.position.rx(),e.position.ry()))
+    }
+
+    pub(crate) fn naval_contact_sensed_at(&self,cell:(u16,u16))->bool {
+        self.is_cell_visible(cell.0,cell.1)
+            && self.sim.fog().has_sensor_for_house(self.house,cell.0,cell.1)
+    }
+
+    /// Same answer as membership in `visible_enemy_entities`, with no
+    /// repeated linear target scan inside a decision.
+    pub(crate) fn visible_enemy_contains(&self, id: u64) -> bool {
+        if let Some(cache) = &self.decision_entities {
+            cache.visible_ids.get_or_init(|| self.visible_enemy_entities()
+                .map(|enemy| enemy.entity_id).collect()).contains(&id)
+        } else {
+            self.visible_enemy_entities().any(|enemy| enemy.entity_id == id)
+        }
+    }
+
+    /// The exact nearest visible enemy within a local radius, if any.
+    /// A local query is not a limit on strategic observation or target memory.
+    pub(crate) fn nearest_visible_enemy_sq(
+        &self, cell: (u16, u16), radius: u16,
+    ) -> Option<u64> {
+        if let Some(cache) = &self.decision_entities {
+            cache.visible_spatial.get_or_init(|| VisibleSpatialIndex::from_rows(
+                self.visible_enemy_entities())).nearest_sq(cell, radius)
+        } else {
+            self.visible_enemy_entities()
+                .filter_map(|row| distance_sq_within(cell, row.cell, radius)).min()
+        }
     }
 
     /// Whether an enemy currently visible to this house has an active
@@ -1138,7 +1647,7 @@ impl<'a> Observation<'a> {
         let Some(observer_entity) = self.sim.entities().get(observer) else {
             return false;
         };
-        if !self.visible_enemy_entities().any(|enemy| enemy.entity_id == observer) {
+        if !self.visible_enemy_contains(observer) {
             return false;
         }
         self.sim.entities().get(actor).is_some_and(|entity| {
@@ -1183,6 +1692,11 @@ impl<'a> Observation<'a> {
     /// Current visible structures regardless of house classification.
     /// Scenario civilians need not use the MultiplayerPassive flag.
     pub(crate) fn visible_map_structures(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
+        decision_rows(self.decision_entities.as_ref().map(|cache| &cache.structures),
+            || self.scan_visible_map_structures())
+    }
+
+    fn scan_visible_map_structures(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
         self.sim.entities().values().filter_map(move |entity|{
             if entity.category()!=EntityCategory::Structure
                 || entity.lifecycle.in_limbo() || entity.health.current()<=0 {return None;}
@@ -1193,6 +1707,11 @@ impl<'a> Observation<'a> {
     }
 
     pub fn neutral_structures(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
+        decision_rows(self.decision_entities.as_ref().map(|cache| &cache.neutral),
+            || self.scan_neutral_structures())
+    }
+
+    fn scan_neutral_structures(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
         let houses = self.sim.houses();
         self.sim.entities().values().filter_map(move |entity| {
             if entity.lifecycle.in_limbo()
@@ -1471,6 +1990,35 @@ impl<'a> Observation<'a> {
         self.sim.entities().get(actor).is_some_and(|e| e.owner() == self.house)
     }
 
+    /// Confirm both sides of a tank-bunker installation. This is not a
+    /// passenger seat or a temporary repair contact.
+    pub(crate) fn own_tank_bunker(&self,actor:u64)->Option<u64> {
+        let u=self.sim.entities().get(actor)?;
+        if u.owner()!=self.house||u.health.current()<=0{return None;}
+        let id=u.bunker.link().installed_in()?;
+        let b=self.sim.entities().get(id)?;
+        (b.owner()==self.house&&b.health.current()>0&&b.bunker.occupant()==Some(actor))
+            .then_some(id)
+    }
+
+    pub(crate) fn own_bunker_contact(&self,actor:u64,site:u64)->bool {
+        self.owns_object(actor)&&self.owns_object(site)
+            && self.sim.entities().get(actor).is_some_and(|u|
+                u.seldom.radio_contacts.slot(0)==Some(site))
+            && self.sim.entities().get(site).is_some_and(|b|
+                b.health.current()>0&&b.seldom.radio_contacts.slot(0)==Some(actor))
+    }
+
+    pub(crate) fn can_enter_own_bunker(&self,rules:&RuleSet,actor:u64,site:u64)->bool {
+        self.owns_object(actor)&&self.owns_object(site)
+            && self.sim.order_actor_admits(actor)&&self.sim.order_actor_admits(site)
+            && self.sim.entities().get(site).is_some_and(|b|
+                b.bunker.occupant().is_none()&&!b.building_up()&&!b.building_down()
+                && self.sim.object_type(b.type_ref(),rules).is_some_and(|ty|ty.bunker))
+            && crate::sim::radio::receive::can_load_query(self.sim,site,actor,rules)
+                ==crate::sim::radio::RadioResponse::Roger
+    }
+
     /// A native repair bay, not a busy or enemy docking destination. The
     /// receiver still decides whether the actual Enter command can dock.
     pub fn own_repair_bay_available(&self, rules: &RuleSet, actor: u64, bay: u64) -> bool {
@@ -1541,6 +2089,13 @@ impl<'a> Observation<'a> {
     /// The answer a caller needs is not "cannot shoot right now": it is that
     /// the object has its own way home to reload, and an `Attack` issued over
     /// that is the take-off, turnaround, take-off loop a play test reports.
+    /// Native ammunition of an actually owned actor. A decrement is a
+    /// payload-use receipt, not proof of a hit or kill.
+    pub(crate) fn own_ammo(&self,entity_id:u64)->Option<i32>{
+        self.sim.entities().get(entity_id).filter(|e|e.owner()==self.house)
+            .and_then(|e|e.ammo()).map(|a|a.current())
+    }
+
     pub fn out_of_ammo(&self, entity_id: u64) -> bool {
         self.sim
             .entities()
@@ -1852,6 +2407,78 @@ impl<'a> Observation<'a> {
         })
     }
 
+    pub(crate) fn own_visible_bomb(&self,id:u64)->bool{
+        self.owns_object(id)&&self.observed_object_cell(id).is_some()
+            &&self.sim.bomb_seen_by(id,self.house)
+    }
+
+    pub(crate) fn own_visible_bomb_carriers(&self)->impl Iterator<Item=u64>+'_{
+        self.sim.bomb_carriers().iter().copied().filter(move |id|self.own_visible_bomb(*id))
+    }
+
+    pub(crate) fn can_disarm_own_bomb(&self,rules:&RuleSet,actor:u64,target:u64)->bool{
+        if actor==target||!self.owns_object(target)||!self.owns_object(actor)
+            ||!self.own_visible_bomb(target)||self.owned_by_hand(actor)
+            ||!self.sim.bomb_detachable(target,rules){return false;}
+        let Some(ty)=self.entity_type(rules,actor)else{return false;};
+        if !ty.engineer||ty.category!=crate::rules::object_type::ObjectCategory::Infantry{
+            return false;
+        }
+        let mut defuse=false;
+        for weapon in (0..ty.weapon_record_count())
+            .filter_map(|slot|self.observed_actor_weapon(rules,actor,slot))
+            .filter(|w|!w.never_use){
+            if rules.weapon_warhead(weapon).is_some_and(|wh|wh.bomb_disarm){
+                defuse=true;
+            }else{
+                // A mixed weapon loadout requires native selected-slot
+                // resolution before friendly fire can safely be authorized.
+                return false;
+            }
+        }
+        defuse&&self.can_engage(rules,actor,target)
+    }
+
+    /// Policy-facing bridge state. Current sight is checked before the
+    /// native span query; remembered hut positions are not repair receipts.
+    pub(crate) fn visible_bridge_needs_repair(&self,rules:&RuleSet,id:u64)->Option<bool>{
+        let cell=self.observed_object_cell(id)?;
+        if !self.is_cell_visible(cell.0,cell.1)
+            ||!self.entity_type(rules,id).is_some_and(|ty|ty.bridge_repair_hut){return None;}
+        Some(crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(self.sim,cell))
+    }
+
+    pub(crate) fn visible_damaged_bridges<'r>(&'r self,rules:&'r RuleSet)
+        ->impl Iterator<Item=Billet>+'r {
+        self.visible_map_structures().filter_map(move |e|
+            (self.visible_bridge_needs_repair(rules,e.entity_id)==Some(true))
+                .then_some(Billet{building_id:e.entity_id,cell:e.cell,room:1}))
+    }
+
+    /// Incoming live parasite compatibility uses the native victim facts,
+    /// including water tiles, installed bunkers and an existing parasite.
+    /// No hostile object's hidden state is inspected.
+    pub(crate) fn parasite_reach_against(&self,rules:&RuleSet,attacker:u64,victim:u64)->i32{
+        if !(self.owns_object(attacker)||self.visible_enemy_contains(attacker))
+            ||!(self.owns_object(victim)||self.visible_enemy_contains(victim))
+            ||self.observed_object_cell(attacker).is_none()
+            ||self.observed_object_cell(victim).is_none()
+            ||!self.sim.parasite_can_infect(attacker,Some(victim),rules)
+            ||!self.can_engage(rules,attacker,victim){return 0;}
+        let Some(ty)=self.entity_type(rules,attacker)else{return 0;};
+        let Some(target)=self.entity_type(rules,victim)else{return 0;};
+        let air=target.category==crate::rules::object_type::ObjectCategory::Aircraft
+            ||target.balloon_hover||(target.jumpjet&&!self.is_deployed(victim));
+        (0..if ty.gunner{1}else{ty.weapon_record_count()})
+            .filter_map(|slot|self.observed_actor_weapon(rules,attacker,slot))
+            .filter(|w|!w.never_use&&rules.weapon_warhead(w).is_some_and(|wh|
+                wh.parasite&&wh.interaction(target.armor_id()).can_fire()
+                    &&f64::from_bits(wh.interaction(target.armor_id()).multiplier().bits())>0.0)
+                &&rules.weapon_projectile(w).is_some_and(|p|if air{p.aa}else{p.ag}))
+            .map(|w|w.range_leptons.max(0).saturating_add(255)/256)
+            .max().unwrap_or(0)
+    }
+
     /// The cells the map currently holds a crate on.
     ///
     /// The crate is an overlay on the map and the pickup reads that overlay
@@ -1951,9 +2578,18 @@ impl<'a> Observation<'a> {
     ///
     /// Reach is the caller's question — a unit out of reach walks — so it is
     /// not part of this answer.
+    fn native_fire_error(&self,rules:&RuleSet,firer:u64,target:u64,range:bool)->Option<FireError> {
+        let scan=||if range {
+            crate::sim::combat::fire_error_world::fire_error_in_range(self.sim,rules,firer,target)
+        }else{crate::sim::combat::fire_error_world::fire_error(self.sim,rules,firer,target)};
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules)){
+            cache.native_fire.read((firer,target,range),PAIR_CACHE,cache.profile,scan)
+        }else{scan()}
+    }
+
     pub fn can_engage(&self, rules: &RuleSet, firer: u64, target: u64) -> bool {
         !matches!(
-            crate::sim::combat::fire_error_world::fire_error(self.sim, rules, firer, target),
+            self.native_fire_error(rules,firer,target,false),
             None | Some(crate::sim::combat::fire_error::FireError::Illegal)
                 | Some(crate::sim::combat::fire_error::FireError::Cant)
         )
@@ -1969,16 +2605,14 @@ impl<'a> Observation<'a> {
     /// re-sends it each frame keeps the unit in the opening state and it never
     /// walks closer.
     pub fn engage(&self, rules: &RuleSet, firer: u64, target: u64) -> Engage {
-        match crate::sim::combat::fire_error_world::fire_error(self.sim, rules, firer, target) {
+        match self.native_fire_error(rules,firer,target,false) {
             None
             | Some(crate::sim::combat::fire_error::FireError::Illegal)
             | Some(crate::sim::combat::fire_error::FireError::Cant) => Engage::Cannot,
             // The magazine empty or the turret still turning is "not this
             // instant", and both clear on their own: the question left is only
             // whether the target is inside the weapon's reach.
-            _ => match crate::sim::combat::fire_error_world::fire_error_in_range(
-                self.sim, rules, firer, target,
-            ) {
+            _ => match self.native_fire_error(rules,firer,target,true) {
                 Some(crate::sim::combat::fire_error::FireError::Range) => Engage::OutOfRange,
                 _ => Engage::Ready,
             },
@@ -2014,6 +2648,13 @@ impl<'a> Observation<'a> {
     /// mod that gives a rifle an AA-capable weapon is answered by the same key
     /// the sim will fire on.
     pub fn can_hurt(&self, rules: &RuleSet, unit: u64, target: u64) -> bool {
+        let scan=||self.scan_can_hurt(rules,unit,target);
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules)){
+            cache.damage_admission.read((unit,target),PAIR_CACHE,cache.profile,scan)
+        }else{scan()}
+    }
+
+    fn scan_can_hurt(&self,rules:&RuleSet,unit:u64,target:u64)->bool {
         // A current Iron Curtain nullifies the damage whatever the shell's
         // normal Verses are. Do not drain the squad into a temporary shield.
         if self.visible_enemy_invulnerable(target) { return false; }
@@ -2076,6 +2717,28 @@ impl<'a> Observation<'a> {
             // damage is not a weapon for this target either way.
             f64::from_bits(warhead.interaction(armour).multiplier().bits()) != 0.0
         };
+        if let Some(victim)=target_type {
+            if !air && victim.underwater
+                && self.known_water_cell(target_entity.position.rx(),target_entity.position.ry())
+                && (self.owns_object(target)||self.naval_contact_visible(target))
+            {
+                let submerged=victim.underwater && target_entity.cloak.as_ref()
+                    .is_some_and(|cloak|cloak.state()!=0);
+                let slot=crate::rules::combat_capability::naval_targeting_slot(unit_type,victim,submerged);
+                if slot<0 {return false;}
+                if let Some(weapon)=self.observed_actor_weapon(rules,unit,
+                    if unit_type.gunner{0}else{slot as usize})
+                {
+                    let answer=crate::rules::combat_capability::maritime_weapon(
+                        rules,unit_type,weapon,victim,submerged);
+                    if answer.output90_milli>0 {return true;}
+                    // For a submerged target the native water selector is
+                    // mandatory. A surfaced target can still use the old
+                    // native-compatible slot/Verses fallback.
+                    if submerged{return !weapon.spawner && weapon_answers(weapon);}
+                }else if submerged{return false;}
+            }
+        }
         if unit_type.gunner {
             // The current passenger, not any possible passenger in a mod,
             // selects a single native Gunner slot for the whole vehicle.
@@ -2099,7 +2762,7 @@ impl<'a> Observation<'a> {
         firer: u64,
         target: u64,
     ) -> Option<crate::sim::combat::fire_error::FireError> {
-        match crate::sim::combat::fire_error_world::fire_error(self.sim, rules, firer, target) {
+        match self.native_fire_error(rules,firer,target,false) {
             Some(crate::sim::combat::fire_error::FireError::Ok) => None,
             other => other,
         }
@@ -2517,6 +3180,135 @@ impl<'a> Observation<'a> {
             .collect()
     }
 
+    /// Visible to this observer, not merely in a revealed or sighted cell.
+    /// A fully cloaked enemy requires this house's actual sensor coverage.
+    fn super_actor_observable(&self,rules:&RuleSet,id:u64)->bool {
+        let Some(e)=self.sim.entities().get(id) else{return false;};
+        if e.lifecycle.in_limbo() || e.health.current()<=0 {return false;}
+        if e.owner()==self.house{return true;}
+        let (x,y)=(e.position.rx(),e.position.ry());
+        if !self.is_cell_visible(x,y){return false;}
+        let Some(ty)=self.sim.object_type(e.type_ref(),rules) else{return false;};
+        if ty.invisible || (e.category()==EntityCategory::Structure && ty.invisible_in_game) {
+            return false;
+        }
+        !e.cloak.as_ref().is_some_and(|c|c.is_fully_cloaked())
+            || self.sim.fog().has_sensor_for_house(self.house,x,y)
+    }
+
+    pub(crate) fn super_area_actors(&self,rules:&RuleSet)->Vec<SuperAreaActor> {
+        self.sim.entities().values().filter_map(|e|{
+            let id=e.stable_id();
+            if !self.super_actor_observable(rules,id){return None;}
+            Some(SuperAreaActor{
+                id,type_id:e.type_ref(),cell:(e.position.rx(),e.position.ry()),
+                hp:e.health.current(),own:e.owner()==self.house,hostile:self.is_hostile(id),
+                ground:!crate::sim::movement::air_movement::is_high_flying(
+                    e,self.sim.resolved_terrain.as_ref(),Some((rules,self.sim.interner()))),
+                invulnerable:crate::sim::superweapon::invulnerability::is_invulnerable(
+                    e.invulnerability.as_ref(),self.sim.session().binary_frame()),
+                orderable:self.sim.order_actor_admits(id)&&e.seldom.slave.owner().is_none(),
+            })
+        }).collect()
+    }
+
+    /// Use the native stock capture predicate. For Ares use a conservative
+    /// subset of its capture conditions and the shared actual affects masks.
+    /// Explicit immunity overrides/building capture are not yet estimated.
+    pub(crate) fn super_capture_eligible(&self,rules:&RuleSet,
+        sw:&crate::rules::superweapon_type::SuperWeaponType,id:u64)->bool
+    {
+        if !self.super_actor_observable(rules,id)
+            || !self.sim.can_be_perma_mind_controlled(id,rules) {return false;}
+        if !rules.ares_form(){return true;}
+        let Some(e)=self.sim.entities().get(id) else{return false;};
+        let Some(ty)=self.sim.object_type(e.type_ref(),rules) else{return false;};
+        let Some(meta)=rules.super_weapon_metadata(&sw.id) else{return false;};
+        let d=meta.launch().dominator();
+        let controlled=e.seldom.mind_control.controller().is_some();
+        d.capture && d.permanent_capture
+            && (!controlled || d.capture_mind_controlled)
+            && (controlled || !e.seldom.mind_control.permanent() || d.capture_perma_mind_controlled)
+            && !e.driver_killed()
+            && !ty.promotion_abilities().is_some_and(|ab|ab.psionics_immune(e.veterancy.raw()))
+            && self.super_affected(rules,sw,id)
+    }
+
+    pub(crate) fn super_affected(&self,rules:&RuleSet,
+        sw:&crate::rules::superweapon_type::SuperWeaponType,id:u64)->bool
+    {
+        if !self.super_actor_observable(rules,id){return false;}
+        if !rules.ares_form(){return true;}
+        let Some(e)=self.sim.entities().get(id) else{return false;};
+        let Some(meta)=rules.super_weapon_metadata(&sw.id) else{return false;};
+        let targeting=meta.targeting();
+        targeting.affects_house().intersects(self.sim.ares_house_relation(self.house,e.owner()))
+            && crate::sim::superweapon::techno_affected(self.sim,e,targeting.affects_target())
+    }
+
+    /// Real remaining native Iron Curtain/Force Shield time, never a
+    /// simulated shield grant. Special effects retain their own gates.
+    pub(crate) fn own_invulnerability_left(&self,id:u64)->u64 {
+        self.sim.entities().get(id).filter(|e|e.owner()==self.house
+            && crate::sim::superweapon::invulnerability::is_invulnerable(
+                e.invulnerability.as_ref(),self.sim.session().binary_frame()))
+            .map_or(0,|e|crate::sim::superweapon::invulnerability::ares_curtain_time_left(
+                e,self.sim.session().binary_frame()).max(0) as u64)
+    }
+
+    pub(crate) fn own_warp_in_progress(&self,id:u64)->bool {
+        self.sim.entities().get(id).is_some_and(|e|e.owner()==self.house
+            && (e.chrono_warp_latch()||e.is_warped_out()||e.is_warping_in()))
+    }
+
+    pub(crate) fn own_chrono_eligible(&self,rules:&RuleSet,
+        sw:&crate::rules::superweapon_type::SuperWeaponType,id:u64)->bool
+    {
+        if !self.owns_object(id)||self.owned_by_hand(id)||self.own_warp_in_progress(id)
+            || !self.super_actor_observable(rules,id){return false;}
+        let Some(e)=self.sim.entities().get(id) else{return false;};
+        let Some(ty)=self.sim.object_type(e.type_ref(),rules) else{return false;};
+        if e.category()!=EntityCategory::Unit || ty.organic || ty.naval
+            || ty.jumpjet || ty.balloon_hover
+            || crate::sim::superweapon::invulnerability::is_invulnerable(
+                e.invulnerability.as_ref(),self.sim.session().binary_frame())
+            || self.sim.unit_in_contact_war_factory(id,rules)
+            || self.passengers(id)>0
+            || self.inside_transport(id).is_some()
+            || !self.sim.order_actor_admits(id)
+        {return false;}
+        if rules.ares_form() {
+            let Some(meta)=rules.super_weapon_metadata(&sw.id) else{return false;};
+            if !ty.ares_chronoshift().allow || e.module_immune(
+                crate::sim::ext_modules::modifiers::Immunity::Chrono,!ty.warpable)
+                || !self.super_affected(rules,sw,id) {return false;}
+        }
+        true
+    }
+
+    pub(crate) fn super_target_admits(&self,rules:&RuleSet,sw_type:InternedId,cell:(u16,u16))->bool {
+        self.is_cell_in_playfield(cell.0,cell.1)
+            && self.sim.super_weapon_target_check(rules,self.house,sw_type,cell,false).is_ok()
+    }
+
+    /// Native charge/selection state is a receipt of state change, not proof
+    /// of actual damage, capture or a completed relocation.
+    /// Own native countdown, only while a granted stock power is actively
+    /// charging. A suspended/manual/unknown timer is not an ETA.
+    pub(crate) fn own_super_eta(&self,id:InternedId,sw:&crate::rules::superweapon_type::SuperWeaponType)
+        ->Option<u64>{
+        let s=self.sim.super_weapons().get(&self.house)?.get(&id)?;
+        if s.ready_to_fire(sw){return Some(0);}
+        if !s.is_active()||s.is_suspended()||sw.manual_control{return None;}
+        let left=s.charge_remaining(self.sim.session().binary_frame());
+        (left>0).then_some(left as u64)
+    }
+
+    pub(crate) fn super_charge_state(&self,id:InternedId)->Option<(bool,bool,bool,i32,usize)> {
+        let s=self.sim.super_weapons().get(&self.house)?.get(&id)?;
+        Some((s.is_active(),s.is_ready(),s.is_suspended(),s.charge_start_tick(),s.ready_shots()))
+    }
+
     /// Read the first click of a Chronosphere through the observation layer.
     /// A planned source is not proof of acceptance: the engine only stores it
     /// after actually executing the native PreClick command.
@@ -2546,20 +3338,16 @@ impl<'a> Observation<'a> {
         object: &ObjectType,
         count_in_production: bool,
     ) -> CanBuild {
-        can_build(
-            self.sim,
-            rules,
-            self.house,
-            object,
-            false,
-            count_in_production,
-        )
+        let scan=||can_build(self.sim,rules,self.house,object,false,count_in_production);
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules))
+            && let Some(id)=self.canonical_type_id(rules,object){
+            cache.build_admission.read((id,count_in_production),TYPE_CACHE,cache.profile,scan)
+        }else{scan()}
     }
 
     /// The same producer search that begins native production.
     pub(crate) fn has_producer(&self, rules: &RuleSet, object: &ObjectType) -> bool {
-        crate::sim::production::find_factory(self.sim, rules, self.house, object, false, true, true)
-            .is_some()
+        self.current_producer(rules,object).is_some()
     }
 
     /// The finished product `category`'s factory still holds: the cameo a
@@ -2587,7 +3375,11 @@ impl<'a> Observation<'a> {
     /// not. A decision that budgets credits against this cannot misprice a
     /// build for the house it is playing.
     pub fn cost_of(&self, rules: &RuleSet, object: &ObjectType) -> i32 {
-        self.sim.cost_of(self.house, object, rules)
+        let scan=||self.sim.cost_of(self.house,object,rules);
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules))
+            && let Some(id)=self.canonical_type_id(rules,object){
+            cache.price.read(id,TYPE_CACHE,cache.profile,scan)
+        }else{scan()}
     }
 
     /// Whether the navigation projection this file's ground answers come from
@@ -2714,6 +3506,11 @@ impl<'a> Observation<'a> {
     /// live, and a second copy of them here is how the two would disagree.
     ///
     /// Read-only. Packing is `Command::UndeployBuilding`, which re-checks.
+    pub(crate) fn own_undeploy_origin(&self,rules:&RuleSet,id:u64)->Option<(u16,u16)> {
+        if !self.owns_object(id){return None;}
+        self.sim.undeploy_origin(rules,id)
+    }
+
     pub fn can_repack_yard(&self, rules: &RuleSet, entity_id: u64) -> bool {
         // `delegated=false`: the house it reads is the player's own, and an
         // autoplay query asks the same question a player's click would be
@@ -2836,6 +3633,78 @@ fn isqrt(value: i32) -> i32 {
 }
 
 #[cfg(all(test, tests_sim_c_g))]
+mod u6_decision_tests {
+    use super::*;
+
+    fn row(id: u64, cell: (u16, u16)) -> EnemyEntity {
+        EnemyEntity { entity_id: id, type_id: InternedId::from_index(1), cell }
+    }
+
+    #[test]
+    fn u14_box_query_matches_all_rows_including_boundary_and_far_rows() {
+        let mut rows:Vec<_>=(0..300).map(|id|row(id,(400,400))).collect();
+        rows.extend([row(301,(16,16)),row(302,(14,14)),row(303,(31,31)),
+            row(304,(32,31)),row(305,(0,0))]);
+        let index=VisibleSpatialIndex::from_rows(rows.iter().copied());
+        for (at,radius) in [((15u16,15u16),1u16),((16,16),15),((0,0),0),((400,400),0)] {
+            let mut expected:Vec<_>=rows.iter().filter(|e|
+                e.cell.0.abs_diff(at.0).max(e.cell.1.abs_diff(at.1))<=radius)
+                .map(|e|e.entity_id).collect();
+            let mut actual:Vec<_>=index.within_box(at,radius).into_iter().map(|e|e.entity_id).collect();
+            expected.sort_unstable();actual.sort_unstable();
+            assert_eq!(actual,expected);
+        }
+    }
+
+    #[test]
+    fn bounded_memo_caches_none_and_falls_back_without_losing_answers() {
+        let memo=Memo::<u64,Option<i32>>::default();
+        assert_eq!(memo.read(1,1,true,||None),None);
+        assert_eq!(memo.read(1,1,true,||panic!("cached negative answer")),None);
+        assert_eq!(memo.read(2,1,true,||Some(12)),Some(12));
+        assert_eq!(memo.read(2,1,true,||Some(13)),Some(13));
+        assert_eq!(memo.stats.get(),MemoStats{hits:1,misses:3,bypass:2});
+        assert_eq!(memo.rows.borrow().len(),1);
+    }
+
+    #[test]
+    fn memo_rules_identity_does_not_mix_distinct_rule_sets() {
+        let Some((_,first))=crate::rules::retail_ini_fixture::retail_battle_rules()
+            .map(|retail|((),retail.rules))else{return;};
+        let Some(second)=crate::rules::retail_ini_fixture::retail_battle_rules()
+            .map(|retail|retail.rules)else{return;};
+        let cache=DecisionEntities::default();
+        assert!(cache.same_rules(&first));
+        assert!(cache.same_rules(&first));
+        assert!(!cache.same_rules(&second));
+    }
+
+    #[test]
+    fn cached_projection_is_built_once_and_keeps_storage_order() {
+        let cache = OnceLock::new();
+        let rows = [row(12, (2, 3)), row(3, (1, 1))];
+        assert_eq!(decision_rows(Some(&cache), || rows.into_iter()).collect::<Vec<_>>(), rows);
+        assert_eq!(decision_rows(Some(&cache), || -> std::array::IntoIter<EnemyEntity, 2> {
+            panic!("a second query must not scan the world");
+        }).collect::<Vec<_>>(), rows);
+    }
+
+    #[test]
+    fn local_index_finds_late_rows_across_buckets_and_checks_exact_radius() {
+        let mut rows: Vec<_> = (0..300).map(|id| row(id, (900, 900))).collect();
+        rows.push(row(301, (16, 15)));
+        rows.push(row(302, (19, 19)));
+        let index = VisibleSpatialIndex::from_rows(rows.iter().copied());
+        assert_eq!(index.nearest_sq((15, 15), 1), Some(1));
+        assert_eq!(index.nearest_sq((14, 14), 1), None);
+        let only_diagonal = VisibleSpatialIndex::from_rows([row(302, (19, 19))].into_iter());
+        assert_eq!(only_diagonal.nearest_sq((15, 15), 5), None);
+        assert_eq!(only_diagonal.nearest_sq((15, 15), 6), Some(32));
+        assert_eq!(index.nearest_sq((u16::MAX, u16::MAX), 10), None);
+    }
+}
+
+#[cfg(all(test, tests_sim_c_g))]
 mod vision_tests {
     use super::*;
     use crate::sim::intern::InternedId;
@@ -2938,6 +3807,35 @@ mod vision_tests {
             "the rifleman in line of sight is a target"
         );
         assert!(!seen.contains(&far), "the one across the map is not");
+        let mut cached=Observation::new(&sim,americans).with_decision_context(&[]);
+        if let Some(c)=cached.decision_entities.as_mut(){c.profile=true;c.disable_new=false;}
+        assert_eq!(cached.visible_enemy_entities().map(|e|e.entity_id).collect::<Vec<_>>(),seen);
+        assert!(cached.decision_entities.as_ref().unwrap().enemies.get().is_none());
+        assert_eq!(cached.enemy_entities().map(|e|e.entity_id).collect::<Vec<_>>(),all);
+        for _ in 0..2 {
+            assert_eq!(cached.can_hurt(&rules,scout,near),obs.can_hurt(&rules,scout,near));
+            assert_eq!(cached.can_engage(&rules,scout,near),obs.can_engage(&rules,scout,near));
+            assert_eq!(cached.engage(&rules,scout,near),obs.engage(&rules,scout,near));
+            assert_eq!(cached.engage_error(&rules,scout,near),obs.engage_error(&rules,scout,near));
+            assert_eq!(cached.fire_estimate(&rules,scout,near),obs.fire_estimate(&rules,scout,near));
+            assert_eq!(cached.fire_estimate(&rules,scout,far),obs.fire_estimate(&rules,scout,far));
+            assert_eq!(cached.observed_weapon_ranges(&rules,near),obs.observed_weapon_ranges(&rules,near));
+            if let Some(ty)=rules.object("E1") {
+                for counted in [false,true] {
+                    assert_eq!(cached.can_build(&rules,ty,counted),obs.can_build(&rules,ty,counted));
+                }
+                assert_eq!(cached.cost_of(&rules,ty),obs.cost_of(&rules,ty));
+                assert_eq!(cached.current_producer(&rules,ty),obs.current_producer(&rules,ty));
+            }
+        }
+        assert!(cached.decision_memo_stats()[0].hits>0);
+        assert!(cached.decision_memo_stats()[1].hits>0);
+        let fresh=Observation::new(&sim,americans).with_decision_context(&[]);
+        assert_eq!(fresh.decision_memo_stats(),[MemoStats::default();MEMO_COUNT]);
+        assert_eq!(cached.own_entities().collect::<Vec<_>>(), obs.own_entities().collect::<Vec<_>>());
+        assert_eq!(cached.neutral_structures().collect::<Vec<_>>(), obs.neutral_structures().collect::<Vec<_>>());
+        assert!(cached.visible_enemy_contains(near));
+        assert!(!cached.visible_enemy_contains(far));
     }
 
     /// The playfield is not the fog grid, and a decision that sends a unit

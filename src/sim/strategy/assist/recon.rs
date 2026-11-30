@@ -22,6 +22,9 @@ const PROGRESS_FRAMES: u64 = 900;
 const REVISIT_AGE: u64 = 180;
 const REVISIT_COOLDOWN: u64 = 450;
 const COVERAGE_AGE: u64 = 1_800;
+// A mobile report is not a permanent building. Keep enough time for a
+// complete search cycle, then rely on continuing map coverage.
+const MOBILE_REPORT_AGE:u64=COVERAGE_AGE.saturating_mul(3);
 const ASSIGN_WORK: usize = 4;
 const FAILED_CELL_COOLDOWN: u64 = 900;
 const DUPLICATE_RADIUS: i32 = 18;
@@ -36,6 +39,7 @@ enum Interest {
     Logistics,
     Technology,
     Other,
+    Mobile,
 }
 
 impl Interest {
@@ -47,6 +51,7 @@ impl Interest {
             Self::Logistics => 3,
             Self::Technology => 3,
             Self::Other => 1,
+            Self::Mobile => 2,
         }
     }
 }
@@ -149,11 +154,20 @@ pub(super) struct Director {
     next_assign: u64,
     priority_asset: Option<(u16,u16)>,
     sector_seen: BTreeMap<(u16,u16),u64>,
+    sector_cells:Vec<(u16,u16)>,
     sector_sample: Option<u64>,
     // Only failed old native scout walks may need an explicit cancellation.
     // This never reserves the unit or overrides another owner's new goal.
     retired: BTreeMap<u64,(u16,u16)>,
     cursor: usize,
+}
+
+fn sector_representative(x:u16,y:u16,width:u16,height:u16,
+    playable:impl Fn(u16,u16)->bool)->Option<(u16,u16)>{
+    (y..y.saturating_add(4).min(height)).flat_map(|yy|
+        (x..x.saturating_add(4).min(width)).map(move |xx|(xx,yy)))
+        .filter(|(xx,yy)|playable(*xx,*yy))
+        .min_by_key(|p|(cell_distance(*p,(x.saturating_add(1),y.saturating_add(1))),*p))
 }
 
 fn keep_site(owned:bool,visible:bool,present:bool)->bool {
@@ -248,13 +262,18 @@ impl Director {
         let now=obs.tick();
         if self.sector_sample.is_some_and(|at|now.saturating_sub(at)<120){return;}
         self.sector_sample=Some(now);
-        let (width,height)=obs.map_extent();
-        for y in (0..height).step_by(4) {
-            for x in (0..width).step_by(4) {
-                if obs.is_cell_in_playfield(x,y) && obs.is_cell_visible(x,y) {
-                    self.sector_seen.insert((x,y),now);
+        if self.sector_cells.is_empty(){
+            let (width,height)=obs.map_extent();
+            for y in (0..height).step_by(4){
+                for x in (0..width).step_by(4){
+                    let cell=sector_representative(x,y,width,height,
+                        |xx,yy|obs.is_cell_in_playfield(xx,yy));
+                    if let Some(cell)=cell{self.sector_cells.push(cell);}
                 }
             }
+        }
+        for &(x,y) in &self.sector_cells{
+            if obs.is_cell_visible(x,y){self.sector_seen.insert((x,y),now);}
         }
     }
 
@@ -274,7 +293,12 @@ impl Director {
         let mut hostile_now=BTreeSet::new();
         for e in visible {
             let Some(ty)=obs.object_type(rules,e.type_id) else{continue;};
-            let Some(value)=interest(ty) else{continue;};
+            let value=match interest(ty){
+                Some(value)=>value,
+                None if matches!(ty.category,ObjectCategory::Infantry|ObjectCategory::Vehicle)
+                    &&!ty.spawned&&super::orders::is_combat_unit(rules,ty)=>Interest::Mobile,
+                None=>continue,
+            };
             if survey {hostile_now.insert(e.entity_id);}
             if let Some(s)=brain.recon.sites.get_mut(&e.entity_id) {
                 s.cell=e.cell;s.interest=value;s.hostile=true;s.last_seen=now;
@@ -299,9 +323,16 @@ impl Director {
             // Darkness is not destruction. Only current vision/ownership
             // can disprove a stored static site. All observed capturable
             // buildings are retained without a type/count/range cutoff.
+            let mut revisiting:BTreeSet<_>=brain.recon.missions.values().filter_map(|m|
+                match m.purpose{Purpose::Revisit(id)=>Some(id),_=>None}).collect();
+            revisiting.extend(brain.recon.sites.iter().filter(|(id,s)|s.interest==Interest::Mobile
+                &&now.saturating_sub(s.last_seen)>=MOBILE_REPORT_AGE
+                &&super::advance::ordinary::needs_observation(brain,obs,**id)).map(|(id,_)|*id));
             brain.recon.sites.retain(|id,s|keep_site(obs.owns_object(*id),
                 obs.is_cell_visible(s.cell.0,s.cell.1),
-                hostile_now.contains(id)||neutral_now.contains(id)));
+                hostile_now.contains(id)||neutral_now.contains(id))
+                &&(s.interest!=Interest::Mobile||now.saturating_sub(s.last_seen)<MOBILE_REPORT_AGE
+                    ||revisiting.contains(id)));
             brain.recon.blocked.retain(|_,end|now<*end);
             brain.recon.sample_sectors(obs);
         }
@@ -409,6 +440,21 @@ impl Director {
         // observer, not wander to a completely unrelated map corner.
         if preferred.is_some() {return best;}
         let (width,height)=obs.map_extent();
+        // A specialist's failed route is an observation request, not a
+        // new target ID. A combat scout can verify the danger from outside.
+        if let Some(cell)=brain.safety.route_observation(obs).filter(|p|separated(*p,occupied)){
+            for r in [3i32,5,8,12]{
+                for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),(r,r),(-r,r),(r,-r),(-r,-r)]{
+                    let (Ok(x),Ok(y))=(u16::try_from(i32::from(cell.0)+dx),
+                        u16::try_from(i32::from(cell.1)+dy))else{continue;};
+                    let post=(x,y);
+                    if cell_distance(u.cell,post)>1&&safe(post){
+                        best=better(Candidate{destination:post,purpose:Purpose::MapAsset(cell),
+                            utility:2800-r*20-cell_distance(u.cell,post)*2},best);
+                    }
+                }
+            }
+        }
         if let Some((site,post))=super::asset_ops::initial_public_post(rules,obs,u.cell,
             zone,i32::from(width.max(height)),|_,post|safe(post)) {
             best=better(Candidate{destination:post,purpose:Purpose::MapAsset(site.cell),
@@ -417,8 +463,7 @@ impl Director {
         // Old explored-but-dark ground is real survey work too. No cutoff
         // based on the number of currently visible enemies.
         let mut rank=None;
-        for y in (0..height).step_by(4) {
-            for x in (0..width).step_by(4) {
+        for &(x,y) in &self.sector_cells{
                 let cell=(x,y);
                 if obs.is_cell_visible(x,y) || cell_distance(u.cell,cell)<3
                     || !obs.is_cell_in_playfield(x,y) {continue;}
@@ -434,7 +479,6 @@ impl Director {
                     + i32::try_from(age.min(100_000)).unwrap_or(100_000)*12
                     - cell_distance(u.cell,cell)*2;
                 best=better(Candidate{destination:cell,purpose:Purpose::Frontier,utility},best);
-            }
         }
         best
     }
@@ -448,7 +492,9 @@ impl Director {
         if now%30!=0{return;}
         let visible:Vec<_>=obs.visible_enemy_entities().collect();
         let visible_ids:BTreeSet<_>=visible.iter().map(|e|e.entity_id).collect();
-        let fighting=|id|obs.attack_target(id).is_some_and(|target|visible_ids.contains(&target));
+        let fighting=|id|obs.attack_target(id).is_some_and(|target|
+            visible_ids.contains(&target)&&obs.engage(rules,id,target)==crate::sim::control::observation::Engage::Ready
+            &&obs.can_contribute_attack(rules,id,target));
         let active:Vec<_>=brain.recon.missions.iter().map(|(&id,&m)|(id,m)).collect();
         let units:BTreeMap<_,_>=brain.census.units.iter().filter(|u|
             brain.recon.missions.contains_key(&u.entity_id)).map(|u|(u.entity_id,*u)).collect();
@@ -469,6 +515,7 @@ impl Director {
             let mut occupied:BTreeSet<_>=brain.recon.missions.values().map(|m|
                 brain.recon.purpose_cell(*m)).collect();
             occupied.extend(brain.recon.missions.values().map(|m|m.destination));
+            let live_front=super::advance::ordinary::has_live_front(brain,obs);
             let mut candidates:Vec<_>=brain.census.units.iter().copied().filter(|u|{
                 let id=u.entity_id;
                 let scout=u.traits.scout;
@@ -480,7 +527,7 @@ impl Director {
                     && (scout || matches!(u.slot,Slot::Infantry|Slot::Vehicle|Slot::Ship))
                     && (scout || !brain.director.under_attack_now()
                         && (wanted.is_some() || super::advance::ordinary::search_ready(brain,id))
-                        && !brain.squads.squad(Role::Defend).is_some_and(|s|s.members.contains(&id)))
+                        && (!live_front||!brain.squads.squad(Role::Defend).is_some_and(|s|s.members.contains(&id))))
                     && brain.tracked.tasks.get(id).is_none()
                     && !brain.tracked.held(now,id)
                     && !brain.census.factory_handoffs.contains_key(&id)
@@ -566,6 +613,13 @@ impl Director {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn u21_sector_keeps_playable_boundary_cells(){
+        assert_eq!(sector_representative(4,4,8,8,|x,y|x==7&&y==7),Some((7,7)));
+        assert_eq!(sector_representative(4,4,8,8,|_,_|false),None);
+        assert_eq!(sector_representative(4,4,6,6,|_,_|true),Some((5,5)));
+    }
 
     #[test]
     fn scouts_must_cover_different_sectors() {

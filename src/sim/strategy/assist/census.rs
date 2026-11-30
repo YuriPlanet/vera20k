@@ -515,6 +515,10 @@ pub(super) struct Census {
     pub(super) types: BTreeMap<InternedId, TypeFacts>,
     pub(super) lines: [Line; 6],
     pub(super) units: Vec<Unit>,
+    pub(super) unit_index:BTreeMap<u64,usize>,
+    // Immutable positions/control facts for this refresh only. Task readiness
+    // is not cached here: specialist ownership can change during think().
+    pub(super) combat_cells:Option<BTreeMap<(u16,u16),Vec<(u16,u16)>>>,
     /// On-map products still in native war-factory delivery.
     pub(super) factory_handoffs: BTreeMap<u64, u64>,
     /// Own actors reserved for recovery, rearming or specialist jobs. This
@@ -523,6 +527,8 @@ pub(super) struct Census {
     /// Actual specialist/recon/service ownership, as opposed to a
     /// temporary tactical hold. Rebuilt by readiness, never an issuer.
     pub(super) exclusive: BTreeSet<u64>,
+    /// Projection of active non-returning engineer ferry tickets.
+    pub(super) ferry_capture_prizes:BTreeSet<u64>,
     /// Borrowed joint-operation members remain in their squad but cannot be
     /// counted again in the main fist.
     pub(super) detached: BTreeSet<u64>,
@@ -594,6 +600,7 @@ pub(super) struct Census {
     /// The slow ore survey's goals. `None` is an unsurveyed test/initial state,
     /// not proof that an empty map contains ore.
     pub(super) ore_targets: Option<super::ore::Targets>,
+    pub(super) investment:super::investment::Demand,
     pub(super) yards: usize,
     pub(super) yard_makers: usize,
     /// Units that fight, harvesters and engineers aside: the ones the house
@@ -749,10 +756,17 @@ impl Census {
     /// Rebuild the ledger from this frame's projection. Called once, at the
     /// top of the brain's `think`.
     pub(super) fn refresh(&mut self, roles: &RoleTable, rules: &RuleSet, obs: &Observation<'_>) {
+        self.refresh_with_enemy_list(roles,rules,obs,true);
+    }
+
+    pub(super) fn refresh_with_enemy_list(&mut self,roles:&RoleTable,rules:&RuleSet,
+        obs:&Observation<'_>,include_all_enemies:bool) {
         self.counts = [0; 5];
         self.by_type.clear();
         self.lines = [Line::default(); 6];
         self.units.clear();
+        self.unit_index.clear();
+        self.combat_cells=None;
         self.factory_handoffs.clear();
         self.unavailable.clear();
         self.detached.clear();
@@ -779,6 +793,7 @@ impl Census {
         self.mobile_aa.clear();
         self.elites.clear();
         let mut aa_by_type = BTreeMap::new();
+        let mut static_by_type:BTreeMap<InternedId,(Traits,TypeFacts,bool)>=BTreeMap::new();
         self.enemy_strike_sites = 0;
         self.enemy_structures = 0;
         self.own_strike_sites = 0;
@@ -803,15 +818,20 @@ impl Census {
             } else {
                 0
             };
-            let mut traits = Traits::of(rules, ty);
-            if ty.gunner {
-                if let Some(w) = obs.active_gunner_weapon(rules,entity.entity_id) {
-                    let head = w.warhead.as_deref().and_then(|name|rules.warhead(name));
-                    traits.suicide = w.suicide;
-                    traits.splash = w.area_fire || head.is_some_and(|wh|wh.cell_spread_f64>1.0);
-                    traits.channels = head.is_some_and(|wh|wh.temporal || wh.mind_control);
-                }
+            let (mut traits,facts,strike)=*static_by_type.entry(entity.type_id).or_insert_with(||{
+                let facts=TypeFacts{category:ty.category,speed:ty.speed,weights:roles.weights(&ty.id)};
+                self.types.insert(entity.type_id,facts);
+                (Traits::of(rules,ty),facts,ty.category==ObjectCategory::Building
+                    &&super::build::grants_a_strike(rules,ty))
+            });
+            let active_gunner=ty.gunner.then(||obs.active_gunner_weapon(rules,entity.entity_id)).flatten();
+            if let Some(w)=active_gunner {
+                let head=w.warhead.as_deref().and_then(|name|rules.warhead(name));
+                traits.suicide=w.suicide;
+                traits.splash=w.area_fire||head.is_some_and(|wh|wh.cell_spread_f64>1.0);
+                traits.channels=head.is_some_and(|wh|wh.temporal||wh.mind_control);
             }
+            let hand=obs.owned_by_hand(entity.entity_id);
             let combat = traits.combat;
             let tier = if combat {
                 price_tier(obs.cost_of(rules, ty))
@@ -837,26 +857,13 @@ impl Census {
             }
             if ty.category == ObjectCategory::Building {
                 self.home_cells.push(entity.cell);
-                if super::build::grants_a_strike(rules, ty) {
-                    self.own_strike_sites += 1;
-                }
+                if strike {self.own_strike_sites+=1;}
                 self.base_cell.get_or_insert(entity.cell);
                 if traits.repairs_units {
                     self.repair_sites.push((entity.cell, entity.entity_id));
                 }
             }
-            // Read before the branches, because the facts are true of the type
-            // whether or not this copy can be ordered today, and a squad asks
-            // about the type.
-            let weights = roles.weights(&ty.id);
-            self.types.insert(
-                entity.type_id,
-                TypeFacts {
-                    category: ty.category,
-                    speed: ty.speed,
-                    weights,
-                },
-            );
+            let weights=facts.weights;
             let points = if combat {
                 fight_points(ty, health_permille)
             } else {
@@ -892,7 +899,6 @@ impl Census {
                     // reason — the shortfall vector is threat (all live enemy objects)
                     // against able, so a house with a platoon in limbo read itself as
                     // answering a role it could not answer.
-                    let active_gunner = ty.gunner.then(||obs.active_gunner_weapon(rules,entity.entity_id)).flatten();
                     let aa = if ty.gunner {
                         active_gunner.map_or(0,|w|super::composition::aa_output(rules,w))
                     } else if weights.get(Role::AntiAir)>=ROLE_FLOOR {
@@ -900,7 +906,7 @@ impl Census {
                     } else { 0 };
                     if aa>=8 && matches!(slot,Slot::Infantry | Slot::Vehicle)
                         && !ty.jumpjet && !ty.balloon_hover && !ty.naval
-                        && health_permille>=500 && !obs.owned_by_hand(entity.entity_id) {
+                        && health_permille>=500 && !hand {
                         self.mobile_aa.insert(entity.entity_id);
                     }
                     for role in ROLES {
@@ -918,6 +924,7 @@ impl Census {
             }
 
             if obs.own_elite(entity.entity_id) {self.elites.insert(entity.entity_id);}
+            self.unit_index.insert(entity.entity_id,self.units.len());
             self.units.push(Unit {
                 entity_id: entity.entity_id,
                 type_id: entity.type_id,
@@ -926,12 +933,18 @@ impl Census {
                 points,
                 mission: entity.mission,
                 orderable,
-                hand: obs.owned_by_hand(entity.entity_id),
+                hand,
                 slot,
                 tier,
                 traits,
             });
         }
+
+        let mut combat_cells:BTreeMap<(u16,u16),Vec<(u16,u16)>>=BTreeMap::new();
+        for unit in self.units.iter().filter(|u|u.controllable()&&u.traits.combat) {
+            combat_cells.entry((unit.cell.0/16,unit.cell.1/16)).or_default().push(unit.cell);
+        }
+        self.combat_cells=Some(combat_cells);
 
         // The anchor, and the reason it is settled here rather than where the
         // yards are counted: the first yard the scan met wins, and no later yard
@@ -967,8 +980,12 @@ impl Census {
             self.ready.push(building.type_id);
         }
 
-        self.enemies.extend(obs.enemy_entities());
-        self.recount_enemies(rules, obs);
+        if include_all_enemies {
+            self.enemies.extend(obs.enemy_entities());
+            self.recount_enemies(rules,obs);
+        }
+        // Honest callers install Perception and recount before enemy-derived
+        // planning. The pre-perception passes only consume own/visible facts.
         // Nobody's buildings are not threats and not targets of their own;
         // they are what the army finds in its way, and they are collected here
         // so no layer has to scan the map for them again.
@@ -983,21 +1000,19 @@ impl Census {
         self.threat = [0; ROLES.len()];
         self.enemy_strike_sites = 0;
         self.enemy_structures = 0;
-        for enemy in &self.enemies {
-            let Some(ty) = obs.object_type(rules, enemy.type_id) else {
-                continue;
-            };
-            if ty.category != ObjectCategory::Building
-                && !ty.spawned
-                && let Some(role) = counter(ty)
-            {
-                self.threat[role.index()] += 1;
+        // These totals depend on known type and count, not actor position.
+        // No per-instance rule/weapon scan is needed for identical types.
+        let mut counts:BTreeMap<InternedId,usize>=BTreeMap::new();
+        for enemy in &self.enemies {*counts.entry(enemy.type_id).or_default()+=1;}
+        for (id,count) in counts {
+            let Some(ty)=obs.object_type(rules,id)else{continue;};
+            if ty.category!=ObjectCategory::Building&&!ty.spawned
+                &&let Some(role)=counter(ty) {
+                self.threat[role.index()]+=u32::try_from(count).unwrap_or(u32::MAX);
             }
-            if ty.category == ObjectCategory::Building {
-                self.enemy_structures += 1;
-                if super::build::grants_a_strike(rules, ty) {
-                    self.enemy_strike_sites += 1;
-                }
+            if ty.category==ObjectCategory::Building {
+                self.enemy_structures+=count;
+                if super::build::grants_a_strike(rules,ty){self.enemy_strike_sites+=count;}
             }
         }
     }
@@ -1055,6 +1070,29 @@ impl Census {
             .filter_map(|name| obs.type_id(name))
             .map(|type_id| self.type_count(type_id))
             .sum()
+    }
+
+    /// The live census is immutable between refreshes. The fallback also
+    /// supports hand-constructed/mutated test ledgers without a stale index.
+    pub(super) fn unit(&self,id:u64)->Option<&Unit> {
+        if let Some(unit)=self.unit_index.get(&id).and_then(|index|self.units.get(*index))
+            .filter(|unit|unit.entity_id==id){return Some(unit);}
+        self.units.iter().find(|unit|unit.entity_id==id)
+    }
+
+    pub(super) fn near_controllable_combat(&self,cell:(u16,u16),radius:u16)->bool {
+        let near=|at:(u16,u16)|at.0.abs_diff(cell.0).max(at.1.abs_diff(cell.1))<=radius;
+        if let Some(index)=&self.combat_cells {
+            let min_x=cell.0.saturating_sub(radius)/16;
+            let max_x=cell.0.saturating_add(radius)/16;
+            let min_y=cell.1.saturating_sub(radius)/16;
+            let max_y=cell.1.saturating_add(radius)/16;
+            index.range((min_x,0)..=(max_x,u16::MAX))
+                .filter(|((_,y),_)|*y>=min_y&&*y<=max_y)
+                .flat_map(|(_,cells)|cells.iter().copied()).any(near)
+        }else{
+            self.units.iter().any(|u|u.controllable()&&u.traits.combat&&near(u.cell))
+        }
     }
 
     pub(super) fn slot_count(&self, slot: Slot) -> usize {

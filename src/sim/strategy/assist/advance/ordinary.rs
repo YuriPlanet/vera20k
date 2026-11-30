@@ -73,6 +73,7 @@ pub(in crate::sim::strategy::assist) struct Director {
     // actor -> (target, actual post, best distance, last progress)
     gathering:BTreeMap<u64,(u64,(u16,u16),i32,u64)>,
     last_plan:Option<u64>,
+    deliveries:BTreeMap<u64,(u64,u64)>,
 }
 
 pub(in crate::sim::strategy::assist) fn member(brain:&AssistBrain,actor:u64)->bool {
@@ -84,6 +85,35 @@ pub(in crate::sim::strategy::assist) fn member(brain:&AssistBrain,actor:u64)->bo
 pub(in crate::sim::strategy::assist) fn search_ready(brain:&AssistBrain,actor:u64)->bool {
     !brain.ordinary.fronts.contains_key(&actor) && !brain.ordinary.jobs.contains_key(&actor)
         && !brain.ordinary.returning.contains_key(&actor)
+}
+
+/// A specialist may borrow a front's member for that front's own barrier,
+/// not merely because it happens to be on a global Attack roster.
+pub(in crate::sim::strategy::assist) fn committed_elsewhere(
+    brain:&AssistBrain,actor:u64,at:(u16,u16),
+)->bool {
+    brain.ordinary.fronts.get(&actor).and_then(|id|brain.ordinary.groups.get(id))
+        .is_some_and(|front|cell_distance(front.cell,at)>squads::PUSH_MEET_CELLS)
+}
+
+pub(in crate::sim::strategy::assist) fn assigned_target(brain:&AssistBrain,actor:u64)->Option<u64> {
+    brain.ordinary.fronts.get(&actor).copied()
+}
+
+pub(in crate::sim::strategy::assist) fn forget_actor(brain:&mut AssistBrain,actor:u64) {
+    let had=brain.ordinary.roster.remove(&actor)
+        | brain.ordinary.jobs.remove(&actor).is_some()
+        | brain.ordinary.fronts.remove(&actor).is_some()
+        | brain.ordinary.gathering.remove(&actor).is_some()
+        | brain.ordinary.returning.remove(&actor).is_some()
+        | brain.ordinary.deliveries.remove(&actor).is_some();
+    brain.ordinary.retry.retain(|(id,_),_|*id!=actor);
+    if had {brain.ordinary.last_plan=None;}
+}
+
+pub(in crate::sim::strategy::assist) fn resume_delivery(brain:&mut AssistBrain,actor:u64,target:u64,now:u64) {
+    brain.ordinary.deliveries.insert(actor,(target,now.saturating_add(900)));
+    brain.ordinary.last_plan=None;
 }
 
 const REOBSERVE_HOLD:u64=900;
@@ -107,6 +137,25 @@ pub(in crate::sim::strategy::assist) fn reobserve_target(
     if brain.ordinary.returning.contains_key(&actor) {return None;}
     brain.ordinary.fronts.get(&actor).copied()
         .filter(|id|needs_observation(brain,obs,*id))
+}
+
+/// Existing regional operation requirements for procurement. Assigned
+/// strength is credited once per actor and only when actually available.
+pub(in crate::sim::strategy::assist) fn reinforcement_needs(
+    brain:&AssistBrain,obs:&Observation<'_>,
+)->Vec<(u64,(u16,u16),i32,i32)>{
+    let mut strength=BTreeMap::<u64,i32>::new();
+    for unit in brain.census.units.iter().filter(|u|brain.census.main_available(u)){
+        if let Some(target)=brain.ordinary.fronts.get(&unit.entity_id){
+            let points=strength.entry(*target).or_default();
+            *points=points.saturating_add(unit.points.max(0));
+        }
+    }
+    brain.ordinary.groups.iter().filter_map(|(&id,front)|{
+        let cell=obs.observed_object_cell(id)?;
+        if !obs.visible_enemy_contains(id)||!obs.is_hostile(id){return None;}
+        Some((id,cell,front.required.max(1),strength.get(&id).copied().unwrap_or(0)))
+    }).collect()
 }
 
 /// Live operation projection for specialist consumers. A hidden remembered
@@ -198,6 +247,8 @@ pub(in crate::sim::strategy::assist) fn observe(
     brain.ordinary.fronts.retain(|id,_|roster.contains(id));
     brain.ordinary.gathering.retain(|id,_|roster.contains(id));
     brain.ordinary.roster=roster;
+    brain.ordinary.deliveries.retain(|id,(target,until)|obs.tick()<*until
+        && obs.owns_object(*id) && !obs.owned_by_hand(*id) && !obs.owns_object(*target));
     if obs.tick()%PLAN==0 {
         let roster=&brain.ordinary.roster;
         let now=obs.tick();
@@ -221,7 +272,7 @@ fn allowed(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,e:EnemyEntity)
 fn ready(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,e:EnemyEntity)->bool {
     !obs.out_of_ammo(u.entity_id)
         && obs.engage(rules,u.entity_id,e.entity_id)==Engage::Ready
-        && obs.can_hurt(rules,u.entity_id,e.entity_id)
+        && obs.can_contribute_attack(rules,u.entity_id,e.entity_id)
 }
 
 fn blocked(brain:&AssistBrain,now:u64,actor:u64,target:u64)->bool {
@@ -230,7 +281,7 @@ fn blocked(brain:&AssistBrain,now:u64,actor:u64,target:u64)->bool {
 
 fn route_possible(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,e:EnemyEntity)->bool {
     let id=u.entity_id;
-    if !obs.can_hurt(rules,id,e.entity_id) || !obs.can_engage(rules,id,e.entity_id) {
+    if !obs.can_contribute_attack(rules,id,e.entity_id) || !obs.can_engage(rules,id,e.entity_id) {
         return false;
     }
     if ready(rules,obs,u,e) {
@@ -246,8 +297,8 @@ fn route_possible(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,e:EnemyEntity)->bo
 
 fn route_ok(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:&Unit,e:EnemyEntity)->bool {
     route_possible(rules,obs,u,e)
-        && (!tactics::unfavourable_vehicle_duel(rules,obs,u.entity_id,e.entity_id)
-            || tactics::armored_support(&brain.census,rules,obs,u.entity_id,e.entity_id,u.cell))
+        && (!tactics::unfavourable_direct_trade(rules,obs,u.entity_id,e.entity_id)
+            || tactics::supported_direct_trade(&brain.census,rules,obs,u.entity_id,e.entity_id,u.cell))
 }
 
 /// Live long-range/control batteries retain the specialist owner. Short
@@ -271,7 +322,7 @@ fn home_threat(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,e:EnemyEnt
 
 fn offensive_allowed(brain:&AssistBrain)->bool {
     !brain.director.under_attack_now() && !brain.director.recovering_under_fire()
-        && !brain.mobilization.active() && !brain.campaign.economy_resting()
+        && !brain.mobilization.active()
         && brain.blackout.is_none()
 }
 
@@ -284,10 +335,73 @@ fn attacking(brain:&AssistBrain,id:u64)->bool {
 /// A remote conventional cohort may keep local work instead of being
 /// recalled to a single central fist (including units that have just moved
 /// by a native transport or teleport). Real home raids still keep priority.
-fn remote_contact(brain:&AssistBrain,u:&Unit,visible:&[EnemyEntity])->bool {
+fn remote_contact(brain:&AssistBrain,obs:&Observation<'_>,u:&Unit)->bool {
     !brain.director.under_attack_now()
+        &&brain.census.base_cell.is_some_and(|home|cell_distance(home,u.cell)>24)
+        &&!obs.visible_enemies_in_box(u.cell,CONTACT as u16).is_empty()
+}
+
+/// A distant, already advancing cohort is not a home reserve. The actual
+/// ownership filters (hand, specialists, recovery, script) still run first.
+fn established_remote_front(brain:&AssistBrain,u:&Unit)->bool {
+    brain.blackout.is_none()
         && brain.census.base_cell.is_some_and(|home|cell_distance(home,u.cell)>24)
-        && visible.iter().any(|e|cell_distance(e.cell,u.cell)<=CONTACT)
+        && brain.ordinary.fronts.get(&u.entity_id).and_then(|id|brain.ordinary.groups.get(id))
+            .is_some_and(|front|front.advancing)
+}
+
+/// Preserve the operation when a target disappears but its local region
+/// still contains a compatible, observed objective. The entity ID is the
+/// native attack target, not the entire operation. Do not inherit an old
+/// attack receipt for a different object.
+fn reanchor_fronts(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    units:&[Unit],visible:&[EnemyEntity])
+{
+    let live:BTreeSet<_>=visible.iter().map(|e|e.entity_id).collect();
+    let old:Vec<_>=brain.ordinary.groups.iter()
+        .filter(|(id,_)|!live.contains(*id))
+        .map(|(&id,&front)|(id,front)).collect();
+    let mut occupied:BTreeSet<_>=brain.ordinary.groups.keys().copied().collect();
+    for (id,front) in old {
+        let members:Vec<_>=units.iter().filter(|u|
+            brain.ordinary.fronts.get(&u.entity_id)==Some(&id)).collect();
+        if members.is_empty(){continue;}
+        let next=visible.iter().copied().filter(|e|!occupied.contains(&e.entity_id)
+            && cell_distance(e.cell,front.cell)<=squads::PUSH_MEET_CELLS
+            && allowed(brain,rules,obs,*e) && ordinary_target(rules,obs,*e))
+            .filter(|e|members.iter().any(|u|!blocked(brain,obs.tick(),u.entity_id,e.entity_id)
+                && obs.can_hurt(rules,u.entity_id,e.entity_id)
+                && obs.can_engage(rules,u.entity_id,e.entity_id)))
+            .min_by_key(|e|(!brain.asset_ops.clearance_gun(e.entity_id),
+                cell_distance(e.cell,front.cell),e.entity_id));
+        let Some(next)=next else{continue;};
+        let target=next.entity_id;
+        occupied.insert(target);
+        brain.ordinary.groups.remove(&id);
+        brain.ordinary.groups.insert(target,Front{cell:next.cell,..front});
+        for assigned in brain.ordinary.fronts.values_mut() {
+            if *assigned==id {*assigned=target;}
+        }
+        for gathering in brain.ordinary.gathering.values_mut() {
+            if gathering.0==id {gathering.0=target;}
+        }
+        let jobs:Vec<_>=brain.ordinary.jobs.iter()
+            .filter(|(_,job)|job.target==id).map(|(&actor,_)|actor).collect();
+        for actor in jobs {leave_job(brain,actor);}
+        if brain.ordinary.focus==Some(id) {brain.ordinary.focus=Some(target);}
+        brain.ordinary.last_plan=None;
+        log::info!("auto play: stable_u7_region_retarget tick={} old={id} new={target} members={}",
+            obs.tick(),members.len());
+    }
+}
+
+/// A member already farther forward than its rally must not turn back to
+/// gather merely because the planner chose a rear-most lead this frame.
+fn needs_assembly(front:Front,cell:(u16,u16),target:(u16,u16),already_attacking:bool)->bool {
+    !front.advancing || (!already_attacking
+        && cell_distance(cell,front.rally)>12
+        && cell_distance(cell,target)>CONTACT
+        && cell_distance(cell,target)>cell_distance(front.rally,target))
 }
 
 fn points(members:&[&Unit])->i32 {
@@ -314,7 +428,13 @@ fn make_front(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         .max_by_key(|u|(assembled(members,u.cell).0,
             std::cmp::Reverse(cell_distance(u.cell,e.cell)),std::cmp::Reverse(u.entity_id)))
         .copied()?;
-    let rally=stable.or_else(||
+    // An advancing post may move forward with the cohort, not oscillate
+    // backwards as individual members change position.
+    let forward=old.filter(|f|f.advancing && enough
+        && cell_distance(lead.cell,e.cell)>=cell_distance(f.rally,e.cell))
+        .filter(|f|obs.is_ground_walkable(f.rally.0,f.rally.1))
+        .map(|f|f.rally);
+    let rally=forward.or(stable).or_else(||
         if safety::safe_attack_leg(rules,obs,lead,lead.cell,visible)
             || (enough && (ready(rules,obs,lead,e) || old.is_some_and(|f|f.advancing))) {
             Some(lead.cell)
@@ -323,8 +443,11 @@ fn make_front(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
                 brain.census.rally.or(brain.census.base_cell).unwrap_or(lead.cell))
         })?;
     let (local,count)=assembled(members,rally);
-    let advancing=enough && (old.is_some_and(|f|f.advancing)
-        || sufficient(local,count,required,minimum));
+    let still_fighting=old.is_some_and(|f|f.advancing)
+        &&members.iter().any(|u|obs.attack_target(u.entity_id)==Some(e.entity_id)
+            &&ready(rules,obs,u,e)&&route_ok(brain,rules,obs,u,e));
+    let advancing=still_fighting||enough&&(old.is_some_and(|f|f.advancing)
+        ||sufficient(local,count,required,minimum));
     let (best_assembled,progress)=old.filter(|f|f.rally==rally && !f.advancing)
         .map_or((local,now),|f|(f.best_assembled.max(local),
             if local>f.best_assembled {now}else{f.progress}));
@@ -340,12 +463,15 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
 )->(BTreeMap<u64,u64>,BTreeMap<u64,Front>) {
     let now=obs.tick();
     let pool:Vec<_>=units.iter().filter(|u|
-        (attacking(brain,u.entity_id)||remote_contact(brain,u,visible))
+        (attacking(brain,u.entity_id)||remote_contact(brain,obs,u)
+             || established_remote_front(brain,u)
+             || brain.ordinary.deliveries.contains_key(&u.entity_id))
         && !obs.is_deployed(u.entity_id)
         && !brain.ordinary.returning.contains_key(&u.entity_id)).collect();
     let mut assignments=BTreeMap::new();
     let mut groups:BTreeMap<u64,Front>=BTreeMap::new();
     if pool.is_empty(){return (assignments,groups);}
+    let by_id:BTreeMap<_,_>=visible.iter().map(|e|(e.entity_id,*e)).collect();
     let live:BTreeSet<_>=visible.iter().map(|e|e.entity_id).collect();
     for (&id,f) in &brain.ordinary.groups {
         if live.contains(&id) || !front_in_fog(brain,obs,id,f)
@@ -364,8 +490,10 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     }
     let mut options:Vec<_>=visible.iter().copied().filter(|e|
         allowed(brain,rules,obs,*e) && ordinary_target(rules,obs,*e)).collect();
+    let deliveries:BTreeSet<_>=brain.ordinary.deliveries.values().map(|(target,_)|*target).collect();
     options.sort_by_cached_key(|e|(
         !brain.ordinary.groups.contains_key(&e.entity_id),
+        !deliveries.contains(&e.entity_id),
         !brain.asset_ops.clearance_gun(e.entity_id),
         pool.iter().map(|u|cell_distance(u.cell,e.cell)).min().unwrap_or(i32::MAX),
         e.entity_id));
@@ -375,8 +503,12 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let offset=((now/PLAN) as usize).wrapping_mul(8)%tail.len().max(1);
     let mut fallback:Option<(u64,Front,Vec<u64>)>=None;
     let mut attempted=Vec::new();
+    // Existing fronts are reviewed before new ones. A first-reviewed front
+    // must not borrow the viable roster of another not-yet-reviewed front.
+    let mut pending:BTreeSet<_>=options[..existing].iter().map(|e|e.entity_id).collect();
     for e in options[..head].iter().chain(tail.iter().cycle().skip(offset)
         .take(tail.len().min(8))).copied() {
+        pending.remove(&e.entity_id);
         let old=brain.ordinary.groups.get(&e.entity_id);
         if groups.values().any(|f|cell_distance(f.cell,e.cell)<=squads::PUSH_MEET_CELLS)
             || (old.is_none() && attempted.iter().any(|at|cell_distance(*at,e.cell)<=6))
@@ -386,15 +518,27 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         // tests below stop once the necessary strength has been allocated.
         let mut candidates:Vec<_>=pool.iter().copied().filter(|u|
             !assignments.contains_key(&u.entity_id)
+                && !brain.ordinary.deliveries.get(&u.entity_id).is_some_and(|(target,_)|
+                    *target!=e.entity_id && live.contains(target)
+                    && by_id.get(target)
+                        .is_some_and(|row|allowed(brain,rules,obs,*row)
+                            && route_possible(rules,obs,u,*row)))
+                && !brain.ordinary.fronts.get(&u.entity_id).is_some_and(|target|
+                    pending.contains(target) && !blocked(brain,now,u.entity_id,*target))
                 && !blocked(brain,now,u.entity_id,e.entity_id)
-                && obs.can_hurt(rules,u.entity_id,e.entity_id)).collect();
+                && obs.can_contribute_attack(rules,u.entity_id,e.entity_id)).collect();
         if candidates.is_empty(){continue;}
-        let committed=|u:&Unit|brain.ordinary.fronts.get(&u.entity_id)==Some(&e.entity_id)
-            && obs.attack_target(u.entity_id)==Some(e.entity_id)
-            && ready(rules,obs,u,e);
+        let committed=|u:&Unit|brain.ordinary.deliveries.get(&u.entity_id)
+            .is_some_and(|(target,_)|*target==e.entity_id)
+            || (brain.ordinary.fronts.get(&u.entity_id)==Some(&e.entity_id)
+                && (obs.attack_target(u.entity_id)==Some(e.entity_id)
+                    || old.is_some_and(|front|front.advancing)
+                        && brain.ordinary.jobs.get(&u.entity_id).is_some_and(|job|
+                            job.target==e.entity_id && !job.stalled(now))));
         candidates.sort_by_cached_key(|u|(
             !committed(u),
             brain.ordinary.fronts.get(&u.entity_id)!=Some(&e.entity_id),
+            !committed(u) && tactics::unfavourable_direct_trade(rules,obs,u.entity_id,e.entity_id),
             cell_distance(u.cell,e.cell),u.entity_id));
         let required=squads::required_front_points(&brain.census,rules,obs,e.cell);
         // Reserve a modest margin before splitting surplus strength. The
@@ -415,7 +559,7 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         let Some(front)=make_front(brain,rules,obs,visible,e,&members,required,minimum)
             else{continue;};
         let ids:Vec<_>=members.iter().map(|u|u.entity_id).collect();
-        if !sufficient(strength,members.len(),required,minimum) {
+        if !front.advancing&&!sufficient(strength,members.len(),required,minimum) {
             // Gather for one otherwise unachievable front if no viable
             // attack exists; do not feed independent understrength probes.
             if fallback.is_none() {fallback=Some((e.entity_id,front,ids));}
@@ -433,7 +577,6 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     // Leftover compatible soldiers reinforce an existing front rather
     // than becoming singleton attacks or being permanently excluded by
     // a fixed distance from its original lead.
-    let by_id:BTreeMap<_,_>=visible.iter().map(|e|(e.entity_id,*e)).collect();
     for u in pool {
         if assignments.contains_key(&u.entity_id){continue;}
         let mut choices:Vec<_>=groups.iter().map(|(&id,f)|
@@ -441,6 +584,8 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
                 cell_distance(u.cell,f.rally),id)).collect();
         choices.sort_unstable();
         for (_,_,id) in choices {
+            if brain.ordinary.deliveries.get(&u.entity_id).is_some_and(|(target,_)|
+                *target!=id&&live.contains(target)){continue;}
             if !blocked(brain,now,u.entity_id,id)
                 && by_id.get(&id).is_some_and(|e|route_possible(rules,obs,u,*e))
             {
@@ -549,6 +694,9 @@ pub(in crate::sim::strategy::assist) fn run(
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let by_id:BTreeMap<_,_>=visible.iter().map(|e|(e.entity_id,*e)).collect();
     let old_focus=brain.ordinary.focus;
+    if offensive_allowed(brain) && brain.ordinary.groups.keys().any(|id|!by_id.contains_key(id)) {
+        reanchor_fronts(brain,rules,obs,&units,&visible);
+    }
     if !offensive_allowed(brain) {
         // Preserve real operations through a brief strategic pause, but
         // release vanished objectives so scouts can borrow idle actors.
@@ -579,13 +727,30 @@ pub(in crate::sim::strategy::assist) fn run(
             brain.ordinary.fronts.retain(|_,t|*t!=target);
             log::info!("auto play: stable_u4_assemble_stall tick={now} target={target}");
         }
-        let (fronts,groups)=plan_fronts(brain,rules,obs,&units,&visible);
+        let (mut fronts,mut groups)=plan_fronts(brain,rules,obs,&units,&visible);
+        // A temporary Dodge/Kite/deployed posture is not a departure.
+        // Do not count these actors as allocated mobile strength, but retain
+        // their live regional assignment until the real owner can review it.
+        for (&actor,&target) in &brain.ordinary.fronts {
+            if fronts.contains_key(&actor)||!brain.ordinary.roster.contains(&actor)
+                ||blocked(brain,now,actor,target){continue;}
+            let Some(u)=brain.census.unit(actor)else{continue;};
+            if eligible(brain,rules,obs,u)&&!obs.is_deployed(actor){continue;}
+            let Some(old)=brain.ordinary.groups.get(&target).copied()else{continue;};
+            if !by_id.get(&target).is_some_and(|e|allowed(brain,rules,obs,*e))
+                &&!front_in_fog(brain,obs,target,&old){continue;}
+            fronts.insert(actor,target);
+            // Existing mobile assignment determines its own launch state.
+            // A paused-only front remains discoverable, not newly launched.
+            groups.entry(target).or_insert(old);
+        }
         let changed=fronts!=brain.ordinary.fronts || groups.keys().ne(brain.ordinary.groups.keys())
             || groups.iter().any(|(id,f)|brain.ordinary.groups.get(id)
                 .is_none_or(|old|old.advancing!=f.advancing));
-        brain.ordinary.focus=old_focus.filter(|id|groups.contains_key(id)&&by_id.contains_key(id))
+        brain.ordinary.focus=brain.ordinary.focus.filter(|id|groups.contains_key(id)&&by_id.contains_key(id))
             .or_else(||groups.keys().copied().filter(|id|by_id.contains_key(id)).min_by_key(|id|
                 (!brain.asset_ops.clearance_gun(*id),*id)));
+        brain.ordinary.deliveries.retain(|id,(target,_)|fronts.get(id).copied()!=Some(*target));
         brain.ordinary.fronts=fronts;
         brain.ordinary.groups=groups;
         brain.ordinary.last_plan=Some(now);
@@ -642,13 +807,14 @@ pub(in crate::sim::strategy::assist) fn run(
                 || tactics::finish_window(rules,obs,id,e.entity_id,u.cell,&visible))
             && !super::super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id));
         let assigned=brain.ordinary.fronts.get(&id).and_then(|t|by_id.get(t).copied())
-            .filter(|e|offensive_allowed(brain) && allowed(brain,rules,obs,*e));
+            .filter(|e|(offensive_allowed(brain) || established_remote_front(brain,u))
+                && allowed(brain,rules,obs,*e));
         let front=assigned.and_then(|e|brain.ordinary.groups.get(&e.entity_id).copied());
         // Local native-ready contacts are independent of the strategic
         // target. A directly threatened unit can respond even during a
         // retreat from an unrelated stalled job.
         let mut local_shots=Vec::new();
-        for e in visible.iter().copied().filter(|e|cell_distance(u.cell,e.cell)<=CONTACT) {
+        for e in obs.visible_enemies_in_box(u.cell,CONTACT as u16) {
             let aims=obs.attack_target(e.entity_id)==Some(id);
             // An ordinary healthy shooter keeps its existing firing cycle;
             // only an immediate threat or a plausible finish may interrupt.
@@ -662,6 +828,7 @@ pub(in crate::sim::strategy::assist) fn run(
             if !normal && !finish {continue;}
             local_shots.push(((!aims,!finish,
                 !super::super::convergence::mobile_threat(rules,obs,&e),
+                tactics::shots_to_finish(rules,obs,id,e.entity_id),
                 cell_distance(u.cell,e.cell),e.entity_id),e));
         }
         local_shots.sort_unstable_by_key(|(rank,_)|*rank);
@@ -717,9 +884,8 @@ pub(in crate::sim::strategy::assist) fn run(
             }
         }
         if let (Some(e),Some(f))=(assigned,front) {
-            let assembling=!f.advancing || (cell_distance(u.cell,f.rally)>12
-                && cell_distance(u.cell,e.cell)>CONTACT
-                && obs.attack_target(id)!=Some(e.entity_id));
+            let assembling=needs_assembly(f,u.cell,e.cell,
+                obs.attack_target(id)==Some(e.entity_id));
             if assembling && !native_ready {
                 if cell_distance(u.cell,f.rally)>6 && !obs.is_deployed(id) {
                     let old=brain.ordinary.gathering.get(&id).copied()
@@ -814,6 +980,7 @@ pub(in crate::sim::strategy::assist) fn run(
             !ready(rules,obs,u,*e),
             !home_threat(brain,rules,obs,*e),
             brain.ordinary.jobs.get(&id).is_none_or(|j|j.target!=e.entity_id),
+            tactics::shots_to_finish(rules,obs,id,e.entity_id),
             cell_distance(u.cell,e.cell),e.entity_id));
         if let Some(e)=assigned.filter(|e|
             !blocked(brain,now,id,e.entity_id)
@@ -870,7 +1037,7 @@ pub(in crate::sim::strategy::assist) fn run(
             leave_job(brain,id);
             let recall=in_role(brain,squads::Role::Defend,id)
                 && brain.director.under_attack_now()
-                && !remote_contact(brain,u,&visible);
+                && !remote_contact(brain,obs,u);
             if return_or_hold(brain,rules,obs,out,u,&visible,recall){issued+=1;}
         }
     }
@@ -918,5 +1085,19 @@ mod tests {
         assert!(!job.stalled(1000));
         job.sample(1500,490,19);
         assert!(job.stalled(2400));
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod u7_front_tests {
+    use super::*;
+    #[test]
+    fn advancing_member_does_not_turn_back_to_a_rear_rally() {
+        let front=Front{cell:(90,40),rally:(20,40),required:2000,
+            minimum:3,advancing:true,best_assembled:2500,progress:0};
+        assert!(!needs_assembly(front,(45,40),(90,40),false));
+        assert!(needs_assembly(front,(5,40),(90,40),false));
+        assert!(!needs_assembly(front,(5,40),(90,40),true));
+        assert!(needs_assembly(Front{advancing:false,..front},(45,40),(90,40),false));
     }
 }

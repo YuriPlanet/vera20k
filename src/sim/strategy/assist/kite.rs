@@ -162,12 +162,9 @@ pub(super) fn chebyshev(a: (u16, u16), b: (u16, u16)) -> i32 {
 /// drone's jaw and a squid's tentacles carry it and nothing else does, and a
 /// mod that puts one on a tank is answered without a name list here.
 pub(super) fn carries_parasite(rules: &RuleSet, ty: &crate::rules::object_type::ObjectType) -> bool {
-    (0..8)
-        .filter_map(|slot| ty.weapon_at(slot))
-        .filter_map(|name| rules.weapon(name))
-        .filter_map(|weapon| weapon.warhead.as_deref())
-        .filter_map(|name| rules.warhead(name))
-        .any(|warhead| warhead.parasite)
+    (0..if ty.gunner{1}else{ty.weapon_record_count()})
+        .filter_map(|slot|ty.weapon_at(slot).and_then(|name|rules.weapon(name)))
+        .any(|weapon|!weapon.never_use&&rules.weapon_warhead(weapon).is_some_and(|wh|wh.parasite))
 }
 
 /// The neighbouring cell that puts the most ground between the unit and what
@@ -220,7 +217,7 @@ pub(super) fn run(
     // and a squid's tentacles carry a `Parasite=yes` warhead, and the unit they
     // touch is taken over rather than damaged. Collected apart from the firing
     // threats because the answer to one is not the answer to the other.
-    let mut parasites: Vec<((u16, u16), i32)> = Vec::new();
+    let mut parasites:Vec<(u64,(u16,u16),i32)>=Vec::new();
     for enemy in obs.visible_enemy_entities() {
         let Some(ty) = obs.object_type(rules, enemy.type_id) else {
             continue;
@@ -232,9 +229,11 @@ pub(super) fn run(
         if reach > 0 {
             index.insert(Threat::gun(enemy.entity_id, enemy.cell, reach));
         }
-        if reach > 0 && carries_parasite(rules, ty) {
-            parasites.push((enemy.cell, reach));
-        }
+        let parasite_reach=(0..if ty.gunner{1}else{ty.weapon_record_count()})
+            .filter_map(|slot|obs.observed_actor_weapon(rules,enemy.entity_id,slot))
+            .filter(|w|!w.never_use&&rules.weapon_warhead(w).is_some_and(|wh|wh.parasite))
+            .map(|w|w.range_leptons.max(0).saturating_add(255)/256).max().unwrap_or(0);
+        if parasite_reach>0{parasites.push((enemy.entity_id,enemy.cell,parasite_reach));}
     }
 
     for unit in &brain.census.units {
@@ -267,13 +266,16 @@ pub(super) fn run(
         // outright: there is no exchange of fire to win, so the step out comes
         // before every other decision in this pass, loaded gun included.
         if ty.parasiteable {
-            let danger: Vec<((u16, u16), i32)> = parasites
-                .iter()
-                .filter(|(cell, reach)| chebyshev(unit.cell, *cell) <= *reach)
-                .copied()
-                .collect();
+            let danger:Vec<((u16,u16),i32)>=parasites.iter()
+                .filter(|(_,cell,reach)|chebyshev(unit.cell,*cell)<=reach.saturating_add(1))
+                .filter_map(|(actor,cell,_)|{
+                    let r=obs.parasite_reach_against(rules,*actor,unit.entity_id);
+                    (r>0&&chebyshev(unit.cell,*cell)<=r.saturating_add(1))
+                        .then_some((*cell,r))
+                }).collect();
             if !danger.is_empty() {
-                if let Some(step) = flee_step(unit.cell, &danger, obs) {
+                if let Some(step)=flee_step(unit.cell,&danger,obs).filter(|cell|
+                    super::orders::reachable(rules,obs,unit.entity_id,*cell)) {
                     super::orders::issue_tracked(
                         &mut brain.tracked,
                         brain.trace,
@@ -332,10 +334,11 @@ pub(super) fn run(
                 .map(|enemy| enemy.cell)
         });
 
-        let threats: Vec<Threat> = index.near(unit.cell, THREAT_REACH_CELLS).into_iter()
+        let nearby=index.near(unit.cell, THREAT_REACH_CELLS);
+        let threats: Vec<Threat> = nearby.iter().cloned()
             .filter_map(|mut threat| {
-                let reach = super::tactics::actual_threat_reach(rules,obs,threat.entity_id,unit.entity_id);
-                if reach <= 0 || !obs.can_hurt(rules,threat.entity_id,unit.entity_id) { return None; }
+                let reach=super::tactics::danger_reach_against(rules,obs,threat.entity_id,unit.entity_id);
+                if reach<=0 {return None;}
                 threat.reach = reach;
                 Some(threat)
             }).collect();
@@ -344,6 +347,18 @@ pub(super) fn run(
         // order may now lead into a tower or simply be out of range. The
         // main combat commander and safety review own target renewal.
         if obs.weapon_ready(unit.entity_id) { continue; }
+        if let Some((target,_))=native_target {
+            if !threats.is_empty()
+                && (super::tactics::psychic_immune(rules,obs,unit.entity_id)
+                    || super::tactics::controller_covering(rules,obs,unit.cell).is_none())
+                && super::tactics::favourable_ready_trade(rules,obs,unit.entity_id,target,
+                    unit.cell,brain.census.units.iter().filter(|u|u.controllable()
+                        && u.traits.combat && !u.in_service()
+                        && chebyshev(u.cell,unit.cell)<=12).map(|u|u.entity_id))
+            {
+                continue;
+            }
+        }
 
         // Reloading: step out of what can hit this cell, towards the target's
         // side so the next shot is one step back.

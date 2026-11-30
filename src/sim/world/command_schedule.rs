@@ -431,6 +431,13 @@ impl Simulation {
         })
     }
 
+    /// A pending own primary event may toggle the flag before a new one.
+    /// Used only by the optional assistant's output routing.
+    pub(crate) fn has_pending_primary_commands(&self,owner:InternedId)->bool{
+        self.queued_commands().any(|command|command.owner==owner
+            &&matches!(command.payload,Command::TogglePrimaryFactory{..}))
+    }
+
     /// Whether provisional local selection still has authoritative queued
     /// work. Derive this from the existing queue; selected-bit equality cannot
     /// distinguish an unconsumed snapshot from later lifecycle deselection.

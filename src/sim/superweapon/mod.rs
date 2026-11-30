@@ -77,6 +77,7 @@ pub mod paradrop;
 #[cfg(all(test, tests_sim_superweapon, feature = "phobos"))]
 mod phobos_techno_requirements_tests;
 mod protect;
+pub(crate) use protect::techno_affected;
 pub mod psychic_dominator;
 #[cfg(all(test, tests_sim_superweapon))]
 mod psychic_dominator_tests;

@@ -119,6 +119,10 @@ pub(crate) fn trace_enabled(name: &str) -> bool {
 
 pub(super) mod advance;
 pub(super) mod asset_ops;
+mod asset_recovery;
+mod fortifications;
+mod investment;
+mod perf;
 pub(super) mod advanced;
 pub(super) mod army;
 pub(super) mod avoidance;
@@ -137,6 +141,7 @@ mod frontier;
 pub(super) mod kite;
 pub(super) mod joint_ops;
 pub(super) mod micro;
+pub(super) mod naval;
 pub(super) mod mission;
 pub(super) mod mobilization;
 pub(super) mod navigation;
@@ -148,6 +153,8 @@ pub(super) mod recycle;
 pub(super) mod recon;
 mod readiness;
 mod factory_handoff;
+mod regional_production;
+mod super_ops;
 mod site_risk;
 pub(super) mod siege_counter;
 pub(super) mod squads;
@@ -241,6 +248,7 @@ pub struct AssistBrain {
     pub(super) tracked: Tracker,
     pub(super) safety: safety::Director,
     factory_delivery: factory_handoff::Director,
+    pub(super) regional_production:regional_production::Director,
     /// The army's teams: what each unit is for, and what it is held to. The
     /// layer between "push there" and "walk here" — rebuilt from the ledger on
     /// its own term, so a dead unit simply is not in the next count.
@@ -255,6 +263,10 @@ pub struct AssistBrain {
     pub(super) recon: recon::Director,
     /// V37: durable ownership of strategic neutral / captured asset operations.
     pub(super) asset_ops: asset_ops::Director,
+    pub(super) asset_recovery:asset_recovery::Director,
+    pub(super) fortifications:fortifications::Director,
+    pub(super) investment:investment::Survey,
+    performance:perf::Meter,
     /// V38: a bounded cross-squad team takes one strategic prize, without
     /// claiming the whole main fist or circumventing native Capture.
     pub(super) joint_ops: joint_ops::Director,
@@ -273,7 +285,8 @@ pub struct AssistBrain {
     /// An MCV that cannot deploy in its current cell probes alternative yard
     /// positions. Unlike a completed structure, this is a moving actor and
     /// does not share the ready-production site's lifecycle.
-    pub(super) maker_site_attempts: BTreeMap<InternedId, u32>,
+    pub(super) maker_site_attempts:BTreeMap<u64,u32>,
+    pub(super) maker_probe_after:BTreeMap<u64,((u16,u16),u64)>,
     /// Queue-time preflight failed: do not buy a structure with no legal cell,
     /// and do not rescan a dense base every frame just to discover that fact.
     pub(super) site_preflight_after: BTreeMap<InternedId, u64>,
@@ -333,6 +346,7 @@ pub struct AssistBrain {
     pub(super) super_at: BTreeMap<InternedId, u64>,
     /// Chronosphere source and destination share one recoverable two-click mission.
     pub(super) chrono_trip: Option<orders::ChronoTrip>,
+    pub(super) super_ops:super_ops::Director,
     /// At most two cheap mobile units may leave their routine for visible
     /// distant crates. A durable claim stops two units chasing the same box.
     pub(super) crate_claims: BTreeMap<u64, ((u16,u16), u64)>,
@@ -401,21 +415,20 @@ pub struct AssistBrain {
     /// failures per success, the house stops buying them for a while — the
     /// cooldown is the frame the last one was paid for plus the term below.
     pub(super) engineers: composition::EngineerLedger,
-    /// Buildings that could be captured the last time the capture step looked.
-    ///
-    /// `capturable_buildings` answers "what may be taken", so a building that
-    /// was on this list and is no longer on it either changed hands or was
-    /// destroyed. Pairing that with "and this house owns it now" is the only
-    /// signal the capture line has that an engineer's errand paid off, and the
-    /// engineer's own disappearance cannot tell success from death.
-    pub(super) capturable_last: BTreeSet<u64>,
+    /// Previously observed potential capture sites. A remembered coordinate
+    /// is not permission to issue Capture in fog; only actual own ownership
+    /// completes this receipt, and visible disproval removes the sighting.
+    pub(super) capturable_last: BTreeMap<u64,(u16,u16)>,
+    /// A submitted engineering task is only attribution evidence. Ownership
+    /// of the previously observed asset is the actual completion receipt.
+    pub(super) capture_claims:BTreeSet<u64>,
     /// Successful, *observed* captures and their acquisition frame. These
     /// structures need real guards, not just a Capture order.
     pub(super) captured_assets: BTreeMap<u64, u64>,
     /// Defender actor -> captured asset being protected.
     pub(super) asset_guards: BTreeMap<u64, u64>,
     pub(super) asset_guard_posts: BTreeMap<u64,((u16,u16),(u16,u16),u64)>,
-    pub(super) asset_guard_retry: BTreeMap<u64,u64>,
+    pub(super) asset_guard_alerts: BTreeMap<u64,(i32,i32,u64,(u16,u16))>,
     /// Why the push did not leave this frame, as the gate that refused it:
     /// `push` when it did. Read by the forty-second census line — the question
     /// "why is the army standing in its yard" is otherwise unanswerable from a
@@ -459,12 +472,8 @@ pub struct AssistBrain {
     /// told to pack or to deploy. Both halves of that one decision read it, so a
     /// captured yard is not packed home and deployed out again a frame later.
     pub(super) yard_commit: std::collections::BTreeMap<u64, u64>,
-    /// Infiltration classes the house has already unlocked: a barracks, a war
-    /// factory, a lab. One of each is the whole unlock, and a second spy buys
-    /// nothing.
-    pub(super) infiltrated: std::collections::BTreeSet<u8>,
-    /// Which infiltration class each spy already sent was walking to, by unit.
-    /// The unit is consumed on arrival, so its disappearance is the receipt.
+    /// Requested stock infiltration class by spy, for logging confirmed
+    /// native permanent benefits. Disappearance itself is not a receipt.
     pub(super) spy_errand: std::collections::BTreeMap<u64, u8>,
     /// Stable last-seen sites for infiltration reconnaissance (not a direct
     /// target list). A scout sighting remains useful after the shroud closes;
@@ -488,8 +497,8 @@ pub struct AssistBrain {
     pub(super) spy_uniform_retry: BTreeMap<u64, (u64, u64)>,
     /// One safe staging waypoint per spy; target, post, last cell, progress,
     /// deadline. No native Capture click until the actual building is seen.
-    pub(super) spy_waypoints: BTreeMap<u64,(u64,(u16,u16),(u16,u16),u64,u64)>,
-    pub(super) spy_waypoint_scan_after: BTreeMap<u64,u64>,
+    pub(super) specialist_waypoints: BTreeMap<u64,(u64,(u16,u16),(u16,u16),u64,u64)>,
+    pub(super) specialist_waypoint_scan_after: BTreeMap<u64,u64>,
     /// One repair IFV command per short interval: re-aiming every tick
     /// cancels its Guard healer scan just as movement cancels weapon fire.
     pub(super) repair_ifv_after: BTreeMap<u64, u64>,
@@ -501,6 +510,7 @@ pub struct AssistBrain {
     pub(super) specialist_shuttles: BTreeMap<u64, orders::SpecialistShuttle>,
     pub(super) ferry_retry:BTreeMap<u64,u64>,
     pub(super) ferry_buy_after:[u64;3],
+    pub(super) maritime:naval::Director,
     pub(super) naval_demand:bool,
     pub(super) naval_demand_at:Option<u64>,
     /// Spy purchases are independent of engineer captures; one infiltration
@@ -530,9 +540,11 @@ pub struct AssistBrain {
     /// different answer every time the army moves, and an army that re-picks
     /// every frame walks between seven bases and takes none of them.
     pub(super) push_target: Option<(u64, u64, (u16, u16))>,
+    pub(super) legacy_front:Option<advance::LegacyFront>,
     // Stable M1: one owner for conventional ground orders and objectives.
     pub(super) ordinary: advance::ordinary::Director,
-    /// Orders issued so far, by kind: attack, attack-move, move, guard, other.
+    /// Ordinary Orders admitted to the native queue, by kind: attack,
+    /// attack-move, move, guard, other (excludes standing/deferred requests).
     /// A census that counts what the house has cannot answer "what is the army
     /// being told to do", and that is the question a stalled push asks.
     pub(super) issued: [usize; 5],
@@ -647,19 +659,25 @@ impl AssistBrain {
             tracked: Tracker::new(),
             safety: safety::Director::default(),
             factory_delivery: factory_handoff::Director::default(),
+            regional_production:regional_production::Director::default(),
             squads: squads::Squads::new(),
             director: strategy::Director::default(),
             mobilization: mobilization::Mobilization::default(),
             campaign: campaign::Campaign::default(),
             recon: recon::Director::default(),
             asset_ops: asset_ops::Director::default(),
+            asset_recovery:asset_recovery::Director::default(),
+            fortifications:fortifications::Director::default(),
+            investment:investment::Survey::default(),
+            performance:perf::Meter::default(),
             joint_ops: joint_ops::Director::default(),
             recycle_after: 0,
             escorts: BTreeMap::new(),
             site_jobs: BTreeMap::new(),
             outpost_builds: BTreeMap::new(),
             outpost_guards: BTreeMap::new(),
-            maker_site_attempts: BTreeMap::new(),
+            maker_site_attempts:BTreeMap::new(),
+            maker_probe_after:BTreeMap::new(),
             site_preflight_after: BTreeMap::new(),
             plan_hold: None,
             wall_type: None,
@@ -682,6 +700,7 @@ impl AssistBrain {
             census: Census::default(),
             super_at: BTreeMap::new(),
             chrono_trip: None,
+            super_ops:super_ops::Director::default(),
             crate_claims: BTreeMap::new(),
             crate_returns: BTreeMap::new(),
             campaign_house: None,
@@ -700,11 +719,12 @@ impl AssistBrain {
             maker_obstructed: BTreeMap::new(),
             maker_risk_retry: BTreeMap::new(),
             engineers: composition::EngineerLedger::default(),
-            capturable_last: BTreeSet::new(),
+            capturable_last:BTreeMap::new(),
+            capture_claims:BTreeSet::new(),
             captured_assets: BTreeMap::new(),
             asset_guards: BTreeMap::new(),
             asset_guard_posts: BTreeMap::new(),
-            asset_guard_retry: BTreeMap::new(),
+            asset_guard_alerts: BTreeMap::new(),
             push_gate: "none",
             push_rest: (0, "none"),
             sale_at: 0,
@@ -713,7 +733,6 @@ impl AssistBrain {
             foreign_ready_makers: std::collections::BTreeSet::new(),
             seen_makers: std::collections::BTreeSet::new(),
             yard_commit: std::collections::BTreeMap::new(),
-            infiltrated: std::collections::BTreeSet::new(),
             spy_errand: std::collections::BTreeMap::new(),
             spy_sites: BTreeMap::new(),
             spy_attempts: BTreeMap::new(),
@@ -722,13 +741,14 @@ impl AssistBrain {
             spy_kind_recent: BTreeMap::new(),
             spy_still: BTreeMap::new(),
             spy_uniform_retry: BTreeMap::new(),
-            spy_waypoints: BTreeMap::new(),
-            spy_waypoint_scan_after: BTreeMap::new(),
+            specialist_waypoints: BTreeMap::new(),
+            specialist_waypoint_scan_after: BTreeMap::new(),
             repair_ifv_after: BTreeMap::new(),
             repair_ifv_pending: BTreeMap::new(),
             specialist_shuttles: BTreeMap::new(),
             ferry_retry:BTreeMap::new(),
             ferry_buy_after:[0;3],
+            maritime:naval::Director::default(),
             naval_demand:false,
             naval_demand_at:None,
             next_spy_purchase: 0,
@@ -744,6 +764,7 @@ impl AssistBrain {
             expansion_ore:BTreeMap::new(),
             expansion_bank:economy::InvestmentBank::default(),
             push_target: None,
+            legacy_front:None,
             ordinary: advance::ordinary::Director::default(),
             issued: [0; 5],
             last_tick: 0,
@@ -799,17 +820,17 @@ impl AssistBrain {
         }
         // The two halves are separate fields, so the ledger can be written
         // while the table it reads is borrowed.
-        let Self { census, roles, tracked, .. } = self;
+        let Self { census, roles, tracked, honest, .. } = self;
         let Some(roles) = roles.as_ref() else {
             return;
         };
-        census.refresh(roles, rules, obs);
+        census.refresh_with_enemy_list(roles,rules,obs,!*honest);
         // A unit handed to a player control group no longer belongs to this
         // brain's strategic plan. Do not resurrect its old mission if the
         // player later releases it back to automation.
-        for unit in census.units.iter().filter(|unit| unit.hand) {
-            tracked.forget_primary(unit.entity_id);
-        }
+        let handed:BTreeSet<_>=census.units.iter().filter(|u|u.hand)
+            .map(|u|u.entity_id).collect();
+        tracked.release_scope(&handed);
         // Where the army gathers is beside the base, not inside it: the anchor
         // is the yard's own cell and the yard has no lane into it.
         census.rally = census
@@ -910,6 +931,33 @@ impl AssistBrain {
     /// frame, which is the storm this whole change is meant to end. Their own
     /// 300-frame term is the throttle, and `orders_refused` already drops the
     /// ones the click refuses.
+    fn unsubmitted_job_effects(&mut self,actor:u64,goal:Goal){
+        let now=self.last_tick;
+        match goal{
+            Goal::Deploy=>{
+                if self.yard_commit.get(&actor)==Some(&now){self.yard_commit.remove(&actor);}
+            }
+            Goal::Capture{target}=>{
+                self.asset_ops.settle_proposal(now,actor,target,false);
+                if self.campaign_repairs.get(&target).is_some_and(|(owner,_,until)|
+                    *owner==actor&&*until==now.saturating_add(1800)){
+                    self.campaign_repairs.remove(&target);
+                    if self.engineer_repair_after.get(&target)==Some(&now.saturating_add(450)){
+                        self.engineer_repair_after.remove(&target);
+                    }
+                }
+            }
+            Goal::Move{cell}=>{
+                if self.crate_claims.get(&actor).is_some_and(|(at,_)|*at==cell)
+                    &&!self.tracked.tasks.get(actor).is_some_and(|job|
+                        job.kind==tasks::JobKind::Crate&&job.cell==Some(cell)){
+                    self.crate_claims.remove(&actor);
+                }
+            }
+            _=>{}
+        }
+    }
+
     fn void_orders_the_world_does_not_show(&mut self) {
         use crate::sim::mission::{MissionId, MissionType};
 
@@ -918,6 +966,7 @@ impl AssistBrain {
         } = self;
         let attack = MissionId::from_known(MissionType::Attack);
         let move_mission = MissionId::from_known(MissionType::Move);
+        let attack_move = MissionId::from_known(MissionType::AttackMove);
         for unit in &census.units {
             let mission = unit.mission;
             // The fight is over: whoever sent it, a unit no longer on Attack
@@ -931,8 +980,8 @@ impl AssistBrain {
                 }
             }
             // The march is over. An attack-move is a march with its gun up, so
-            // both are held by the same two missions.
-            if mission != attack && mission != move_mission {
+            // retain the native AttackMove mission as well as Move and Attack.
+            if mission != attack && mission != move_mission && mission != attack_move {
                 tracked.void(unit.entity_id, tracked::TrackedKind::Move);
                 tracked.void(unit.entity_id, tracked::TrackedKind::AttackMove);
             }
@@ -952,15 +1001,23 @@ impl Brain for AssistBrain {
     }
 
     fn think(&mut self, rules: &RuleSet, obs: &Observation<'_>, out: &mut Outbox) {
+        let mut performance=perf::Clock::start(obs.decision_profile_enabled());
         self.last_tick = obs.tick();
         self.tracked.expire_restore_feedback(obs.tick());
         // One pass over the house's objects and factories, before any decision
         // asks a question about them. Every step below reads this ledger rather
         // than walking the entity store again.
         self.income.sample(obs.tick(), obs.earned());
-        self.rebuild_census(rules, obs);
+        self.rebuild_census(rules,obs);
+        composition::observe_engineer_purchase(self,rules,obs);
+        orders::observe_capture_receipts(self,rules,obs);
+        safety::observe_specialist_routes(self,rules,obs);
+        safety::refresh_air_batteries(self,rules,obs);
+        safety::observe_air_work(self,rules,obs);
+        asset_recovery::observe(self,rules,obs);
         self.combat_feedback.observe(rules,obs,&self.census);
         factory_handoff::observe(self, obs.tick());
+        super_ops::observe(self,rules,obs);
         self.refresh_ore(rules, obs);
         // The house's picture: what the shroud shows, plus what it remembers
         // having seen. With AUTOPLAY_HONEST set, that picture is what the
@@ -983,6 +1040,7 @@ impl Brain for AssistBrain {
             // read the same picture as the army target selectors do.
             self.census.recount_enemies(rules, obs);
         }
+        performance.stamp(0);
         // Before anything decides: an intent the object's own mission no longer
         // shows is an intent that did not take, and the layers below must be
         // free to ask again now rather than on its term.
@@ -996,6 +1054,16 @@ impl Brain for AssistBrain {
         self.void_orders_the_world_does_not_show();
         let abandoned=self.tracked.tasks.reconcile(obs.tick(),rules,obs,&self.census);
         for (actor,job) in abandoned {
+            if job.kind==tasks::JobKind::Counter {
+                self.tracked.forget_primary(actor);
+                for kind in [tracked::TrackedKind::Attack,tracked::TrackedKind::Engage,
+                    tracked::TrackedKind::Move] {self.tracked.void(actor,kind);}
+                if let Some(target)=job.target.filter(|id|obs.visible_enemy_contains(*id)) {
+                    self.specialist_risk_after.insert((actor,target),obs.tick().saturating_add(150));
+                }
+                log::debug!("auto play: stable_u15_counter_end tick={} actor={actor} target={:?}",obs.tick(),job.target);
+                continue;
+            }
             self.tracked.cancel_for_safety(actor);
             if let Some(target)=job.target {
                 self.specialist_risk_after.insert((actor,target),obs.tick().saturating_add(450));
@@ -1009,7 +1077,9 @@ impl Brain for AssistBrain {
         }
         orders::observe_campaign_repairs(self,rules,obs);
         recon::Director::observe(self,rules,obs,&sightings);
-        readiness::refresh(self, rules, obs);
+        readiness::refresh(self,rules,obs);
+        super_ops::prepare_muster(self,rules,obs);
+        regional_production::observe_deliveries(self,rules,obs);
         // What each unit is *for*, before anything decides what it does: the
         // membership is rebuilt on its own term, not every frame.
         let opponents: BTreeSet<_> = sightings.iter()
@@ -1070,13 +1140,13 @@ impl Brain for AssistBrain {
             !emergency && !self.mobilization.active() && self.siege_charge.is_none()
                 && self.blackout.is_none(),self.push_target.map(|(_,_,cell)|cell));
         if obs.tick() % 600 == 0 {
-            log::info!("auto play: convergence tick={} economy_rest={}",obs.tick(),self.campaign.economy_resting());
+            log::info!("auto play: convergence tick={} economy_rest={}",obs.tick(),false);
             log::info!("auto play: combat_doctrine tick={}",obs.tick());
             log::info!("auto play: combat_feedback tick={}",obs.tick());
         }
         // A siege charge belongs to a committed operation. Do not prepare
         // another suicide wave while a healthy house is deliberately saving.
-        if self.director.recovering_under_fire() || self.mobilization.active() || self.campaign.economy_resting() {
+        if self.director.recovering_under_fire() || self.mobilization.active() {
             self.blackout = None;
             self.blackout_withdraw_after.clear();
             self.assault_wait = None;
@@ -1304,7 +1374,11 @@ impl Brain for AssistBrain {
         // side effects later discarded by L2. Keep the original pass order:
         // that order has been tuned against winning fixed-seed replays.
         // The fifth key only changes actor eligibility, never these switches.
+        performance.stamp(1);
         let mut remaining=budget;
+        if obs.production_enabled() || obs.forces_enabled() {
+            naval::observe(self,rules,obs);
+        }
         if obs.production_enabled() {
             if self.naval_demand_at.is_none_or(|at|obs.tick().saturating_sub(at)>=120) {
                 self.naval_demand=composition::naval_need(self,rules,obs);
@@ -1327,9 +1401,10 @@ impl Brain for AssistBrain {
                     obs.tick(),self.yard_reserve,self.quality_reserve);
                 log::info!("auto play: economy_budget tick={} cash={} spent={} committed={} bank={} proposed={} rest={}",
                     obs.tick(),obs.credits(),obs.spent_credits(),budget.committed,self.yard_reserve,
-                    plan::proposed_cost(rules,obs,out),self.campaign.economy_resting());
+                    plan::proposed_cost(rules,obs,out),false);
             }
         }
+        performance.stamp(2);
         if obs.forces_enabled() {
             orders::managed(self, rules, obs, obs.tick(), out);
         }
@@ -1338,11 +1413,11 @@ impl Brain for AssistBrain {
             // and holds. Do not re-open the original wallet for repairs.
             orders::repairs(self, rules, obs, &remaining, out);
         }
-        if obs.abilities_enabled() {
-            orders::supers(self, rules, obs, out);
-        }
         if obs.forces_enabled() {
             dodge::evacuate_superweapons(self,rules,obs,out);
+            super_ops::muster_orders(self,rules,obs,out);
+            super_ops::dispatch_strikes(self,rules,obs,out);
+            orders::disarm_bombs(self,rules,obs,out);
             orders::bridges(self, rules, obs, out);
             orders::specialist_transports(self, rules, obs, out);
             // Boarding and engineer repairs reserve only a spare specialist.
@@ -1380,10 +1455,14 @@ impl Brain for AssistBrain {
             // Safe local cover is a legitimate defence during a raid.
             // Active shooters and a minimal mobile screen are protected.
             orders::garrison(self, rules, obs, out);
+            fortifications::run(self,rules,obs,out);
             // Strategic loans (capture, garrison, transport) are settled
             // before ordinary orders and shared tactical passes.
             readiness::refresh(self,rules,obs);
             advance::ordinary::observe(self,rules,obs);
+        }
+        performance.stamp(3);
+        if obs.forces_enabled() {
             advanced::protect_base(self, rules, obs, out);
             advanced::station_home_reserve(self, rules, obs, out);
             advanced::secure_outpost(self, rules, obs, out);
@@ -1395,7 +1474,7 @@ impl Brain for AssistBrain {
             // V40: a safe blast route can become unsafe when friends move.
             // Check in-flight bombs *before* offering a new target.
             orders::supervise_hazardous_attacks(self,rules,obs,out);
-            if self.director.recovering_under_fire() || self.mobilization.active() || self.campaign.economy_resting() {
+            if self.director.recovering_under_fire() || self.mobilization.active() {
                 advance::withdraw_for_recovery(self, rules, obs, out);
             } else {
                 orders::suicide_errand(self, rules, obs, out);
@@ -1425,6 +1504,9 @@ impl Brain for AssistBrain {
             // Defensive long-range fire stays behind the local screening
             // squad; the assault's own support formation runs in advance.
             advance::fire_support::defend(self, rules, obs, out);
+        }
+        performance.stamp(4);
+        if obs.forces_enabled() {
             // Specialist passes may have claimed new actors since the
             // strategic sample. Refresh before the assault's final roster.
             readiness::refresh(self, rules, obs);
@@ -1456,16 +1538,17 @@ impl Brain for AssistBrain {
             orders::transports(self, rules, obs, out);
             orders::deploy(self, rules, obs, out);
         }
+        performance.stamp(5);
         // Every pass has had its say: the strongest request for each actor
         // survives. Losing requests are not L2 refusals: another accepted
         // request owns that actor, and reporting the loser by Goal alone would
         // revoke the winner's Tracker record (both may encode as Move).
         self.finish_orders(out);
-        if obs.forces_enabled() {
+        let controller_review=if obs.forces_enabled() {
             advance::finish_charge(self,rules,obs,out);
             safety::recall_orphans(self,rules,obs,out);
-            safety::review(self, rules, obs, out);
-        }
+            safety::review(self,rules,obs,out)
+        }else{None};
         // Expansion can be enabled even when ordinary force automation is off.
         site_risk::review_makers(self, rules, obs, out);
         if obs.forces_enabled() {
@@ -1487,8 +1570,59 @@ impl Brain for AssistBrain {
             }
             _=>true
         });
+        // Output routing is a native primary selection for a newly queued
+        // mobile product. Never change a line that already owns a product.
+        regional_production::route_queues(self,rules,obs,out);
         // Last assistant-only gate, including direct asks and attachments.
         factory_handoff::filter(self, obs.tick(), out);
+        fortifications::filter(self,obs,out);
+        super_ops::filter_native_transit(self,obs,out);
+        let late_change=if obs.forces_enabled(){
+            let controller_changed=advance::reconcile_controller_output(self,rules,obs,out,controller_review);
+            let shield_changed=super_ops::reconcile_protected_output(self,rules,obs,out);
+            controller_changed||shield_changed
+        }else{false};
+        if late_change{
+            // Late withdrawal is still subject to the existing native
+            // transit, handoff and active superweapon hazard gates.
+            dodge::review_superweapon_moves(self,rules,obs,out);
+            factory_handoff::filter(self,obs.tick(),out);
+            fortifications::filter(self,obs,out);
+            super_ops::filter_native_transit(self,obs,out);
+        }
+        if obs.abilities_enabled() {
+            orders::supers(self,rules,obs,out);
+        }else{
+            // User disabled the ability domain; never complete a pending
+            // autonomous second click on their behalf.
+            if self.chrono_trip.as_ref().is_some_and(|t|t.destination_sent_at.is_none()){
+                super_ops::cancel_expected_warp(self);
+            }
+            self.chrono_trip=None;
+            super_ops::release_muster(self);
+        }
+        let mut lost=self.tracked.reconcile_proposals(obs.tick(),&out.orders);
+        lost.extend(self.tracked.tasks.reconcile_requests(obs.tick(),&out.orders));
+        for (actor,goal) in lost{
+            self.unsubmitted_job_effects(actor,goal);
+        }
+        self.asset_ops.reconcile_proposals(obs.tick(),&out.orders);
+        let repair_lost:Vec<_>=self.campaign_repairs.iter().filter_map(|(&site,&(actor,_,until))|
+            (until==obs.tick().saturating_add(1800)
+                &&!out.orders.iter().any(|o|o.actor==actor&&o.goal==(Goal::Capture{target:site})))
+                .then_some((actor,site))).collect();
+        for (actor,site) in repair_lost{
+            self.unsubmitted_job_effects(actor,Goal::Capture{target:site});
+        }
+        // Some explicit late cancellations have already invalidated the
+        // tracker journal. A same-frame deploy commit still requires an
+        // actual final Deploy request.
+        let now=obs.tick();
+        self.yard_commit.retain(|actor,at|*at!=now
+            ||out.orders.iter().any(|o|o.actor==*actor&&o.goal==Goal::Deploy)
+            ||out.commands.iter().any(|c|matches!(c,
+                crate::sim::command::Command::UndeployBuilding{entity_id} if entity_id==actor)));
+
         for intent in &out.intents {
             if let crate::sim::control::intent::Intent::QueueProduction {type_id}=intent {
                 if let Some(ty)=obs.object_type(rules,*type_id) {
@@ -1498,23 +1632,30 @@ impl Brain for AssistBrain {
                 }
             }
         }
-        // What the army was told this frame, counted by kind: the census line
-        // reports the totals, so "the army is standing in its yard" can be
-        // told apart from "the army is being told to guard".
-        for order in &out.orders {
-            let slot = match order.goal {
-                Goal::Attack { .. } => 0,
-                Goal::AttackMove { .. } => 1,
-                Goal::Move { .. } => 2,
-                Goal::Guard => 3,
-                _ => 4,
-            };
-            self.issued[slot] += 1;
+        // L2 receipt accounting happens in orders_admitted, below.
+        if let Some(nanos)=performance.finish(){
+            self.performance.record(obs,nanos,self.census.units.len(),self.census.enemies.len(),
+                out.orders.len(),out.intents.len());
+            if obs.tick()%600==0{
+                log::info!("auto play: stable_u19_lifecycle tick={} exclusive={} unavailable={} detached={} specialist_jobs={} active_ferries={} ferry_members={} handoffs={} asset_guards={} joint={:?}",
+                    obs.tick(),self.census.exclusive.len(),self.census.unavailable.len(),
+                    self.census.detached.len(),self.tracked.tasks.entries().count(),
+                    self.specialist_shuttles.len(),self.specialist_shuttles.values()
+                        .map(|trip|trip.passenger_ids().count()).sum::<usize>(),
+                    self.census.factory_handoffs.len(),self.asset_guards.len(),self.joint_ops.prize());
+            }
         }
     }
 
     fn intents_refused(&mut self, refused: &[crate::sim::control::intent::Intent]) {
         for intent in refused {
+            if let crate::sim::control::intent::Intent::QueueProduction{type_id}=intent{
+                if self.engineers.refuse_proposal(*type_id,self.last_tick){
+                    self.tracked.settle_capture_proposal(false);
+                    log::info!("auto play: stable_u19_engineer_refused tick={} type={type_id}",self.last_tick);
+                }
+                regional_production::refused(self,*type_id,self.last_tick);
+            }
             match intent {
                 crate::sim::control::intent::Intent::QueueProduction { type_id }
                     if self.wall_build.as_ref().is_some_and(|wall| wall.type_id == *type_id) =>
@@ -1532,8 +1673,13 @@ impl Brain for AssistBrain {
                     // the power has been spent and suppress it for 600 frames.
                     // Retrying instantly would flood the same gate, though.
                     self.super_at.insert(*sw_type_id, self.last_tick.saturating_add(30));
-                    if self.chrono_trip.is_some_and(|trip| trip.source_type == *sw_type_id) {
+                    super_ops::refused(self,*sw_type_id);
+                    if self.chrono_trip.as_ref().is_some_and(|trip|trip.warp_type==*sw_type_id) {
+                        super_ops::cancel_expected_warp(self);
+                    }
+                    if self.chrono_trip.as_ref().is_some_and(|trip| trip.source_type == *sw_type_id) {
                         self.chrono_trip = None;
+                        super_ops::release_muster(self);
                     } else if let Some(trip) = self.chrono_trip.as_mut() {
                         if trip.warp_type == *sw_type_id {
                             trip.destination_sent_at = None;
@@ -1547,10 +1693,18 @@ impl Brain for AssistBrain {
 
     fn orders_suppressed(&mut self, suppressed: &[(u64, Goal)]) {
         for (actor, goal) in suppressed {
+            if let Goal::Capture{target}=*goal{
+                self.asset_ops.settle_proposal(self.last_tick,*actor,target,false);
+            }
             // Manual takeover of a carrier/passenger cancels its autonomous
             // ferry ticket; the fifth control-group key is authoritative.
             self.specialist_shuttles.retain(|carrier,task|
-                *carrier != *actor && task.passenger != *actor);
+                *carrier!=*actor && !task.has_passenger(*actor));
+            self.maritime.tasks.remove(actor);
+            super_ops::forget_actor(self,*actor);
+            if self.chrono_trip.as_ref().is_some_and(|trip|trip.waiting_actor(*actor)) {
+                self.chrono_trip=None;
+            }
             if let Some(kind) = self.tracked.live_kind(self.last_tick, *actor)
                 .filter(|kind| tracked::kinds_for(*goal).contains(kind))
             {
@@ -1558,24 +1712,66 @@ impl Brain for AssistBrain {
             }
             // A player scope change is a hand-off, not a native rejection.
             // Do not resurrect the old strategic mission on a later toggle.
-            self.tracked.forget_primary(*actor);
-            self.tracked.tasks.release(*actor);
-            self.spy_waypoints.remove(actor);
-            self.spy_waypoint_scan_after.remove(actor);
+            self.tracked.reset_actor(*actor);
+            self.unsubmitted_job_effects(*actor,*goal);
+            self.specialist_waypoints.remove(actor);
+            self.specialist_waypoint_scan_after.remove(actor);
             self.safety.forget(*actor);
+        }
+    }
+
+    fn orders_admitted(&mut self,queued:&[(u64,Goal)],standing:&[(u64,Goal)]){
+        for &(actor,goal) in queued.iter().chain(standing.iter()){
+            self.tracked.admit_proposal(self.last_tick,actor,goal);
+            if let Goal::Capture{target}=goal{
+                self.asset_ops.settle_proposal(self.last_tick,actor,target,true);
+                if self.capturable_last.contains_key(&target)
+                    &&self.tracked.tasks.get(actor).is_some_and(|job|
+                        job.kind==tasks::JobKind::Engineer&&job.target==Some(target)){
+                    self.capture_claims.insert(target);
+                }
+            }
+        }
+        for &(_,goal) in queued{
+            let slot=match goal{
+                Goal::Attack{..}=>0,
+                Goal::AttackMove{..}=>1,
+                Goal::Move{..}=>2,
+                Goal::Guard|Goal::GuardAt{..}=>3,
+                _=>4,
+            };
+            self.issued[slot]=self.issued[slot].saturating_add(1);
+        }
+    }
+
+    fn orders_deferred(&mut self,deferred:&[(u64,Goal)]){
+        for &(actor,goal) in deferred{
+            self.tracked.discard_unsubmitted(self.last_tick,actor,goal);
+            self.unsubmitted_job_effects(actor,goal);
+            super_ops::attack_not_admitted(self,actor,goal);
         }
     }
 
     fn orders_refused(&mut self, refused: &[(u64, Goal)]) {
         for (actor, goal) in refused {
-            self.tracked.tasks.refused(*actor, *goal);
+            let rolled_back=self.tracked.reject_proposal(self.last_tick,*actor,*goal,true);
+            if !rolled_back{
+                self.tracked.tasks.discard_unsubmitted(self.last_tick,*actor,*goal);
+            }
+            self.unsubmitted_job_effects(*actor,*goal);
+            super_ops::attack_not_admitted(self,*actor,*goal);
+            // Refusal of a *new* job cannot penalize an unrelated old job.
+            // Only a restored existing job matching this exact Goal may
+            // accumulate a retry failure.
+            self.tracked.tasks.refused(*actor,*goal);
             if let Goal::Enter { target } = *goal {
-                // A refused boarding command cannot reserve a ferry (and
-                // thereby withhold the engineer from captures) for 3600 ticks.
-                if self.specialist_shuttles.get(&target)
-                    .is_some_and(|task| task.passenger == *actor) {
-                    self.specialist_shuttles.remove(&target);
+                // A transient admission refusal is not a failed voyage.
+                // Bounded retries release only the waiting passenger; real
+                // loaded cargo remains under the ferry owner.
+                if let Some(task)=self.specialist_shuttles.get_mut(&target) {
+                    task.boarding_refused(*actor);
                 }
+                self.specialist_shuttles.retain(|_,task|!task.is_empty());
             }
             if self.trace == Some(*actor) {
                 log::info!("trace {actor}: {goal:?} refused by the world");
@@ -1585,10 +1781,8 @@ impl Brain for AssistBrain {
             // live kind that actually issued this order, not every possible
             // translation. Otherwise a rejected kite prevents an emergency
             // dodge for another 30 frames, even though dodge did not fail.
-            let issued_kind = self
-                .tracked
-                .live_kind(self.last_tick, *actor)
-                .filter(|kind| tracked::kinds_for(*goal).contains(kind));
+            if rolled_back{continue;}
+            let issued_kind=self.tracked.recorded_kind_for(self.last_tick,*actor,*goal);
             if let Some(kind) = issued_kind {
                 // The original order was not delivered. Clear its long term,
                 // but throttle this one kind against retry storms.

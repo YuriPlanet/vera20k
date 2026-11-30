@@ -6,7 +6,9 @@
 //! different interactions: never add all IFV weapon records together. A mod
 //! can replace any unit or weapon name without changing these decisions.
 
-use crate::rules::object_type::{ObjectType, ObjectCategory};
+use crate::rules::object_type::ObjectType;
+use crate::rules::combat_capability::{UnitProfile, SeatUse, WeaponEffect, WeaponMatch,
+    weapon_effect, weapon_match};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::control::observation::Observation;
@@ -14,13 +16,7 @@ use crate::sim::control::observation::Observation;
 use super::squared_distance;
 
 /// The single Gunner slot the native passenger sets on the chassis.
-pub(super) fn gunner_weapon<'r>(
-    rules: &'r RuleSet, carrier: &ObjectType, passenger: &ObjectType,
-) -> Option<&'r WeaponType> {
-    if !carrier.gunner { return None; }
-    let slot = usize::try_from(passenger.ifv_mode).ok()?;
-    carrier.weapon_at(slot).and_then(|name| rules.weapon(name))
-}
+pub(super) use crate::rules::combat_capability::gunner_weapon;
 
 /// A bounded estimate of useful *shots*, not the unit's entire army value.
 /// Repair and suicidal weapons have their own specialists, not generic
@@ -28,29 +24,19 @@ pub(super) fn gunner_weapon<'r>(
 fn weapon_score(rules: &RuleSet, weapon: &WeaponType,
     target: Option<&ObjectType>,
 ) -> i64 {
-    if weapon.never_use || weapon.suicide || weapon.damage <= 0 { return 0; }
-    let Some(projectile) = rules.weapon_projectile(weapon) else { return 0; };
-    let Some(head) = weapon.warhead.as_deref().and_then(|id| rules.warhead(id))
-    else { return 0; };
+    if weapon_effect(rules, weapon) != WeaponEffect::Direct { return 0; }
     let Some(target) = target else {
-        // When the enemy is hidden, rank only broadly useful real weapons.
-        // Reserve large strategic values for known targets, not guesses.
+        // Unknown enemies: a broad estimate only, never select a repair,
+        // suicide, controller or indirect mode as generic sustained damage.
+        if rules.weapon_projectile(weapon).is_none() {return 0;}
         return i64::from(weapon.damage.max(0).min(200))
             .saturating_mul(i64::from(weapon.burst.clamp(1, 8)))
             .saturating_mul(i64::from((weapon.range_leptons / 256).clamp(1, 18)))
             / i64::from(weapon.rof.clamp(15, 300));
     };
-    let air = target.category == ObjectCategory::Aircraft || target.balloon_hover
-        || target.jumpjet;
-    if air && !projectile.aa || !air && !projectile.ag { return 0; }
-    let verses = f64::from_bits(head.interaction(target.armor_id()).multiplier().bits());
-    if verses <= 0.0 { return 0; }
-    let damage = (f64::from(weapon.damage).min(5_000.0) * verses)
-        .clamp(0.0, 10_000.0) as i64;
-    let rate = damage.saturating_mul(i64::from(weapon.burst.clamp(1, 8)))
-        .saturating_mul(90) / i64::from(weapon.rof.clamp(15, 300));
-    // A valid but short-ranged gun has less value in a mobile firing port.
-    rate.saturating_add(i64::from((weapon.range_leptons / 256).clamp(0, 24)) * 3)
+    let WeaponMatch::Direct(fire)=weapon_match(rules,weapon,target,
+        UnitProfile::of(target).airborne_type) else {return 0;};
+    i64::from(fire.output90()).saturating_add(i64::from(fire.range_cells().clamp(0,24))*3)
 }
 
 /// Expected incremental value of filling a single seat. The native engine
@@ -60,11 +46,16 @@ pub(super) fn passenger_value(
     rules: &RuleSet, obs: &Observation<'_>,
     carrier: &ObjectType, passenger: &ObjectType, at: (u16, u16),
 ) -> i64 {
-    if carrier.gunner {
-        let Some(weapon) = gunner_weapon(rules, carrier, passenger) else { return 0; };
-        return score_on_visible_front(rules, obs, weapon, at);
+    match UnitProfile::of(carrier).seat_use {
+        SeatUse::Gunner => {
+            let Some(weapon) = gunner_weapon(rules, carrier, passenger) else { return 0; };
+            // Value the change of mode, not just the loaded gun in isolation.
+            let empty=carrier.weapon_at(0).and_then(|id|rules.weapon(id));
+            return gunner_gain(rules,obs,weapon,empty,at);
+        }
+        SeatUse::OpenTopped => {}
+        _ => return 0,
     }
-    if !carrier.open_topped { return 0; }
     let indices: Vec<usize> = if passenger.open_transport_weapon >= 0 {
         usize::try_from(passenger.open_transport_weapon).ok().into_iter().collect()
     } else {
@@ -76,6 +67,23 @@ pub(super) fn passenger_value(
     }).max().unwrap_or(0)
 }
 
+fn gunner_gain(
+    rules:&RuleSet, obs:&Observation<'_>, loaded:&WeaponType, empty:Option<&WeaponType>,
+    at:(u16,u16),
+)->i64 {
+    if weapon_effect(rules,loaded)!=WeaponEffect::Direct {return 0;}
+    let gain=|target:Option<&ObjectType>|weapon_score(rules,loaded,target)
+        .saturating_sub(empty.map_or(0,|gun|weapon_score(rules,gun,target)));
+    let mut best=None::<i64>;
+    for enemy in obs.visible_enemy_entities() {
+        if squared_distance(at,enemy.cell)>32*32 {continue;}
+        let Some(target)=obs.object_type(rules,enemy.type_id) else {continue;};
+        let value=gain(Some(target));
+        best=Some(best.map_or(value,|old|old.max(value)));
+    }
+    best.unwrap_or_else(||gain(None)).max(0)
+}
+
 fn score_on_visible_front(
     rules: &RuleSet, obs: &Observation<'_>, weapon: &WeaponType,
     at: (u16, u16),
@@ -84,10 +92,9 @@ fn score_on_visible_front(
     let mut seen = 0usize;
     for enemy in obs.visible_enemy_entities() {
         if squared_distance(at, enemy.cell) > 32 * 32 { continue; }
-        let Some(target) = obs.entity_type(rules, enemy.entity_id) else { continue; };
+        let Some(target) = obs.object_type(rules, enemy.type_id) else { continue; };
         value = value.max(weapon_score(rules, weapon, Some(target)));
         seen += 1;
-        if seen >= 12 { break; }
     }
     if seen == 0 { weapon_score(rules, weapon, None) }
     else { value }

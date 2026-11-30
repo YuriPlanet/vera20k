@@ -131,14 +131,8 @@ impl Campaign {
     pub(super) fn phase(&self) -> Phase { self.phase }
     pub(super) fn route(&self) -> Route { self.route }
     pub(super) fn wanted(&self) -> usize { self.wanted }
-    // V53 recovery: low liquidity alone is not proof of combat attrition.
-    // Keep the query for existing consumers; cash disciplines live in production.
-    pub(super) fn economy_resting(&self) -> bool { false }
-
-    /// The broad phase remains advice, not an unconditional attack veto.
-    /// V64 uses the separate bounded, observed local preparation window;
-    /// it never restores a global stockpile/attrition pause.
-    pub(super) fn holding_fist(&self) -> bool { false }
+    // Campaign phase is descriptive; it cannot veto ordinary attack or
+    // production. The separate bounded preparation is the only live owner.
 
     pub(super) fn preparation(&self)->Option<Preparation> {self.preparation}
 
@@ -452,16 +446,16 @@ mod tests {
         let p = picture();
         c.update(0, p);
         assert_eq!(c.phase(), Phase::Contain);
-        assert!(!c.holding_fist());
+
         c.update(180, p);
         assert_eq!(c.phase(), Phase::Stockpile);
-        assert!(!c.holding_fist());
-        assert!(!c.economy_resting());
+
+
         c.update(180 + STOCKPILE_LIMIT, p);
         assert_eq!(c.phase(), Phase::Commit);
         c.update(180 + STOCKPILE_LIMIT + 10_000, p);
         assert_eq!(c.phase(), Phase::Commit);
-        assert!(!c.holding_fist());
+
     }
 
     #[test]
@@ -478,7 +472,7 @@ mod tests {
         p.attack_points = 1_000;
         c.update(202, p);
         assert_eq!(c.phase(), Phase::Refit);
-        assert!(!c.holding_fist(), "attrition is advice, not a blanket attack veto");
+
     }
 
     #[test]

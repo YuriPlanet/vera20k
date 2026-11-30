@@ -50,13 +50,14 @@ pub(super) fn evacuate_superweapons(brain:&mut AssistBrain,rules:&RuleSet,
     let danger=|cell:(u16,u16)|strikes.iter().any(|s|distance(cell,s.cell)<=s.radius);
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let mut posts:Vec<(u16,u16)>=Vec::new();
+    let mut yielded=Vec::new();
     for unit in brain.census.units.iter().copied() {
         let id=unit.entity_id;
         if !unit.controllable() || unit.in_service()
             || brain.census.factory_handoffs.contains_key(&id)
             || obs.is_deployed(id) || obs.inside_transport(id).is_some()
             || brain.specialist_shuttles.contains_key(&id)
-            || brain.specialist_shuttles.values().any(|trip|trip.passenger==id)
+            || brain.specialist_shuttles.values().any(|trip|trip.has_passenger(id))
             || obs.own_repair_service(rules,id)
         {continue;}
         let Some(ty)=obs.object_type(rules,unit.type_id) else {continue;};
@@ -98,15 +99,18 @@ pub(super) fn evacuate_superweapons(brain:&mut AssistBrain,rules:&RuleSet,
         let Some(goal)=goal else {continue;};
         if !out.ordered_this_frame(id) && super::orders::admits(rules,obs,id,&goal)
             && out.want(id,0,goal) {
+            out.allow_disengagement(id,goal);
             brain.tracked.cancel_for_safety(id);
             brain.crate_claims.remove(&id);
             brain.crate_returns.remove(&id);
             brain.tracked.hold(id,now.saturating_add(90));
             brain.avoid_retreat_until.insert(id,now.saturating_add(90));
+            yielded.push(id);
             if let Goal::Move{cell}=goal {posts.push(cell);}
             log::info!("auto play: v60_superweapon_evacuation tick={now} actor={id} goal={goal:?}");
         }
     }
+    for id in yielded{super::super_ops::emergency_yield(brain,obs,id);}
 }
 
 pub(super) fn review_superweapon_moves(brain:&mut AssistBrain,rules:&RuleSet,

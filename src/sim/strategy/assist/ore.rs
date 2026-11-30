@@ -60,7 +60,6 @@ const DENSITY_PER_HARVESTER: u32 = 55;
 /// usually buys more useful army instead. The density survey may request a
 /// second bay if the map has enough reachable ore to keep it busy.
 pub(super) const HARVESTERS_PER_BAY: usize = 3;
-const MAX_RESOURCE_BAYS: usize = 3;
 
 /// The desired economic capacity for the ore the house can actually work.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -87,10 +86,7 @@ pub(super) fn targets(stock: u32, mean_distance: u32, refineries: usize) -> Targ
         basic
     };
     let demand = usize::try_from(demand).unwrap_or(usize::MAX);
-    let refineries_wanted = demand
-        .div_ceil(HARVESTERS_PER_BAY)
-        .max(if stock>=DENSITY_PER_HARVESTER*3 {2} else {1})
-        .clamp(1, MAX_RESOURCE_BAYS);
+    let refineries_wanted=demand.div_ceil(HARVESTERS_PER_BAY).max(1);
     Targets {
         harvesters: demand.min(refineries.max(1).saturating_mul(HARVESTERS_PER_BAY)),
         refineries: refineries_wanted,
@@ -312,11 +308,11 @@ mod resource_target_tests {
         assert_eq!(targets(55, 4, 1).harvesters, 1);
         assert_eq!(targets(110, 4, 1).harvesters, 2);
         assert_eq!(targets(110, 4, 1).refineries, 1);
-        assert_eq!(targets(165, 4, 1).refineries, 2);
+        assert_eq!(targets(165, 4, 1).refineries, 1);
         assert_eq!(targets(165, 4, 1).harvesters, 3);
         assert_eq!(targets(550, 4, 1).harvesters, HARVESTERS_PER_BAY);
         assert_eq!(targets(550, 4, 2).harvesters, HARVESTERS_PER_BAY * 2);
-        assert_eq!(targets(550, 4, 1).refineries, MAX_RESOURCE_BAYS);
+        assert_eq!(targets(550, 4, 1).refineries, 4);
     }
 
     #[test]
@@ -348,6 +344,7 @@ mod resource_target_tests {
     #[test]
     fn long_haul_adds_demand_but_not_unbounded_purchase() {
         assert!(targets(110, 30, 3).harvesters > targets(110, 4, 3).harvesters);
-        assert_eq!(targets(u32::MAX, 50, 3).harvesters, MAX_RESOURCE_BAYS * HARVESTERS_PER_BAY);
+        assert_eq!(targets(u32::MAX,50,3).harvesters,3*HARVESTERS_PER_BAY);
+        assert!(targets(5500,5,4).refineries>3);
     }
 }

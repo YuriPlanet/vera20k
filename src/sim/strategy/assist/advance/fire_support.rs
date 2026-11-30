@@ -209,7 +209,6 @@ fn push_impl(
     joint_operation: bool,
 ) -> BTreeSet<u64> {
     let mut held = BTreeSet::new();
-    if brain.campaign.holding_fist() && !joint_operation { return held; }
     let visible: Vec<_> = obs.visible_enemy_entities()
         .filter(|enemy| cell_distance(enemy.cell, objective) <= 16)
         .take(80).collect();

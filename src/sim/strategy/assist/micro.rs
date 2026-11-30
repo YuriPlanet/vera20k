@@ -92,7 +92,7 @@ pub(super) fn run(
             team.members.contains(&unit.entity_id) && available(unit)
                 && unit.health_permille>=700
                 && tasked(unit.entity_id)).copied()).collect();
-    let rebuilding = brain.director.recovering_under_fire() || brain.mobilization.active() || brain.campaign.economy_resting();
+    let rebuilding = brain.director.recovering_under_fire() || brain.mobilization.active();
     let raid_target = if rebuilding { None } else {
         mining_raid_objective(rules, obs, brain, &raiders)
     };
@@ -205,7 +205,7 @@ pub(super) fn run(
         // passenger ferry a disposable combat assignment on the way in.
         if brain.specialist_shuttles.contains_key(&item.entity_id)
             || brain.specialist_shuttles.values().any(|trip|
-                trip.passenger == item.entity_id) { continue; }
+                trip.has_passenger(item.entity_id)) { continue; }
         if (brain.crate_claims.contains_key(&item.entity_id)
                 || brain.crate_returns.contains_key(&item.entity_id))
             && !brain.census.enemies.iter().any(|enemy| {
@@ -223,8 +223,8 @@ pub(super) fn run(
         // escort may change the trade; a lone IFV should save itself instead.
         if let Some(enemy) = obs.attack_target(item.entity_id)
             && visible_enemies.contains(&enemy)
-            && super::tactics::unfavourable_vehicle_duel(rules, obs, item.entity_id, enemy)
-            && !super::tactics::armored_support(&brain.census, rules, obs,
+            && super::tactics::unfavourable_direct_trade(rules, obs, item.entity_id, enemy)
+            && !super::tactics::supported_direct_trade(&brain.census, rules, obs,
                 item.entity_id, enemy, item.cell)
         {
             let home = brain.census.rally.or(brain.census.base_cell)
@@ -354,13 +354,10 @@ pub(super) fn run(
                 // pass undo the whole campaign by engaging an undefended
                 // building with one lonely tank. Mobile enemies and any gun
                 // currently firing at this actor remain legitimate defence.
-                (!brain.campaign.holding_fist() || item.role != Role::Attack
-                    || !structures.contains(&target)
-                    || aimed_at.get(&target) == Some(&item.entity_id))
-                    // The long-term siege plan is not allowed to fall apart
-                    // because micro sees a nearby operational prism tower.
-                    // Charge units are handled above by the wave commander.
-                    && (item.role != Role::Attack
+                // The long-term siege plan is not allowed to fall apart
+                // because micro sees a nearby operational prism tower.
+                // Charge units are handled above by the wave commander.
+                (item.role != Role::Attack
                         || !super::siege_counter::avoid_solo_tower_attack(
                             rules, obs, item.entity_id, target)
                         || super::safety::supported_ready_fire(
@@ -368,12 +365,12 @@ pub(super) fn run(
                     && !obs.visible_enemy_invulnerable(target)
                     && !super::advanced::protect_controlled_friend(brain,rules,obs,item.entity_id,target)
                     && super::orders::admits(rules, obs, item.entity_id, &Goal::Attack { target })
-                    && obs.can_hurt(rules, item.entity_id, target)
-                    && (!super::tactics::unfavourable_vehicle_duel(
+                    && obs.can_contribute_attack(rules,item.entity_id,target)
+                    && (!super::tactics::unfavourable_direct_trade(
                         rules, obs, item.entity_id, target)
                         || super::tactics::finish_window(rules,obs,item.entity_id,target,
                             item.cell,&obs.visible_enemy_entities().collect::<Vec<_>>())
-                        || super::tactics::armored_support(&brain.census, rules, obs,
+                        || super::tactics::supported_direct_trade(&brain.census, rules, obs,
                             item.entity_id, target, item.cell))
             },
             |target| (target_rank(
@@ -383,8 +380,8 @@ pub(super) fn run(
                 liberators.contains(&target) || controllers.contains(&target),
                 economic_raiders.contains(&target),
                 focus_targets.contains(&target),
-            ),structures.contains(&target),
-                super::tactics::shots_to_finish(rules,obs,item.entity_id,target)),
+            ),super::tactics::shots_to_finish(rules,obs,item.entity_id,target),
+                structures.contains(&target)),
             |target|obs.engage(rules,item.entity_id,target)==Engage::Ready,
         ) {
             if try_crush(brain,rules,obs,out,item.entity_id,item.cell,
@@ -414,24 +411,10 @@ pub(super) fn run(
             ) {
                 continue;
             }
-            brain.tracked.record(
-                tick,
-                item.entity_id,
-                TrackedKind::Engage,
-                Some(enemy.0),
-                Some(enemy.1),
-            );
-            if !issue(
-                brain,
-                out,
-                rules,
-                obs,
-                item.entity_id,
-                Goal::Attack { target: enemy.0 },
-                item.reach,
-                item.deployed,
-            ) {
-                brain.tracked.void(item.entity_id, TrackedKind::Engage);
+            if !super::orders::issue_tracked(
+                &mut brain.tracked,brain.trace,out,rules,obs,item.entity_id,
+                TrackedKind::Engage,Some(enemy.0),Some(enemy.1),
+                Goal::Attack{target:enemy.0}){
                 continue;
             }
             issued += 1;
@@ -476,7 +459,7 @@ pub(super) fn run(
         // handled above; any further voluntary combat/march belongs to the
         // persistent campaign's safe formation/staging operation below.
         // The Harass team is unaffected and keeps cutting enemy income.
-        if rebuilding_squad || (brain.campaign.holding_fist() && item.role == Role::Attack) {
+        if rebuilding_squad {
             continue;
         }
         // Nobody's building in the way. It is in no enemy list — nobody owns
@@ -505,27 +488,12 @@ pub(super) fn run(
                     None,
                 )
             {
-                brain.tracked.record(
-                    tick,
-                    item.entity_id,
-                    TrackedKind::Engage,
-                    Some(blocker),
-                    None,
-                );
-                if issue(
-                    brain,
-                    out,
-                    rules,
-                    obs,
-                    item.entity_id,
-                    Goal::Attack { target: blocker },
-                    item.reach,
-                    item.deployed,
-                ) {
-                    issued += 1;
+                if super::orders::issue_tracked(
+                    &mut brain.tracked,brain.trace,out,rules,obs,item.entity_id,
+                    TrackedKind::Engage,Some(blocker),None,Goal::Attack{target:blocker}){
+                    issued+=1;
                     continue;
                 }
-                brain.tracked.void(item.entity_id, TrackedKind::Engage);
             }
         }
         // A deployed soldier is not given anything else. Nothing in reach means
@@ -745,34 +713,6 @@ pub(super) fn firing(obs: &Observation<'_>, mission: MissionId, entity_id: u64) 
 /// chase from a screenshot: the order, the target and the reach it was measured
 /// with have to be on the record. One line per order at debug.
 ///
-/// The order itself goes through [`super::orders::issue`], the one door that
-/// asks the simulation whether the unit can act on the target at all.
-fn issue(
-    brain: &AssistBrain,
-    out: &mut Outbox,
-    rules: &RuleSet,
-    obs: &Observation<'_>,
-    entity_id: u64,
-    goal: Goal,
-    reach: i32,
-    deployed: bool,
-) -> bool {
-    log::debug!(
-        "auto play: micro {} {}{} reach={}",
-        entity_id,
-        match goal {
-            Goal::Attack { target } => format!("attack {target}"),
-            Goal::AttackMove { cell } => format!("attack-move {:?}", cell),
-            Goal::Move { cell } => format!("move {:?}", cell),
-            Goal::Guard => "guard".to_owned(),
-            _ => format!("{goal:?}"),
-        },
-        if deployed { " deployed" } else { "" },
-        reach
-    );
-    super::orders::issue(brain, out, rules, obs, entity_id, goal)
-}
-
 /// Keep a lawful hostile engagement unless there is a *reachable*, visible
 /// attacker threatening this unit. An attack on neutral scenery has no such
 /// ownership, so the next micro cycle may switch targets immediately.
@@ -841,8 +781,8 @@ fn collect(
             // reachable hostile. An attack on a neutral wall is not such a
             // commitment: the hostile taking shots at us must come first.
             let losing_duel = current_target.is_some_and(|enemy| {
-                super::tactics::unfavourable_vehicle_duel(rules, obs, unit.entity_id, enemy)
-                    && !super::tactics::armored_support(&brain.census, rules, obs,
+                super::tactics::unfavourable_direct_trade(rules, obs, unit.entity_id, enemy)
+                    && !super::tactics::supported_direct_trade(&brain.census, rules, obs,
                         unit.entity_id, enemy, unit.cell)
             });
             // A Mirage-like ambusher has an anti-personnel weapon. A nearby
@@ -1127,8 +1067,7 @@ fn safe_mining_raid_leg(
 pub(super) fn idle_miner_pressure(brain:&mut AssistBrain,rules:&RuleSet,
     obs:&Observation<'_>,out:&mut Outbox) {
     let now=obs.tick();
-    if now%30!=0 || brain.director.under_attack_now()
-        || brain.campaign.economy_resting() {return;}
+    if now%30!=0 || brain.director.under_attack_now() {return;}
     let candidates:Vec<_>=brain.census.units.iter().copied().filter(|u|
         brain.census.main_available(u) && u.health_permille>=750
         && u.slot==super::census::Slot::Vehicle && !u.traits.irreplaceable
@@ -1275,8 +1214,7 @@ fn emergency_raid_retreat(
             unit.entity_id == id && unit.controllable() && !unit.in_service())
         else { continue; };
         let objective = obs.attack_target(id)
-            .and_then(|target| obs.visible_enemy_entities().find(|enemy|
-                enemy.entity_id == target).map(|enemy| enemy.cell))
+            .and_then(|target| obs.visible_enemy_contains(target).then(||obs.observed_object_cell(target)).flatten())
             .or_else(|| obs.destination(id));
         // A harasser that has *already* wandered under an operational tower
         // must retreat even when its native Attack target has disappeared.

@@ -166,8 +166,7 @@ fn step_around(
             if !obs.is_cell_in_playfield(x,y) || !obs.is_ground_walkable(x,y)
                 || !obs.can_reach(zone,from,cell)
                 || super::tactics::unsafe_post(rules,obs,id,cell)
-                || obs.visible_enemy_entities().any(|enemy|
-                    super::squared_distance(enemy.cell,cell) <= 6*6)
+                || obs.nearest_visible_enemy_sq(cell,6).is_some()
             { continue; }
             let side = dx * sy - dy * sx;
             let flank = if side == 0 { 2 } else if (side > 0) == (attempt % 2 == 0) { 0 } else { 1 };

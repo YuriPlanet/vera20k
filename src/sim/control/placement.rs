@@ -181,6 +181,14 @@ fn front_projection(
         + (i64::from(candidate.1) - i64::from(home.1)) * dy
 }
 
+/// Face the threatened corridor; once on that side, prefer actual proximity
+/// to the contact over an unbounded projection past it.
+fn defense_position_key(home:(u16,u16),enemy:(u16,u16),cell:(u16,u16))
+    ->(bool,i32,std::cmp::Reverse<i64>){
+    let projection=front_projection(home,enemy,cell);
+    (projection<0,cell_distance(cell,enemy),std::cmp::Reverse(projection))
+}
+
 /// Heuristic coverage, not a claim of real-time ore behind fog. The native
 /// slave gatherer owns precise target selection. Reject distant patches; a
 /// refinery in a beautiful but empty corner is worse than a crowded one next
@@ -430,9 +438,9 @@ impl<'a, 'b> Placement<'a, 'b> {
         // player's observed gun line. For a directional defense, include all
         // admissible positions in the same sweep instead of pinning the first
         // attempt to a possibly rear-facing native cell.
-        let native = self.native_site(ty).filter(|&cell| {
-            self.front.is_none() && self.ore_patches.is_empty()
-                &&
+        let native=(if self.front.is_none()&&self.ore_patches.is_empty(){
+            self.native_site(ty)
+        }else{None}).filter(|&cell|{
             allowed(cell)
                 && self.preferred.is_none_or(|anchor| cell_distance(cell, anchor) <= PLACEMENT_SCAN_RADIUS)
                 && self.obs.placement_admits(self.rules, ty, cell.0, cell.1)
@@ -462,6 +470,17 @@ impl<'a, 'b> Placement<'a, 'b> {
             ty.id
         );
         site
+    }
+
+    /// Revalidate an already selected tactical plot without running another
+    /// global sweep. Native legality, wall lanes and spacing remain required.
+    pub(crate) fn pinned_cell_where(&self,type_id:InternedId,cell:(u16,u16),
+        allowed:impl Fn((u16,u16))->bool)->bool {
+        let Some(ty)=self.obs.object_type(self.rules,type_id)else{return false;};
+        let foundation=ty.foundation.dimensions();
+        allowed(cell)&&!self.covers_reserved(cell,foundation)
+            &&!self.too_close(cell,foundation,&self.crowd())
+            &&self.obs.placement_admits(self.rules,ty,cell.0,cell.1)
     }
 
     /// An eligible structure could be placed if all own mobile units currently
@@ -648,7 +667,7 @@ impl<'a, 'b> Placement<'a, 'b> {
         // workers and five idle ones. Allow the whole legal base scan when
         // known ore provides a real placement preference; still honour lane,
         // power, adjacency and the native foundation admission tests.
-        let window = if self.ore_patches.is_empty() {
+        let window=if self.ore_patches.is_empty()&&self.front.is_none(){
             nearest + PLACEMENT_WINDOW_RINGS
         } else {
             PLACEMENT_SCAN_RADIUS
@@ -668,9 +687,13 @@ impl<'a, 'b> Placement<'a, 'b> {
             .map(|candidate| candidate.open)
             .max()
             .unwrap_or(0);
-        if roomiest > 0 {
-            let floor = roomiest * OPENNESS_FLOOR_NUMER / OPENNESS_FLOOR_DENOM;
-            admitted.retain(|candidate| candidate.open >= floor);
+        if roomiest>0 {
+            let floor=roomiest*OPENNESS_FLOOR_NUMER/OPENNESS_FLOOR_DENOM;
+            // For a directional defense, a zero-openness site still loses
+            // to a site with a lane. But generic rear-side spaciousness may
+            // not eliminate every useful front-side foundation before ranking.
+            if self.front.is_some(){admitted.retain(|site|site.open>0);}
+            else{admitted.retain(|site|site.open>=floor);}
         }
         // A cell whose foundation would cover the wall's ring is taken only
         // when the base has nowhere else: the ring is where a wall can stand,
@@ -693,8 +716,8 @@ impl<'a, 'b> Placement<'a, 'b> {
             a.covers_reserved
                 .cmp(&b.covers_reserved)
                 .then_with(|| self.front.map_or(std::cmp::Ordering::Equal, |(home, enemy)| {
-                    front_projection(home, enemy, b.cell)
-                        .cmp(&front_projection(home, enemy, a.cell))
+                    defense_position_key(home,enemy,a.cell)
+                        .cmp(&defense_position_key(home,enemy,b.cell))
                 }))
                 .then(b.ore_coverage.cmp(&a.ore_coverage))
                 .then(a.sector.cmp(&b.sector))
@@ -894,6 +917,14 @@ impl<'a, 'b> Placement<'a, 'b> {
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn u17_directional_defense_prefers_contact_to_empty_rear() {
+        assert!(defense_position_key((20,20),(35,20),(26,20))
+            <defense_position_key((20,20),(35,20),(14,20)));
+        assert!(defense_position_key((20,20),(35,20),(34,20))
+            <defense_position_key((20,20),(35,20),(45,20)));
+    }
 
     #[test]
     fn defenses_prefer_the_enemy_side_not_the_empty_rear() {

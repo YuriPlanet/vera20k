@@ -120,7 +120,8 @@ fn still_assigned(
     guard_deployed: bool,
 ) -> bool {
     !home_raid && target_still_capturable && !guard_deployed
-        && engineer.is_some_and(|unit| unit.traits.engineer && unit.controllable())
+        && engineer.is_some_and(|unit|
+            (unit.traits.engineer||unit.traits.yard_maker)&&unit.controllable())
         && guard.is_some_and(|unit| {
             defenders.contains(&unit.entity_id)
                 && unit.controllable() && !unit.in_service()
@@ -139,6 +140,11 @@ fn active_target(
     obs: &Observation<'_>,
     engineer: u64,
 ) -> Option<(u64, (u16, u16))> {
+    if brain.retrieve_makers.contains(&engineer) {
+        if let Some((yard,cell))=super::asset_recovery::home(brain,engineer) {
+            return obs.owns_object(yard).then_some((yard,cell));
+        }
+    }
     let Goal::Capture { target } = brain.tracked.primary_goal(engineer)? else {
         return None;
     };
@@ -172,21 +178,38 @@ pub(super) fn run(
     // particular a fifth-key flip cannot leave a guard assigned to a player.
     // Recompute the home reserve too: after losses or regrouping a previously
     // spare guard may be needed to defend the base again.
-    let capacity = escort_capacity(defenders.len(), home_raid);
-    let mut kept = 0usize;
+    let capacity=escort_capacity(defenders.len(),home_raid);
+    // A returning yard may borrow an idle LOCAL line actor. Do not pull a
+    // distant base defender or an active front off its actual objective.
+    let mut recovery_guards=defenders.clone();
+    for u in &brain.census.units {
+        if !matches!(u.slot,super::census::Slot::Infantry|super::census::Slot::Vehicle)
+            ||!u.controllable()||!u.traits.combat||u.in_service()
+            ||brain.tracked.tasks.get(u.entity_id).is_some()
+            ||brain.joint_ops.reserves(u.entity_id)
+        {continue;}
+        if super::advance::ordinary::search_ready(brain,u.entity_id)
+            ||brain.escorts.iter().any(|(client,e)|e.guard==u.entity_id
+                &&super::asset_recovery::recovering(brain,*client))
+        {recovery_guards.insert(u.entity_id);}
+    }
+    let mut kept=0usize;
     let expired: Vec<u64> = brain.escorts.iter()
         .filter_map(|(engineer_id, mission)| {
             let engineer = brain.census.units.iter()
                 .find(|unit| unit.entity_id == *engineer_id);
             let guard = brain.census.units.iter()
                 .find(|unit| unit.entity_id == mission.guard);
-            let valid = still_assigned(
-                engineer, guard, &defenders, home_raid,
-                active_target(brain, rules, obs, *engineer_id)
-                    .is_some_and(|(target, _)| target == mission.target),
-                obs.is_deployed(mission.guard),
-            ) && kept < capacity;
-            if valid { kept += 1; }
+            let returning=super::asset_recovery::recovering(brain,*engineer_id)
+                &&brain.retrieve_makers.contains(engineer_id);
+            let pool=if returning{&recovery_guards}else{&defenders};
+            let valid=still_assigned(engineer,guard,pool,home_raid,
+                active_target(brain,rules,obs,*engineer_id)
+                    .is_some_and(|(target,_)|target==mission.target),
+                obs.is_deployed(mission.guard))
+                && (returning||kept<capacity)
+                && obs.own_tank_bunker(mission.guard).is_none();
+            if valid&&!returning{kept+=1;}
             (!valid).then_some(*engineer_id)
         })
         .collect();
@@ -205,18 +228,18 @@ pub(super) fn run(
             }
         }
     }
-    if capacity == 0 {
-        return;
-    }
+    if home_raid|| (capacity==0&&brain.retrieve_makers.is_empty()){return;}
 
     // Reserve only after a Capture survived the previous frame's L2 feedback.
     // The first frame's outbox is merely an ask: its command may be refused.
     let engineers: Vec<(u64, (u16, u16), u64, (u16, u16))> = brain.census.units.iter()
-        .filter(|unit| unit.traits.engineer && unit.controllable())
+        .filter(|unit|unit.controllable()&&(unit.traits.engineer
+            ||(unit.traits.yard_maker&&super::asset_recovery::recovering(brain,unit.entity_id)
+                &&brain.retrieve_makers.contains(&unit.entity_id))))
         .filter(|unit| !out.ordered_this_frame(unit.entity_id))
         .filter_map(|unit| {
             let (target, cell) = active_target(brain, rules, obs, unit.entity_id)?;
-            if !brain.tracked.confirmed_capture(tick, unit.entity_id, target) {
+            if unit.traits.engineer&&!brain.tracked.confirmed_capture(tick,unit.entity_id,target){
                 return None;
             }
             Some((unit.entity_id, unit.cell, target, cell))
@@ -231,16 +254,24 @@ pub(super) fn run(
         {
             continue;
         }
+        let returning=super::asset_recovery::recovering(brain,engineer_id)
+            &&brain.retrieve_makers.contains(&engineer_id);
         if !brain.escorts.contains_key(&engineer_id) {
-            if brain.escorts.len() >= capacity {
-                continue;
-            }
+            let engineer_escorts=brain.escorts.keys().filter(|id|
+                !super::asset_recovery::recovering(brain,**id)).count();
+            if !returning&&engineer_escorts>=capacity{continue;}
             let reserved: BTreeSet<u64> = brain.escorts.values()
                 .map(|mission| mission.guard).collect();
-            let chosen = select_guard(
-                &brain.census.units, &defenders, &reserved, cell,
+            let pool=if returning{&recovery_guards}else{&defenders};
+            let chosen=select_guard(
+                &brain.census.units,pool,&reserved,cell,
                 |guard| {
-                    !brain.census.unavailable.contains(&guard)
+                    // Local escorts outside the established defence roster
+                    // cannot drain its minimum home reserve. Nearby idle
+                    // mobile guards may follow the returning MCV.
+                    (!returning||!defenders.contains(&guard)||capacity>engineer_escorts)
+                        && !brain.census.unavailable.contains(&guard)
+                        && obs.own_tank_bunker(guard).is_none()
                         && !brain.tracked.held(tick, guard)
                         && !out.ordered_this_frame(guard)
                         && !obs.is_deployed(guard)
@@ -257,7 +288,7 @@ pub(super) fn run(
                 guard, target, post: None,
             });
             log::debug!(
-                "auto play: escort {} assigned to engineer {} taking {}",
+                "auto play: escort {} assigned to specialist {} objective {}",
                 guard, engineer_id, target,
             );
         }

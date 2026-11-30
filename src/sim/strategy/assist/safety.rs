@@ -22,8 +22,45 @@ const CAUTION_FRAMES: u64 = 450;
 const RETRY_FRAMES: u64 = 30;
 const ABORT_FRAMES: u64 = 90;
 
+#[derive(Debug,Clone,Copy)]
+struct RouteFailure {
+    reach:i32,
+    at:u64,
+    clear_since:Option<u64>,
+}
+
+#[derive(Debug,Clone,Copy)]
+struct SpecialistSample {
+    spy:bool,
+    cell:Cell,
+    hp:u16,
+    destination:Cell,
+    target:Option<u64>,
+    exposed:bool,
+}
+
+#[derive(Debug,Clone,Copy)]
+struct AirFlight {
+    target:Option<u64>,
+    best:i32,
+    progress:u64,
+    ammo:i32,
+    failed:bool,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Director {
+    air_flights:BTreeMap<u64,AirFlight>,
+    air_failed:BTreeMap<(crate::sim::intern::InternedId,u64),(Cell,u64)>,
+    air_idle_since:Option<u64>,
+    air_idle_types:BTreeMap<crate::sim::intern::InternedId,u64>,
+    air_last_release:Option<u64>,
+    air_sample_at:Option<u64>,
+    air_releases:u64,
+    air_stalls:u64,
+    // Same role and geographic danger, not (actor,target) identity.
+    failed_legs:BTreeMap<(bool,Cell),RouteFailure>,
+    specialist_samples:BTreeMap<u64,SpecialistSample>,
     wounded: BTreeSet<u64>,
     caution_until: BTreeMap<u64, u64>,
     // A frame-local recovery decision. None means preserve the safe native
@@ -65,11 +102,95 @@ impl Director {
 
     pub(super) fn abandon(&mut self,actor:u64) {self.abandoned.insert(actor);}
 
+    /// Existing idle payload capacity must be used before expanding it.
+    /// Lack of evidence does not stop the first aircraft purchase.
+    pub(super) fn air_purchase_due(&self,now:u64)->bool{
+        self.air_idle_since.is_none_or(|at|now.saturating_sub(at)<450)
+    }
+
+    pub(super) fn air_capacity_due(&self,now:u64)->bool{
+        self.air_purchase_due(now)
+            &&self.air_last_release.is_some_and(|at|now.saturating_sub(at)<=900)
+    }
+
+    pub(super) fn air_target_allowed(&self,obs:&Observation<'_>,ty:crate::sim::intern::InternedId,
+        target:u64,cell:Cell)->bool{
+        self.air_failed.get(&(ty,target)).is_none_or(|(old,at)|
+            distance(*old,cell)>4||obs.tick().saturating_sub(*at)>=450)
+    }
+
+    pub(super) fn air_attempt_stalled(&self,id:u64,target:u64)->bool{
+        self.air_flights.get(&id).is_some_and(|f|f.target==Some(target)&&f.failed)
+    }
+
+    pub(super) fn air_type_purchase_due(&self,ty:crate::sim::intern::InternedId,now:u64)->bool{
+        self.air_idle_types.get(&ty).is_none_or(|at|now.saturating_sub(*at)<450)
+    }
+
+    fn air_failure(&mut self,ty:crate::sim::intern::InternedId,target:u64,cell:Cell,now:u64){
+        self.air_failed.insert((ty,target),(cell,now));
+    }
+
+    pub(super) fn urgent_order(&self,id:u64,goal:Goal,now:u64)->bool{
+        self.requested.get(&id).is_some_and(|(g,at)|*g==goal&&*at==now)
+    }
+
+    pub(super) fn specialist_returning(&self,actor:u64)->bool{
+        self.abandoned.contains(&actor)||self.return_jobs.contains_key(&actor)
+    }
+
+    fn remember_leg(&mut self,spy:bool,cell:Cell,reach:i32,now:u64){
+        let r=self.failed_legs.entry((spy,cell)).or_insert(RouteFailure{
+            reach,at:now,clear_since:None});
+        r.reach=r.reach.max(reach);
+        r.at=now;r.clear_since=None;
+    }
+
+    /// The same route must not be chosen by a fresh engineer merely because
+    /// its ID is new. Starting inside permits an outward escape, never re-entry.
+    /// Only a new assignment consumes this gate. A confirmed retreat can
+    /// leave a remembered danger even if its first leg remains inside it.
+    pub(super) fn engineer_assignment(&self,rules:&RuleSet,obs:&Observation<'_>,
+        unit:&Unit,target:u64)->bool{
+        unit.controllable()&&!unit.in_service()&&!self.reserved(rules,obs,unit)
+            &&!self.specialist_returning(unit.entity_id)
+            &&obs.observed_object_cell(target).is_some_and(|p|self.specialist_route(false,unit.cell,p))
+            &&obs.can_take_building(rules,unit.entity_id,target)
+            &&specialist_approach_safe(rules,obs,unit.entity_id,target)
+    }
+
+    pub(super) fn specialist_route(&self,spy:bool,from:Cell,to:Cell)->bool{
+        self.failed_legs.iter().filter(|((role,_),_)|*role==spy)
+            .all(|((_,cell),failure)|!tactics::path_enters_control_box(
+                from,to,*cell,failure.reach)
+                ||(distance(*cell,from)<=failure.reach
+                    &&safe_leg(&[Envelope{at:*cell,reach:failure.reach}],from,to,true)))
+    }
+
+    pub(super) fn route_observation(&self,obs:&Observation<'_>)->Option<Cell>{
+        self.failed_legs.iter().filter(|((_,cell),_)|!obs.is_cell_visible(cell.0,cell.1))
+            .max_by_key(|(_,f)|f.at).map(|((_,cell),_)|*cell)
+    }
+
+    pub(super) fn remember_veto(&mut self,spy:bool,from:Cell,to:Cell,guns:&[Envelope],now:u64){
+        // Memorize the actual observed obstruction instead of blacklisting
+        // every building that happens to lie beyond it.
+        if let Some(g)=guns.iter().filter(|g|
+            tactics::path_enters_control_box(from,to,g.at,g.reach))
+            .min_by_key(|g|(distance(from,g.at),g.at)){
+            self.remember_leg(spy,g.at,g.reach,now);
+        }
+        // No actual intersecting observed envelope is not evidence that
+        // the destination itself is dangerous.
+        log::debug!("auto play: stable_u20_route_veto tick={now} spy={spy} from={from:?} to={to:?}");
+    }
+
     pub(super) fn mark_detour(&mut self, actor: u64, tick: u64) {
         self.caution_until.insert(actor,tick.saturating_add(CAUTION_FRAMES));
     }
 
     pub(super) fn forget(&mut self, actor: u64) {
+        self.air_flights.remove(&actor);
         self.wounded.remove(&actor);
         self.caution_until.remove(&actor);
         self.plans.remove(&actor);
@@ -124,6 +245,7 @@ pub(super) struct Envelope { pub(super) at: Cell, pub(super) reach: i32 }
 pub(super) fn envelopes(rules: &RuleSet, obs: &Observation<'_>, actor: u64,
     visible: &[EnemyEntity], all_weapons: bool) -> Vec<Envelope> {
     let Some(victim) = obs.entity_type(rules, actor) else { return Vec::new(); };
+    let immune=!victim.agent&&tactics::psychic_immune(rules,obs,actor);
     visible.iter().filter_map(|enemy| {
         let ty = obs.object_type(rules, enemy.type_id)?;
         // Spies must use the same actor-specific disguise policy here
@@ -133,7 +255,7 @@ pub(super) fn envelopes(rules: &RuleSet, obs: &Observation<'_>, actor: u64,
             let reach=orders::spy_threat_reach(rules,obs,actor,enemy.entity_id);
             return (reach>0).then_some(Envelope{at:enemy.cell,reach});
         }
-        let control = if tactics::psychic_immune(rules,obs,actor) {
+        let control = if immune {
             0
         } else { tactics::actor_control_reach(rules,obs,enemy.entity_id).unwrap_or(0) };
         if !all_weapons && ty.category != ObjectCategory::Building && control <= 0 {
@@ -141,7 +263,7 @@ pub(super) fn envelopes(rules: &RuleSet, obs: &Observation<'_>, actor: u64,
         }
         if ty.category == ObjectCategory::Building
             && !obs.visible_enemy_building_operational(rules, enemy.entity_id) { return None; }
-        let reach = tactics::effective_reach_against(rules, obs, enemy.entity_id, actor)
+        let reach = tactics::danger_reach_against(rules,obs,enemy.entity_id,actor)
             .max(control);
         // Preserve the avoidance pass's one-cell-outside corners for healthy
         // raiders. Fragile specialists/casualties use an extra cell.
@@ -160,10 +282,10 @@ fn covered(guns: &[Envelope], cell: Cell) -> bool {
 pub(super) fn safe_leg(guns: &[Envelope], from: Cell, to: Cell, escape: bool) -> bool {
     guns.iter().all(|g| {
         if !tactics::path_enters_control_box(from, to, g.at, g.reach) { return true; }
-        let x = i32::from(from.0) - i32::from(g.at.0);
-        let y = i32::from(from.1) - i32::from(g.at.1);
-        let dx = i32::from(to.0) - i32::from(from.0);
-        let dy = i32::from(to.1) - i32::from(from.1);
+        let x = i64::from(from.0) - i64::from(g.at.0);
+        let y = i64::from(from.1) - i64::from(g.at.1);
+        let dx = i64::from(to.0) - i64::from(from.0);
+        let dy = i64::from(to.1) - i64::from(from.1);
         let outward = (x == 0 && y == 0 && (dx != 0 || dy != 0))
             || (x.abs() >= y.abs() && x * dx > 0)
             || (y.abs() >= x.abs() && y * dy > 0);
@@ -290,6 +412,78 @@ pub(super) fn garrison_approach_safe(rules:&RuleSet,obs:&Observation<'_>,
     capture_approach(rules,obs,actor,target,false,&visible,None)
 }
 
+/// Preserve observations of damaged/lost specialists across actor cleanup.
+/// Disappearance is not a death or success receipt: only remember a
+/// *possible* failed approach if the unit was still away from its target.
+pub(super) fn observe_specialist_routes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
+    let now=obs.tick();
+    if now%15!=0{return;}
+    if !obs.forces_enabled(){
+        brain.safety.specialist_samples.clear();return;
+    }
+    let mut current=BTreeMap::new();
+    let visible=std::cell::OnceCell::<Vec<EnemyEntity>>::new();
+    for u in brain.census.units.iter().filter(|u|
+        u.controllable()&&(u.traits.engineer||u.traits.spy)
+            &&(!u.in_service()||u.mission.known()==Some(MissionType::Capture))
+            &&!brain.safety.specialist_returning(u.entity_id)){
+        let id=u.entity_id;
+        let target=native_capture_target(obs,u);
+        let destination=target.and_then(|t|obs.observed_object_cell(t))
+            .or_else(||obs.destination(id));
+        let Some(destination)=destination else{continue;};
+        let known=visible.get_or_init(||obs.visible_enemy_entities().collect());
+        let exposed=if u.traits.spy{
+            !orders::spy_leg_safe(&envelopes(rules,obs,id,known,true),u.cell,u.cell,false)
+        }else{
+            !CaptureRisk::read(rules,obs,id,u.cell,known).route(u.cell,u.cell)
+        };
+        let sample=SpecialistSample{spy:u.traits.spy,cell:u.cell,
+            hp:u.health_permille,destination,target,exposed};
+        if let Some(old)=brain.safety.specialist_samples.get(&id).copied(){
+            if sample.hp<old.hp&&distance(sample.cell,destination)>2{
+                // Actual observed HP loss is independent evidence even
+                // when the responsible attacker cannot be identified.
+                brain.safety.remember_leg(sample.spy,sample.cell,3,now);
+                if sample.hp.saturating_add(100)<old.hp {
+                    brain.tracked.cancel_for_safety(id);
+                    brain.safety.abandon(id);
+                }
+                log::debug!("auto play: stable_u20_specialist_damage tick={now} actor={id} cell={:?}",sample.cell);
+            }
+        }
+        current.insert(id,sample);
+    }
+    for (id,old) in std::mem::take(&mut brain.safety.specialist_samples){
+        if old.exposed&&!current.contains_key(&id)&&!obs.owns_object(id)
+            &&!old.target.is_some_and(|target|obs.owns_object(target))
+            &&distance(old.cell,old.destination)>3{
+            brain.safety.remember_leg(old.spy,old.cell,3,now);
+            log::info!("auto play: stable_u20_specialist_missing tick={now} actor={id} cell={:?} target={:?} outcome=unconfirmed",old.cell,old.target);
+        }
+    }
+    brain.safety.specialist_samples=current;
+    if brain.safety.failed_legs.is_empty()||now%30!=0{return;}
+    // Clear a memory only from a fresh observation of the danger region.
+    // Use a conservative rule-based threat bound (not a hidden ID lookup).
+    let threats:Vec<_>=obs.visible_enemy_entities().filter_map(|e|{
+        let ty=obs.object_type(rules,e.type_id)?;
+        if ty.category==ObjectCategory::Building
+            &&!obs.visible_enemy_building_operational(rules,e.entity_id){return None;}
+        let reach=tactics::actor_reach(rules,obs,e.entity_id)
+            .max(tactics::actor_control_reach(rules,obs,e.entity_id).unwrap_or(0));
+        (reach>0).then_some((e.cell,reach.saturating_add(2)))
+    }).collect();
+    brain.safety.failed_legs.retain(|(_,cell),f|{
+        let observed=obs.is_cell_visible(cell.0,cell.1);
+        let threatened=threats.iter().any(|(at,reach)|
+            distance(*at,*cell)<=reach.saturating_add(f.reach));
+        if !observed||threatened{f.clear_since=None;return true;}
+        let since=*f.clear_since.get_or_insert(now);
+        now.saturating_sub(since)<180||now.saturating_sub(f.at)<300
+    });
+}
+
 fn ground_actor(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit) -> bool {
     matches!(unit.slot, Slot::Infantry | Slot::Vehicle)
         && obs.object_type(rules, unit.type_id).is_some_and(|ty|
@@ -409,14 +603,17 @@ pub(super) fn firing_post(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
     if !ground_actor(rules,obs,unit) || !obs.can_hurt(rules,unit.entity_id,target) { return None; }
     let ty = obs.entity_type(rules,unit.entity_id)?;
     let victim = obs.entity_type(rules,target)?;
-    if victim.category != ObjectCategory::Building || ty.gunner || obs.is_deployed(unit.entity_id) { return None; }
-    let per_cell = crate::util::lepton::LEPTONS_PER_CELL_I32;
-    let weapon = (0..ty.weapon_record_count()).filter_map(|slot| rules.weapon(ty.weapon_at(slot)?))
-        .filter(|w| !w.never_use && !w.suicide && w.damage > 0
-            && w.minimum_range_leptons < w.range_leptons
-            && rules.weapon_projectile(w).is_some_and(|p| p.ag)
-            && super::siege_counter::effective_ground_warhead(rules,ty,w,victim))
-        .max_by_key(|w| w.range_leptons)?;
+    if victim.category!=ObjectCategory::Building || obs.is_deployed(unit.entity_id) {return None;}
+    use crate::rules::combat_capability::{WeaponMatch,weapon_match};
+    let per_cell=crate::util::lepton::LEPTONS_PER_CELL_I32;
+    let count=if ty.gunner {1}else{ty.weapon_record_count()};
+    let weapon=(0..count).filter_map(|slot|obs.observed_actor_weapon(rules,unit.entity_id,slot))
+        .filter(|w|matches!(weapon_match(rules,w,victim,false),WeaponMatch::Direct(_))
+            || (w.spawner && !w.never_use && !w.suicide
+                && w.minimum_range_leptons<w.range_leptons
+                && rules.weapon_projectile(w).is_some_and(|p|p.ag)
+                && super::siege_counter::effective_ground_warhead(rules,ty,w,victim)))
+        .max_by_key(|w|w.range_leptons)?;
     let outer = (weapon.range_leptons.div_euclid(per_cell)-1).clamp(0,32);
     let inner = weapon.minimum_range_leptons.max(0).div_euclid(per_cell)+1;
     if outer < inner { return None; }
@@ -526,6 +723,15 @@ pub(super) fn local_reset_post(rules:&RuleSet,obs:&Observation<'_>,unit:&Unit,
         .or_else(||front_escape_step(rules,obs,unit,&guns,rear,false))
 }
 
+/// Preserve a native withdrawal only while it still reduces the actual
+/// observed exposure and remains reachable.
+pub(super) fn withdrawal_leg_safe(rules:&RuleSet,obs:&Observation<'_>,unit:&Unit,
+    post:Cell,visible:&[EnemyEntity])->bool{
+    let guns=envelopes(rules,obs,unit.entity_id,visible,true);
+    post!=unit.cell&&valid_cell(rules,obs,unit,post)
+        &&(safe_leg(&guns,unit.cell,post,true)||escape_reduces(&guns,unit.cell,post))
+}
+
 pub(super) fn safe_attack_leg(rules:&RuleSet,obs:&Observation<'_>,unit:&Unit,
     cell:Cell,visible:&[EnemyEntity])->bool {
     safe_leg(&envelopes(rules,obs,unit.entity_id,visible,true),unit.cell,cell,false)
@@ -561,7 +767,7 @@ fn unsafe_goal(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
         Goal::AttackMove {cell} | Goal::GuardAt {cell} | Goal::AttackCell {cell} => Some(cell),
         Goal::Attack {target} => {
             let Some(cell) = obs.observed_object_cell(target) else { return true; };
-            if !obs.is_hostile(target) { return true; }
+            if !obs.is_hostile(target)&&!obs.can_disarm_own_bomb(rules,id,target){return true;}
             // A remote MakeupKit disguise is a native shot, not a walk
             // towards the specimen. Review the actual position instead.
             if obs.entity_type(rules,id).is_some_and(|ty|ty.agent
@@ -588,13 +794,16 @@ fn unsafe_goal(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
 
 fn clear_task(brain: &mut AssistBrain, actor: u64) {
     brain.tracked.cancel_for_safety(actor);
-    brain.spy_waypoints.remove(&actor);
+    brain.specialist_waypoints.remove(&actor);
     brain.crate_claims.remove(&actor);
     brain.crate_returns.remove(&actor);
     // Do not discard a carrier's existing ferry ticket just because the
     // carrier is wounded: its passenger may already be aboard. The native
     // cargo and the ferry's existing lease/return logic remain authoritative.
-    brain.specialist_shuttles.retain(|_, task| task.passenger != actor);
+    brain.specialist_shuttles.retain(|_,task|{
+        task.cancel_waiting(actor);
+        !task.is_empty()
+    });
 }
 
 /// Re-evaluate injuries before other force orders. Arrival at home, a won
@@ -658,7 +867,7 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
             && !brain.tracked.held(tick,id)
             && !brain.census.factory_handoffs.contains_key(&id)
             && !brain.specialist_shuttles.contains_key(&id)
-            && !brain.specialist_shuttles.values().any(|trip|trip.passenger==id)
+            && !brain.specialist_shuttles.values().any(|trip|trip.has_passenger(id))
         {
             let finish=enemies.iter().filter(|e|
                 distance(unit.cell,e.cell)<=16
@@ -740,7 +949,7 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
             if !unit.controllable() || (unit.in_service() && !servicing)
                 || brain.census.factory_handoffs.contains_key(&id)
                 || brain.specialist_shuttles.contains_key(&id)
-                || brain.specialist_shuttles.values().any(|trip|trip.passenger==id)
+                || brain.specialist_shuttles.values().any(|trip|trip.has_passenger(id))
                 || brain.safety.return_jobs.contains_key(&id) { continue; }
             if !servicing && !(unit.traits.combat && (unit.health_permille <= ranked_entry_floor(unit.traits.irreplaceable,obs.own_elite(id))
                 || tactics::exposed_casualty(rules, obs, unit)))
@@ -846,11 +1055,16 @@ pub(super) fn recover(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observatio
 pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
     obs:&Observation<'_>,out:&mut Outbox) {
     let now=obs.tick();
-    if now%15!=0 || brain.census.base_cell.is_none() {return;}
+    if now%15!=0 {return;}
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let mut anchors:Vec<Cell>=brain.census.yard_cells.iter().chain(brain.census.refinery_cells.iter())
         .copied().collect();
     if let Some(home)=brain.census.base_cell {anchors.push(home);}
+    if anchors.is_empty(){
+        // Field-only operations can still retreat towards a living friendly
+        // formation. Its coordinate is an anchor, not a fabricated base.
+        if let Some(cell)=brain.census.rally{anchors.push(cell);}
+    }
     anchors.sort_unstable();anchors.dedup();
     let mut posts:Vec<Cell>=brain.census.rally.into_iter().collect();
     for &(x,y) in &anchors {
@@ -881,6 +1095,8 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
         let id=unit.entity_id;
         let service=obs.own_repair_service(rules,id) || brain.safety.wounded.contains(&id);
         let occupied=brain.tracked.tasks.get(id).is_some()
+            ||super::super_ops::owns_strike_actor(brain,id)
+            ||brain.specialist_waypoints.contains_key(&id)
             || super::advance::ordinary::member(brain, id)
             || brain.crate_claims.contains_key(&id) || brain.crate_returns.contains_key(&id)
             || brain.asset_guards.contains_key(&id) || brain.outpost_guards.contains_key(&id)
@@ -890,25 +1106,31 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
             || brain.recon.destination(id).is_some()
             || brain.joint_ops.reserves(id) || brain.asset_ops.has_muster(id)
             || brain.specialist_shuttles.contains_key(&id)
-            || brain.specialist_shuttles.values().any(|t|t.passenger==id)
+            || brain.specialist_shuttles.values().any(|t|t.has_passenger(id))
             || super::advance::siege_member(brain,now,id)
             || brain.charge_rotating.contains_key(&id)
             || brain.repair_ifv_pending.get(&id).is_some_and(|end|now<*end)
             || super::advanced::repair_ifv_loaded(rules,obs,&brain.census,id);
-        if service || occupied {
+        let failed_specialist=(unit.traits.engineer||unit.traits.spy)
+            &&brain.safety.specialist_returning(id);
+        if service || (occupied&&!failed_specialist) {
             brain.safety.return_jobs.remove(&id);
             brain.safety.orphan_progress.remove(&id);
             brain.safety.abandoned.remove(&id);
             continue;
         }
         let home=anchors.iter().any(|a|distance(*a,unit.cell)<=12);
-        if home {
+        if home&&(!(unit.traits.engineer||unit.traits.spy)
+            ||!brain.safety.specialist_returning(id)
+            ||!covered(&envelopes(rules,obs,id,&visible,true),unit.cell)){
             brain.safety.return_jobs.remove(&id);
             brain.safety.orphan_progress.remove(&id);
             if brain.safety.abandoned.remove(&id) {
                 brain.tracked.cancel_for_safety(id);
                 out.orders.retain(|o|o.actor!=id);
-                out.orders.push(Order{actor:id,goal:Goal::Stop});
+                if native_goal(obs,&unit).is_some()||obs.own_destination_object(id).is_some(){
+                    out.orders.push(Order{actor:id,goal:Goal::Stop});
+                }
             }
             continue;
         }
@@ -947,32 +1169,35 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
             && (unit.in_service() || firing || (new_goal && stationary<900) || formation || !stalled)
         {continue;}
         if returning.is_none() && brain.safety.return_retry_after.contains_key(&id) {
-            brain.safety.abandoned.remove(&id);
+            if !(unit.traits.engineer||unit.traits.spy){brain.safety.abandoned.remove(&id);}
             continue;
         }
         let guns=envelopes(rules,obs,id,&visible,true);
         let safe=|cell:Cell| valid_cell(rules,obs,&unit,cell)
             && safe_leg(&guns,unit.cell,cell,true) && !covered(&guns,cell);
         if let Some((post,last,progress))=returning {
-            if distance(unit.cell,post)<=4 {
+            if distance(unit.cell,post)<=4&&!covered(&guns,unit.cell) {
                 brain.safety.return_jobs.remove(&id);
                 brain.safety.abandoned.remove(&id);
                 brain.safety.orphan_progress.remove(&id);
                 continue;
             }
-            if !safe(post) || (last==unit.cell && now.saturating_sub(progress)>=450) {
+            let improved=distance(unit.cell,post)<distance(last,post);
+            if !safe(post) || (!improved&&now.saturating_sub(progress)>=450) {
                 brain.safety.return_jobs.remove(&id);
-                brain.safety.abandoned.remove(&id);
+                if unit.traits.engineer||unit.traits.spy{brain.safety.abandoned.insert(id);}
+                else{brain.safety.abandoned.remove(&id);}
                 brain.safety.return_retry_after.insert(id,now.saturating_add(240));
                 continue;
             }
-            if last!=unit.cell {brain.safety.return_jobs.insert(id,(post,unit.cell,now));}
+            if improved{brain.safety.return_jobs.insert(id,(post,unit.cell,now));}
             brain.tracked.hold(id,now.saturating_add(30));
             brain.avoid_retreat_until.insert(id,now.saturating_add(30));
             if dest==Some(post) && intent.is_none() {continue;}
             if issued>=4 {continue;}
             if orders::admits(rules,obs,id,&Goal::Move{cell:post}) {
                 out.orders.retain(|o|o.actor!=id);
+                out.allow_disengagement(id,Goal::Move{cell:post});
                 out.orders.push(Order{actor:id,goal:Goal::Move{cell:post}});
                 issued+=1;
             }
@@ -992,10 +1217,45 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
             brain.safety.abandoned.remove(&id);
             brain.safety.return_jobs.insert(id,(post,unit.cell,now));
             out.orders.retain(|o|o.actor!=id);
+            out.allow_disengagement(id,goal);
             out.orders.push(Order{actor:id,goal});
             issued+=1;
             log::info!("auto play: v61_return_home tick={now} actor={id} post={post:?} failed_job={abandoned}");
         } else {
+            // Overlapping weapons or a bridge can invalidate every direct
+            // rear leg. Move locally away from fire before retrying the rear.
+            if abandoned&&(unit.traits.engineer||unit.traits.spy){
+                if !covered(&guns,unit.cell){
+                    brain.safety.abandoned.remove(&id);
+                    brain.safety.return_retry_after.insert(id,now.saturating_add(120));
+                    // Capture/Enter may carry only an object navigation
+                    // pointer. Removing the ledger does not cancel it.
+                    if dest.is_some()||native_goal(obs,&unit).is_some()
+                        ||obs.own_destination_object(id).is_some(){
+                        brain.tracked.cancel_for_safety(id);
+                        out.orders.retain(|o|o.actor!=id);
+                        out.orders.push(Order{actor:id,goal:Goal::Stop});
+                    }
+                    continue;
+                }
+                let rear=anchors.iter().min_by_key(|at|distance(**at,unit.cell))
+                    .copied().unwrap_or(unit.cell);
+                if let Some(post)=retreat_step(rules,obs,&unit,&guns,rear,false)
+                    .or_else(||front_escape_step(rules,obs,&unit,&guns,rear,false)){
+                    let goal=Goal::Move{cell:post};
+                    if obs.destination(id)!=Some(post)&&orders::admits(rules,obs,id,&goal){
+                        brain.tracked.cancel_for_safety(id);
+                        brain.tracked.hold(id,now.saturating_add(30));
+                        out.orders.retain(|o|o.actor!=id);
+                        out.allow_disengagement(id,goal);
+                        out.orders.push(Order{actor:id,goal});
+                        issued+=1;
+                    }
+                    continue;
+                }
+                brain.safety.return_retry_after.insert(id,now.saturating_add(120));
+                continue;
+            }
             // No reachable safe home on this island. Don't manufacture a
             // cross-water destination or keep a known-dead specialist job.
             brain.safety.abandoned.remove(&id);
@@ -1038,47 +1298,197 @@ pub(super) fn ready_battery_contact<'u>(
     rules:&RuleSet,obs:&Observation<'_>,unit:&Unit,allies:impl Iterator<Item=&'u Unit>,
     goal:Goal,
 )->bool {
-    let Goal::Attack {target}=goal else {return false;};
-    if unit.slot!=Slot::Vehicle || !unit.traits.combat || !unit.controllable()
-        || unit.in_service() || unit.health_permille<700 || unit.traits.irreplaceable
-        || unit.traits.carries || unit.traits.yard_maker || unit.traits.harvester
-        || unit.traits.suicide || !obs.is_hostile(target)
-        || obs.visible_enemy_invulnerable(target)
-        || !obs.can_hurt(rules,unit.entity_id,target)
+    let Goal::Attack{target}=goal else{return false;};
+    let id=unit.entity_id;
+    if !matches!(unit.slot,Slot::Vehicle|Slot::Infantry)
+        || !unit.traits.combat || !unit.controllable() || unit.in_service()
+        || unit.traits.irreplaceable || unit.traits.yard_maker || unit.traits.harvester
+        || unit.traits.suicide || !obs.visible_enemy_contains(target)
+        || obs.visible_enemy_invulnerable(target) || obs.out_of_ammo(id)
+        || !obs.can_hurt(rules,id,target)
+        || obs.visible_liberation_target(target).is_some()
         || !obs.entity_type(rules,target).is_some_and(|ty|
             super::siege_counter::dangerous_battery(rules,ty))
         || !obs.visible_enemy_building_operational(rules,target)
-        || obs.engage(rules,unit.entity_id,target)!=Engage::Ready
-        // Three ready tanks inside a Prism/Grand Cannon envelope are still
-        // exposed tanks. Only a forecast-approved siege wave can accept that
-        // trade. A normal safe standoff shot is still allowed.
-        || !firing_here(rules,obs,unit,target)
+        || obs.engage(rules,id,target)!=Engage::Ready
     {return false;}
-    let supported=allies.filter(|other|other.entity_id!=unit.entity_id
-        && other.slot==Slot::Vehicle && other.controllable() && !other.in_service()
-        && other.traits.combat && other.health_permille>=700
-        && !other.traits.irreplaceable && !other.traits.carries
-        && !other.traits.yard_maker && !other.traits.harvester && !other.traits.suicide
-        && distance(other.cell,unit.cell)<=8
-        && obs.engage(rules,other.entity_id,target)==Engage::Ready
-        && obs.can_hurt(rules,other.entity_id,target)).take(2).count()>=2;
-    if !supported {return false;}
-    let Some(victim)=obs.entity_type(rules,unit.entity_id) else {return false;};
-    // Include mobile controllers too; only scan for them after a real
-    // supported contact was found.
-    victim.immune_to_psionics
-        || !obs.visible_enemy_entities().any(|e|obs.object_type(rules,e.type_id)
-            .and_then(|ty|tactics::mind_control_reach(rules,ty))
-            .is_some_and(|reach|distance(e.cell,unit.cell)<=reach+1))
+    if !tactics::psychic_immune(rules,obs,id)
+        && tactics::controller_covering(rules,obs,unit.cell).is_some() {return false;}
+    // A real standoff shot doesn't need two arbitrary nearby tank bodies.
+    // In the gun line require the same conservative local exchange as kite.
+    if firing_here(rules,obs,unit,target) {return true;}
+    tactics::favourable_ready_trade(rules,obs,id,target,unit.cell,
+        allies.filter(|u|u.controllable() && !u.in_service() && u.traits.combat
+            && distance(u.cell,unit.cell)<=12).map(|u|u.entity_id))
 }
 
 pub(super) fn supported_ready_fire(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     unit:&Unit,goal:Goal)->bool {
+    let counter=matches!(goal,Goal::Attack{target} if brain.tracked.tasks.get(unit.entity_id)
+        .is_some_and(|j|j.kind==super::tasks::JobKind::Counter&&j.target==Some(target)));
     !brain.director.recovering_under_fire() && !brain.mobilization.active()
-        && !brain.campaign.holding_fist() && brain.census.main_available(unit)
+        && (brain.census.main_available(unit)||counter)
         && !brain.charge_released.contains_key(&unit.entity_id)
         && ready_battery_contact(rules,obs,unit,brain.census.units.iter()
-            .filter(|other|brain.census.main_available(other)),goal)
+            .filter(|other|brain.census.main_available(other)
+                || matches!(goal,Goal::Attack{target} if brain.tracked.tasks.get(other.entity_id)
+                    .is_some_and(|j|j.kind==super::tasks::JobKind::Counter&&j.target==Some(target)))),goal)
+}
+
+/// Psychic control is not a hit-point trade. Apply this check to all
+/// controllable ground combatants and fighting ships, including siege and
+/// detached owners that the older ordinary-front review deliberately skips.
+/// A conservative straight-line estimate of the first firing position.
+    /// Actual pathfinding and native weapon admission still decide the shot.
+pub(super) fn approach_post(from:Cell,to:Cell,reach:i32)->Cell{
+    let dx=i64::from(from.0)-i64::from(to.0);
+    let dy=i64::from(from.1)-i64::from(to.1);
+    let square=(dx*dx+dy*dy) as u64;
+    let root=square.isqrt();
+    let d=(root+if root*root<square{1}else{0}).max(1) as i64;
+    let step=(d-i64::from(reach.saturating_sub(1).max(0))).max(0);
+    let component=|a:u16,b:u16|(i64::from(a)+(i64::from(b)-i64::from(a))*step/d) as u16;
+    (component(from.0,to.0),component(from.1,to.1))
+}
+
+fn review_control_exposure(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    proposed:&BTreeMap<u64,Goal>,replacements:&mut BTreeMap<u64,Option<Goal>>)
+    ->Option<(u64,BTreeSet<u64>)>{
+    let now=obs.tick();
+    let controllers:Vec<_>=obs.visible_enemy_entities().filter_map(|e|{
+        let ty=obs.object_type(rules,e.type_id)?;
+        if ty.category==ObjectCategory::Building
+            &&!obs.visible_enemy_building_operational(rules,e.entity_id){return None;}
+        let reach=tactics::actor_control_reach(rules,obs,e.entity_id)?;
+        (reach>0).then_some((e.entity_id,Envelope{at:e.cell,reach:reach.saturating_add(1)}))
+    }).collect();
+    if controllers.is_empty(){return None;}
+    let guns:Vec<_>=controllers.iter().map(|(_,g)|Envelope{at:g.at,reach:g.reach}).collect();
+    let approved=super::advance::reviewed_controller_commitment(brain,rules,obs,|id,target|{
+        let goal=if let Some(replacement)=replacements.get(&id){*replacement}
+            else{proposed.get(&id).copied().or_else(||
+                brain.census.unit(id).and_then(|u|native_goal(obs,u)))};
+        goal==Some(Goal::Attack{target})
+    });
+    let mut revoked=BTreeSet::new();
+    let other_guns:Vec<_>=controllers.iter().filter(|(id,_)|
+        approved.as_ref().is_none_or(|(target,_)|id!=target))
+        .map(|(_,g)|Envelope{at:g.at,reach:g.reach}).collect();
+    let units:Vec<_>=brain.census.units.iter().copied().filter(|u|
+        u.controllable()&&!u.in_service()&&u.traits.combat
+        &&(ground_actor(rules,obs,u)||(u.slot==Slot::Ship
+            &&!brain.specialist_shuttles.contains_key(&u.entity_id)
+            &&!brain.census.factory_handoffs.contains_key(&u.entity_id)))
+        &&!tactics::psychic_immune(rules,obs,u.entity_id)
+        &&!obs.own_warp_in_progress(u.entity_id)
+        &&!obs.own_repair_service(rules,u.entity_id)).collect();
+    for u in units{
+        let id=u.entity_id;
+        let at=u.cell;
+        let exposed=covered(&guns,at);
+        let prior=replacements.get(&id).copied().flatten();
+        let next=prior.or_else(||(!replacements.contains_key(&id))
+            .then(||proposed.get(&id).copied()).flatten());
+        // Review new orders and exposed units immediately. Only a
+        // non-exposed ongoing mission may use the staggered cadence.
+        if !exposed&&next.is_none()&&now%5!=id%5{continue;}
+        let native=native_goal(obs,&u);
+        let legal=|p:Cell|if u.slot==Slot::Ship{
+            obs.known_water_cell(p.0,p.1)&&orders::reachable(rules,obs,id,p)
+        }else{valid_cell(rules,obs,&u,p)};
+        let safe_motion=|p:Cell|safe_leg(&guns,at,p,true)
+            ||(exposed&&escape_reduces(&guns,at,p));
+        let leaving=|p:Cell|p!=at&&safe_motion(p)&&legal(p);
+        let approved_attack=|target:u64|approved.as_ref().is_some_and(|(t,ids)|
+            *t==target&&ids.contains(&id)&&obs.observed_object_cell(target).is_some_and(|cell|{
+                let post=if obs.engage(rules,id,target)==Engage::Ready{at}
+                    else{approach_post(at,cell,tactics::effective_reach_against(rules,obs,id,target))};
+                safe_leg(&other_guns,at,post,false)
+            }));
+        if let Some((target,ids))=&approved{
+            if ids.contains(&id)&&!approved_attack(*target){revoked.insert(id);}
+        }
+        let bad=|g:Goal|match g{
+            Goal::Move{cell}=>!safe_motion(cell),
+            Goal::AttackMove{cell}|Goal::GuardAt{cell}|Goal::AttackCell{cell}=>
+                !safe_leg(&guns,at,cell,false),
+            Goal::Attack{target}=>if approved_attack(target)||super::super_ops::protected_commitment(brain,obs,id,target){
+                false
+            }else if obs.engage(rules,id,target)==Engage::Ready{
+                exposed
+            }else{obs.observed_object_cell(target).is_some_and(|p|{
+                let post=approach_post(at,p,tactics::effective_reach_against(rules,obs,id,target));
+                !safe_leg(&guns,at,post,false)
+            })},
+            Goal::Enter{target}|Goal::MoveToObject{target}=>obs.observed_object_cell(target)
+                .is_some_and(|p|!safe_leg(&guns,at,p,false)),
+            _=>exposed,
+        };
+        let native_exit=matches!(native,Some(Goal::Move{cell}) if leaving(cell));
+        let native_bad=(!native_exit&&native.is_some_and(bad))
+            ||(exposed
+                &&!matches!(native,Some(Goal::Attack{target}) if approved_attack(target)
+                    ||super::super_ops::protected_commitment(brain,obs,id,target))
+                &&!obs.destination(id).is_some_and(leaving))
+            ||(!matches!(native,Some(Goal::Attack{..}))
+                &&obs.destination(id).is_some_and(|p|p!=at&&!safe_motion(p)));
+        let next_bad=next.is_some_and(bad);
+        if !native_bad&&!next_bad{continue;}
+        if next_bad&&!native_bad{
+            if let Some((_,ids))=&approved{
+                if ids.contains(&id){revoked.insert(id);}
+            }
+            if let Some(g)=next.filter(|g|Some(*g)!=native){
+                brain.tracked.discard_unsubmitted(now,id,g);
+            }
+            replacements.insert(id,None);continue;
+        }
+        if !next_bad&&next.is_some_and(|g|matches!(g,Goal::Move{cell} if leaving(cell))
+            ||matches!(g,Goal::Attack{..})){continue;}
+        if let Some((_,ids))=&approved{
+            if ids.contains(&id){revoked.insert(id);}
+        }
+        // A previously accepted outward movement is not a failed attack.
+        if native_exit{
+            if next_bad{replacements.insert(id,None);}
+            continue;
+        }
+        let mut best=None;
+        // Outside the envelope there is no retreat search: only cancel
+        // the unsafe pursuit. This removes up to 40 path probes per veto.
+        for ring in [2i32,4,6,8,12].into_iter().filter(|_|exposed){
+            for (dx,dy) in [(-ring,0),(ring,0),(0,-ring),(0,ring),
+                (-ring,-ring),(-ring,ring),(ring,-ring),(ring,ring)]{
+                let (Ok(x),Ok(y))=(u16::try_from(i32::from(at.0)+dx),
+                    u16::try_from(i32::from(at.1)+dy))else{continue;};
+                let p=(x,y);
+                if !leaving(p){continue;}
+                let rank=(exposure(&guns,p),ring,p);
+                if best.is_none_or(|old|rank<old){best=Some(rank);}
+            }
+        }
+        // A safe current firing post outside the control range can wait for
+        // a different target, without a repeated march into the controller.
+        let goal=if exposed{best.map(|(_,_,cell)|Goal::Move{cell})
+            .or_else(||native_bad.then_some(Goal::Stop))}
+            else if native_bad{Some(Goal::Stop)}else{None};
+        brain.tracked.cancel_for_safety(id);
+        if u.slot==Slot::Ship{brain.maritime.tasks.remove(&id);}
+        brain.tracked.hold(id,now.saturating_add(30));
+        let goal=goal.filter(|g|Some(*g)!=native
+            &&brain.safety.requested.get(&id).is_none_or(|(old,t)|*old!=*g
+                ||now.saturating_sub(*t)>=RETRY_FRAMES));
+        if let Some(g)=goal{
+            brain.safety.requested.insert(id,(g,now));
+            log::info!("auto play: stable_u20_psychic_escape tick={now} actor={id} ship={} goal={g:?}",u.slot==Slot::Ship);
+        }
+        replacements.insert(id,goal);
+    }
+    if revoked.is_empty(){approved}
+    else if let Some((_,ids))=approved{
+        super::advance::reviewed_controller_commitment(brain,rules,obs,
+            |id,_|ids.contains(&id)&&!revoked.contains(&id))
+    }else{None}
 }
 
 fn review_front(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
@@ -1100,7 +1510,8 @@ fn review_front(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
         && ground_recovery_unit(rules,obs,u) && !u.traits.engineer
         && !replacements.contains_key(&u.entity_id)
         && (brain.census.available(u) || brain.census.borrowed_defenders.contains(&u.entity_id)
-            || brain.charge_released.contains_key(&u.entity_id))
+            || brain.charge_released.contains_key(&u.entity_id)
+            || brain.tracked.tasks.get(u.entity_id).is_some_and(|j|j.kind==super::tasks::JobKind::Counter))
         && !u.in_service() && !obs.own_repair_service(rules,u.entity_id)
         && !super::advance::siege_member(brain,tick,u.entity_id)).copied().collect();
     let mut by_type = BTreeMap::new();
@@ -1161,6 +1572,9 @@ fn review_front(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
                 || supported_ready_fire(brain,rules,obs,unit,g)));
         if !next_bad && !native_bad { continue; }
         if next_bad && !native_bad {
+            if let Some(g)=next.filter(|g|Some(*g)!=native){
+                brain.tracked.discard_unsubmitted(tick,id,g);
+            }
             replacements.insert(id,None);
             continue;
         }
@@ -1169,7 +1583,12 @@ fn review_front(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
         if native_bad && !next_bad && next.is_some_and(|g| if exposed {
             mobile_shot(g)||leaving(g)||supported_ready_fire(brain,rules,obs,unit,g)
         } else { matches!(g,Goal::Move {..}|Goal::Attack {..}|Goal::AttackMove {..}|Goal::Stop) }) { continue; }
-        if brain.census.main_available(unit) { brain.tracked.cancel_for_safety(id); }
+        if let Some(job)=brain.tracked.tasks.get(id).filter(|j|j.kind==super::tasks::JobKind::Counter) {
+            if let Some(target)=job.target {
+                brain.specialist_risk_after.insert((id,target),tick.saturating_add(150));
+            }
+            brain.tracked.cancel_for_safety(id);
+        } else if brain.census.main_available(unit) { brain.tracked.cancel_for_safety(id); }
         else { brain.tracked.forget_primary(id); }
         let replacement=if !native_bad { None } else if covered(guns,unit.cell) {
             retreat_step(rules,obs,unit,guns,brain.census.rally.or(brain.census.base_cell)
@@ -1277,8 +1696,9 @@ fn review_isolated(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         let attack=|g:Goal|matches!(g,Goal::Attack{..}|Goal::AttackMove{..});
         let losing=|g:Goal|matches!(g,Goal::Attack{target}
             if obs.observed_object_cell(target).is_some()
-                && tactics::unfavourable_vehicle_duel(rules,obs,id,target)
-                && !tactics::armored_support(&brain.census,rules,obs,id,target,unit.cell)
+                && !super::super_ops::protected_commitment(brain,obs,id,target)
+                && tactics::unfavourable_direct_trade(rules,obs,id,target)
+                && !tactics::supported_direct_trade(&brain.census,rules,obs,id,target,unit.cell)
                 && !tactics::finish_window(rules,obs,id,target,unit.cell,&visible));
         let next_duel=next.is_some_and(losing);
         let native_duel=(tick%15==id%15 || next_duel) && native.is_some_and(losing);
@@ -1291,7 +1711,9 @@ fn review_isolated(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         let mut overmatched=native_duel && native.is_some_and(|g|matches!(g,Goal::Attack{target}
             if obs.observed_object_cell(target).is_some_and(|at|
                 distance(at,unit.cell)<=tactics::actual_threat_reach(rules,obs,target,id)+2)));
-        if tick%15==id%15 && next.or(native).is_some_and(attack) {
+        let protected=matches!(next.or(native),Some(Goal::Attack{target})
+            if super::super_ops::protected_commitment(brain,obs,id,target));
+        if !protected&&tick%15==id%15&&next.or(native).is_some_and(attack) {
             let threats:Vec<_>=visible.iter().filter(|e|
                 obs.object_type(rules,e.type_id).is_some_and(|ty|ty.category!=ObjectCategory::Building)
                 && obs.can_hurt(rules,e.entity_id,id)
@@ -1311,6 +1733,9 @@ fn review_isolated(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         }
         if !next_bad && !native_bad && !overmatched {continue;}
         if next_bad && !native_bad && !overmatched {
+            if let Some(g)=next.filter(|g|Some(*g)!=native){
+                brain.tracked.discard_unsubmitted(tick,id,g);
+            }
             replacements.insert(id,None);
             continue;
         }
@@ -1338,7 +1763,77 @@ fn review_isolated(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
 /// admission. Reconcile the actual mission too. Stop clears the native
 /// target; the aircraft idle/return path, not a synthetic landing click,
 /// owns fixed-wing docking. Do not touch an existing Enter/reload.
-fn refresh_air_batteries(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>) {
+/// Measure the native aircraft workload before planning. No extra
+/// flight simulator, and no inference that expended ammo actually hit.
+pub(super) fn observe_air_work(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
+    let now=obs.tick();
+    if brain.safety.air_sample_at.is_some_and(|at|now.saturating_sub(at)<15){return;}
+    if brain.safety.air_sample_at.is_some_and(|at|now.saturating_sub(at)>60){
+        brain.safety.air_flights.clear();brain.safety.air_idle_since=None;
+        brain.safety.air_idle_types.clear();
+    }
+    brain.safety.air_sample_at=Some(now);
+    let mut current=BTreeMap::new();
+    let mut unused=0usize;
+    let mut counts=BTreeMap::<crate::sim::intern::InternedId,(usize,usize)>::new();
+    for u in brain.census.units.iter().filter(|u|
+        u.controllable()&&u.traits.combat&&super::siege_counter::fixed_wing_actor(rules,obs,u.entity_id)){
+        let id=u.entity_id;
+        let Some(ammo)=obs.own_ammo(id)else{continue;};
+        let target=if u.mission.known()==Some(MissionType::Enter){None}
+            else{obs.attack_target(id).filter(|t|obs.visible_enemy_contains(*t)
+                &&obs.can_hurt(rules,id,*t))};
+        let at=target.and_then(|t|obs.observed_object_cell(t));
+        let distance_to=at.map_or(i32::MAX,|p|distance(u.cell,p));
+        let old=brain.safety.air_flights.get(&id).copied();
+        let mut sample=AirFlight{target,best:distance_to,progress:now,ammo,failed:false};
+        if let Some(old)=old{
+            if ammo<old.ammo{
+                brain.safety.air_last_release=Some(now);
+                brain.safety.air_releases=brain.safety.air_releases
+                    .saturating_add((old.ammo-ammo) as u64);
+            }else if target==old.target&&target.is_some()&&distance_to>=old.best{
+                sample.best=old.best;sample.progress=old.progress;sample.failed=old.failed;
+            }
+        }
+        if let (Some(target),Some(at))=(target,at){
+            if ammo>0&&!sample.failed&&now.saturating_sub(sample.progress)>=450{
+                sample.failed=true;
+                if brain.safety.air_target_allowed(obs,u.type_id,target,at){
+                    brain.safety.air_failure(u.type_id,target,at,now);
+                }
+                brain.safety.air_stalls=brain.safety.air_stalls.saturating_add(1);
+                log::info!("auto play: stable_u21_air_stall tick={now} actor={id} target={target}");
+            }
+        }
+        let working=ammo>0&&!sample.failed&&target.is_some()&&now.saturating_sub(sample.progress)<450
+            &&at.zip(target).is_some_and(|(p,t)|brain.safety.air_target_allowed(obs,u.type_id,t,p));
+        let idle=ammo>0&&!working&&u.health_permille>=500
+            &&u.mission.known()!=Some(MissionType::Enter);
+        if idle{unused+=1;}
+        let (stock,idle_count)=counts.entry(u.type_id).or_default();
+        *stock+=1;*idle_count+=if idle{1}else{0};
+        current.insert(id,sample);
+    }
+    brain.safety.air_flights=current;
+    brain.safety.air_idle_types.retain(|ty,_|counts.get(ty).is_some_and(|(stock,idle)|
+        *idle>0&&idle.saturating_mul(2)>=*stock));
+    for (ty,(stock,idle)) in counts{
+        if idle>0&&idle.saturating_mul(2)>=stock{
+            brain.safety.air_idle_types.entry(ty).or_insert(now);
+        }
+    }
+    brain.safety.air_failed.retain(|_,(_,at)|now.saturating_sub(*at)<450);
+    if unused==0||unused.saturating_mul(2)<brain.safety.air_flights.len(){
+        brain.safety.air_idle_since=None;
+    }else{brain.safety.air_idle_since.get_or_insert(now);}
+    if now%600==0&&!brain.safety.air_flights.is_empty(){
+        log::info!("auto play: stable_u21_air_work tick={now} aircraft={} unused_loaded={unused} releases={} stalls={}",
+            brain.safety.air_flights.len(),brain.safety.air_releases,brain.safety.air_stalls);
+    }
+}
+
+pub(super) fn refresh_air_batteries(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>) {
     let now=obs.tick();
     if brain.safety.air_intel_at.is_some_and(|at|now.saturating_sub(at)<30){return;}
     brain.safety.air_intel_at=Some(now);
@@ -1363,7 +1858,9 @@ fn safe_air_alternative(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         return None;
     }
     let mut candidates:Vec<_>=obs.visible_enemy_entities()
-        .filter(|e|distance(e.cell,u.cell)<=48 && !obs.visible_enemy_invulnerable(e.entity_id))
+        .filter(|e|!obs.visible_enemy_invulnerable(e.entity_id)
+            &&brain.safety.air_target_allowed(obs,u.type_id,e.entity_id,e.cell)
+            &&!brain.safety.air_attempt_stalled(u.entity_id,e.entity_id))
         .filter_map(|e|{
             let ty=obs.object_type(rules,e.type_id)?;
             // Actual economic/production targets are preferred over
@@ -1373,17 +1870,27 @@ fn safe_air_alternative(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
             Some((!valuable,distance(e.cell,u.cell),e.entity_id,e))
         }).collect();
     candidates.sort_by_key(|(low,d,id,_)|(*low,*d,*id));
+    let mut committed=BTreeMap::<u64,usize>::new();
+    for other in brain.census.units.iter().filter(|other|
+        other.entity_id!=u.entity_id&&other.slot==Slot::Aircraft&&other.controllable()){
+        let native=obs.attack_target(other.entity_id);
+        let proposal=match proposed.get(&other.entity_id){
+            Some(Goal::Attack{target})=>Some(*target),_=>None};
+        if let Some(id)=native{*committed.entry(id).or_default()+=1;}
+        if let Some(id)=proposal.filter(|id|Some(*id)!=native){
+            *committed.entry(id).or_default()+=1;
+        }
+    }
+    let head=candidates.len().min(16);
+    let tail=candidates.len()-head;
+    if tail>0{candidates[head..].rotate_left(((obs.tick()/15) as usize)%tail);}
     candidates.into_iter().take(24).filter_map(|(low,d,id,e)|{
         if !(super::siege_counter::air_contact_safe(rules,obs,u.entity_id,id,u.cell,e.cell,guns)
             || super::siege_counter::air_sortie_safe(rules,obs,u.entity_id,u.cell,e.cell,guns))
             || !orders::admits(rules,obs,u.entity_id,&Goal::Attack{target:id})
             || orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,e)
         {return None;}
-        let assigned=brain.census.units.iter().filter(|other|
-            other.entity_id!=u.entity_id && other.slot==Slot::Aircraft
-            && (obs.attack_target(other.entity_id)==Some(id)
-                || proposed.get(&other.entity_id)==Some(&Goal::Attack{target:id})))
-            .take(4).count();
+        let assigned=committed.get(&id).copied().unwrap_or(0);
         let shots=tactics::shots_to_finish(rules,obs,u.entity_id,id);
         Some((assigned>0,low,shots,d,id))
     }).min().map(|(_,_,_,_,id)|id)
@@ -1406,7 +1913,9 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         && !u.in_service() && !u.traits.spawned
         && super::siege_counter::combat_air_actor(rules,obs,u.entity_id)) {
         let id=u.entity_id;
-        if replacements.contains_key(&id) || brain.tracked.tasks.get(id).is_some()
+        let counter=brain.tracked.tasks.get(id).filter(|j|j.kind==super::tasks::JobKind::Counter);
+        if replacements.contains_key(&id)
+            || brain.tracked.tasks.get(id).is_some_and(|j|j.kind!=super::tasks::JobKind::Counter)
             || brain.specialist_shuttles.contains_key(&id)
             || obs.own_factory_handoff(rules,id).is_some() {continue;}
         let next=proposed.get(&id).copied();
@@ -1414,6 +1923,14 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         let native_target=obs.attack_target(id);
         if next.is_none() && native.is_none() && native_target.is_none(){continue;}
         let fixed=super::siege_counter::fixed_wing_actor(rules,obs,id);
+        if fixed&&u.mission.known()==Some(MissionType::Enter)
+            &&obs.own_air_sortie_dock(rules,id).is_some_and(|(dock,_)|
+                obs.own_destination_object(id)==Some(dock)){
+            if next.is_some_and(|g|matches!(g,Goal::Attack{..}|Goal::AttackMove{..}|Goal::GuardAt{..}|Goal::Guard|Goal::Stop)){
+                replacements.insert(id,None);
+            }
+            continue;
+        }
         // Native ongoing sorties are reviewed on a short staggered cadence;
         // every new proposal still receives an immediate safety review.
         if fixed && next.is_none() && now%5!=id%5 {continue;}
@@ -1421,7 +1938,8 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         let bad=|g:Goal| match g {
             Goal::Attack{target}=>!obs.is_hostile(target)
                 || obs.observed_object_cell(target).is_none_or(|at|
-                    !(super::siege_counter::air_contact_safe(rules,obs,id,target,u.cell,at,&guns)
+                    (fixed&&!brain.safety.air_target_allowed(obs,u.type_id,target,at))
+                    ||!(super::siege_counter::air_contact_safe(rules,obs,id,target,u.cell,at,&guns)
                         || super::siege_counter::air_sortie_safe(rules,obs,id,u.cell,at,&guns))),
             Goal::AttackMove{cell}|Goal::AttackCell{cell}|Goal::GuardAt{cell}=>
                 !super::siege_counter::air_sortie_safe(rules,obs,id,u.cell,cell,&guns),
@@ -1436,7 +1954,8 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
             }
             continue;
         }
-        if fixed && native_target.is_some_and(|target|!bad(Goal::Attack{target}))
+        if fixed && native_target.is_some_and(|target|!bad(Goal::Attack{target})
+            &&!brain.safety.air_attempt_stalled(id,target))
             && next.is_some_and(|g|matches!(g,Goal::AttackMove{..}|Goal::GuardAt{..}|Goal::Guard|Goal::Stop))
         {
             // A valid sortie must not be replaced by a ground posture.
@@ -1448,7 +1967,8 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         // Native automatic acquisition can occur without an Outbox order.
         // Empty aircraft and an ongoing Enter belong to native reload/return.
         let native_bad=!obs.out_of_ammo(id) && (
-            native_target.is_some_and(|target|bad(Goal::Attack{target}))
+            native_target.is_some_and(|target|bad(Goal::Attack{target})
+                ||fixed&&brain.safety.air_attempt_stalled(id,target))
             || native.is_some_and(bad));
         if !next_bad && !native_bad {continue;}
         if native_bad && next.is_some_and(|g|!bad(g)
@@ -1456,7 +1976,7 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         {continue;}
         // A new bad proposal does not invalidate a safe actual engagement.
         if !native_bad && native_target.is_some_and(|target|
-            !bad(Goal::Attack{target})) {
+            !bad(Goal::Attack{target})&&!brain.safety.air_attempt_stalled(id,target)) {
             replacements.insert(id,None);
             continue;
         }
@@ -1469,6 +1989,30 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
             replacements.insert(id,None);
             continue;
         }
+        if native_bad {
+            if fixed{
+                if let Some((target,cell))=native_target.and_then(|t|
+                    obs.observed_object_cell(t).map(|p|(t,p))){
+                    let fresh=brain.safety.air_flights.get(&id)
+                        .is_some_and(|f|f.target==Some(target)&&!f.failed);
+                    let unsafe_geometry=!(super::siege_counter::air_contact_safe(
+                        rules,obs,id,target,u.cell,cell,&guns)
+                        ||super::siege_counter::air_sortie_safe(rules,obs,id,u.cell,cell,&guns));
+                    if fresh&&unsafe_geometry{
+                        if brain.safety.air_target_allowed(obs,u.type_id,target,cell){
+                            brain.safety.air_failure(u.type_id,target,cell,now);
+                        }
+                        if let Some(f)=brain.safety.air_flights.get_mut(&id){f.failed=true;}
+                    }
+                }
+            }
+            if let Some(job)=counter {
+                if let Some(target)=job.target {
+                    brain.specialist_risk_after.insert((id,target),now.saturating_add(150));
+                }
+                brain.tracked.cancel_for_safety(id);
+            }
+        }
         brain.tracked.void(id,TrackedKind::Attack);
         brain.tracked.void(id,TrackedKind::AttackMove);
         brain.tracked.void(id,TrackedKind::Engage);
@@ -1479,7 +2023,7 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         if retry {
             // No search while an exposed aircraft should be escaping.
             // Only an actually safe new target may replace the old sortie.
-            if !covered(&guns,u.cell) && !obs.out_of_ammo(id)
+            if counter.is_none() && !covered(&guns,u.cell) && !obs.out_of_ammo(id)
                 && (native_bad || now%15==id%15) {
                 if let Some(target)=safe_air_alternative(brain,rules,obs,u,&guns,proposed) {
                     replacement=Some(Goal::Attack{target});
@@ -1529,7 +2073,8 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
     }
 }
 
-pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>, out: &mut Outbox) {
+pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation<'_>, out: &mut Outbox)
+    ->Option<(u64,BTreeSet<u64>)>{
     let tick = obs.tick();
     remember_roles(brain,tick);
     let plans = std::mem::take(&mut brain.safety.plans);
@@ -1569,6 +2114,10 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
                 let remembered=if continuing && actual_capture==Some(target) {
                     job.filter(|j|j.target==Some(target)).and_then(|j|j.cell)
                 } else {None};
+                if (agent||unit.traits.engineer)&&obs.observed_object_cell(target).or(remembered)
+                    .is_some_and(|p|!brain.safety.specialist_route(agent,unit.cell,p)){
+                    return false;
+                }
                 if agent {
                     return orders::spy_capture_route_safe(rules,obs,id,unit.cell,target,remembered,guns);
                 }
@@ -1583,7 +2132,24 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
             let unsafe_order=|g:Goal,continuing:bool| {
                 if matches!(g,Goal::Capture{..}) && (unit.traits.engineer || garrison_entry || agent) {
                     !(if continuing {safe_native_capture} else {safe_next_capture})
-                } else {unsafe_goal(rules,obs,unit,guns,g)}
+                } else {
+                    let learned=if agent||unit.traits.engineer{
+                        match g{
+                            Goal::Move{cell}|Goal::AttackMove{cell}|Goal::GuardAt{cell}=>Some(cell),
+                            Goal::MoveToObject{target}=>obs.observed_object_cell(target),
+                            _=>None,
+                        }.is_some_and(|cell|!brain.safety.specialist_route(agent,unit.cell,cell))
+                    }else{false};
+                    if let Goal::Move{cell}=g{
+                        if unit.traits.engineer&&!agent
+                            &&brain.specialist_waypoints.get(&id).is_some_and(|(_,post,_,_,_)|*post==cell)
+                        {
+                            return learned||!capture_leg_safe(rules,obs,id,unit.cell,cell,&visible)
+                                ||!valid_cell(rules,obs,unit,cell);
+                        }
+                    }
+                    learned||unsafe_goal(rules,obs,unit,guns,g)
+                }
             };
             let next_bad=next.is_some_and(|g|unsafe_order(g,false));
             let native_bad=native.is_some_and(|g|unsafe_order(g,true))
@@ -1594,16 +2160,35 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
             // Other combat/retreat orders still use the original envelopes.
             let leg=|at,escape|if agent {orders::spy_leg_safe(guns,unit.cell,at,escape)}
                 else{safe_leg(guns,unit.cell,at,escape)};
-            let exposed=!leg(unit.cell,false) && !safe_native_capture && !safe_next_capture;
-            if safe_native_capture && next_bad {
-                // Reject the new bad click, not the already safe native
-                // job. No release or Stop merely because a proposal failed.
+            let waypoint=brain.specialist_waypoints.get(&id).map(|(_,post,_,_,_)|*post);
+            let safe_waypoint=unit.traits.engineer&&!agent&&waypoint.is_some_and(|post|
+                (next==Some(Goal::Move{cell:post})&&!next_bad)
+                ||(native==Some(Goal::Move{cell:post})&&!native_bad));
+            let exposed=!leg(unit.cell,false)&&!safe_native_capture&&!safe_next_capture&&!safe_waypoint;
+            if next_bad&&!native_bad&&!exposed {
+                // Preserve the observed native job. Drop only the rejected
+                // proposal's resumable primary; never abandon a safe walk.
+                if let Some(g)=next.filter(|g|Some(*g)!=native){
+                    brain.tracked.discard_unsubmitted(tick,id,g);
+                    if let Goal::Capture{target}=g{
+                        if unit.traits.engineer{
+                            brain.asset_ops.settle_proposal(tick,id,target,false);
+                        }
+                    }
+                    if let Goal::Move{cell}=g{
+                        if brain.specialist_waypoints.get(&id).is_some_and(|(_,p,_,_,_)|*p==cell){
+                            brain.specialist_waypoints.remove(&id);
+                        }
+                    }
+                }
                 replacements.insert(id,None);
                 continue;
             }
             // A new safe movement out of fire supersedes a bad old order.
             let safe_exit = next.is_some_and(|g| matches!(g,Goal::Move {cell}
                 if cell != unit.cell && leg(cell,true) && valid_cell(rules,obs,unit,cell)
+                    && (!(agent||unit.traits.engineer)||!next_bad
+                        ||brain.safety.specialist_returning(id)&&exposed)
                     && (!shooting(rules,obs,id) || distance(unit.cell,cell)<=2)));
             let native_exit = native.is_some_and(|g| matches!(g,Goal::Move {cell}
                 if cell != unit.cell && leg(cell,true))) && !native_bad;
@@ -1615,10 +2200,23 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
                 _ => false,
             });
             if safe_exit || overrides || (!next_bad && !native_bad && (!exposed || native_exit)) { continue; }
-            let bad_target = next.filter(|_| next_bad).or(native.filter(|_| native_bad));
+            let bad_target = native.filter(|_|native_bad).or(next.filter(|_|next_bad));
             if let Some(Goal::Capture {target}) = bad_target {
                 brain.specialist_risk_after.insert((id,target),tick.saturating_add(240));
                 if unit.traits.engineer {brain.asset_ops.aborted(tick,id,target);}
+            }
+            if (unit.traits.engineer||agent)&&(native_bad||exposed){
+                let to=match bad_target{
+                    Some(Goal::Capture{target})=>obs.observed_object_cell(target),
+                    Some(Goal::Move{cell}|Goal::AttackMove{cell})=>Some(cell),
+                    _=>None,
+                };
+                if let Some(to)=to{
+                    if !safe_leg(guns,unit.cell,to,false){
+                        brain.safety.remember_veto(agent,unit.cell,to,guns,tick);
+                    }
+                }
+                brain.safety.abandon(id);
             }
             clear_task(brain,id);
             brain.tracked.hold(id,tick.saturating_add(ABORT_FRAMES));
@@ -1661,7 +2259,10 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
     review_air_strikes(brain,rules,obs,&proposed,&mut replacements);
     review_front(brain,rules,obs,&proposed,&mut replacements);
     review_isolated(brain,rules,obs,&proposed,&mut replacements);
-    if replacements.is_empty() { return; }
+    // Review the actual surviving defensive replacements, not the earlier
+    // proposals which these passes may already have removed.
+    let approved=review_control_exposure(brain,rules,obs,&proposed,&mut replacements);
+    if replacements.is_empty(){return approved;}
     out.attachments.retain(|a| !replacements.contains_key(&a.actor));
     // The ordinary deploy pass runs before us. Do not leave a contradictory
     // raw toggle on a healthy actor whose new movement was safety-vetoed.
@@ -1673,13 +2274,52 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
     out.orders.retain(|o| !replacements.contains_key(&o.actor));
     let mut urgent: Vec<_> = replacements.into_iter().filter_map(|(actor, goal)|
         goal.map(|goal| Order {actor,goal})).collect();
+    for order in &urgent{
+        out.allow_disengagement(order.actor,order.goal);
+    }
     urgent.append(&mut out.orders);
     out.orders = urgent;
+    approved
+}
+
+/// A later collateral/emergency filter can invalidate a joint control
+/// attack. Cancel only its now-unapproved native pursuit; leave unrelated
+/// accepted orders and native services untouched.
+pub(super) fn stop_rejected_attack(brain:&mut AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,out:&mut Outbox,target:u64,actors:&BTreeSet<u64>){
+    out.orders.retain(|o|!actors.contains(&o.actor)||o.goal!=(Goal::Attack{target}));
+    let mut ordered:BTreeSet<_>=out.orders.iter().map(|o|o.actor).collect();
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    for &id in actors{
+        let Some(u)=brain.census.unit(id).copied()else{continue;};
+        if ordered.contains(&id)||!u.controllable()||u.in_service()
+            ||obs.own_warp_in_progress(id)||obs.own_repair_service(rules,id)
+            ||obs.attack_target(id)!=Some(target){continue;}
+        let goal=if safe_attack_leg(rules,obs,&u,u.cell,&visible){Goal::Stop}
+            else{local_reset_post(rules,obs,&u,&visible,brain.census.rally.unwrap_or(u.cell))
+                .map(|cell|Goal::Move{cell}).unwrap_or(Goal::Stop)};
+        if orders::admits(rules,obs,id,&goal){
+            brain.tracked.cancel_for_safety(id);
+            brain.safety.requested.insert(id,(goal,obs.tick()));
+            out.allow_disengagement(id,goal);
+            out.orders.push(Order{actor:id,goal});
+            ordered.insert(id);
+        }
+    }
 }
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn u23_escape_geometry_handles_large_coordinates(){
+        let guns=[Envelope{at:(0,0),reach:50_000}];
+        assert!(safe_leg(&guns,(49_000,49_000),(65_000,65_000),true));
+        assert!(!safe_leg(&guns,(65_000,65_000),(49_000,49_000),true));
+        let large=[Envelope{at:(0,0),reach:65_000}];
+        assert!(safe_leg(&large,(32_768,32_768),(65_535,65_535),true));
+    }
 
     #[test]
     fn v62_elites_withdraw_earlier_without_becoming_hero_only_units() {
@@ -2025,6 +2665,32 @@ mod tests {
         review(&mut brain,&rules,&obs,&mut out);
         assert!(!out.orders.iter().any(|o| o.actor==rifle && matches!(o.goal,Goal::Attack {..})));
         assert!(out.orders.iter().any(|o| o.actor==arty && o.goal==(Goal::Attack {target:tower})));
+    }
+
+    #[test]
+    fn u21_air_capacity_needs_observed_payload_work(){
+        let mut d=Director::default();
+        assert!(d.air_purchase_due(1000));
+        assert!(!d.air_capacity_due(1000));
+        d.air_last_release=Some(950);
+        assert!(d.air_capacity_due(1000));
+        d.air_idle_since=Some(500);
+        assert!(!d.air_purchase_due(1000));
+        assert!(!d.air_capacity_due(1000));
+        d.air_idle_since=None;
+        assert!(!d.air_capacity_due(2000));
+    }
+
+    #[test]
+    fn u20_shared_route_failure_is_directional_and_role_specific(){
+        let mut d=Director::default();
+        assert!(d.specialist_route(false,(10,10),(30,10)));
+        d.remember_leg(false,(20,10),3,100);
+        assert!(!d.specialist_route(false,(10,10),(30,10)));
+        assert!(d.specialist_route(true,(10,10),(30,10)));
+        assert!(d.specialist_route(false,(20,10),(10,10)));
+        assert!(d.specialist_route(false,(20,10),(18,10)));
+        assert!(d.specialist_route(false,(10,20),(30,20)));
     }
 
     #[test]

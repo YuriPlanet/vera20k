@@ -156,36 +156,15 @@ fn blocker_shooter<'a>(
 /// answers here is not "will this hurt" but "is there a second shot" — a tesla
 /// coil against a dog, an engineer or a rifleman.
 pub(super) fn kills_outright(
-    rules: &RuleSet,
-    shooter: &ObjectType,
-    victim: &ObjectType,
-    points: i32,
-) -> bool {
-    if points <= 0 {
-        return false;
-    }
-    let armour = victim.armor_id();
-    (0..shooter.weapon_record_count()).any(|slot| {
-        let Some(name) = shooter.weapon_at(slot) else {
-            return false;
-        };
-        let Some(weapon) = rules.weapon(name) else {
-            return false;
-        };
-        if weapon.never_use {
-            return false;
-        }
-        let Some(warhead) = weapon
-            .warhead
-            .as_deref()
-            .and_then(|name| rules.warhead(name))
-        else {
-            return false;
-        };
-        let verses = warhead.interaction(armour).multiplier();
-        let one_shot = f64::from(weapon.damage) * f64::from_bits(verses.bits());
-        one_shot >= f64::from(points)
-    })
+    rules:&RuleSet,shooter:&ObjectType,victim:&ObjectType,points:i32,
+)->bool {
+    use crate::rules::combat_capability::{UnitProfile,WeaponMatch,weapon_match};
+    if points<=0 {return false;}
+    let air=UnitProfile::of(victim).airborne_type;
+    let count=if shooter.gunner {1}else{shooter.weapon_record_count()};
+    (0..count).filter_map(|slot|rules.weapon(shooter.weapon_at(slot)?)).any(|w|
+        matches!(weapon_match(rules,w,victim,air),
+            WeaponMatch::Direct(fire) if fire.volley_milli>=points as u64*1000))
 }
 
 /// Whether `objective` is somewhere *past* `blocker` rather than the thing
@@ -733,8 +712,11 @@ pub(super) fn run(
         // be weighed against how many friends stand nearby — which is how a
         // dog or an engineer walked into a tesla coil beside an army that was
         // winning the neighbourhood.
-        let one_shot = blocker_shooter(&brain.census, obs, rules, &blocker)
-            .is_some_and(|shooter| kills_outright(rules, shooter, ty, unit.points));
+        let fire=obs.fire_estimate(rules,blocker.entity_id,unit.entity_id);
+        let hp=obs.health(unit.entity_id).unwrap_or(unit.points).max(1);
+        let one_shot=fire.volley_milli>=hp as u64*1000
+            || (fire.uncertain && blocker_shooter(&brain.census,obs,rules,&blocker)
+                .is_some_and(|shooter|kills_outright(rules,shooter,ty,hp)));
         // A healthy, armored column that massively outguns a minor bunker
         // must be allowed to press the attack, even when that gun is merely
         // *along* the route. The old unconditional `passing` branch made an

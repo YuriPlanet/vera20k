@@ -125,9 +125,9 @@ pub(super) fn owns_yard_maker(census: &Census) -> bool {
 
 /// Whether this yard is still inside the term of a stance already given, so the
 /// caller leaves it alone rather than reversing it. Reading and writing
-/// [`AssistBrain::yard_commit`] here is the whole commitment: a pack and a deploy
-/// are the same decision about the same object, so both halves ask this one
-/// question instead of each carrying its own memory of it.
+/// This is the per-actor command debounce. Native conversion creates a new
+/// stable id, so strategic pack/return/deploy provenance belongs to
+/// `asset_recovery`, not to this cooldown.
 pub(super) fn yard_committed(brain: &AssistBrain, tick: u64, entity_id: u64) -> bool {
     brain
         .yard_commit
@@ -222,6 +222,7 @@ pub(super) fn deploy_yard_maker(
             let Some(ty) = obs.object_type(rules, unit.type_id) else { continue; };
             let Some(yard) = ty.deploys_into.as_deref().and_then(|name| rules.object(name))
             else { continue; };
+            if super::asset_recovery::recovering(brain,unit.entity_id){continue;}
             if super::build::foreign_yard(rules, obs, yard) {
                 // Reaching home is a one-way transition. The chosen native
                 // foundation may be 7-18 cells away from the yard's centre;
@@ -252,23 +253,29 @@ pub(super) fn deploy_yard_maker(
             makes_a_yard(rules, ty).then_some((unit.entity_id, unit.cell, yard))
         })
         .collect();
-    brain.maker_journeys.retain(|id, _| makers.iter().any(|maker| maker.0 == *id));
-    brain.foreign_ready_makers.retain(|id| makers.iter().any(|maker| maker.0 == *id));
+    let live_makers:std::collections::BTreeSet<_>=makers.iter().map(|m|m.0).collect();
+    brain.maker_journeys.retain(|id,_|live_makers.contains(id));
+    brain.maker_site_attempts.retain(|id,_|live_makers.contains(id));
+    brain.maker_probe_after.retain(|id,_|live_makers.contains(id));
+    brain.foreign_ready_makers.retain(|id|makers.iter().any(|maker|maker.0==*id)
+        ||(brain.asset_recovery.homes_contains_for_scope(*id)&&obs.owns_object(*id)));
     brain.maker_obstructed.retain(|id,_|makers.iter().any(|maker|maker.0==*id));
     brain.blocked_expansion_sites.retain(|_,until|*until>obs.tick());
-    let picked = makers
-        .iter()
-        // Finish an already homed technology seed before recalling another
-        // MCV, otherwise a blocked distant retrieval can starve deployment.
-        .find(|(id, _, _)| brain.foreign_ready_makers.contains(id))
-        .or_else(|| makers.iter()
-            .find(|(entity_id, _, _)| brain.retrieve_makers.contains(entity_id)))
-        .or_else(|| makers.first())
-        .copied();
+    let returning:Vec<_>=makers.iter().filter(|(id,_,_)|
+        brain.foreign_ready_makers.contains(id)||brain.retrieve_makers.contains(id)
+            || super::asset_recovery::recovering(brain,*id)).copied().collect();
+    let pool=if returning.is_empty(){&makers}else{&returning};
+    let picked=if pool.is_empty(){None}else{
+        // Fair scheduling; each existing native movement keeps running
+        // while another MCV receives its own planning visit.
+        Some(pool[(obs.tick() as usize)%pool.len()])
+    };
     let Some((entity_id, cell, yard)) = picked else {
         return;
     };
-    let risk = super::site_risk::YardSurvey::read(rules,obs,yard,Some(entity_id));
+    // The final risk arbiter still runs while native conversion is pending.
+    if brain.tracked.tasks.yard_result_pending(obs.tick(),entity_id,brain.yard_commit.get(&entity_id).copied()){return;}
+    let risk=super::site_risk::YardSurvey::read(rules,obs,yard,Some(entity_id));
     // Reserve a durable deployment job. The plot is kept across native Move
     // interruptions, and the yard receipt is checked when this maker vanishes.
     let intended = brain.maker_journeys.get(&entity_id)
@@ -292,7 +299,8 @@ pub(super) fn deploy_yard_maker(
             &brain.census.home_cells,
             brain.census.base_cell,
         );
-        let home = brain.census.base_cell;
+        let home=super::asset_recovery::home(brain,entity_id).map(|(_,at)|at)
+            .or(brain.census.base_cell);
         let ground = space.ground_at(cell);
         // Only the enemy's own ground, or open contested ground away from home,
         // moves a maker. An enemy at the gate makes the cells around the base
@@ -354,7 +362,11 @@ pub(super) fn deploy_yard_maker(
         let dest = obs.destination(entity_id);
         // The recall appointment below owns its destination until it
         // arrives, becomes unsafe or has actually stalled.
-        let foreign = super::build::foreign_yard(rules, obs, yard);
+        let foreign=super::build::foreign_yard(rules,obs,yard);
+        let recovering=super::asset_recovery::recovering(brain,entity_id);
+        if recovering && !brain.foreign_ready_makers.contains(&entity_id) {
+            brain.retrieve_makers.insert(entity_id);
+        }
         if brain.foreign_ready_makers.contains(&entity_id)
             || (at_home && (foreign || brain.retrieve_makers.contains(&entity_id))) {
             // Once inside the recall radius the technology deployment phase
@@ -408,9 +420,11 @@ pub(super) fn deploy_yard_maker(
                         || brain.tracked.tasks.yard_retry_due(obs.tick(), entity_id))
                     && super::orders::issue(brain, out, rules, obs, entity_id, Goal::Deploy)
                 {
-                    brain.tracked.tasks.yard_requested(obs.tick(), entity_id);
-                    brain.yard_commit.insert(entity_id, obs.tick());
-                    brain.retrieve_makers.remove(&entity_id);
+                    brain.tracked.tasks.yard_site(obs.tick(),entity_id,cell,cell);
+                    brain.tracked.tasks.yard_requested(obs.tick(),entity_id);
+                    brain.yard_commit.insert(entity_id,obs.tick());
+                    // Keep the recovery owner through the actual conversion.
+
                 }
                 return;
             }
@@ -436,6 +450,7 @@ pub(super) fn deploy_yard_maker(
             // of the current vehicle. Search around the home anchor as a
             // second pass: it never authorizes expansion into enemy ground,
             // but it can locate a genuine second build pad behind the walls.
+            if !maker_probe_due(&mut brain.maker_probe_after,entity_id,cell,obs.tick()){return;}
             let fits = |site: (u16, u16)| {
                 home.is_some_and(|anchor| cell_distance(site, anchor) <= 18)
                     && !matches!(space.ground_at(site), super::terrain::Ground::Enemy)
@@ -448,8 +463,7 @@ pub(super) fn deploy_yard_maker(
             let near = rings(cell).find(|site| fits(*site))
                 // The wider search is throttled: it can examine >1,000
                 // cells, so do not run it on every 120-house brain tick.
-                .or_else(|| (obs.tick() % 60 == 0).then(|| home.and_then(|anchor|
-                    rings_to(anchor, 18).find(|site| fits(*site)))).flatten());
+                .or_else(||home.and_then(|anchor|rings_to(anchor,18).find(|site|fits(*site))));
             if let Some(site) = near {
                 if super::orders::issue(brain, out, rules, obs,
                     entity_id, Goal::Move { cell: site }) {
@@ -500,13 +514,14 @@ pub(super) fn deploy_yard_maker(
                     brain.maker_journeys.insert(entity_id,(site,cell,now));
                     return;
                 }
+                if !maker_probe_due(&mut brain.maker_probe_after,entity_id,cell,now){return;}
                 let home_post=rings_to(home,RETRIEVE_ARRIVED_CELLS)
                     .filter(|at|Some(*at)!=abandoned && valid(*at))
                     .min_by_key(|at|(cell_distance(cell,*at),*at));
                 // A densely built inner six cells need not trap a returning
                 // MCV outside. A real clear yard plot in the safe home belt
                 // can own the final approach directly.
-                let outer=if home_post.is_none() && now%60==0 {
+                let outer=if home_post.is_none(){
                     rings_to(home,18).find(|at|Some(*at)!=abandoned && !rejected.contains(at)
                         && zone.is_some_and(|zone|obs.can_reach(zone,cell,*at))
                         && risk.settled_site(&brain.census,Some(cell),*at,4)
@@ -566,11 +581,8 @@ pub(super) fn deploy_yard_maker(
         if maker_trip_stalled(obs.tick(), progress) || !reachable
             || !risk.site(&brain.census,Some(cell),site) {
             brain.maker_journeys.remove(&entity_id);
-            if let Some(id) = obs.type_id(&yard.id) {
-                let attempt = brain.maker_site_attempts.get(&id).copied().unwrap_or(0);
-                brain.maker_site_attempts.insert(id,
-                    (attempt + 1) % PLACEMENT_ATTEMPTS);
-            }
+            let attempt=brain.maker_site_attempts.get(&entity_id).copied().unwrap_or(0);
+            brain.maker_site_attempts.insert(entity_id,(attempt+1)%PLACEMENT_ATTEMPTS);
             brain.blocked_expansion_sites.insert(site,obs.tick().saturating_add(MCV_REJECT_SITE_FRAMES));
             log::debug!("auto play: first MCV {entity_id} rejects stalled plot {site:?}");
             if obs.destination(entity_id)==Some(site) && cell!=site {
@@ -604,7 +616,8 @@ pub(super) fn deploy_yard_maker(
                 || brain.tracked.tasks.yard_retry_due(obs.tick(), entity_id))
             && super::orders::issue(brain, out, rules, obs, entity_id, Goal::Deploy)
         {
-            brain.tracked.tasks.yard_requested(obs.tick(), entity_id);
+            brain.tracked.tasks.yard_site(obs.tick(),entity_id,cell,cell);
+            brain.tracked.tasks.yard_requested(obs.tick(),entity_id);
             brain.yard_commit.insert(entity_id, obs.tick());
         }
         return;
@@ -616,7 +629,8 @@ pub(super) fn deploy_yard_maker(
     // on base ground the way a player would put it. `maker_site_attempts` is what
     // moves past a cell that cannot be used, the same memory a waiting
     // structure uses.
-    let attempt = brain.maker_site_attempts.get(&yard_id).copied().unwrap_or(0);
+    if !maker_probe_due(&mut brain.maker_probe_after,entity_id,cell,obs.tick()){return;}
+    let attempt=brain.maker_site_attempts.get(&entity_id).copied().unwrap_or(0);
     match Placement::new(obs, rules).cell_for(yard_id, attempt) {
         Some(target) if target != cell && risk.site(&brain.census,Some(cell),target)
             && !brain.blocked_expansion_sites.contains_key(&target)
@@ -632,7 +646,7 @@ pub(super) fn deploy_yard_maker(
                         (target, cell, obs.tick()));
                 }
             } else {
-                brain.maker_site_attempts.insert(yard_id,
+                brain.maker_site_attempts.insert(entity_id,
                     (attempt + 1) % PLACEMENT_ATTEMPTS);
             }
         }
@@ -674,7 +688,7 @@ pub(super) fn deploy_yard_maker(
                 }
                 None => {
                     let next = (attempt + 1) % PLACEMENT_ATTEMPTS;
-                    brain.maker_site_attempts.insert(yard_id, next);
+                    brain.maker_site_attempts.insert(entity_id, next);
                     // Walled in on every side: the counter alone is what left a
                     // maker standing for a whole match. There is nowhere to
                     // deploy here, so the maker goes back to the base it still
@@ -813,26 +827,6 @@ pub(super) fn wants_a_maker(
     budget.free >= expansion_price(rules, obs)
 }
 
-/// The most yards a house may stand without a reason for another.
-const MAX_YARDS: usize = 2;
-
-/// How far ore has to stand from the base before it justifies a base of its own,
-/// in cells: past the ring the first base already covers.
-const FAR_ORE_CELLS: i32 = 24;
-
-/// How many frames a far-ore answer stands before it is looked up again.
-const FAR_ORE_FRAMES: u64 = 600;
-
-/// Whether ore stands beyond [`FAR_ORE_CELLS`] of the house's base.
-///
-/// A whole-map walk, so it is only reached when the yard cap is already met —
-/// that is, on the frames a house with two bases is deciding whether a third is
-/// worth 2500 credits. Not a per-frame question.
-fn far_ore(known: &std::collections::BTreeMap<(u16, u16), u8>, home: (u16, u16)) -> bool {
-    known.keys()
-        .any(|cell| super::squared_distance(*cell, home) > FAR_ORE_CELLS * FAR_ORE_CELLS)
-}
-
 /// Whether a second base is wanted at all, ignoring the wallet.
 ///
 /// The half of [`wants_a_maker`] that answers "would the house buy a maker if
@@ -846,26 +840,27 @@ pub(super) fn expansion_is_worth_saving_for(
     rules: &RuleSet,
     obs: &Observation<'_>,
 ) -> bool {
-    if obs.is_campaign() && brain.director.field_operation() {return false;}
     if brain.director.emergency_spending(obs) || brain.director.under_attack_now()
-        || brain.director.recovering_income() || brain.director.rebuilding_force()
-        || brain.mobilization.active() || brain.campaign.economy_resting()
+        || brain.director.recovering_income() || brain.director.recovering_under_fire()
+        || brain.mobilization.active()
         || obs.power_blackout_active() || obs.power_balance()<0
-        || !yard_stands(&brain.census) || owns_yard_maker(&brain.census)
-        || brain.census.yards>=3 {return false;}
+        || !yard_stands(&brain.census)||owns_yard_maker(&brain.census){return false;}
     if brain.director.initialized() {
         let stock=brain.expansion_ore.iter().filter(|(cell,_)|
             !super::orders::hostile_mining_ground(brain,**cell)
             && brain.census.yard_cells.iter().all(|at|cell_distance(**cell,*at)>22)
             && brain.census.refinery_cells.iter().all(|at|cell_distance(**cell,*at)>16))
             .fold(0u32,|n,(_,stage)|n.saturating_add(u32::from(*stage)+1));
-        let viable=brain.director.may_expand() || (!obs.is_campaign()
-            && (brain.campaign.preparation().is_some()
-                || brain.income.per_minute().is_some_and(|rate|rate>=1800)
-                || obs.credits()>=5500));
-        if !viable || brain.census.refineries==0 || brain.census.harvesters<2
-            || brain.census.available_fighters()<6 || stock<(if brain.census.yards>=2 {64}else{24})
-        {return false;}
+        let viable=brain.director.may_expand()
+            ||brain.income.per_minute().is_some_and(|rate|rate>=1800)
+            ||obs.credits()>=expansion_price(rules,obs);
+        let home_need=brain.census.base_cell.map_or(0,|cell|
+            super::squads::required_front_points(&brain.census,rules,obs,cell));
+        let home_points=brain.census.units.iter().filter(|u|brain.census.available(u)
+            &&brain.census.base_cell.is_some_and(|cell|cell_distance(u.cell,cell)<=20))
+            .map(|u|u.points.max(0)).fold(0i32,i32::saturating_add);
+        if !viable||brain.census.refineries==0||brain.census.harvesters==0
+            ||home_points<home_need||stock==0{return false;}
     }
     yard_type(rules,obs).is_some()
 }
@@ -992,7 +987,8 @@ fn deploy_second_yard(
                 || brain.tracked.tasks.yard_retry_due(obs.tick(), entity_id))
             && super::orders::issue(brain, out, rules, obs, entity_id, Goal::Deploy)
         {
-            brain.tracked.tasks.yard_requested(obs.tick(), entity_id);
+            brain.tracked.tasks.yard_site(obs.tick(),entity_id,cell,cell);
+            brain.tracked.tasks.yard_requested(obs.tick(),entity_id);
             brain.yard_commit.insert(entity_id, obs.tick());
             brain.maker_journeys.remove(&entity_id);
         }
@@ -1050,14 +1046,21 @@ fn deploy_second_yard(
         ) {
             brain.maker_journeys.insert(entity_id, (target, cell, obs.tick()));
         } else {
-            // A rejected plot stays rejected for a bounded time; otherwise
-            // the next planning tick would immediately reverse to it.
-            brain.blocked_expansion_sites.insert(target,
-                obs.tick().saturating_add(MCV_REJECT_SITE_FRAMES));
-            brain.maker_journeys.remove(&entity_id);
-            brain.expansion_probe = None;
+            // A proposal refusal is not evidence that the plot is bad.
+            // Retain the journey; actual safety or stalled movement expires it.
+            brain.maker_journeys.entry(entity_id).or_insert((target,cell,obs.tick()));
         }
     }
+}
+
+/// Throttle only new expensive plot searches, never an existing native trip
+/// or the first check of a genuinely changed position.
+fn maker_probe_due(probe_after:&mut std::collections::BTreeMap<u64,((u16,u16),u64)>,actor:u64,cell:(u16,u16),now:u64)->bool{
+    if probe_after.get(&actor).is_some_and(|(at,end)|*at==cell&&now<*end){
+        return false;
+    }
+    probe_after.insert(actor,(cell,now.saturating_add(45)));
+    true
 }
 
 /// A long trip remains committed while its actual position changes; only a
@@ -1172,8 +1175,11 @@ pub(super) fn expansion_site(
     let route_safe=|cell:(u16,u16)|maker_position.is_none_or(|(from,zone)|
         obs.can_reach(zone,from,cell) && brain.mining_hostile_sites.values().all(|(at,radius,_)|
             !super::tactics::path_enters_control_box(from,cell,*at,*radius)));
+    let other_plots:Vec<_>=brain.maker_journeys.iter()
+        .filter(|(id,_)|Some(**id)!=maker).map(|(_,journey)|journey.0).collect();
+    let separated=|cell:(u16,u16)|other_plots.iter().all(|at|cell_distance(*at,cell)>4);
     let admits = |cell: (u16, u16)| {
-        if rejected.contains(&cell) || super::orders::hostile_mining_ground(brain,cell)
+        if !separated(cell)||rejected.contains(&cell) || super::orders::hostile_mining_ground(brain,cell)
             || !obs.is_cell_visible(cell.0,cell.1)
             || !risk.settled_site(&brain.census,maker_position.map(|p|p.0),cell,8)
         {return false;}
@@ -1193,7 +1199,7 @@ pub(super) fn expansion_site(
         // of alternating between two newly admissible cells each frame.
         let travelling_to_site = maker.is_some_and(|id|
             obs.destination(id) == Some(site));
-        if !rejected.contains(&site)
+        if separated(site)&&!rejected.contains(&site)
             && !super::orders::hostile_mining_ground(brain,site)
             && (!brain.director.initialized() || brain.expansion_ore.keys().any(|ore|
                 cell_distance(*ore,site)<=EXPAND_ORE_RING

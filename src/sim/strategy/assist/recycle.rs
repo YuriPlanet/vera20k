@@ -62,8 +62,7 @@ pub(super) fn run(brain: &mut AssistBrain, rules: &RuleSet,
                 let distance=squared_distance(actor.cell,neutral.cell);
                 distance <= reach.saturating_mul(reach).min(10 * 10)
                     && !super::tactics::unsafe_post(rules,obs,actor.entity_id,neutral.cell)
-                    && !obs.visible_enemy_entities().any(|enemy|
-                        squared_distance(enemy.cell,neutral.cell) <= 10 * 10)
+                    && obs.nearest_visible_enemy_sq(neutral.cell,10).is_none()
                     && obs.can_control_neutral(rules,actor.entity_id,neutral.entity_id)
             }).min_by_key(|neutral| (squared_distance(actor.cell,neutral.cell), neutral.entity_id));
             if let Some(target)=candidate
@@ -119,8 +118,8 @@ pub(super) fn run(brain: &mut AssistBrain, rules: &RuleSet,
     if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
         actor,TrackedKind::Enter,Some(site.entity_id),Some(site.cell),goal)
     {
-        brain.tracked.tasks.claim(obs.tick(),actor,JobKind::Recycle,
-            Some(site.entity_id),Some(site.cell),from);
+        brain.tracked.tasks.claim_requested(obs.tick(),actor,JobKind::Recycle,
+            Some(site.entity_id),Some(site.cell),from,goal);
         brain.recycle_after=obs.tick().saturating_add(GRIND_RETRY);
         log::info!("auto play: controlled prize {} sent to native grinder {}, refund candidate={}",
             actor,site.entity_id,obs.grinder_refund(rules,actor).unwrap_or(0));

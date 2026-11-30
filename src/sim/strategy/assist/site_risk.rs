@@ -37,28 +37,63 @@ fn potential_ground_reach(rules:&RuleSet,obs:&Observation<'_>,e:&EnemyEntity,vic
 /// its rule-defined armour, never a hidden enemy or an invented future unit.
 pub(super) fn prospective_ground_leg(rules:&RuleSet,obs:&Observation<'_>,
     victim:&ObjectType,visible:&[EnemyEntity],from:Cell,to:Cell)->bool {
-    // V82's actual engineer entry uses a one-cell ordinary mobile
-    // circular margin. The pre-purchase test must not silently reintroduce
-    // the older three-cell square. No actual actor exists yet, so native
-    // present-fire and current legal Capture remain checks on dispatch.
     let mut guns=Vec::new();
     for e in visible {
-        let Some(ty)=obs.object_type(rules,e.type_id) else{continue;};
-        let fixed=ty.category==ObjectCategory::Building;
-        if fixed && !obs.visible_enemy_building_operational(rules,e.entity_id){continue;}
-        let control=if victim.immune_to_psionics {0}else{
-            tactics::mind_control_reach(rules,ty).unwrap_or(0)
-        };
-        if control>0 {guns.push(Envelope{at:e.cell,reach:control.saturating_add(1)});}
-        let reach=reach_against(rules,obs,e,victim);
-        if reach<=0 {continue;}
-        if victim.engineer && !fixed {
-            if safety::crosses_mobile_range(from,to,e.cell,reach.saturating_add(1)) {
-                return false;
-            }
-        } else {guns.push(Envelope{at:e.cell,reach:reach.saturating_add(1)});}
+        let (control,fire,mobile)=prospective_envelopes(rules,obs,victim,e);
+        guns.extend(control);
+        if let Some(g)=fire {
+            if mobile {
+                if safety::crosses_mobile_range(from,to,g.at,g.reach){return false;}
+            }else{guns.push(g);}
+        }
     }
     safety::safe_leg(&guns,from,to,false)
+}
+
+/// Read the same two envelopes for one observed enemy, keeping the
+/// special engineer/mobile circular rule distinct from square coverage.
+fn prospective_envelopes(rules:&RuleSet,obs:&Observation<'_>,victim:&ObjectType,
+    e:&EnemyEntity)->(Option<Envelope>,Option<Envelope>,bool) {
+    let Some(ty)=obs.object_type(rules,e.type_id)else{return (None,None,false);};
+    let fixed=ty.category==ObjectCategory::Building;
+    if fixed&&!obs.visible_enemy_building_operational(rules,e.entity_id){
+        return (None,None,false);
+    }
+    let control=if victim.immune_to_psionics{0}else{
+        tactics::mind_control_reach(rules,ty).unwrap_or(0)
+    };
+    let reach=reach_against(rules,obs,e,victim);
+    ((control>0).then_some(Envelope{at:e.cell,reach:control.saturating_add(1)}),
+     (reach>0).then_some(Envelope{at:e.cell,reach:reach.saturating_add(1)}),
+     victim.engineer&&!fixed)
+}
+
+/// A read-only snapshot for ONE prospective type and ONE visible slice.
+/// No live actor, hidden enemy, or native order admission is inferred here.
+#[derive(Default)]
+pub(super) struct ProspectiveLegs {
+    guns:Vec<Envelope>,
+    mobile:Vec<Envelope>,
+}
+
+impl ProspectiveLegs {
+    pub(super) fn read(rules:&RuleSet,obs:&Observation<'_>,
+        victim:&ObjectType,visible:&[EnemyEntity])->Self {
+        let mut result=Self::default();
+        for e in visible {
+            let (control,fire,mobile)=prospective_envelopes(rules,obs,victim,e);
+            result.guns.extend(control);
+            if let Some(g)=fire {
+                if mobile{result.mobile.push(g);}else{result.guns.push(g);}
+            }
+        }
+        result
+    }
+
+    pub(super) fn safe(&self,from:Cell,to:Cell)->bool {
+        !self.mobile.iter().any(|g|safety::crosses_mobile_range(from,to,g.at,g.reach))
+            &&safety::safe_leg(&self.guns,from,to,false)
+    }
 }
 
 /// Prefer a clearly open specialist corridor to a nominally legal one
@@ -186,7 +221,9 @@ pub(super) fn fixed_capture_blockers(rules:&RuleSet,obs:&Observation<'_>,target:
     let margin=i32::from(w.max(h)).clamp(1,8).saturating_add(2);
     // For an enemy military asset already under blackout, retain the older
     // opportunity policy; public/neutral prizes must survive future power.
-    let prospective=super::orders::strategic_public_asset(victim) || !obs.is_hostile(target);
+    let prospective=super::orders::strategic_public_asset(victim) || !obs.is_hostile(target)
+        || victim.construction_yard || victim.build_const_eligible()
+        || victim.factory_type().is_some();
     visible.iter().copied().filter(|e|e.entity_id!=target
         && obs.object_type(rules,e.type_id).is_some_and(|ty|ty.category==ObjectCategory::Building)
         && (prospective || obs.visible_enemy_building_operational(rules,e.entity_id))
@@ -287,7 +324,10 @@ pub(super) fn review_makers(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observati
         // Cancel an actively dangerous native destination without waiting for
         // the diagnostic cooldown. No forced deploy, teleport or queue edit.
         let replacement=best.map(|(_,_,_,cell)|Goal::Move {cell}).or_else(||native_bad.then_some(Goal::Stop));
-        if let Some(goal)=replacement {out.orders.insert(0,Order {actor:id,goal});}
+        if let Some(goal)=replacement {
+            out.allow_disengagement(id,goal);
+            out.orders.insert(0,Order{actor:id,goal});
+        }
     }
 }
 
@@ -379,4 +419,19 @@ mod tests {
         assert!(brain.blocked_expansion_sites.contains_key(&site));
         assert!(out.orders.iter().any(|o|o.actor==maker && o.goal==Goal::Stop));
     }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn u14_shared_geometry_keeps_mobile_circle_and_fixed_square_separate() {
+    let g=Envelope{at:(20,20),reach:4};
+    let mobile=ProspectiveLegs{guns:vec![],mobile:vec![g]};
+    let fixed=ProspectiveLegs{guns:vec![g],mobile:vec![]};
+    // Diagonal corner: inside the square but outside the radius.
+    assert!(mobile.safe((24,24),(24,24)));
+    assert!(!fixed.safe((24,24),(24,24)));
+    assert!(!mobile.safe((10,20),(30,20)));
+    assert!(!fixed.safe((10,20),(30,20)));
+    assert!(mobile.safe((10,25),(30,25)));
+    assert!(fixed.safe((10,25),(30,25)));
 }

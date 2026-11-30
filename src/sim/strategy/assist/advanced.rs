@@ -4,6 +4,7 @@
 //! combat, passenger-weapon selection and unit deployment own the mechanics.
 //! This module decides *when* to ask, never writes game state directly.
 
+use std::collections::{BTreeMap,BTreeSet};
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::control::brain::Outbox;
@@ -192,6 +193,8 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
         if !(defenders.contains(&defender.entity_id) || local_reserve
             || emergency_loan || air_emergency || critical_emergency || local_contact)
             || !defender.controllable()
+            ||super::super_ops::owns_strike_actor(brain,defender.entity_id)
+            ||brain.asset_guards.contains_key(&defender.entity_id)
             || brain.cover_detail.values().any(|(id,_,_)|*id==defender.entity_id)
             || brain.mine_clearance.get(&defender.entity_id).is_some_and(|(_,end)|obs.tick()<*end)
             || defender.in_service() || !defender.traits.combat
@@ -273,6 +276,32 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
 const LIBERATION_WINDOW:u64=210;
 const LIBERATION_RETRY:u64=450;
 
+/// Bounded work per review, not a permanent cap on eligible controllers.
+/// Both rescue and prevention contacts rotate through their priority group.
+fn controller_review_batch(targets:&mut [(bool,i32,u64)],round:u64)->Vec<(bool,i32,u64)> {
+    let split=targets.iter().take_while(|(ordinary,_,_)|!*ordinary).count();
+    let (rescue,other)=targets.split_at_mut(split);
+    let rescue_quota=if other.is_empty(){12}else{8};
+    let n=rescue.len().min(rescue_quota);
+    let m=other.len().min(12-n);
+    let n=n+(12-n-m).min(rescue.len()-n);
+    let rescue_len=rescue.len();
+    let other_len=other.len();
+    if rescue_len>0 {rescue.rotate_left((round as usize).wrapping_mul(n)%rescue_len);}
+    if other_len>0 {other.rotate_left((round as usize).wrapping_mul(m)%other_len);}
+    rescue.iter().take(n).chain(other.iter().take(m)).copied().collect()
+}
+
+/// Planning credit only, never evidence of a successful hit or rescue.
+/// Approaching guns are reservations, not actual available fire.
+fn response_credit(fire:crate::rules::combat_capability::FireEstimate,
+    horizon:u64,ready:bool)->u64
+{
+    if fire.uncertain {return 0;}
+    let credit=fire.output90_milli.saturating_mul(horizon)/90;
+    if ready {credit}else{0}
+}
+
 fn open_liberation_window(windows:&mut std::collections::BTreeMap<u64,(u64,u64)>,
     victim:u64,controller:u64,now:u64) {
     windows.entry(victim).or_insert((controller,now.saturating_add(LIBERATION_WINDOW)));
@@ -288,8 +317,10 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
     let pairs:Vec<_>=visible.iter().filter_map(|victim|
         obs.visible_liberation_target(victim.entity_id).map(|controller|(victim.entity_id,controller)))
         .collect();
+    let pair_set:std::collections::BTreeSet<_>=pairs.iter().copied().collect();
+    let controllers:std::collections::BTreeSet<_>=pairs.iter().map(|(_,id)|*id).collect();
     let expired:Vec<_>=brain.liberation_window.iter().filter(|(victim,(controller,end))|
-        now>=*end || !pairs.contains(&(**victim,*controller)))
+        now>=*end||!pair_set.contains(&(**victim,*controller)))
         .map(|(id,_)|*id).collect();
     for victim in expired {
         brain.liberation_window.remove(&victim);
@@ -309,54 +340,68 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
     // A controller must be answered before it acquires the first victim.
     // Keep existing rescues first, then only controllers threatening a
     // currently present ground force. Share the original four-order budget.
+    let vulnerable=std::cell::OnceCell::new();
     let mut targets:Vec<(bool,i32,u64)>=visible.iter().filter_map(|e|{
-        let rescue=pairs.iter().any(|(_,controller)|*controller==e.entity_id);
+        let rescue=controllers.contains(&e.entity_id);
         let reach=super::tactics::actor_control_reach(rules,obs,e.entity_id)?;
-        let near=brain.census.units.iter().filter(|u|brain.census.available(u)
-            && super::census::ground_combatant(rules,obs,u)
-            && !super::tactics::psychic_immune(rules,obs,u.entity_id))
-            .map(|u|cell_distance(u.cell,e.cell)).min();
-        (rescue || near.is_some_and(|d|d<=reach.saturating_add(12)))
+        if obs.object_type(rules,e.type_id).is_some_and(|ty|ty.category==ObjectCategory::Building)
+            &&!obs.visible_enemy_building_operational(rules,e.entity_id){return None;}
+        let leased=brain.tracked.tasks.pending_at(super::tasks::JobKind::Counter,e.entity_id)>0;
+        let near=vulnerable.get_or_init(||brain.census.units.iter()
+            .filter(|u|u.controllable()&&!u.in_service()
+                &&(super::census::ground_combatant(rules,obs,u)
+                    ||super::naval::sea_unit(brain,rules,obs,u))
+                &&!super::tactics::psychic_immune(rules,obs,u.entity_id))
+            .map(|u|u.cell).collect::<Vec<_>>())
+            .iter().map(|cell|cell_distance(*cell,e.cell)).min();
+        (rescue||leased||near.is_some_and(|d|d<=reach.saturating_add(12)))
             .then_some((!rescue,near.unwrap_or(i32::MAX),e.entity_id))
     }).collect();
     targets.sort_unstable();
     if targets.is_empty(){return;}
+    let targets=controller_review_batch(&mut targets,now/15);
     let mut used=std::collections::BTreeSet::new();
     let mut issued=0;
-    for (_,_,target) in targets.into_iter().take(12) {
-        if issued>=4{break;}
+    for (_,_,target) in targets {
         let Some(enemy)=visible.iter().find(|e|e.entity_id==target) else {continue;};
         let Some(ty)=obs.object_type(rules,enemy.type_id) else {continue;};
         if obs.visible_enemy_invulnerable(target){continue;}
         let victims:Vec<_>=pairs.iter().filter_map(|(victim,controller)|
             (*controller==target).then_some(*victim)).collect();
-        if let Some(until)=super::advance::committed_controller_until(brain,now,target) {
-            // The same committed column is already responding. Do not
-            // feed a second, unrelated rescue detachment into its contact.
-            for victim in victims {
-                brain.liberation_window.entry(victim)
-                    .or_insert((target,until.min(now.saturating_add(LIBERATION_WINDOW))));
-            }
-            continue;
-        }
-        if !victims.is_empty() && victims.iter().all(|victim|brain.liberation_retry.contains_key(victim)){continue;}
+        // Existing assault reservations are not evidence of enough
+        // actual counter-fire. Respect their members, but fill the gap.
+        // Victim-protection cooldown prevents indefinite immunity from
+        // our own target selector, not attacks on the visible controller.
         let mut candidates=Vec::new();
-        for u in brain.census.units.iter().filter(|u|brain.census.available(u)
-            && u.health_permille>=700 && !u.traits.irreplaceable
+        for u in brain.census.units.iter().filter(|u|
+            (brain.census.available(u)||brain.tracked.tasks.get(u.entity_id).is_some_and(|j|
+                j.kind==super::tasks::JobKind::Counter&&j.target==Some(target)))
+            && u.controllable()&&!u.in_service()
+            && !obs.own_repair_service(rules,u.entity_id)
+            && !brain.safety.reserved(rules,obs,u)
+            && (u.health_permille>=700 || (u.health_permille>=450
+                && obs.engage(rules,u.entity_id,target)==Engage::Ready))
+            && !u.traits.irreplaceable
             && (!u.traits.scout || (super::tactics::psychic_immune(rules,obs,u.entity_id)
                 && cell_distance(u.cell,enemy.cell)<=6
                 && obs.destination(u.entity_id).is_none()))
             && !used.contains(&u.entity_id)
             && !brain.tracked.held(now,u.entity_id)
-            && brain.tracked.tasks.get(u.entity_id).is_none()
+            && brain.tracked.tasks.get(u.entity_id).is_none_or(|j|
+                j.kind==super::tasks::JobKind::Counter&&j.target==Some(target))
+            && brain.specialist_risk_after.get(&(u.entity_id,target)).is_none_or(|end|now>=*end)
             && !brain.cover_detail.values().any(|(id,_,_)|*id==u.entity_id)
             && !brain.joint_ops.reserves(u.entity_id)
             && !brain.census.factory_handoffs.contains_key(&u.entity_id)
             && !super::advance::siege_member(brain,now,u.entity_id)
             && !brain.mine_clearance.contains_key(&u.entity_id)
             && !obs.out_of_ammo(u.entity_id)
-            && cell_distance(u.cell,enemy.cell)<=24
-            && obs.can_hurt(rules,u.entity_id,target)
+            && (cell_distance(u.cell,enemy.cell)<=24
+                || obs.engage(rules,u.entity_id,target)==Engage::Ready)
+            && (!super::advance::ordinary::committed_elsewhere(brain,u.entity_id,enemy.cell)
+                || obs.attack_target(target)==Some(u.entity_id)
+                || obs.engage(rules,u.entity_id,target)==Engage::Ready)
+            && obs.can_contribute_attack(rules,u.entity_id,target)
             && super::orders::admits(rules,obs,u.entity_id,&Goal::Attack{target})) {
             let id=u.entity_id;
             let Some(ours)=obs.object_type(rules,u.type_id) else {continue;};
@@ -367,7 +412,11 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
             let enemy_range=super::tactics::actual_threat_reach(rules,obs,target,id);
             let ready=obs.engage(rules,id,target)==Engage::Ready;
             // Do not feed another victim to the same controller.
-            if !immune && !airborne && psychic>0 && cell_distance(u.cell,enemy.cell)<=psychic+1 {continue;}
+            if !immune&&!airborne&&psychic>0&&cell_distance(u.cell,enemy.cell)<=psychic+1 {continue;}
+            // Never claim a non-damaging controller/parasite as a direct
+            // rescue gun merely because its native weapon can engage.
+            let fire=obs.fire_estimate(rules,id,target);
+            if fire.uncertain||fire.output90_milli==0{continue;}
             if obs.attack_target(id).is_some_and(|old|old!=target && !victims.contains(&old)
                 && obs.engage(rules,id,old)==Engage::Ready
                 && obs.attack_target(old)==Some(id)) {continue;}
@@ -379,7 +428,11 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
             }
             let guns=super::safety::envelopes(rules,obs,id,&visible,true);
             if ready {
-                if !super::safety::firing_here(rules,obs,u,target) {continue;}
+                if !super::safety::firing_here(rules,obs,u,target)
+                    && !super::tactics::favourable_ready_trade(rules,obs,id,target,u.cell,
+                        brain.census.units.iter().filter(|v|v.controllable()&&!v.in_service()
+                            &&v.traits.combat&&cell_distance(v.cell,u.cell)<=12).map(|v|v.entity_id))
+                    {continue;}
                 candidates.push((!ready,cell_distance(u.cell,enemy.cell),id,u.cell,Goal::Attack{target}));
                 continue;
             }
@@ -391,15 +444,23 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
                 candidates.push((true,cell_distance(u.cell,enemy.cell),id,enemy.cell,Goal::Attack{target}));
                 continue;
             }
-            if obs.is_deployed(id) || u.traits.aircraft || range<=enemy_range.max(if immune{0}else{psychic})+2 {
+            if obs.is_deployed(id)||u.traits.aircraft||range<=enemy_range.max(if immune{0}else{psychic})+1 {
                 continue;
             }
             // Select an actual walkable firing position, not a Move into
             // the controller's cell. Recheck safety and range every sample.
             let r=(range-1).clamp(2,24);
-            let mut post=None;
+            let mut post=brain.tracked.tasks.get(id).filter(|j|
+                j.kind==super::tasks::JobKind::Counter&&j.target==Some(target))
+                .and_then(|j|j.cell).filter(|cell|
+                    cell_distance(*cell,enemy.cell)<=r
+                    &&(immune||cell_distance(*cell,enemy.cell)>psychic+1)
+                    &&super::orders::reachable(rules,obs,id,*cell)
+                    &&super::safety::safe_leg(&guns,u.cell,*cell,false))
+                .map(|cell|(cell_distance(u.cell,cell),cell));
             for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),
                 (r*2/3,r*2/3),(-r*2/3,r*2/3),(r*2/3,-r*2/3),(-r*2/3,-r*2/3)] {
+                if post.is_some_and(|(_,cell)|obs.destination(id)==Some(cell)){break;}
                 let (Ok(x),Ok(y))=(u16::try_from(i32::from(enemy.cell.0)+dx),
                     u16::try_from(i32::from(enemy.cell.1)+dy)) else {continue;};
                 let cell=(x,y);
@@ -414,25 +475,63 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
                 candidates.push((true,distance,id,cell,Goal::Move{cell}));
             }
         }
-        candidates.sort_by_key(|(approach,distance,id,_,_)|(*approach,*distance,*id));
+        // The nearest hull is not necessarily the best counter. Prefer
+        // real ready fire and preserve an already working responder.
+        candidates.sort_by_cached_key(|(approach,distance,id,_,goal)|(
+            *approach,
+            !brain.tracked.tasks.get(*id).is_some_and(|j|
+                j.kind==super::tasks::JobKind::Counter&&j.target==Some(target)),
+            !matches!(goal,Goal::Attack{target:t} if obs.attack_target(*id)==Some(*t)),
+            !super::tactics::psychic_immune(rules,obs,*id),
+            super::tactics::shots_to_finish(rules,obs,*id,target),
+            *distance,*id));
+        let required=obs.health(target).unwrap_or(1).max(1) as u64*1000;
+        let horizon=super::advance::controller_response_horizon(rules,obs,target);
+        let mut credited=0u64;
+        let mut approaching=0u64;
         let mut attempted=false;
-        for (_,_,actor,cell,goal) in candidates.into_iter().take(2) {
-            if issued>=4{break;}
+        for (_,_,actor,cell,goal) in candidates {
+            let existing=brain.tracked.tasks.get(actor).is_some_and(|j|
+                j.kind==super::tasks::JobKind::Counter&&j.target==Some(target));
+            let ready=obs.engage(rules,actor,target)==Engage::Ready;
+            if !existing&&(credited>=required||(!ready&&approaching>=required)){continue;}
+            let from=brain.census.unit(actor).map_or(cell,|u|u.cell);
             let ready_native=matches!(goal,Goal::Attack{target:t} if obs.attack_target(actor)==Some(t));
             let moving_native=matches!(goal,Goal::Move{cell:c} if obs.destination(actor)==Some(c));
-            let requested=if ordered_this_frame(out,actor){false}
+            let requested=if ordered_this_frame(out,actor)
+                ||!super::mission::counter_ready(brain,obs,actor,from){false}
                 else if ready_native || moving_native {true}
+                else if issued>=4 {false}
                 else {
                     let kind=if matches!(goal,Goal::Attack{..}){TrackedKind::Engage}else{TrackedKind::Move};
-                    issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
-                        actor,kind,matches!(goal,Goal::Attack{..}).then_some(target),Some(cell),goal)
+                    brain.tracked.tasks.begin_request(now,actor,goal);
+                    if existing&&matches!(goal,Goal::Move{..}){
+                        brain.tracked.tasks.counter_post(actor,target,cell,from);
+                    }
+                    let accepted=issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+                        actor,kind,matches!(goal,Goal::Attack{..}).then_some(target),Some(cell),goal);
+                    if !accepted{brain.tracked.tasks.settle_request(now,actor,goal,false);}
+                    accepted
                 };
             if requested {
                 if victims.is_empty() && !ready_native && !moving_native && now%150==0 {
                     log::info!("auto play: v85_control_response tick={now} actor={actor} controller={target} goal={goal:?}");
                 }
-                attempted=true;used.insert(actor);issued+=1;
-                log::debug!("auto play: v62_liberation_attempt tick={now} actor={actor} controller={target} goal={goal:?}");
+                attempted=true;used.insert(actor);
+                if !ready_native && !moving_native {issued+=1;}
+                brain.tracked.tasks.counter_claim(now,actor,target,cell,from,obs.health(target));
+                let fire=obs.fire_estimate(rules,actor,target);
+                if ready&&ready_native {
+                    credited=credited.saturating_add(response_credit(fire,horizon,true));
+                }else{
+                    approaching=approaching.saturating_add(response_credit(fire,horizon,true));
+                }
+                if !existing {
+                    log::info!("auto play: stable_u15_counter_claim tick={now} actor={actor} controller={target} ready={ready_native}");
+                }
+                if !ready_native && !moving_native {
+                    log::debug!("auto play: stable_u8_control_response tick={now} actor={actor} controller={target} goal={goal:?} credited={credited} required={required}");
+                }
             }
         }
         if attempted {
@@ -542,8 +641,7 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
     let mut contacts:std::collections::BTreeMap<u64,((u16,u16),bool)>=
         brain.mine_incidents.iter().map(|(id,(cell,_))|(*id,(*cell,false))).collect();
     if !brain.director.under_attack_now()
-        && !brain.director.recovering_under_fire() && !brain.mobilization.active()
-        && !brain.campaign.economy_resting() && !brain.census.refinery_cells.is_empty()
+        && !brain.director.recovering_under_fire() && !brain.mobilization.active() && !brain.census.refinery_cells.is_empty()
     {
         for e in &visible {
             if contacts.contains_key(&e.entity_id) {continue;}
@@ -683,7 +781,7 @@ pub(super) fn clear_mine_raids(brain:&mut AssistBrain,rules:&RuleSet,
             if issued>=4 {break;}
             let id=u.entity_id;
             let ready=obs.engage(rules,id,target)==Engage::Ready;
-            let loses=super::tactics::unfavourable_vehicle_duel(rules,obs,id,target);
+            let loses=super::tactics::unfavourable_direct_trade(rules,obs,id,target);
             if (regional && !supported) || (!supported && (!ready || loses))
                 || (obs.own_elite(id) && !ready && !supported) {continue;}
             let home_loan=defenders.contains(&id) && home.is_some_and(|h|cell_distance(h,u.cell)<=18)
@@ -745,8 +843,7 @@ pub(super) fn station_home_reserve(
             let cell = (x,y);
             (obs.is_cell_in_playfield(x,y) && obs.is_ground_walkable(x,y)
                 && obs.can_reach(ty.movement_zone, unit.cell, cell)
-                && !obs.visible_enemy_entities().any(|enemy|
-                    squared_distance(enemy.cell, cell) <= 8*8))
+                && obs.nearest_visible_enemy_sq(cell,8).is_none())
                 .then_some(cell)
         }).min_by_key(|cell| squared_distance(unit.cell,*cell));
         let Some(post) = post else { continue; };
@@ -809,8 +906,7 @@ pub(super) fn secure_outpost(
         let cell = (x,y);
         (obs.is_cell_in_playfield(x,y) && obs.is_ground_walkable(x,y)
             && (!obs.has_zone_grid() || obs.can_reach(ty.movement_zone, unit.cell, cell))
-            && !obs.visible_enemy_entities().any(|enemy|
-                squared_distance(enemy.cell,cell) <= 10*10)).then_some(cell)
+            && obs.nearest_visible_enemy_sq(cell,10).is_none()).then_some(cell)
     }).next();
     let Some(post) = post else { return; };
     if issue_tracked(&mut brain.tracked, brain.trace, out, rules, obs,
@@ -825,17 +921,49 @@ pub(super) fn secure_outpost(
 /// it. Assign a *bounded*, persistent escort out of the reserve instead of
 /// repeatedly raiding the enemy base for a prize we cannot hold.
 /// GuardAt is an ordinary player order; the native world owns combat.
-fn asset_guard_capacity(defenders:usize,assets:usize)->usize {
-    defenders.saturating_sub(3).min(8).min(assets.saturating_mul(2))
+/// Guard demand is shared by the joint clearance handoff and the ordinary
+/// captured-asset owner. One quiet screen is enough; actual local pressure
+/// requests additional useful strength. This is an allocation estimate.
+fn guard_demand(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,cell:(u16,u16))->i32 {
+    super::squads::required_front_points(&brain.census,rules,obs,cell)
 }
 
-#[cfg(all(test, tests_sim_p_s))]
-#[test]
-fn v65_asset_guards_never_consume_the_last_three_defenders() {
-    assert_eq!(asset_guard_capacity(3,10),0);
-    assert_eq!(asset_guard_capacity(7,10),4);
-    assert_eq!(asset_guard_capacity(20,10),8);
-    assert_eq!(asset_guard_capacity(20,1),2);
+pub(super) fn adopt_capture_screen(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    asset:u64,cell:(u16,u16),actors:impl Iterator<Item=u64>) {
+    if !obs.owns_object(asset){return;}
+    let now=obs.tick();
+    let required=guard_demand(brain,rules,obs,cell);
+    if required<=0&&!obs.entity_type(rules,asset).is_some_and(|ty|
+        ty.construction_yard||ty.factory_type().is_some()||super::orders::strategic_public_asset(ty)){
+        return;
+    }
+    let mut points=brain.asset_guards.iter().filter(|(_,id)|**id==asset)
+        .filter_map(|(actor,_)|brain.census.unit(*actor))
+        .map(|u|u.points).fold(0i32,i32::saturating_add);
+    let mut candidates:Vec<_>=actors.filter_map(|id|brain.census.unit(id).copied())
+        .filter(|u|u.controllable()&&!u.in_service()&&u.health_permille>=450
+            &&!u.traits.aircraft&&u.points>0
+            &&super::advance::cell_distance(u.cell,cell)<=10
+            &&brain.tracked.tasks.get(u.entity_id).is_none()
+            &&!brain.asset_guards.contains_key(&u.entity_id)
+            &&!brain.outpost_guards.contains_key(&u.entity_id))
+        .collect();
+    candidates.sort_by_key(|u|(super::advance::cell_distance(u.cell,cell),
+        std::cmp::Reverse(u.points),u.entity_id));
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    for u in candidates {
+        if points>0&&points>=required{break;}
+        if !super::safety::safe_leg(&super::safety::envelopes(rules,obs,u.entity_id,&visible,true),
+            u.cell,u.cell,false){continue;}
+        brain.asset_guards.insert(u.entity_id,asset);
+        brain.asset_guard_posts.insert(u.entity_id,(u.cell,u.cell,now));
+        // joint_ops runs after the last readiness refresh. Publish the
+        // real handoff now, before ordinary::observe runs in this frame.
+        brain.census.exclusive.insert(u.entity_id);
+        brain.census.unavailable.insert(u.entity_id);
+        points=points.saturating_add(u.points);
+        log::info!("auto play: stable_u15_asset_handoff tick={now} actor={} asset={asset} points={points} required={required}",u.entity_id);
+    }
 }
 
 pub(super) fn secure_captured_assets(
@@ -849,36 +977,101 @@ pub(super) fn secure_captured_assets(
     // Every actually held public asset is worth considering, including a
     // recaptured oil rig after a save/load. Do not depend on a receipt list.
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
-    let mut assets:Vec<_>=obs.own_entities().filter_map(|building|{
-        let ty=obs.object_type(rules,building.type_id)?;
-        if ty.category!=ObjectCategory::Building
-            || !(super::orders::strategic_public_asset(ty)
-                || (brain.captured_assets.contains_key(&building.entity_id) && guarded_prize(rules,ty)))
-        {return None;}
-        let cell=building.cell;
-        let threatened=visible.iter().any(|e|super::advance::cell_distance(cell,e.cell)<=18
-            && obs.object_type(rules,e.type_id).is_some_and(|t|
-                t.engineer || (t.category!=ObjectCategory::Building
-                    && super::orders::is_combat_unit(rules,t))));
-        let remote=brain.census.base_cell.is_some_and(|home|super::advance::cell_distance(home,cell)>12);
-        let priority=if ty.produce_cash_amount>0 {
-            4+(i64::from(ty.produce_cash_amount)*900/i64::from(ty.produce_cash_delay.max(1)))
-                .clamp(0,4000) as i32/1000
-        }else if ty.hospital || ty.unit_repair {3}
-        else if high_value_prize(rules,ty){4}else{2};
-        (remote || threatened).then_some((building.entity_id,cell,threatened,priority))
+    let mut attackers=BTreeMap::<u64,Vec<crate::sim::control::observation::EnemyEntity>>::new();
+    for e in &visible{
+        if let Some(id)=obs.attack_target(e.entity_id){attackers.entry(id).or_default().push(*e);}
+    }
+    let attacked:BTreeSet<_>=attackers.keys().copied().collect();
+    let mut buildings:BTreeMap<u64,(crate::sim::intern::InternedId,(u16,u16))>=obs.own_entities()
+        .filter_map(|e|{
+            let ty=obs.object_type(rules,e.type_id)?;
+            (ty.category==ObjectCategory::Building
+                &&(super::orders::strategic_public_asset(ty)
+                    ||(brain.captured_assets.contains_key(&e.entity_id)&&guarded_prize(rules,ty))
+                    ||((attacked.contains(&e.entity_id)||brain.asset_guard_alerts.contains_key(&e.entity_id))
+                        &&ty.tech_level<0&&ty.unsellable
+                        &&!ty.wall&&!ty.bridge_repair_hut)))
+                .then_some((e.entity_id,(e.type_id,e.cell)))
+        }).collect();
+    for e in obs.visible_map_structures().filter(|e|!obs.is_hostile(e.entity_id)
+        &&!obs.owns_object(e.entity_id)){
+        let Some(ty)=obs.object_type(rules,e.type_id)else{continue;};
+        let landmark=ty.tech_level<0&&ty.unsellable&&!ty.wall&&!ty.bridge_repair_hut
+            &&!ty.is_base_defense&&!ty.can_be_occupied;
+        if (attacked.contains(&e.entity_id)||brain.asset_guard_alerts.contains_key(&e.entity_id))
+            &&(super::orders::strategic_public_asset(ty)||landmark){
+            buildings.insert(e.entity_id,(e.type_id,e.cell));
+        }
+    }
+    let mut assets=Vec::new();
+    let mut alerts=BTreeMap::new();
+    for (id,(type_id,cell)) in buildings{
+        let Some(ty)=obs.object_type(rules,type_id)else{continue;};
+        let hp=obs.health(id).unwrap_or(0); // own or presently observed above
+        if hp<=0{continue;}
+        let directly_attacked=attacked.contains(&id);
+        let threatened=directly_attacked||obs.visible_enemies_in_box(cell,18).iter().any(|e|
+            obs.object_type(rules,e.type_id).is_some_and(|t|
+                    t.engineer||(t.category!=ObjectCategory::Building
+                        &&super::orders::is_combat_unit(rules,t))));
+        let old=brain.asset_guard_alerts.get(&id).copied();
+        let hit=old.is_some_and(|(old_hp,_,_,_)|hp<old_hp);
+        let recent=old.is_some_and(|(_,need,at,_)|need>0&&now.saturating_sub(at)<450);
+        let alarm=threatened||hit||recent;
+        let distant=attackers.get(&id).into_iter().flatten().filter(|e|
+            super::advance::cell_distance(cell,e.cell)>super::squads::PUSH_MEET_CELLS)
+            .filter_map(|e|obs.object_type(rules,e.type_id))
+            .map(|ty|super::census::fight_points(ty,1000)).fold(0i32,i32::saturating_add);
+        let demand=if threatened||hit{
+            guard_demand(brain,rules,obs,cell).saturating_add(distant).max(1)
+                .max(if recent{old.map_or(0,|(_,n,_,_)|n)}else{0})
+        }else if recent{old.map_or(0,|(_,n,_,_)|n)}else{0};
+        let at=if threatened||hit{now}else{old.map_or(now,|(_,_,t,_)|t)};
+        alerts.insert(id,(hp,demand,at,cell));
+        let remote=brain.census.base_cell.is_none_or(|home|super::advance::cell_distance(home,cell)>12);
+        let priority=if directly_attacked||hit{8}
+            else if ty.produce_cash_amount>0{
+                4+(i64::from(ty.produce_cash_amount)*900/i64::from(ty.produce_cash_delay.max(1)))
+                    .clamp(0,4000) as i32/1000
+            }else if ty.hospital||ty.unit_repair{3}
+            else if high_value_prize(rules,ty){4}else{2};
+        if remote||alarm{assets.push((id,cell,alarm,priority));}
+    }
+    // A non-own site in fog is a remembered location only. Keep a
+    // live guard's job while re-observing it; never query hidden HP/owner.
+    let guarded:BTreeSet<_>=brain.asset_guards.values().copied().collect();
+    for (&id,&record) in &brain.asset_guard_alerts{
+        let (_,need,at,cell)=record;
+        if !alerts.contains_key(&id)&&!obs.is_cell_visible(cell.0,cell.1)
+            &&(guarded.contains(&id)||need>0&&now.saturating_sub(at)<450){
+            alerts.insert(id,record);
+            assets.push((id,cell,need>0&&now.saturating_sub(at)<450,2));
+        }
+    }
+    brain.asset_guard_alerts=alerts;
+    // Index each asset's relevant contacts once. Direct attackers may be
+    // farther away than the local guard ring (e.g. artillery).
+    let threats:BTreeMap<_,Vec<_>>=assets.iter().map(|(id,cell,_,_)|{
+        let mut contacts=obs.visible_enemies_in_box(*cell,18);
+        contacts.retain(|e|obs.object_type(rules,e.type_id).is_some_and(|ty|
+            ty.engineer||super::orders::is_combat_unit(rules,ty)));
+        contacts.extend(attackers.get(id).into_iter().flatten().copied());
+        contacts.sort_unstable_by_key(|e|e.entity_id);
+        contacts.dedup_by_key(|e|e.entity_id);
+        (*id,contacts)
     }).collect();
     assets.sort_by_key(|(id,_,threatened,value)|(!*threatened,std::cmp::Reverse(*value),*id));
     let live=&brain.census.units;
     let emergency=brain.director.under_attack_now() || brain.director.recovering_income()
         || brain.director.recovering_under_fire();
-    brain.asset_guards.retain(|guard,asset|!emergency && assets.iter().any(|(id,_,_,_)|id==asset)
-        && reserves.contains(guard) && live.iter().any(|u|u.entity_id==*guard
-            && u.controllable() && !u.in_service() && u.health_permille>=600));
+    brain.asset_guards.retain(|guard,asset|assets.iter().any(|(id,_,_,_)|id==asset)
+        &&brain.census.unit(*guard).is_some_and(|u|u.controllable()&&!u.in_service()
+            &&u.health_permille>=450&&!brain.safety.reserved(rules,obs,u)
+            &&brain.tracked.tasks.get(*guard).is_none()));
+    // A home alarm elsewhere does not invalidate the already-held local
+    // guard owner. Native service / player control still release it.
     brain.asset_guard_posts.retain(|id,_|brain.asset_guards.contains_key(id));
-    brain.asset_guard_retry.retain(|_,end|now<*end);
-    if emergency || reserves.len()<3 {return;}
-    let capacity=asset_guard_capacity(reserves.len(),assets.len());
+
     let assigned:Vec<_>=brain.asset_guards.iter().map(|(actor,asset)|(*actor,*asset)).collect();
     for (actor,asset) in assigned {
         let Some(u)=live.iter().find(|u|u.entity_id==actor) else {continue;};
@@ -886,38 +1079,134 @@ pub(super) fn secure_captured_assets(
             else {brain.asset_guards.remove(&actor);continue;};
         let guns=super::safety::envelopes(rules,obs,actor,&visible,true);
         let near=squared_distance(post,u.cell)<=4*4;
-        let fighting=obs.attack_target(actor).is_some_and(|target|
-            obs.engage(rules,actor,target)==crate::sim::control::observation::Engage::Ready);
+        let contacts=threats.get(&asset).map(Vec::as_slice).unwrap_or(&[]);
+        let attack_safe=|e:&crate::sim::control::observation::EnemyEntity|{
+            let target=e.entity_id;
+            if !obs.can_hurt(rules,actor,target)||obs.visible_enemy_invulnerable(target)
+                ||obs.out_of_ammo(actor)
+                ||super::orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+                ||!super::orders::admits(rules,obs,actor,&Goal::Attack{target}){return false;}
+            if obs.engage(rules,actor,target)==crate::sim::control::observation::Engage::Ready{
+                return super::safety::firing_here(rules,obs,u,target)
+                    ||super::safety::safe_attack_leg(rules,obs,u,u.cell,&visible);
+            }
+            let firing=super::safety::approach_post(u.cell,e.cell,
+                super::tactics::effective_reach_against(rules,obs,actor,target));
+            super::orders::reachable(rules,obs,actor,firing)
+                &&super::safety::safe_attack_leg(rules,obs,u,firing,&visible)
+        };
+        let current=obs.attack_target(actor).and_then(|id|
+            contacts.iter().find(|e|e.entity_id==id)).filter(|e|attack_safe(e));
+        let fighting=current.is_some_and(|e|
+            obs.engage(rules,actor,e.entity_id)==crate::sim::control::observation::Engage::Ready);
+        // An accepted local pursuit is working before it can fire. Keep it
+        // while its distance improves; a stale pointer alone gives no credit.
+        let pursuit=current.is_some_and(|e|
+            super::advance::cell_distance(u.cell,e.cell)<super::advance::cell_distance(last,e.cell)
+            ||now.saturating_sub(progress)<450);
+        // A stationed guard has a defensive combat objective, not just an
+        // indefinitely repeated GuardAt coordinate. Direct asset attackers
+        // outrank incidental targets; do not chase outside the local zone.
+        if !out.ordered_this_frame(actor)&&!brain.tracked.held(now,actor){
+            let target=contacts.iter().filter(|e|attack_safe(e))
+                .min_by_key(|e|(obs.attack_target(e.entity_id)!=Some(asset),
+                    super::tactics::actor_control_reach(rules,obs,e.entity_id).is_none(),
+                    super::advance::cell_distance(u.cell,e.cell),e.entity_id));
+            if let Some(e)=target{
+                let changes_target=obs.attack_target(actor)!=Some(e.entity_id);
+                if changes_target&&(!fighting&&!pursuit
+                    ||obs.attack_target(e.entity_id)==Some(asset)
+                        &&current.is_none_or(|old|obs.attack_target(old.entity_id)!=Some(asset))){
+                    if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+                        actor,TrackedKind::Attack,Some(e.entity_id),Some(e.cell),Goal::Attack{target:e.entity_id}){
+                        brain.asset_guard_posts.insert(actor,(post,u.cell,now));
+                        continue;
+                    }
+                }
+            }
+        }
+        if pursuit{
+            if current.is_some_and(|e|fighting
+                ||super::advance::cell_distance(u.cell,e.cell)<super::advance::cell_distance(last,e.cell)){
+                brain.asset_guard_posts.insert(actor,(post,u.cell,now));
+            }
+            continue;
+        }
         let safe=super::orders::reachable(rules,obs,actor,post)
             && super::safety::safe_leg(&guns,u.cell,post,false);
-        if (!safe && !fighting) || (!near && !fighting && last==u.cell
-            && now.saturating_sub(progress)>=450) {
+        if (!safe && !fighting) || (!near&&!fighting&&squared_distance(post,u.cell)>=squared_distance(post,last)
+            &&now.saturating_sub(progress)>=450) {
             brain.asset_guards.remove(&actor);
             brain.asset_guard_posts.remove(&actor);
-            brain.asset_guard_retry.insert(asset,now.saturating_add(450));
+            brain.specialist_risk_after.insert((actor,asset),now.saturating_add(450));
             brain.tracked.cancel_for_safety(actor);
             brain.safety.abandon(actor);
             continue;
         }
-        if last!=u.cell || near || fighting {
+        if squared_distance(post,u.cell)<squared_distance(post,last)||near||fighting{
             brain.asset_guard_posts.insert(actor,(post,u.cell,now));
         }
-        if !near && !fighting && obs.destination(actor)!=Some(post)
-            && !out.ordered_this_frame(actor) {
+        if !fighting&&(!near||obs.attack_target(actor).is_some()
+            ||obs.destination(actor).is_some_and(|at|
+            super::advance::cell_distance(at,post)>4))
+            &&obs.destination(actor)!=Some(post)&&!out.ordered_this_frame(actor) {
             let _=issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
                 actor,TrackedKind::Guard,None,Some(post),Goal::GuardAt{cell:post});
         }
     }
-    let home_available=reserves.iter().filter(|id|!brain.asset_guards.contains_key(*id)
-        && !brain.outpost_guards.contains_key(*id)
-        && live.iter().any(|u|u.entity_id==**id && brain.census.available(u)
-            && brain.census.base_cell.is_some_and(|home|
-                super::advance::cell_distance(home,u.cell)<=20))).count();
-    for (id,cell,threatened,priority) in assets {
-        // A local mobile body counts only when it can actually cover the
-        // site. Aircraft passing overhead or a remote appointment do not.
-        let desired=if threatened && priority>=3 {2}else{1};
+    let home_need=brain.census.base_cell.map_or(0,|home|guard_demand(brain,rules,obs,home));
+    let home_available=live.iter().filter(|u|brain.census.available(u)
+        &&!brain.asset_guards.contains_key(&u.entity_id)
+        &&!brain.outpost_guards.contains_key(&u.entity_id)
+        &&brain.census.base_cell.is_some_and(|home|
+            super::advance::cell_distance(home,u.cell)<=20))
+        .map(|u|u.points.max(0)).fold(0i32,i32::saturating_add);
+    for (id,cell,threatened,_priority) in assets {
+        let required=if threatened{brain.asset_guard_alerts.get(&id).map_or(0,|(_,need,_,_)|*need)}else{0};
+        if !threatened {
+            let mut quiet:Vec<_>=brain.asset_guards.iter().filter(|(_,asset)|**asset==id)
+                .filter_map(|(actor,_)|brain.census.unit(*actor))
+                .filter(|u|obs.attack_target(u.entity_id).is_none())
+                .map(|u|(super::advance::cell_distance(u.cell,cell),u.entity_id)).collect();
+            quiet.sort_unstable();
+            for (_,actor) in quiet.into_iter().skip(1) {
+                brain.asset_guards.remove(&actor);
+                brain.asset_guard_posts.remove(&actor);
+            }
+        }
         let assigned=brain.asset_guards.values().filter(|asset|**asset==id).count();
+        let contacts=threats.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+        let mut ready_points=0i32;
+        let mut incoming=0i32;
+        for (&actor,_) in brain.asset_guards.iter().filter(|(_,asset)|**asset==id){
+            let Some(u)=brain.census.unit(actor)else{continue;};
+            let Some((post,_,progress))=brain.asset_guard_posts.get(&actor).copied()
+                else{continue;};
+            if !contacts.is_empty()&&!contacts.iter().any(|e|
+                obs.can_hurt(rules,actor,e.entity_id)){continue;}
+            let ready=contacts.iter().any(|e|obs.engage(rules,actor,e.entity_id)
+                ==crate::sim::control::observation::Engage::Ready&&obs.can_hurt(rules,actor,e.entity_id));
+            let local_post=squared_distance(u.cell,post)<=4*4
+                &&(contacts.is_empty()||contacts.iter().any(|e|
+                    super::advance::cell_distance(post,e.cell)<=
+                        super::tactics::effective_reach_against(rules,obs,actor,e.entity_id).max(0)
+                    &&obs.can_hurt(rules,actor,e.entity_id)));
+            if ready||local_post{
+                ready_points=ready_points.saturating_add(u.points.max(0));
+            }else if now.saturating_sub(progress)<450{
+                let approach=obs.attack_target(actor).and_then(|target|
+                    contacts.iter().find(|e|e.entity_id==target&&obs.can_hurt(rules,actor,target)
+                        &&!obs.out_of_ammo(actor)))
+                    .map(|e|super::safety::approach_post(u.cell,e.cell,
+                        super::tactics::effective_reach_against(rules,obs,actor,e.entity_id)))
+                    .or_else(||(obs.destination(actor)==Some(post)).then_some(post));
+                if let Some(at)=approach{
+                    let d=super::advance::cell_distance(u.cell,at).max(1);
+                    incoming=incoming.saturating_add(u.points.max(0).saturating_mul(6)/(d+6));
+                }
+            }
+        }
+        let assigned_points=ready_points.saturating_add(incoming);
         let local=live.iter().filter(|u|u.traits.combat && u.controllable()
             && !u.in_service() && u.health_permille>=600
             && matches!(u.slot,super::census::Slot::Infantry|super::census::Slot::Vehicle)
@@ -927,11 +1216,19 @@ pub(super) fn secure_captured_assets(
             && squared_distance(u.cell,cell)<=6*6
             && obs.attack_target(u.entity_id).is_none()
             && obs.destination(u.entity_id).is_none()).count();
-        if assigned>=desired || brain.asset_guards.len()>=capacity
-            || brain.asset_guard_retry.contains_key(&id) {continue;}
+        if threatened&&now%150==0{
+            log::debug!("auto play: stable_u22_asset_defence tick={now} asset={id} ready={ready_points} incoming={incoming} need={required}");
+        }
+        if assigned>0&&assigned_points>=required{continue;}
         let mut best=None;
-        for unit in live.iter().filter(|u|reserves.contains(&u.entity_id)
-            && brain.census.available(u) && u.health_permille>=650
+        for unit in live.iter().filter(|u|
+            (reserves.contains(&u.entity_id)
+                ||super::advance::ordinary::search_ready(brain,u.entity_id))
+            &&brain.census.available(u)&&u.health_permille>=650
+            &&!brain.joint_ops.reserves(u.entity_id)
+            &&brain.tracked.tasks.get(u.entity_id).is_none()
+            &&!super::advance::ordinary::committed_elsewhere(brain,u.entity_id,cell)
+            &&brain.specialist_risk_after.get(&(u.entity_id,id)).is_none_or(|end|now>=*end)
             && !brain.outpost_guards.contains_key(&u.entity_id)
             && !brain.asset_guards.contains_key(&u.entity_id)
             && !brain.census.mobile_aa.contains(&u.entity_id)
@@ -939,9 +1236,13 @@ pub(super) fn secure_captured_assets(
             && obs.attack_target(u.entity_id).is_none()
             && matches!(u.slot,super::census::Slot::Infantry|super::census::Slot::Vehicle)
             && !u.traits.aircraft) {
+            if !contacts.is_empty()&&!contacts.iter().any(|e|
+                obs.can_hurt(rules,unit.entity_id,e.entity_id)){continue;}
             let at_home=brain.census.base_cell.is_some_and(|home|
                 super::advance::cell_distance(home,unit.cell)<=20);
-            if home_available<=3 && at_home {continue;}
+            if at_home&&super::advance::cell_distance(unit.cell,cell)>10
+                &&(home_available.saturating_sub(unit.points.max(0))<home_need
+                    ||emergency&&home_need==0){continue;}
             let guns=super::safety::envelopes(rules,obs,unit.entity_id,&visible,true);
             for (dx,dy) in [(3,0),(-3,0),(0,3),(0,-3),(4,4),(-4,4),(4,-4),(-4,-4)] {
                 let (Ok(x),Ok(y))=(u16::try_from(i32::from(cell.0)+dx),
@@ -964,6 +1265,8 @@ pub(super) fn secure_captured_assets(
         if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
             actor,TrackedKind::Guard,None,Some(post),Goal::GuardAt{cell:post}) {
             brain.asset_guards.insert(actor,id);
+            brain.census.unavailable.insert(actor);
+            brain.census.exclusive.insert(actor);
             if let Some(unit)=live.iter().find(|u|u.entity_id==actor) {
                 brain.asset_guard_posts.insert(actor,(post,unit.cell,now));
             }
@@ -1032,8 +1335,7 @@ pub(super) fn free_repair_ifv_seat(
             && obs.entity_type(rules,unit.entity_id).is_some_and(|ty| ty.gunner)
             && !super::composition::preserve_air_carrier(rules,obs,unit,aa_stock)
             && !brain.repair_ifv_pending.contains_key(&unit.entity_id)
-            && !obs.visible_enemy_entities().any(|enemy|
-                squared_distance(enemy.cell,unit.cell) <= 9*9))
+            && obs.nearest_visible_enemy_sq(unit.cell,9).is_none())
         .min_by_key(|unit|unit.entity_id) else { return; };
     if issue_tracked(&mut brain.tracked, brain.trace, out, rules, obs,
         carrier.entity_id, TrackedKind::Enter, None, None, Goal::Unload) {
@@ -1161,8 +1463,7 @@ pub(super) fn combat_carriers(brain: &mut AssistBrain, rules: &RuleSet,
                         engineer.entity_id, TrackedKind::Enter, Some(carrier.entity_id),
                         Some(carrier.cell), Goal::Enter { target: carrier.entity_id })
                 } else if !brain.tracked.held(obs.tick(), carrier.entity_id)
-                    && !obs.visible_enemy_entities().any(|enemy|
-                        squared_distance(enemy.cell, engineer.cell) <= 8 * 8) {
+                    && obs.nearest_visible_enemy_sq(engineer.cell,8).is_none() {
                     // The IFV is faster than a fragile engineer. Drive the
                     // empty carrier to the protected infantry instead of
                     // asking an engineer to cross the battlefield alone.
@@ -1211,8 +1512,7 @@ pub(super) fn combat_carriers(brain: &mut AssistBrain, rules: &RuleSet,
                     && squared_distance(inf.cell, carrier.cell) <= 18 * 18
                     && squared_distance(inf.cell, carrier.cell) >
                         CARRIER_BOARD_RANGE * CARRIER_BOARD_RANGE)
-                .filter(|inf| !obs.visible_enemy_entities().any(|enemy|
-                    squared_distance(inf.cell, enemy.cell) <= 10 * 10))
+                .filter(|inf| obs.nearest_visible_enemy_sq(inf.cell,10).is_none())
                 .filter(|inf| obs.can_reach(ty.movement_zone, carrier.cell, inf.cell))
                 .min_by_key(|inf| (squared_distance(inf.cell, carrier.cell), inf.entity_id));
             if let Some(inf) = rendezvous
@@ -1507,4 +1807,31 @@ fn v82_mine_contact_survives_worker_absence_without_owning_the_entire_map() {
     assert_eq!(nearby_known_mineral(&known,&[(20,40)],(90,90),4),None);
     assert_eq!(nearby_known_mineral(&known,&[(20,40)],(60,40),4),None);
     assert_eq!(nearby_known_mineral(&known,&[],(43,40),4),None);
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod u8_controller_tests {
+    use super::*;
+    #[test]
+    fn controller_work_budget_rotates_both_priority_classes() {
+        let mut contacts:Vec<_>=(0..20).map(|id|(id>=10,0,id)).collect();
+        let first=controller_review_batch(&mut contacts,0);
+        // Restore ordering as the planner does before every review.
+        contacts.sort_unstable();
+        let second=controller_review_batch(&mut contacts,1);
+        assert_eq!(first.len(),12);
+        assert_eq!(second.len(),12);
+        assert!(second.iter().any(|v|v.2==9));
+        assert!(second.iter().any(|v|v.2>=14));
+        assert!(first.iter().chain(second.iter()).any(|v|!v.0));
+        assert!(first.iter().chain(second.iter()).any(|v|v.0));
+    }
+    #[test]
+    fn response_credit_is_not_a_hit_receipt() {
+        use crate::rules::combat_capability::FireEstimate;
+        let fire=FireEstimate{output90_milli:180_000,..Default::default()};
+        assert_eq!(response_credit(fire,45,true),90_000);
+        assert_eq!(response_credit(fire,45,false),0);
+        assert_eq!(response_credit(FireEstimate{uncertain:true,..fire},45,true),0);
+    }
 }

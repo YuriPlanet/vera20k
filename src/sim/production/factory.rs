@@ -731,6 +731,22 @@ pub(super) fn object_time_to_build(
     }
 }
 
+/// Read-only marginal capacity estimate using the same native time-to-build
+/// calculation and step-rate clamp. No simulated factory or credit writes.
+pub(crate) fn extra_factory_duration(
+    sim:&crate::sim::world::Simulation,rules:&RuleSet,owner:InternedId,obj:&ObjectType,
+)->(i32,i32) {
+    let mut inputs=time_to_build_inputs(sim,rules,owner,obj);
+    let duration=|i:&TimeToBuildInputs| {
+        let time=if rules.ares_form(){ares_time_to_build(i,obj.ares_production())}
+            else{time_to_build(i)};
+        i32::from(build_step_rate(time))*i32::from(PRODUCTION_STEPS)
+    };
+    let before=duration(&inputs);
+    inputs.factory_count=inputs.factory_count.saturating_add(1);
+    (before,duration(&inputs))
+}
+
 /// Resolve [`time_to_build`]'s inputs for `owner` building `obj`: the rules
 /// and type fields, the owner's country multiplier (`0x0050C0A0`), power
 /// (House `+0x53A4`/`+0x53A8`) and factory count (`GetFactoryCount @

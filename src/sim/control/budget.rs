@@ -52,6 +52,10 @@ impl Budget {
         true
     }
 
+    pub(crate) fn has_command_slot(&self)->bool{
+        self.commands<self.max_commands
+    }
+
     pub fn max_commands(&self) -> usize {
         self.max_commands
     }

@@ -3383,6 +3383,14 @@ impl Simulation {
         );
     }
 
+    /// Read the native origin for a prospective owned building conversion.
+    pub(crate) fn undeploy_origin(&self,rules:&RuleSet,id:u64)->Option<(u16,u16)> {
+        let e=self.substrate.entities.get(id)?;
+        let ty=self.object_type(e.type_ref(),rules)?;
+        ty.undeploys_into.as_ref()?;
+        Some(undeploy_unit_cell(e.position.rx(),e.position.ry(),&ty.foundation))
+    }
+
     pub(crate) fn can_undeploy_building_runtime(
         &self,
         stable_id: u64,

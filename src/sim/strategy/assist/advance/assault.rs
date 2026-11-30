@@ -12,7 +12,6 @@ use super::cell_distance;
 
 pub(super) const MIN_COLUMN: usize = 3;
 pub(super) const MIN_CONTINUATION: usize = 2;
-pub(super) const MAX_COLUMN: usize = 24;
 pub(super) const MAX_COHORT_SEARCH: usize = 48;
 const DECISIVE_START:usize=8;
 const DECISIVE_REMAIN:usize=4;
@@ -30,6 +29,20 @@ impl Mode {
 }
 
 
+/// Sample geometrically growing actual local cohorts. A work budget for
+/// selecting a leader is not a limit on the number of fighters available.
+pub(super) fn cohort_prefixes(n:usize,mode:Mode)->Vec<usize>{
+    let mut size=mode.start();
+    let mut result=Vec::new();
+    if n<size{return result;}
+    loop {
+        result.push(size);
+        if size==n{break;}
+        size=size.saturating_mul(2).min(n);
+    }
+    result
+}
+
 /// Candidates are already ordered by distance to the visible battery and ID.
 /// Prefer the densest actual local group; proximity breaks ties. Never use
 /// all-map army size as a substitute for a physically assembled wave.
@@ -37,57 +50,59 @@ pub(super) fn cohesive_leader(cells: &[(u16,u16)]) -> Option<(u16,u16)> {
     let pool=&cells[..cells.len().min(MAX_COHORT_SEARCH)];
     pool.iter().copied().enumerate()
         .max_by_key(|(index,cell)|(
-            pool.iter().filter(|other|cell_distance(**other,*cell)<=8).count().min(MAX_COLUMN),
+            cells.iter().filter(|other|cell_distance(**other,*cell)<=8).count(),
             std::cmp::Reverse(*index)))
         .map(|(_,cell)|cell)
 }
-const MAX_THREATS: usize = 32;
 
 #[derive(Clone, Copy, Debug)]
 struct Fire { dps_milli: i64, volley: i64, reach: i32, splash: bool }
 
-fn direct_weapon(rules: &RuleSet, weapon: &WeaponType, target: &ObjectType) -> Option<Fire> {
-    if weapon.never_use || weapon.damage <= 0 || weapon.spawner || weapon.suicide
-        || weapon.area_fire || weapon.minimum_range_leptons >= weapon.range_leptons
-        || !rules.weapon_projectile(weapon).is_some_and(|p| p.ag) { return None; }
-    let head = rules.warhead(weapon.warhead.as_deref()?)?;
-    if head.mind_control || head.parasite || head.ivan_bomb || head.is_locomotor { return None; }
-    let verses = head.interaction(target.armor_id());
-    let mult = f64::from_bits(verses.multiplier().bits());
-    if !verses.can_fire() || !mult.is_finite() || mult <= 0.0 { return None; }
-    let volley = ((f64::from(weapon.damage) * mult).clamp(0.0, 10_000.0) *
-        f64::from(weapon.burst.clamp(1, 16))) as i64;
-    let dps_milli = volley.saturating_mul(1000) / i64::from(weapon.rof.max(1));
-    (dps_milli > 0).then_some(Fire {dps_milli, volley,
-        reach: siege_counter::max_range_cells(weapon), splash: head.cell_spread_f64 > 0.5})
+fn direct_weapon(rules:&RuleSet,weapon:&WeaponType,target:&ObjectType)->Option<Fire> {
+    use crate::rules::combat_capability::{WeaponMatch,weapon_match};
+    let WeaponMatch::Direct(fire)=weapon_match(rules,weapon,target,false) else{return None;};
+    let head=rules.weapon_warhead(weapon)?;
+    // Shared model uses thousandths of HP per 90 frames; the assault
+    // forecast uses thousandths of HP per frame and whole opening HP.
+    let dps_milli=(fire.output90_milli/90).max(1) as i64;
+    let volley=fire.volley_milli.div_ceil(1000) as i64;
+    Some(Fire{dps_milli,volley,reach:fire.range_cells(),splash:head.cell_spread_f64>0.5})
 }
 
-fn fire(rules: &RuleSet, obs: &Observation<'_>, actor: u64, ty: &ObjectType,
-    victim: &ObjectType) -> Option<Fire> {
-    if ty.gunner { return direct_weapon(rules,obs.active_gunner_weapon(rules,actor)?,victim); }
-    (0..ty.weapon_record_count()).filter_map(|slot| {
-        direct_weapon(rules,rules.weapon(ty.weapon_at(slot)?)?,victim)
-    }).max_by_key(|f| (f.dps_milli,f.reach))
+fn fire(rules:&RuleSet,obs:&Observation<'_>,actor:u64,ty:&ObjectType,
+    victim:&ObjectType)->Option<Fire> {
+    let count=if ty.gunner {1}else{ty.weapon_record_count()
+        .max(if ty.category==ObjectCategory::Building {2}else{0})};
+    (0..count).filter_map(|slot|direct_weapon(rules,
+        obs.observed_actor_weapon(rules,actor,slot)?,victim))
+        .max_by_key(|f|(f.dps_milli,f.reach))
 }
 
 pub(super) fn eligible(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
     battery: EnemyEntity) -> bool {
     if !unit.controllable() || unit.in_service() || unit.slot != Slot::Vehicle
         || !unit.traits.combat || unit.traits.yard_maker || unit.traits.harvester
-        || unit.traits.irreplaceable || unit.traits.carries || unit.traits.suicide
+        || unit.traits.irreplaceable || unit.traits.suicide
         || unit.health_permille < 700 || obs.is_deployed(unit.entity_id) { return false; }
     let Some(ty) = obs.entity_type(rules,unit.entity_id) else { return false; };
     let Some(target) = obs.entity_type(rules,battery.entity_id) else { return false; };
-    if ty.naval || ty.balloon_hover || ty.jumpjet || ty.speed <= 0 || ty.strength < 300
+    if (unit.traits.carries && !ty.gunner) || ty.naval || ty.balloon_hover || ty.jumpjet
+        || ty.speed<=0
         || !orders::admits(rules,obs,unit.entity_id,&Goal::Attack {target:battery.entity_id})
         || fire(rules,obs,unit.entity_id,ty,target).is_none() { return false; }
-    obs.engage(rules,unit.entity_id,battery.entity_id) == Engage::Ready
+    let reply=obs.fire_estimate(rules,battery.entity_id,unit.entity_id);
+    let own=obs.fire_estimate(rules,unit.entity_id,battery.entity_id);
+    let hp=obs.health(unit.entity_id).unwrap_or(0).max(0) as u64;
+    if hp==0 || (reply.volley_milli>=hp*1000
+        && own.direct_reach_cells<=reply.direct_reach_cells.saturating_add(1))
+    {return false;}
+    obs.engage(rules,unit.entity_id,battery.entity_id)==Engage::Ready
         || orders::building_approachable(obs,ty.movement_zone,unit.cell,battery.cell)
 }
 
 fn decisive_fire(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
     victim:&ObjectType)->Option<Fire> {
-    direct_weapon(rules,obs.observed_actor_weapon(rules,actor,0)?,victim)
+    fire(rules,obs,actor,obs.entity_type(rules,actor)?,victim)
 }
 
 /// Only the selected visible single-slot infantry controller is a
@@ -115,13 +130,13 @@ pub(super) fn decisive_eligible(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,
     if !u.controllable() || u.in_service() || !u.traits.combat
         || !matches!(u.slot,Slot::Vehicle|Slot::Infantry)
         || u.traits.irreplaceable || u.traits.yard_maker || u.traits.harvester
-        || u.traits.carries || u.traits.suicide || u.traits.spawned
+        || u.traits.suicide || u.traits.spawned
         || u.traits.engineer || u.traits.spy || u.health_permille<700
         || obs.is_deployed(u.entity_id) || obs.has_parasite(u.entity_id)
         || obs.out_of_ammo(u.entity_id) {return false;}
     let Some(ty)=obs.entity_type(rules,u.entity_id) else{return false;};
     let Some(victim)=obs.entity_type(rules,target.entity_id) else{return false;};
-    if ty.naval || ty.jumpjet || ty.balloon_hover || ty.speed<=0
+    if (u.traits.carries && !ty.gunner) || ty.naval || ty.jumpjet || ty.balloon_hover || ty.speed<=0
         || !orders::admits(rules,obs,u.entity_id,&Goal::Attack{target:target.entity_id})
         || !obs.can_hurt(rules,u.entity_id,target.entity_id)
         || decisive_fire(rules,obs,u.entity_id,victim).is_none()
@@ -216,10 +231,14 @@ pub(super) fn estimate_mode(rules:&RuleSet,obs:&Observation<'_>,target:EnemyEnti
 
 fn estimate_with_min(rules:&RuleSet,obs:&Observation<'_>,battery:EnemyEntity,
     ready:&[&Unit],minimum:usize,mode:Mode)->Option<Forecast> {
-    if ready.len() < minimum || ready.len() > MAX_COLUMN
+    if ready.len() < minimum
         || !obs.visible_enemy_entities().any(|e| e.entity_id == battery.entity_id)
         || obs.visible_enemy_invulnerable(battery.entity_id) { return None; }
-    let target = obs.entity_type(rules,battery.entity_id)?;
+    let target=obs.entity_type(rules,battery.entity_id)?;
+    if target.category==ObjectCategory::Aircraft || target.balloon_hover
+        || (target.jumpjet && !obs.is_deployed(battery.entity_id)) || target.underwater {
+        return None;
+    }
     let target_hp = obs.health(battery.entity_id)?.max(1);
     let mut hp = 0i64;
     let mut cost = 0i64;
@@ -301,26 +320,34 @@ fn estimate_with_min(rules:&RuleSet,obs:&Observation<'_>,battery:EnemyEntity,
                 // inherit this permission.
                 if selected {continue;}
             }
-            let effective = tactics::effective_reach_against(rules,obs,enemy.entity_id,u.entity_id);
+            let effective=tactics::danger_reach_against(rules,obs,enemy.entity_id,u.entity_id);
             if effective <= 0 || !tactics::path_enters_control_box(u.cell,battery.cell,
                 enemy.cell,effective+if fixed {2} else {7}) { continue; }
-            if !obs.can_hurt(rules,enemy.entity_id,u.entity_id) { continue; }
-            // If a lethal/contact/spawn effect isn't described by direct DPS,
-            // do not grant an optimistic blind assault through that threat.
-            let Some(gun) = fire(rules,obs,enemy.entity_id,ty,victim) else { return None; };
-            let splash = if gun.splash {175} else {100};
-            worst = worst.max(gun.dps_milli*splash/100);
-            opening = opening.max(gun.volley*splash/100);
+            // A special effect or unmodeled firing mode in this lane
+            // invalidates an ordinary damage-only forecast. The selected
+            // single controller has its own explicit budget above.
+            let estimate=obs.fire_estimate(rules,enemy.entity_id,u.entity_id);
+            if estimate.uncertain {return None;}
+            if estimate.output90_milli==0 {continue;}
+            let Some(gun)=fire(rules,obs,enemy.entity_id,ty,victim) else{return None;};
+            let splash=if gun.splash {175}else{100};
+            let shot=gun.volley.saturating_mul(splash)/100;
+            if shot>=i64::from(obs.health(u.entity_id)?.max(1))
+                && (cell_distance(u.cell,enemy.cell)<=effective+1
+                    || obs.engage(rules,u.entity_id,battery.entity_id)!=Engage::Ready)
+            {return None;}
+            worst=worst.max(gun.dps_milli.saturating_mul(splash)/100);
+            opening=opening.max(shot);
         }
         if worst == 0 { continue; }
         threats += 1;
-        if threats > MAX_THREATS { return None; }
-        incoming += worst;
-        volley += opening;
+        incoming=incoming.saturating_add(worst);
+        volley=volley.saturating_add(opening);
     }
     // An extra overlap allowance accounts for focus/support beams and
     // imperfect spacing, without assuming every tower fires at every tank.
-    let loss = (incoming*frames/1000 + volley) * (if threats > 1 {125} else {100}) /100;
+    let loss=(incoming.saturating_mul(frames)/1000).saturating_add(volley)
+        .saturating_mul(if threats>1 {125}else{100})/100;
     // A capture is an ownership loss, not merely the controller's Damage=1.
     // Add a further half-hull buffer for the captured gun's possible return fire.
     let loss=loss.saturating_add(susceptible_hp.saturating_mul(3)/2);
@@ -380,6 +407,26 @@ mod tests {
         let fire=direct_weapon(&rules,gun,tower).unwrap();
         assert_eq!(fire.volley,100);
         assert_eq!(fire.dps_milli,2000);
+        assert_eq!(fire.reach,5);
+        let estimate=crate::rules::combat_capability::weapon_match(&rules,gun,tower,false);
+        assert!(matches!(estimate,crate::rules::combat_capability::WeaponMatch::Direct(v)
+            if v.volley_milli==100_000 && v.output90_milli==180_000));
+    }
+    #[test]
+    fn zero_verses_are_not_a_direct_fire_solution() {
+        let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[InfantryTypes]\n0=MARKSMAN\n[VehicleTypes]\n0=TANK\n\
+             [MARKSMAN]\nStrength=100\nSpeed=5\nPrimary=Gun\nArmor=none\n\
+             [TANK]\nStrength=300\nSpeed=5\nArmor=heavy\n\
+             [Gun]\nDamage=100\nROF=20\nRange=6\nWarhead=WH\nProjectile=Bullet\n\
+             [Bullet]\nAG=yes\nAA=no\nInviso=yes\n\
+             [WH]\nVerses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%\n"
+        )).unwrap();
+        let gun=rules.weapon("Gun").unwrap();
+        let tank=rules.object("TANK").unwrap();
+        assert!(direct_weapon(&rules,gun,tank).is_none());
+        assert!(matches!(crate::rules::combat_capability::weapon_match(&rules,gun,tank,false),
+            crate::rules::combat_capability::WeaponMatch::Incompatible));
     }
     #[test]
     fn a_nearest_straggler_cannot_hide_the_assembled_column() {
@@ -392,5 +439,16 @@ mod tests {
     fn approach_cost_accounts_for_the_range_gap_and_speed() {
         assert!(approach_frames(12,5,6)>approach_frames(8,5,6));
         assert!(approach_frames(12,5,4)>approach_frames(12,5,8));
+    }
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+mod u22_cohort_regression {
+    use super::*;
+    #[test]
+    fn strength_follows_local_cohort_not_old_ceiling(){
+        let sizes=cohort_prefixes(37,Mode::DecisiveBattery);
+        assert_eq!(sizes,vec![8,16,32,37]);
+        assert!(cohort_prefixes(7,Mode::DecisiveBattery).is_empty());
     }
 }

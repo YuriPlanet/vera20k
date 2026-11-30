@@ -21,7 +21,7 @@
 //! contract. The board writes no simulation state except through the owners it
 //! calls, and owns no gameplay rule.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap,BTreeSet};
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::behavior::managed::{FallbackReason, MicroKind, MicroParams};
@@ -233,6 +233,12 @@ pub struct ControlBoard {
 /// One term: long enough for the state to move, short enough that a request
 /// held back for a passing reason is not lost.
 pub(crate) const INTENT_ISSUE_COOLDOWN: u64 = 15;
+/// The one definition shared by admission and decision-side budgeting.
+pub(crate) fn intent_on_cooldown(recent: &[(Intent, u64)], tick: u64, intent: &Intent) -> bool {
+    recent.iter().any(|(held, at)| held == intent
+        && tick.saturating_sub(*at) < INTENT_ISSUE_COOLDOWN)
+}
+
 /// How long the same order to the same object is held before the board lets it
 /// through again, in frames.
 ///
@@ -242,6 +248,46 @@ pub(crate) const INTENT_ISSUE_COOLDOWN: u64 = 15;
 /// one tank was sent to the same cell 150 times. A different goal — a new target,
 /// a new cell — is a different order and is never held.
 const ORDER_ISSUE_COOLDOWN: u64 = 15;
+
+fn order_history_contains(recent:&[(u64,Goal,u64)],tick:u64,actor:u64,goal:&Goal)->bool {
+    // A different intervening request supersedes the old duplicate window.
+    // Do not silently treat A -> B -> A as an unchanged A.
+    recent.iter().rev().find(|(id,_,_)|*id==actor)
+        .is_some_and(|(_,old,at)|old==goal&&tick.saturating_sub(*at)<ORDER_ISSUE_COOLDOWN)
+}
+
+fn order_history_index(recent:&[(u64,Goal,u64)],tick:u64)->BTreeMap<u64,Goal> {
+    let mut index=BTreeMap::new();
+    for (actor,goal,at) in recent {
+        if tick.saturating_sub(*at)<ORDER_ISSUE_COOLDOWN {
+            index.insert(*actor,*goal);
+        }else{index.remove(actor);}
+    }
+    index
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum OrderAdmission {
+    Queued,
+    Standing,
+    Deferred,
+    Waiting(ApplyOutcome),
+    Refused(ApplyOutcome),
+}
+impl OrderAdmission {
+    // Preserve the established L1 managed-routine outcome vocabulary.
+    fn managed_outcome(self)->ApplyOutcome{
+        match self{
+            Self::Queued|Self::Standing|Self::Deferred=>ApplyOutcome::Queued,
+            Self::Waiting(outcome)|Self::Refused(outcome)=>outcome,
+        }
+    }
+}
+
+fn standing_admission(reason:&str)->OrderAdmission{
+    if reason=="firing on a target"{OrderAdmission::Deferred}
+    else{OrderAdmission::Standing}
+}
 
 impl ControlBoard {
     pub fn new(brain: Box<dyn Brain>, owner: InternedId, max_commands_per_frame: usize) -> Self {
@@ -358,7 +404,8 @@ impl ControlBoard {
         {
             let obs = Observation::new(sim, owner)
                 .with_control_scope(&self.player_groups, self.domains.grouped_only)
-                .with_work_scope(self.domains.production, self.domains.forces, self.domains.abilities);
+                .with_work_scope(self.domains.production, self.domains.forces, self.domains.abilities)
+                .with_decision_context(&self.recent_intents);
             self.brain.think(rules, &obs, &mut out);
         }
         let suppressed = filter_group_scope(&mut out, self.domains, &self.player_groups);
@@ -374,9 +421,7 @@ impl ControlBoard {
             // type, the building is already waiting for its cell. Held for a
             // term and dropped, so a frame cannot turn one request into twenty
             // thousand. See [`INTENT_ISSUE_COOLDOWN`].
-            if self.recent_intents.iter().any(|(held, at)| {
-                *held == intent && tick.saturating_sub(*at) < INTENT_ISSUE_COOLDOWN
-            }) {
+            if intent_on_cooldown(&self.recent_intents, tick, &intent) {
                 continue;
             }
             let command = intent.clone().command();
@@ -421,8 +466,17 @@ impl ControlBoard {
                 );
             }
         }
-        for command in out.commands {
-            self.admit(sim, rules, &owner_name, command, &mut issued);
+        for command in out.commands{
+            if let Command::TogglePrimaryFactory{entity_id}=command
+                &&let Some(type_id)=out.primary_for_queue.get(&entity_id){
+                let accepted=issued.iter().any(|c|matches!(c,Command::QueueProduction{type_id:id}
+                    if id==type_id));
+                if !accepted||!crate::sim::production::can_select_factory_primary(sim,rules,entity_id){
+                    log::debug!("auto play: stable_u19_primary_without_queue tick={tick} producer={entity_id} accepted={accepted}");
+                    continue;
+                }
+            }
+            self.admit(sim,rules,&owner_name,command,&mut issued);
         }
         // The orders that never left. A brain keeps its own record of what it
         // has told each object, and an order dropped here — by the per-frame
@@ -432,33 +486,52 @@ impl ControlBoard {
         // army of a hundred is a hundred units each told once, refused, and
         // held to it for the whole of the intent's term.
         let mut refused: Vec<(u64, Goal)> = Vec::new();
+        let mut deferred:Vec<(u64,Goal)>=Vec::new();
+        let mut queued:Vec<(u64,Goal)>=Vec::new();
+        let mut standing:Vec<(u64,Goal)>=Vec::new();
         let mut asked_orders: Vec<(u64, Goal, u64)> = Vec::new();
+        // The history cannot change until the loop ends. Build once for a
+        // large batch, not once per actor. The same goals and age predicate
+        // are used; actual native admission remains live and uncached.
+        let recent_index=if out.orders.len()>8&&self.recent_orders.len()>64 {
+            Some(order_history_index(&self.recent_orders,tick))
+        }else{None};
         for order in &out.orders {
+            if !self.domains.admits(&order.goal.command(order.actor)){
+                self.rejected+=1;
+                refused.push((order.actor,order.goal));
+                continue;
+            }
             if self.micro.is_managed(order.actor) {
-                refused.push((order.actor, order.goal.clone()));
+                refused.push((order.actor, order.goal));
                 continue;
             }
             // The same order to the same object inside one term is the brain
             // asking again for a state it has already asked for. A different
             // goal — a new target, a new cell — is a different order.
-            if self.recent_orders.iter().any(|(actor, goal, at)| {
-                *actor == order.actor
-                    && *goal == order.goal
-                    && tick.saturating_sub(*at) < ORDER_ISSUE_COOLDOWN
-            }) {
+            if recent_index.as_ref().map_or_else(
+                ||order_history_contains(&self.recent_orders,tick,order.actor,&order.goal),
+                |index|index.get(&order.actor)==Some(&order.goal)) {
+                // Even a recently accepted command may no longer stand.
+                // A cooldown is not a positive receipt for a new task.
+                let receipt=order_stands(sim,rules,self.owner,order.actor,&order.goal)
+                    .map_or(OrderAdmission::Deferred,standing_admission);
+                if receipt==OrderAdmission::Standing{
+                    standing.push((order.actor,order.goal));
+                }else{deferred.push((order.actor,order.goal));}
                 continue;
             }
             let outcome = self.issue(
-                sim,
-                rules,
-                &owner_name,
-                order.actor,
-                order.goal.clone(),
-                &mut issued,
+                sim,rules,&owner_name,order.actor,order.goal,
+                out.disengagements.get(&order.actor)==Some(&order.goal),&mut issued,
             );
-            asked_orders.push((order.actor, order.goal.clone(), tick));
-            if !outcome.is_queued() {
-                refused.push((order.actor, order.goal.clone()));
+            asked_orders.push((order.actor,order.goal,tick));
+            match outcome{
+                OrderAdmission::Queued=>queued.push((order.actor,order.goal)),
+                OrderAdmission::Standing=>standing.push((order.actor,order.goal)),
+                OrderAdmission::Deferred|OrderAdmission::Waiting(_)=>
+                    deferred.push((order.actor,order.goal)),
+                OrderAdmission::Refused(_)=>refused.push((order.actor,order.goal)),
             }
         }
         for (actor, goal, at) in asked_orders {
@@ -466,8 +539,10 @@ impl ControlBoard {
         }
         self.recent_orders
             .retain(|(_, _, at)| tick.saturating_sub(*at) < ORDER_ISSUE_COOLDOWN);
-        if !refused.is_empty() {
-            self.brain.orders_refused(&refused);
+        if !refused.is_empty(){self.brain.orders_refused(&refused);}
+        if !deferred.is_empty(){self.brain.orders_deferred(&deferred);}
+        if !queued.is_empty()||!standing.is_empty(){
+            self.brain.orders_admitted(&queued,&standing);
         }
 
         // 2. Delivery: take what the factories have finished out of them. A
@@ -571,8 +646,8 @@ impl ControlBoard {
                     self.fall_back(entity, reason);
                 }
                 MicroStep::Goal(goal) => {
-                    let outcome = self.issue(sim, rules, owner_name, entity, goal, issued);
-                    if let Some(reason) = self.micro.record_outcome(entity, outcome) {
+                    let outcome = self.issue(sim,rules,owner_name,entity,goal,false,issued);
+                    if let Some(reason) = self.micro.record_outcome(entity, outcome.managed_outcome()) {
                         self.fall_back(entity, reason);
                     }
                 }
@@ -597,8 +672,9 @@ impl ControlBoard {
         owner_name: &str,
         actor: u64,
         goal: Goal,
+        disengage:bool,
         issued: &mut Vec<Command>,
-    ) -> ApplyOutcome {
+    ) -> OrderAdmission {
         // Two orders are not sent: the one the object already stands on, and a
         // march that would delete the gun order it is working.
         //
@@ -612,26 +688,38 @@ impl ControlBoard {
         // passes move a unit out from under a shell — so only a destination
         // more than a step away is refused.
         if let Some(standing) = order_stands(sim, rules, self.owner, actor, &goal) {
-            log::trace!("auto play: {actor} already {standing}, {goal:?} dropped");
-            return ApplyOutcome::Queued;
+            let receipt=standing_admission(standing);
+            if receipt!=OrderAdmission::Deferred||!disengage{
+                log::trace!("auto play: {actor} already {standing}, {goal:?} dropped");
+                return receipt;
+            }
+            // An explicit safe retreat owns the interruption, not an
+            // ordinary strategic march. Native admission still follows.
         }
         let funnel = Funnel::new(sim, rules, self.owner);
         match funnel.prepare(actor, goal) {
             Ok(command) => {
+                // No native command was tested or submitted when the
+                // frame is out of slots. Report a wait, not a failed route.
+                if !self.budget.has_command_slot(){
+                    self.rejected+=1;
+                    return OrderAdmission::Waiting(ApplyOutcome::Rejected);
+                }
                 if self.admit(sim, rules, owner_name, command, issued) {
-                    ApplyOutcome::Queued
+                    OrderAdmission::Queued
                 } else {
-                    ApplyOutcome::Rejected
+                    OrderAdmission::Refused(ApplyOutcome::Rejected)
                 }
             }
             Err(refusal) => {
                 let outcome = refusal.outcome();
-                if outcome == ApplyOutcome::NotReady {
-                    self.not_ready += 1;
-                } else {
-                    self.rejected += 1;
+                if outcome==ApplyOutcome::NotReady{
+                    self.not_ready+=1;
+                    OrderAdmission::Waiting(outcome)
+                }else{
+                    self.rejected+=1;
+                    OrderAdmission::Refused(outcome)
                 }
-                outcome
             }
         }
     }
@@ -789,6 +877,13 @@ fn order_stands(
     actor: u64,
     goal: &Goal,
 ) -> Option<&'static str> {
+    let entity=sim.entities().get(actor)?;
+    if entity.owner()!=owner||entity.seldom.slave.owner().is_some()
+        ||!sim.order_actor_admits(actor)||!player_controllable(sim,rules,actor){
+        return None;
+    }
+    let mission=entity.mission.effective().known();
+    use crate::sim::mission::MissionType;
     let obs = Observation::new(sim, owner);
     match *goal {
         Goal::Attack { target } => {
@@ -800,16 +895,20 @@ fn order_stands(
             // with the enmity it was issued under.
             if !obs.is_hostile(target)
                 && !obs.can_control_neutral(rules, actor, target)
+                && !obs.can_disarm_own_bomb(rules,actor,target)
             {
                 return None;
             }
-            (obs.attack_target(actor) == Some(target)).then_some("on that target")
+            (mission==Some(MissionType::Attack)
+                &&obs.attack_target(actor)==Some(target)).then_some("on that target")
         }
         Goal::Move { cell } | Goal::AttackMove { cell } => {
-            if obs.destination(actor) == Some(cell) {
+            let expected=if matches!(*goal,Goal::AttackMove{..}){
+                MissionType::AttackMove
+            }else{MissionType::Move};
+            if mission==Some(expected)&&obs.destination(actor)==Some(cell){
                 return Some("walking there");
             }
-            let entity = sim.entities().get(actor)?;
             let from = (entity.position.rx(), entity.position.ry());
             let steps = from.0.abs_diff(cell.0).max(from.1.abs_diff(cell.1));
             let live_gun = obs.attack_target(actor).is_some_and(|target| {
@@ -1096,6 +1195,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn u25_same_destination_is_not_same_mission(){
+        use crate::sim::control::observation::Observation;
+        let Some((mut sim,rules))=arena() else{return;};
+        let owner=sim.interner.intern("Americans");
+        let gi=sim.spawn_object("E1","Americans",20,20,255,&rules).unwrap();
+        let cell=(26,20);
+        sim.queue_commands([CommandEnvelope::new(owner,sim.session().tick(),
+            Goal::Move{cell}.command(gi))]);
+        sim.advance_tick(&[],Some(&rules),None,None,2);
+        let obs=Observation::new(&sim,owner);
+        assert_eq!(obs.destination(gi),Some(cell));
+        assert_eq!(order_stands(&sim,&rules,owner,gi,&Goal::Move{cell}),Some("walking there"));
+        assert_eq!(order_stands(&sim,&rules,owner,gi,&Goal::AttackMove{cell}),None);
+    }
+
     /// A destination the unit already holds is not re-sent: the path is not
     /// re-run, which is what drift looked like from the outside.
     #[test]
@@ -1187,4 +1302,67 @@ mod tests {
         );
         let _ = russian;
     }
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod u6_intent_tests {
+    use super::*;
+
+    #[test]
+    fn accepted_exact_request_uses_existing_cooldown_boundary() {
+        let a = Intent::QueueProduction { type_id: InternedId::from_index(1) };
+        let b = Intent::QueueProduction { type_id: InternedId::from_index(2) };
+        let recent = [(a.clone(), 100)];
+        assert!(intent_on_cooldown(&recent, 114, &a));
+        assert!(!intent_on_cooldown(&recent, 115, &a));
+        assert!(!intent_on_cooldown(&recent, 101, &b));
+        assert!(!intent_on_cooldown(&[], 101, &a));
+    }
+}
+
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn u13_order_history_index_matches_exact_cooldown() {
+    let old=vec![(7,Goal::Guard,1),(7,Goal::Move{cell:(5,6)},10),
+        (8,Goal::Guard,15),(7,Goal::Guard,20),(9,Goal::Guard,50)];
+    for tick in [0,15,16,24,25,34,35,65] {
+        let index=order_history_index(&old,tick);
+        for actor in [7,8,9,10] {
+            for goal in [Goal::Guard,Goal::Move{cell:(5,6)},Goal::Move{cell:(6,5)}] {
+                assert_eq!(order_history_contains(&old,tick,actor,&goal),
+                    index.get(&actor)==Some(&goal));
+            }
+        }
+    }
+}
+
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn u24_receipt_distinguishes_preserved_fire_from_standing(){
+    assert_eq!(standing_admission("firing on a target"),OrderAdmission::Deferred);
+    assert_eq!(standing_admission("walking there"),OrderAdmission::Standing);
+    assert_eq!(standing_admission("on that target"),OrderAdmission::Standing);
+}
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn u24_intervening_goal_is_not_an_unchanged_duplicate(){
+    let a=Goal::Move{cell:(10,10)};
+    let b=Goal::Move{cell:(20,20)};
+    let history=[(7,a,100),(7,b,104)];
+    assert!(!order_history_contains(&history,106,7,&a));
+    assert!(order_history_contains(&history,106,7,&b));
+    assert_eq!(order_history_index(&history,106).get(&7),Some(&b));
+}
+
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn u25_wait_receipts_preserve_managed_outcomes(){
+    assert_eq!(OrderAdmission::Waiting(ApplyOutcome::NotReady).managed_outcome(),ApplyOutcome::NotReady);
+    assert_eq!(OrderAdmission::Waiting(ApplyOutcome::Rejected).managed_outcome(),ApplyOutcome::Rejected);
+    let mut b=Budget::new(1);
+    assert!(b.has_command_slot());
+    assert!(b.try_command());
+    assert!(!b.has_command_slot());
+    b.begin_frame();
+    assert!(b.has_command_slot());
 }

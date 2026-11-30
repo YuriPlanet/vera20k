@@ -26,17 +26,12 @@ use super::tracked::TrackedKind;
 use super::{advance, squared_distance, tactics};
 
 const PLAN_INTERVAL: u64 = 90;
-// The ordinary campaign requires this many attackers to pass its own size
-// gate; detaching below it would "preserve" a fist that can never attack.
-const MAIN_FIST_RESERVE: usize = super::squads::ARMY_TO_ATTACK;
-const MIN_FRONT: usize = 3;
-const MAX_FRONT: usize = 8;
-const MAX_REAR: usize = 2;
+// At least one actual mobile screen. Strength, not a global head-count
+// quota, determines the size of a clearance detachment.
+const MIN_FRONT:usize=1;
 const ASSEMBLE_LIMIT: u64 = 840;
 const CLEAR_LIMIT: u64 = 1_200;
 const SCREEN_LIMIT: u64 = 1_050;
-const OPERATION_LIMIT: u64 = 3_000;
-const WITHDRAW_TIME: u64 = 180;
 const RETRY_DELAY: u64 = 1_350;
 const ORDERS_PER_FRAME: usize = 4;
 
@@ -53,8 +48,10 @@ struct Operation {
     prize: u64,
     cell: (u16,u16),
     rally: (u16,u16),
-    started: u64,
-    changed: u64,
+    changed:u64,
+    progress:u64,
+    best_distance:BTreeMap<u64,i32>,
+    threat_hp:BTreeMap<u64,i32>,
     stage: Stage,
     front: BTreeSet<u64>,
     rear: BTreeSet<u64>,
@@ -73,7 +70,10 @@ impl Operation {
             log::info!("auto play: joint operation {} {:?} -> {:?} at tick {}",
                 self.prize, self.stage, stage, now);
             self.stage = stage;
-            self.changed = now;
+            self.changed=now;
+            self.progress=now;
+            self.best_distance.clear();
+            self.threat_hp.clear();
         }
     }
 }
@@ -99,22 +99,40 @@ impl Director {
     }
 
     fn finish(&mut self, brain: &mut AssistBrain, op: Operation,
-        out: &mut Outbox, success: bool, now: u64,
-    ) {
+        rules:&RuleSet,obs:&Observation<'_>,out:&mut Outbox,success:bool,now:u64,
+    ){
         // A cap on repeated costly expeditions, but never a permanent
         // blacklist. Success may still be followed by a new strategy target.
         self.retry_after.insert(op.prize, now.saturating_add(RETRY_DELAY));
         if success { self.completed = self.completed.saturating_add(1); }
         else { self.withdrawn = self.withdrawn.saturating_add(1); }
-        for (actor, (kind, goal)) in op.own_orders {
-            if brain.tracked.primary_goal(actor) != Some(goal) { continue; }
+        for id in op.front.union(&op.rear){brain.census.detached.remove(id);}
+        let visible:Vec<_>=if success{Vec::new()}else{obs.visible_enemy_entities().collect()};
+        for (actor,(kind,goal)) in op.own_orders{
+            if brain.tracked.primary_goal(actor)!=Some(goal){continue;}
             brain.tracked.forget_primary(actor);
-            brain.tracked.void(actor, kind);
-            // A native AttackMove survives forgetting the tracker. On an
-            // aborted action, stop the *old* march before regular defence
-            // or the next campaign may choose a new purpose for this actor.
-            if !success && !out.ordered_this_frame(actor) {
-                let _ = out.want(actor, 0, Goal::Stop);
+            brain.tracked.void(actor,kind);
+            if success||out.ordered_this_frame(actor){continue;}
+            let Some(u)=brain.census.unit(actor)else{continue;};
+            if !u.controllable()||u.in_service()||brain.census.exclusive.contains(&actor){continue;}
+            let firing=obs.attack_target(actor).is_some_and(|target|
+                obs.visible_enemy_contains(target)&&obs.engage(rules,actor,target)
+                    ==crate::sim::control::observation::Engage::Ready
+                &&obs.can_contribute_attack(rules,actor,target));
+            if firing{continue;}
+            // Only cancel a stale native march when its own route is now
+            // unsafe. The ordinary planner can take over a safe movement
+            // without an intermediate Stop/return-to-rally cycle.
+            let cell=match goal{
+                Goal::Move{cell}|Goal::AttackMove{cell}|Goal::GuardAt{cell}=>Some(cell),
+                Goal::Attack{target} if obs.attack_target(actor)==Some(target)
+                    &&obs.visible_enemy_contains(target)=>obs.observed_object_cell(target),
+                _=>None,
+            };
+            if cell.is_some_and(|at|matches!(goal,Goal::Attack{..})
+                    ||obs.destination(actor)==Some(at))
+                &&cell.is_some_and(|at|!super::safety::safe_attack_leg(rules,obs,u,at,&visible)){
+                let _=out.want(actor,0,Goal::Stop);
             }
         }
         log::info!("auto play: joint operation {} ends success={} completed={} withdrawn={}",
@@ -139,41 +157,78 @@ impl Director {
             && !brain.crate_returns.contains_key(&unit.entity_id)
             && !brain.specialist_shuttles.contains_key(&unit.entity_id)
             && !brain.specialist_shuttles.values().any(|job|
-                job.passenger == unit.entity_id)
+                job.has_passenger(unit.entity_id))
             && !brain.asset_ops.has_muster(unit.entity_id)
             && !brain.escorts.values().any(|escort| escort.guard == unit.entity_id)
             && !brain.tracked.tasks.get(unit.entity_id).is_some()
     }
 
     fn create(brain: &AssistBrain, rules: &RuleSet,
-        obs: &Observation<'_>, retry: &BTreeMap<u64,u64>,
+        obs: &Observation<'_>, retry: &mut BTreeMap<u64,u64>,
     ) -> Option<Operation> {
         if brain.director.under_attack_now() || brain.director.recovering_under_fire()
-            || brain.mobilization.active() || brain.campaign.economy_resting()
+            || brain.mobilization.active()
             || brain.siege_charge.is_some()
             || brain.blackout.is_some()
         { return None; }
         let attack = brain.squads.squad(Role::Attack)?;
-        // Never impair the committed main fist. A wealthy house with a large
-        // stockpile may run a limited side operation; a small house may not.
-        let main_available = super::readiness::attack_members(brain);
-        if main_available < MAIN_FIST_RESERVE + MIN_FRONT { return None; }
+        // Already committed distant fronts remain excluded below.
+        // Do not reserve an arbitrary number of idle attackers at home.
+        let main_available=super::readiness::attack_members(brain);
+        if main_available==0{return None;}
         let home = brain.census.base_cell?;
-        let mut eligible: Vec<Unit> = brain.census.units.iter().copied()
+        let eligible: Vec<Unit> = brain.census.units.iter().copied()
             .filter(|unit| Self::candidate(brain, obs, unit, &attack.members))
             .collect();
-        if eligible.len() < MAIN_FIST_RESERVE + MIN_FRONT { return None; }
+        if eligible.len()<MIN_FRONT {return None;}
         let screen_cells:Vec<_>=eligible.iter().filter(|u|u.health_permille>=600
             && super::census::ground_combatant(rules,obs,u)
             && advance::fire_support::support_reach(rules,obs,u)<7)
             .map(|u|u.cell).collect();
-        let (prize,cell)=brain.asset_ops.coalition_target(rules,obs,home,retry,&screen_cells)?;
+        let targets=brain.asset_ops.coalition_targets(rules,obs,home,retry,&screen_cells);
+        // Bound path work per planning visit, not the number of objectives.
+        // Failed candidates cool individually so the next review reaches
+        // other regions. This never creates an attack prohibition.
+        for (prize,cell) in targets.into_iter().take(3){
+            if let Some(op)=Self::create_for(brain,rules,obs,home,prize,cell,
+                main_available,eligible.clone()){return Some(op);}
+            retry.insert(prize,obs.tick().saturating_add(360));
+            log::debug!("auto play: stable_u17_clearance_deferred tick={} target={prize}",obs.tick());
+        }
+        None
+    }
+
+    fn create_for(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+        home:(u16,u16),prize:u64,cell:(u16,u16),main_available:usize,
+        mut eligible:Vec<Unit>)->Option<Operation>{
+        // A clearance task must have a plausible specialist continuation.
+        // A currently threatened route can become safe after clearance; only
+        // the preparation leg and actual connected entrance are required now.
+        let type_id=obs.visible_map_structures().find(|e|e.entity_id==prize)?.type_id;
+        let site=EnemyEntity{entity_id:prize,type_id,cell};
+        let engineer_route=brain.census.ferry_capture_prizes.contains(&prize)
+            ||brain.census.units.iter().any(|u|u.traits.engineer&&u.controllable()
+                &&!u.in_service()&&brain.tracked.tasks.get(u.entity_id).is_none()
+                &&obs.can_take_building(rules,u.entity_id,prize)
+                &&obs.entity_type(rules,u.entity_id).is_some_and(|ty|
+                    orders::building_perimeter_reachable(rules,obs,ty.movement_zone,u.cell,prize)));
+        if !engineer_route {
+            let visible:Vec<_>=obs.visible_enemy_entities().collect();
+            let recruit=super::build::all_class_types(rules,obs,ObjectCategory::Infantry)
+                .any(|(ty,_)|ty.engineer
+                    &&obs.can_build(rules,ty,false)!=crate::sim::production::CanBuild::No
+                    &&obs.has_producer(rules,ty)
+                    &&super::regional_production::options(brain,rules,obs,ty).into_iter().any(|producer|
+                        super::regional_production::ground_route(rules,obs,ty,producer,site.cell,
+                            Some(prize),&visible,false)));
+            if !recruit{return None;}
+        }
         // Far-away reserve bodies must not make the search quadratic on
         // twenty-thousand-object / 120-house scenarios. Sort once, evaluate
         // weapons and zone queries for only the nearest eligible detachment.
+        eligible.retain(|unit|!advance::ordinary::committed_elsewhere(brain,unit.entity_id,cell));
         eligible.sort_by_key(|unit|
             (squared_distance(unit.cell, cell), unit.entity_id));
-        eligible.truncate(96);
         let front: Vec<Unit> = eligible.iter().copied().filter(|unit|
             advance::fire_support::support_reach(rules, obs, unit) < 7).collect();
         if front.len() < MIN_FRONT { return None; }
@@ -199,35 +254,49 @@ impl Director {
         // AFTER arrival. Never create a four-man operation already known
         // to lose. If possible, use a modest larger coherent detachment.
         let threats=operation_threats(rules,obs,prize,cell);
-        let theirs=brain.census.enemy_points(rules,obs,cell,16);
-        let available=main_available.saturating_sub(MAIN_FIST_RESERVE);
-        let rear_count=guns.len().min(MAX_REAR).min(available.saturating_sub(MIN_FRONT));
-        let assigned_rear:BTreeSet<_>=guns.iter().take(rear_count).map(|u|u.entity_id).collect();
-        let rear_points=guns.iter().take(rear_count).map(|u|u.points)
-            .fold(0i32,i32::saturating_add);
-        let front_cap=screen.len().min(MAX_FRONT).min(available.saturating_sub(rear_count));
-        let mut chosen=None;
-        for count in MIN_FRONT.max(4.min(front_cap))..=front_cap {
-            let ours=screen.iter().take(count).map(|u|u.points)
-                .fold(rear_points,i32::saturating_add);
-            if reserve_permits(main_available,count+rear_count)
-                && viable_local_fight(ours,theirs,threats.len()) {
-                chosen=Some(count);break;
-            }
+        let required=super::squads::required_front_points(&brain.census,rules,obs,cell);
+        let available=main_available.min(eligible.len());
+        screen.sort_by_cached_key(|u|(
+            !threats.iter().any(|e|obs.can_contribute_attack(rules,u.entity_id,e.entity_id)),
+            squared_distance(u.cell,post),std::cmp::Reverse(u.points),u.entity_id));
+        if !threats.is_empty()&&!screen.iter().chain(guns.iter()).any(|u|
+            threats.iter().any(|e|obs.can_contribute_attack(rules,u.entity_id,e.entity_id))){
+            return None;
         }
-        let Some(count)=chosen else {
-            if obs.tick()%450==0 {
-                log::info!("auto play: v89_joint_preflight_refused tick={} target={} front_cap={front_cap} enemy_points={theirs} threats={}",
-                    obs.tick(),prize,threats.len());
+        // Prefer useful weapons over merely counting rear vehicles. A
+        // compatible standoff gun may be the only way to remove a battery.
+        guns.retain(|u|threats.iter().any(|e|
+            obs.can_contribute_attack(rules,u.entity_id,e.entity_id)));
+        let mut assigned_front=BTreeSet::new();
+        let mut assigned_rear=BTreeSet::new();
+        let mut strength=0i32;
+        // One actual frontliner is required before supporting guns.
+        let Some(first)=screen.first()else{return None;};
+        assigned_front.insert(first.entity_id);
+        strength=strength.saturating_add(first.points);
+        for gun in &guns {
+            if assigned_front.len()+assigned_rear.len()>=available{break;}
+            if strength>=required && !assigned_rear.is_empty(){break;}
+            assigned_rear.insert(gun.entity_id);
+            strength=strength.saturating_add(gun.points);
+        }
+        for unit in screen.iter().skip(1) {
+            if strength>=required||assigned_front.len()+assigned_rear.len()>=available{break;}
+            assigned_front.insert(unit.entity_id);
+            strength=strength.saturating_add(unit.points);
+        }
+        if strength<required {
+            if obs.tick()%450==0{
+                log::info!("auto play: stable_u15_joint_insufficient tick={} target={prize} points={strength} required={required}",obs.tick());
             }
             return None;
-        };
-        let assigned_front:BTreeSet<_>=screen.iter().take(count).map(|u|u.entity_id).collect();
+        }
         log::info!("auto play: joint operation assembles prize={} cell={:?} rally={:?} front={} guns={}",
             prize, cell, post, assigned_front.len(), assigned_rear.len());
         Some(Operation {
-            prize, cell, rally: post, started: obs.tick(), changed: obs.tick(),
-            stage: Stage::Assemble, front: assigned_front, rear: assigned_rear,
+            prize,cell,rally:post,changed:obs.tick(),progress:obs.tick(),
+            best_distance:BTreeMap::new(),threat_hp:BTreeMap::new(),
+            stage:Stage::Assemble,front:assigned_front,rear:assigned_rear,
             own_orders: BTreeMap::new(),
         })
     }
@@ -240,7 +309,7 @@ impl Director {
         director.retry_after.retain(|_, until| *until > now);
         if director.active.is_none() && now >= director.next_plan {
             director.next_plan = now.saturating_add(PLAN_INTERVAL);
-            director.active = Self::create(brain, rules, obs, &director.retry_after);
+            director.active = Self::create(brain,rules,obs,&mut director.retry_after);
         }
         let Some(mut op) = director.active.take() else {
             brain.joint_ops = director;
@@ -248,26 +317,21 @@ impl Director {
         };
         // An operation is one bounded strategic task, not a per-frame enemy
         // scanner. An actual home raid must still preempt it immediately.
-        if now % 15 != 0 && !brain.director.under_attack_now() && !brain.director.recovering_under_fire()
-            && !brain.mobilization.active() && !brain.campaign.economy_resting() {
+        if now%15!=0&&!obs.owns_object(op.prize)
+            &&!(brain.director.under_attack_now()&&brain.census.base_cell.is_some_and(|home|
+                advance::cell_distance(home,op.cell)<=24)) {
             director.active = Some(op);
             brain.joint_ops = director;
             return;
         }
-        // Squad ownership can change at its own 300-frame regroup interval.
-        // An actor reassigned to home defence must not remain a borrowed
-        // operation fighter simply because its entity ID is still alive.
-        let current_attack: BTreeSet<u64> = brain.squads.squad(Role::Attack)
-            .map(|squad| squad.members.clone()).unwrap_or_default();
-        let reassigned: Vec<u64> = op.front.union(&op.rear)
-            .filter(|id| !current_attack.contains(*id)).copied().collect();
+        let reassigned:Vec<_>=op.front.union(&op.rear).copied().filter(|id|
+            !brain.census.unit(*id).is_some_and(|u|u.controllable()&&!u.in_service())
+            ||brain.census.exclusive.contains(id)).collect();
         for id in reassigned {
-            if let Some((kind, goal)) = op.own_orders.remove(&id)
-                && brain.tracked.primary_goal(id) == Some(goal)
-            {
+            if let Some((kind,goal))=op.own_orders.remove(&id)
+                &&brain.tracked.primary_goal(id)==Some(goal) {
                 brain.tracked.void(id,kind);
                 brain.tracked.forget_primary(id);
-                if !out.ordered_this_frame(id) { let _ = out.want(id,0,Goal::Stop); }
             }
             op.front.remove(&id);
             op.rear.remove(&id);
@@ -279,39 +343,45 @@ impl Director {
             .filter(|unit| op.contains(unit.entity_id) && brain.census.available(unit)
                 && unit.health_permille >= 350)
             .collect();
-        let remaining_front = roster.iter().filter(|unit|
-            op.front.contains(&unit.entity_id)).count();
-        let revoked = brain.director.under_attack_now()
-            || brain.director.recovering_under_fire()
-            || brain.mobilization.active() || brain.campaign.economy_resting()
-            || !obs.forces_enabled()
-            || now.saturating_sub(op.started) > OPERATION_LIMIT
-            || remaining_front < MIN_FRONT
-            || matches!(status, CoalitionStatus::Unseen | CoalitionStatus::Unavailable)
-            || brain.siege_charge.is_some()
-            || brain.blackout.is_some();
-        if status == CoalitionStatus::Owned {
-            director.finish(brain, op, out, true, now);
+        let home_emergency=brain.director.under_attack_now()
+            &&brain.census.base_cell.is_some_and(|home|
+                advance::cell_distance(home,op.cell)<=24);
+        let revoked=home_emergency||!obs.forces_enabled()
+            ||op.front.is_empty()
+            ||matches!(status,CoalitionStatus::Unavailable);
+        // A remote operation does not automatically fail on a base raid,
+        // a temporary dodge or an independent siege elsewhere.
+        // Unseen target: no new hostile entity orders; wait for observation.
+        if status==CoalitionStatus::Unseen&&!revoked {
+            if now.saturating_sub(op.progress)<CLEAR_LIMIT {
+                director.active=Some(op);brain.joint_ops=director;return;
+            }
+        }
+        if obs.owns_object(op.prize)||status==CoalitionStatus::Owned {
+            super::advanced::adopt_capture_screen(brain,rules,obs,op.prize,op.cell,
+                op.front.iter().copied());
+            director.finish(brain,op,rules,obs,out,true,now);
             brain.joint_ops = director;
             return;
         }
-        if brain.director.under_attack_now() {
-            // A real base alarm is an immediate break of the detachment,
-            // not 180 more frames of borrowed defenders ignoring home.
-            director.finish(brain, op, out, false, now);
-            brain.joint_ops = director;
-            return;
-        }
-        if revoked { op.move_to(Stage::Withdraw, now); }
+        if revoked||status==CoalitionStatus::Unseen {op.move_to(Stage::Withdraw,now);}
         if op.stage == Stage::Assemble {
-            let elapsed = now.saturating_sub(op.changed);
+            for u in &roster {
+                let distance=advance::cell_distance(u.cell,op.rally);
+                let best=op.best_distance.entry(u.entity_id).or_insert(i32::MAX);
+                if distance<*best{*best=distance;op.progress=now;}
+            }
+            let elapsed=now.saturating_sub(op.progress);
             let fronts_here = roster.iter().filter(|unit|
                 op.front.contains(&unit.entity_id)
                     && advance::cell_distance(unit.cell, op.rally) <= 9).count();
             let guns_here = op.rear.is_empty() || roster.iter().any(|unit|
                 op.rear.contains(&unit.entity_id)
                     && advance::cell_distance(unit.cell, op.rally) <= 16);
-            if fronts_here >= MIN_FRONT && guns_here {
+            let here=roster.iter().filter(|u|advance::cell_distance(u.cell,op.rally)<=16)
+                .map(|u|u.points).fold(0i32,i32::saturating_add);
+            if fronts_here>=MIN_FRONT&&guns_here
+                &&super::squads::outguns(&brain.census,rules,obs,op.cell,here) {
                 op.move_to(Stage::Clear, now);
             } else if elapsed >= ASSEMBLE_LIMIT {
                 op.move_to(Stage::Withdraw, now);
@@ -320,23 +390,45 @@ impl Director {
         // Only currently *visible* and operational defences count. Unarmed
         // enemy buildings are not enemies to destroy before Capture.
         let threats=operation_threats(rules,obs,op.prize,op.cell);
-        if op.stage == Stage::Clear {
-            let elapsed = now.saturating_sub(op.changed);
+        if op.stage==Stage::Clear{
+            // Reaching a closer real firing region is progress even before
+            // the first HP change. Repeated movement at equal distance is not.
+            for u in &roster{
+                let distance=advance::cell_distance(u.cell,op.cell);
+                let best=op.best_distance.entry(u.entity_id).or_insert(distance);
+                if distance<*best{*best=distance;op.progress=now;}
+            }
+            for enemy in &threats{
+                if let Some(hp)=obs.health(enemy.entity_id) {
+                    if op.threat_hp.insert(enemy.entity_id,hp).is_some_and(|old|hp<old){
+                        op.progress=now;
+                    }
+                }
+            }
+            let elapsed=now.saturating_sub(op.progress);
             if threats.is_empty() && matches!(status,
                 CoalitionStatus::Open | CoalitionStatus::Capturing)
             { op.move_to(Stage::Screen, now); }
             else if elapsed >= CLEAR_LIMIT {
                 op.move_to(Stage::Withdraw, now);
             } else {
-                let theirs = brain.census.enemy_points(rules, obs, op.cell, 16);
-                let ours: i32 = roster.iter().map(|unit| unit.points).sum();
-                if !viable_local_fight(ours, theirs, threats.len()) {
-                    op.move_to(Stage::Withdraw, now);
+                let ours=roster.iter().map(|u|u.points).fold(0i32,i32::saturating_add);
+                // Pause a weak/incomplete force; no whole-column recall
+                // just because one member temporarily left readiness.
+                if !super::squads::outguns(&brain.census,rules,obs,op.cell,ours)
+                    &&now.saturating_sub(op.progress)>=CLEAR_LIMIT/2 {
+                    op.move_to(Stage::Withdraw,now);
                 }
             }
         }
-        if op.stage == Stage::Screen {
-            let elapsed = now.saturating_sub(op.changed);
+        if op.stage==Stage::Screen {
+            // A genuinely traveling engineer is not a failed capture
+            // because the old fixed screen timer happened to elapse.
+            let advancing=brain.tracked.tasks.entries().any(|(_,j)|
+                j.kind==super::tasks::JobKind::Engineer&&j.target==Some(op.prize)
+                    &&now.saturating_sub(j.last_progress)<450);
+            if advancing{op.progress=now;}
+            let elapsed=now.saturating_sub(op.progress);
             if status == CoalitionStatus::Threatened && !threats.is_empty() {
                 op.move_to(Stage::Clear, now);
             } else if elapsed >= SCREEN_LIMIT {
@@ -346,14 +438,9 @@ impl Director {
                 op.move_to(Stage::Withdraw, now);
             }
         }
-        if op.stage == Stage::Withdraw {
-            Self::withdraw(brain, rules, obs, out, &mut op);
-            if now.saturating_sub(op.changed) >= WITHDRAW_TIME {
-                director.finish(brain, op, out, false, now);
-            } else {
-                director.active = Some(op);
-            }
-        } else {
+        if op.stage==Stage::Withdraw{
+            director.finish(brain,op,rules,obs,out,false,now);
+        }else{
             Self::command(brain, rules, obs, out, &mut op, &roster, &threats);
             director.active = Some(op);
         }
@@ -407,36 +494,53 @@ impl Director {
             if out.ordered_this_frame(unit.entity_id)
                 || brain.tracked.pending_resume(obs.tick(), unit.entity_id).is_some()
             { continue; }
-            let desired = match op.stage {
-                Stage::Assemble => Some((TrackedKind::AttackMove, None,
-                    Some(op.rally), Goal::AttackMove { cell: op.rally })),
+            if obs.attack_target(unit.entity_id).is_some_and(|target|
+                threats.iter().any(|e|e.entity_id==target)
+                &&obs.engage(rules,unit.entity_id,target)==crate::sim::control::observation::Engage::Ready
+                &&obs.can_contribute_attack(rules,unit.entity_id,target))
+            {continue;}
+            let desired=match op.stage {
+                Stage::Assemble => {
+                    (advance::cell_distance(unit.cell,op.rally)>9)
+                        .then_some((TrackedKind::AttackMove,None,Some(op.rally),
+                            Goal::AttackMove{cell:op.rally}))
+                },
                 Stage::Clear => {
-                    let reach = obs.entity_type(rules,unit.entity_id)
-                        .map_or(0, |ty| advance::weapon_range_cells(rules,ty,false));
                     let reachable_threat = threats.iter().filter(|enemy|
                         // An escort is not a sacrificial tank. Live towers
                         // which outrange it are assigned to the counter
                         // production/rear-gun commander, not this frontliner.
                         !super::siege_counter::avoid_solo_tower_attack(
                             rules,obs,unit.entity_id,enemy.entity_id)
-                        && obs.can_hurt(rules, unit.entity_id, enemy.entity_id)
+                        && obs.can_contribute_attack(rules,unit.entity_id,enemy.entity_id)
                         && orders::admits(rules, obs, unit.entity_id,
                             &Goal::Attack { target: enemy.entity_id })
-                        && advance::cell_distance(unit.cell,enemy.cell) <= reach + 2
-                    ).min_by_key(|enemy| (
-                        !obs.entity_type(rules, enemy.entity_id)
-                            .is_some_and(|ty| super::siege_counter::dangerous_battery(rules, ty)),
-                        advance::cell_distance(enemy.cell,unit.cell), enemy.entity_id,
+                        && (obs.engage(rules,unit.entity_id,enemy.entity_id)
+                            ==crate::sim::control::observation::Engage::Ready
+                            || advance::cell_distance(unit.cell,enemy.cell)
+                                <=tactics::effective_reach_against(rules,obs,unit.entity_id,enemy.entity_id)+2)
+                        && (!tactics::unfavourable_direct_trade(rules,obs,unit.entity_id,enemy.entity_id)
+                            || tactics::supported_direct_trade(&brain.census,rules,obs,
+                                unit.entity_id,enemy.entity_id,unit.cell))
+                    ).min_by_key(|enemy|(
+                        obs.engage(rules,unit.entity_id,enemy.entity_id)
+                            !=crate::sim::control::observation::Engage::Ready,
+                        !obs.entity_type(rules,enemy.entity_id).is_some_and(|ty|
+                            super::siege_counter::dangerous_battery(rules,ty)),
+                        tactics::shots_to_finish(rules,obs,unit.entity_id,enemy.entity_id),
+                        advance::cell_distance(enemy.cell,unit.cell),enemy.entity_id,
                     ));
                     if let Some(enemy) = reachable_threat {
                         Some((TrackedKind::Attack, Some(enemy.entity_id),
                             Some(enemy.cell), Goal::Attack { target: enemy.entity_id }))
                     } else {
-                        let post = safe_approach(rules, obs, unit, op.rally, op.cell)
-                            .unwrap_or(op.rally);
-                        (advance::cell_distance(unit.cell, post) > 3).then_some((
-                            TrackedKind::AttackMove, None, Some(post),
-                            Goal::AttackMove { cell: post }))
+                        // Lack of a shot is not permission to pull a live
+                        // local screen back to its old assembly point.
+                        safe_approach(rules,obs,unit,op.rally,op.cell)
+                            .filter(|post|advance::cell_distance(unit.cell,*post)>3
+                                &&advance::cell_distance(*post,op.cell)<advance::cell_distance(unit.cell,op.cell))
+                            .map(|post|(TrackedKind::AttackMove,None,Some(post),
+                                Goal::AttackMove{cell:post}))
                     }
                 }
                 Stage::Screen => {
@@ -484,32 +588,6 @@ impl Director {
         }
     }
 
-    fn withdraw(brain: &mut AssistBrain, rules: &RuleSet,
-        obs: &Observation<'_>, out: &mut Outbox, op: &mut Operation,
-    ) {
-        // On a raid or failed clearance, do not leave a native assault in
-        // flight. Only actors with one of our *own* standing intentions are
-        // stopped here. Other high-priority micro jobs are untouched.
-        let old = op.own_orders.clone();
-        for (id, (kind, goal)) in old.into_iter().take(ORDERS_PER_FRAME) {
-            if out.ordered_this_frame(id) ||
-                brain.tracked.primary_goal(id) != Some(goal) { continue; }
-            brain.tracked.void(id, kind);
-            brain.tracked.forget_primary(id);
-            // An urgent Stop is the reliable way to cancel the *native*
-            // attack/march; a new lower-priority Guard may be deferred by
-            // the still-live attack's Tracker term.
-            if out.want(id, 0, Goal::Stop) {
-                op.own_orders.remove(&id);
-            }
-        }
-    }
-}
-
-/// Keep an independent viable main fist after borrowing up to six fighters.
-fn reserve_permits(total_attack: usize, assigned: usize) -> bool {
-    assigned >= MIN_FRONT && assigned <= MAX_FRONT + MAX_REAR
-        && total_attack.saturating_sub(assigned) >= MAIN_FIST_RESERVE
 }
 
 fn operation_threats(rules:&RuleSet,obs:&Observation<'_>,prize:u64,cell:(u16,u16))->Vec<EnemyEntity> {
@@ -522,13 +600,8 @@ fn operation_threats(rules:&RuleSet,obs:&Observation<'_>,prize:u64,cell:(u16,u16
             super::convergence::mobile_threat(rules,obs,enemy)
                 || super::siege_counter::dangerous_battery(rules,ty)
                     && obs.visible_enemy_building_operational(rules,enemy.entity_id)))
-        .take(128));
+        );
     threats
-}
-
-fn viable_local_fight(ours: i32, theirs: i32, threats: usize) -> bool {
-    threats == 0 || ours >= 1_200
-        && ours.saturating_mul(1_000) >= theirs.max(1).saturating_mul(1_150)
 }
 
 /// Choose an exterior post on the home-facing side of the target. A post
@@ -551,12 +624,13 @@ fn choose_rally(rules: &RuleSet, obs: &Observation<'_>,
             if !obs.is_cell_in_playfield(x,y) || !obs.is_ground_walkable(x,y) {
                 continue;
             }
-            let reachable = front.iter().take(32).filter(|unit|
-                orders::reachable(rules,obs,unit.entity_id,cell)
-                    && !tactics::unsafe_post(rules,obs,unit.entity_id,cell)
-                    && tactics::lethal_approach(rules,obs,unit.entity_id,
-                        unit.cell,cell).is_none()).count();
-            if reachable >= MIN_FRONT { return Some(cell); }
+            // MIN_FRONT is one. Short circuit on an actual legal member,
+            // rather than counting an arbitrary prefix of 32 units.
+            if front.iter().any(|unit|orders::reachable(rules,obs,unit.entity_id,cell)
+                &&!tactics::unsafe_post(rules,obs,unit.entity_id,cell)
+                &&tactics::lethal_approach(rules,obs,unit.entity_id,unit.cell,cell).is_none()){
+                return Some(cell);
+            }
         }
     }
     None
@@ -593,30 +667,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_side_operation_never_steals_the_main_fist() {
-        assert!(!reserve_permits(9,4));
-        assert!(!reserve_permits(13,4));
-        assert!(reserve_permits(13,3));
-        assert!(reserve_permits(15,4));
-        assert!(reserve_permits(16,6));
-        assert!(reserve_permits(30,7));
-        assert!(!reserve_permits(30,11));
-        assert!(!reserve_permits(30,2));
-    }
-
-    #[test]
-    fn local_superiority_is_required_before_clearance() {
-        assert!(viable_local_fight(2_500,2_000,3));
-        assert!(!viable_local_fight(1_400,2_500,3));
-        assert!(!viable_local_fight(800,100,1));
-        assert!(viable_local_fight(0,0,0));
-    }
-
-    #[test]
     fn a_goal_is_locked_to_one_prize_until_release() {
         let mut op = Operation {
-            prize: 21, cell: (40,40), rally: (22,40), started: 10,
-            changed: 10, stage: Stage::Assemble,
+            prize:21,cell:(40,40),rally:(22,40),changed:10,progress:10,
+            best_distance:BTreeMap::new(),threat_hp:BTreeMap::new(),stage:Stage::Assemble,
             front: [1,2,3].into_iter().collect(),
             rear: [4].into_iter().collect(), own_orders: BTreeMap::new(),
         };
