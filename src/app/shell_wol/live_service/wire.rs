@@ -247,6 +247,25 @@ pub(super) struct ChannelList {
 #[derive(Deserialize)]
 pub(super) struct MatchList {
     pub matches: Vec<Match>,
+    /// VERA: the matches in play this game may not watch; a lobby from
+    /// before them lists none.
+    #[serde(default)]
+    pub running: Vec<RunningMatch>,
+}
+
+/// A match of `running`: as a match to watch, without who plays it or its
+/// watchers, and whether its room has a password.
+#[derive(Deserialize)]
+pub(super) struct RunningMatch {
+    pub match_id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub map: Option<String>,
+    #[serde(default, rename = "room_summary", deserialize_with = "room_summary")]
+    pub summary: Option<WolRoomSummary>,
+    #[serde(default)]
+    pub keyed: bool,
 }
 
 #[derive(Deserialize)]
@@ -294,6 +313,24 @@ impl From<Match> for crate::app::shell_wol::WolMatch {
             max_watchers: value.max_watchers,
             names: value.names,
             summary,
+            watchable: true,
+            keyed: false,
+        }
+    }
+}
+
+impl From<RunningMatch> for crate::app::shell_wol::WolMatch {
+    fn from(value: RunningMatch) -> Self {
+        Self {
+            match_id: value.match_id,
+            name: value.name.unwrap_or_default(),
+            map: value.map.unwrap_or_default(),
+            watchers: 0,
+            max_watchers: 0,
+            names: Vec::new(),
+            summary: value.summary,
+            watchable: false,
+            keyed: value.keyed,
         }
     }
 }
@@ -512,6 +549,28 @@ mod tests {
         assert_eq!(
             (seats.observers, seats.computers, seats.teams),
             (Some(2), Some(1), None)
+        );
+    }
+
+    /// VERA: a lobby lists the matches nobody may watch; an older lobby lists
+    /// none.
+    #[test]
+    fn running_matches_come_only_from_a_lobby_that_lists_them() {
+        use crate::app::shell_wol::WolMatch;
+        let old: MatchList = serde_json::from_value(json!({"matches": []})).unwrap();
+        assert!(old.running.is_empty());
+        let list: MatchList = serde_json::from_value(json!({
+            "matches": [],
+            "running": [{"match_id":"locked","name":"Locked Room","map":"Snow Valley","keyed":true}]
+        }))
+        .unwrap();
+        let running: Vec<WolMatch> = list.running.into_iter().map(Into::into).collect();
+        assert_eq!(
+            running
+                .iter()
+                .map(|watch| (watch.match_id.as_str(), watch.watchable, watch.keyed))
+                .collect::<Vec<_>>(),
+            [("locked", false, true)]
         );
     }
 

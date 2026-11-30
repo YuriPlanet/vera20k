@@ -325,6 +325,8 @@ fn watch_rows_name_each_match_with_its_watchers() {
         max_watchers: 10,
         names: Vec::new(),
         summary: None,
+        watchable: true,
+        keyed: false,
     };
     let mut matches = [watch("m1", "Ann's game", 9), watch("m2", "", 10)];
     matches[0].summary = Some(WolRoomSummary {
@@ -334,7 +336,7 @@ fn watch_rows_name_each_match_with_its_watchers() {
         observers: Some(2),
         computers: Some(1),
     });
-    let rows = watch_rows(&matches, "Watch");
+    let rows = watch_rows(&matches, "Watch", "Running");
     let shown: Vec<_> = rows
         .iter()
         .map(|row| (row.name.as_str(), row.text.as_str(), row.greyed))
@@ -349,6 +351,42 @@ fn watch_rows_name_each_match_with_its_watchers() {
     assert!(rows.iter().enumerate().all(|(record, row)| {
         row.record == record && row.watch && row.tag.as_deref() == Some("Watch")
     }));
+}
+
+/// VERA: a match the player may not watch is listed all the same, greyed as
+/// running and with its room's lock.
+#[test]
+fn a_match_nobody_may_watch_is_a_greyed_running_row() {
+    let running = service::WolMatch {
+        match_id: "m3".into(),
+        name: "Locked Room".into(),
+        map: "Little Big Lake".into(),
+        watchable: false,
+        keyed: true,
+        ..Default::default()
+    };
+    let rows = watch_rows(&[running], "Watch", "Running");
+    let shown: Vec<_> = (rows.iter())
+        .map(|row| {
+            (
+                row.text.as_str(),
+                row.greyed,
+                row.keyed,
+                row.tag.as_deref(),
+                row.watch,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [(
+            "Locked Room - Little Big Lake",
+            true,
+            true,
+            Some("Running"),
+            true
+        )]
+    );
 }
 
 #[test]

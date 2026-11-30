@@ -721,9 +721,11 @@ build lines above, in red, as the CnCNet client shows its modified-files warning
 before it shows them as the lobby's other lines.
 
 Each `join` of the public channel gives the joining session one `chat` line from the
-notice sender after its `joined`. The line says how many players are online: in the
-public channel, in game rooms, playing, for sessions that play Quick Match searching on
-their version, and elsewhere. It also counts the game rooms the list leaves out for another
+notice sender after its `joined`. The line says how many players are online, each where
+the admin dashboard puts them: in the public channel, in game rooms, playing or starting
+a match, for sessions that play Quick Match searching on their version, and elsewhere
+(between screens, watching a match, or in Quick Match out of the session's sight). It
+also counts the game rooms the list leaves out for another
 version and, when the list holds none for the session, says how to start a game.
 
 ## Sign-in headers
@@ -814,9 +816,9 @@ watcher is no part of the match: it has no source, sends nothing into it, and th
 players' games never learn it is there (relay README, "Watchers").
 
 `GET /v1/matches` returns
-`{matches:[{match_id,name,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,room_summary?}]}`:
-the matches the caller may watch. These are matches in play between two or more humans,
-at least one of them playing (a watcher's game follows a player), or, to a caller that
+`{matches:[{match_id,name,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,room_summary?}],running:[…]}`:
+in `matches`, the matches the caller may watch. These are matches in play between two
+or more humans, at least one of them playing (a watcher's game follows a player), or, to a caller that
 signed in with `Vera-Watch-AI: 1`, where only AI play while every human watches (a
 watcher's game then takes the first observer's seat), one human only when its
 certificate carries VO2C flags bit 1; with watching on, in a
@@ -835,6 +837,14 @@ how far behind its players a watcher sees it: 120, or 0 when the host chose `liv
 Match and ranked games are always 120 seconds behind; other rooms follow the host's
 `watching`, and options without it leave watching off. A lobby from before watching
 answers 404 `not_found`, and the game lists no running matches.
+
+`running` lists the other matches in play on the caller's version that it plays no part
+in, so that the game list shows every game being played: each as in `matches` without
+`names`, `watchers`, `max_watchers` and `delay_seconds`, so never who plays, plus
+`keyed`, true for a room with a password. VERA's modern list shows them after the matches
+to watch, greyed and tagged Running, with a room's lock, and a pick of one says it
+can't be watched. A lobby from before it sends none, and the game lists the matches to
+watch alone.
 
 `watch` replies `watch_started`: what every player's game got at the start (`revision`,
 `version`, `rules_digest`, `seed`, `users` without `player_id`, and that revision's

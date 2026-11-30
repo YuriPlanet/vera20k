@@ -90,7 +90,10 @@ use join::join_error_reply;
 pub(crate) use join::{
     KEPT_OUT_JOIN_ERROR, ROOM_NAME_TAKEN, WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
 };
-use join::{WATCH_LIST_TAG, created, enter_game_as_guest, join_failed_tail, joined, request_games};
+use join::{
+    RUNNING_LIST_TAG, RUNNING_NOT_WATCHABLE, WATCH_LIST_TAG, created, enter_game_as_guest,
+    join_failed_tail, joined, request_games,
+};
 pub(crate) use runners::host_setup_left;
 use runners::new_runner;
 #[cfg(test)]
@@ -446,7 +449,8 @@ pub(crate) struct WolLobby {
     deferred: Option<Result<WolJoined, u32>>,
     /// `0x00789960`'s record while its password popup `0xE1` runs.
     joining: Option<WolChannel>,
-    /// VERA: the running matches the modern list offers to watch.
+    /// VERA: the running matches the modern list shows, those to watch
+    /// first.
     matches: Vec<service::WolMatch>,
     /// This public lobby has already warned about a failed watch-list refresh.
     watch_list_stale: bool,
@@ -629,8 +633,8 @@ pub(super) fn lobbies(wol: Option<&WolVisit>) -> &[WolChannel] {
     lobby(wol).map_or(&[], |lobby| &lobby.lobbies)
 }
 
-/// VERA: the running matches the modern list offers to watch; a watch
-/// row's `record` indexes them.
+/// VERA: the running matches the modern list shows; a match row's
+/// `record` indexes them.
 pub(crate) fn watch_matches(wol: Option<&WolVisit>) -> &[service::WolMatch] {
     lobby(wol).map_or(&[], |lobby| &lobby.matches)
 }
@@ -1676,7 +1680,11 @@ fn refill_games(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
         }
     }
     if lobby.ui.is_modern() {
-        rows.extend(watch_rows(&lobby.matches, &crate::i18n::tr(WATCH_LIST_TAG)));
+        rows.extend(watch_rows(
+            &lobby.matches,
+            &crate::i18n::tr(WATCH_LIST_TAG),
+            &crate::i18n::tr(RUNNING_LIST_TAG),
+        ));
         // VERA: the online page's filter row hides the rest.
         let filter = frontend.wol_lobby_globals.room_filter;
         let search = lobby.ui.search_text();
@@ -1725,7 +1733,13 @@ fn room_heading(
 
 /// Matches follow open rooms. The match ID keys selection across refreshes.
 /// Older listings without a descriptive header retain their viewer counts.
-fn watch_rows(matches: &[service::WolMatch], tag: &str) -> Vec<WolGameRow> {
+/// VERA: a match the player may not watch is greyed under `running_tag`,
+/// with its room's lock.
+fn watch_rows(
+    matches: &[service::WolMatch],
+    watch_tag: &str,
+    running_tag: &str,
+) -> Vec<WolGameRow> {
     matches
         .iter()
         .enumerate()
@@ -1735,14 +1749,21 @@ fn watch_rows(matches: &[service::WolMatch], tag: &str) -> Vec<WolGameRow> {
             } else {
                 &watch.name
             };
+            let heading = room_heading(&watch.name, watch.summary.as_ref(), &watch.map);
+            let (text, greyed, tag) = if watch.watchable {
+                let counted = || format!("{name} {}/{}", watch.watchers, watch.max_watchers);
+                let full = watch.watchers >= watch.max_watchers;
+                (heading.unwrap_or_else(counted), full, watch_tag)
+            } else {
+                (heading.unwrap_or_else(|| name.clone()), true, running_tag)
+            };
             WolGameRow {
                 record,
                 name: watch.match_id.clone(),
-                text: room_heading(&watch.name, watch.summary.as_ref(), &watch.map)
-                    .unwrap_or_else(|| format!("{name} {}/{}", watch.watchers, watch.max_watchers)),
-                greyed: watch.watchers >= watch.max_watchers,
+                text,
+                greyed,
                 kind: GameTypeIcon::Plain,
-                keyed: false,
+                keyed: watch.keyed,
                 limit_icon: None,
                 ping: -1,
                 tag: Some(tag.to_owned()),
@@ -1822,7 +1843,8 @@ pub(super) fn refill_players(frontend: &mut FrontendState) {
 }
 
 /// `0x0079BA60` for the selected game row (`show` prints its refusal).
-/// VERA: a match to watch passes; its `watch` is the lobby's to refuse.
+/// VERA: a match to watch passes; its `watch` is the lobby's to refuse. One
+/// the player may not watch says so.
 fn admit_row(
     frontend: &mut FrontendState,
     match_state: &MatchState,
@@ -1841,7 +1863,13 @@ fn admit_row(
     // A visitor cannot watch or rejoin their own room. Another room's
     // admission is responsible for switching their membership.
     if row.watch {
-        return lobby.visit.is_none();
+        let watchable = (lobby.matches.get(row.record)).is_some_and(|watch| watch.watchable);
+        let visiting = lobby.visit.is_some();
+        if !watchable && show {
+            let text = crate::i18n::tr(RUNNING_NOT_WATCHABLE);
+            message_line(frontend, match_state, process_assets, renderer, text);
+        }
+        return watchable && !visiting;
     }
     let Some(channel) = lobby.games.get(row.record) else {
         return false;
@@ -2393,6 +2421,7 @@ fn selected_match(lobby: &WolLobby) -> Option<String> {
         .selected_game()
         .filter(|row| row.watch)
         .and_then(|row| lobby.matches.get(row.record))
+        .filter(|watch| watch.watchable)
         .map(|watch| watch.match_id.clone())
 }
 
