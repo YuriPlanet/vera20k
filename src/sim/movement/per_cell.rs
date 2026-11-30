@@ -1061,7 +1061,8 @@ impl Simulation {
                     );
                 }
             }
-            self.unit_per_cell_building_scatter(id, rules, registry, effects);
+            self.unit_per_cell_building_scatter(id);
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         let Some(unit) = self.substrate.entities.get(id) else {
@@ -1085,7 +1086,8 @@ impl Simulation {
                     effects,
                 );
             }
-            self.unit_per_cell_building_scatter(id, rules, registry, effects);
+            self.unit_per_cell_building_scatter(id);
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         let Some(object) = self.object_type(unit.type_ref(), rules) else {
@@ -1139,7 +1141,8 @@ impl Simulation {
                 );
             }
         }
-        self.unit_per_cell_building_scatter(id, rules, registry, effects);
+        self.unit_per_cell_building_scatter(id);
+        self.apply_call_follow_ups(rules, effects);
     }
 
     /// `0x0073AB6C..0x0073ABD0`, where every arm of the clearance above
@@ -1156,14 +1159,10 @@ impl Simulation {
     /// ([`crate::sim::movement::track_path::unit_factory_exit_arm`]); either
     /// skips this call. A human product without a rally has already scattered
     /// (NULL, 1, 0), so this call, with no-kidding set, only retries when that
-    /// one set no NavCom.
-    fn unit_per_cell_building_scatter(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// one set no NavCom. The Scatter is the clearance's last act: left for
+    /// its caller ([`crate::sim::world::CallFollowUp::Scatter`]), which makes
+    /// it right after this returns.
+    fn unit_per_cell_building_scatter(&mut self, id: u64) {
         let Some(unit) = self.substrate.entities.get(id) else {
             return;
         };
@@ -1182,13 +1181,10 @@ impl Simulation {
             && unit.navigation.nav_list().is_empty()
             && unit.navigation.nav_queue().is_empty()
         {
-            let _ = self.scatter(
+            self.substrate.call_follow_ups.scatter(
                 id,
                 None,
                 super::scatter::ScatterFlags::new(true, true),
-                rules,
-                registry,
-                effects,
             );
         }
     }
@@ -1406,7 +1402,7 @@ impl Simulation {
             } else {
                 Default::default()
             };
-            let mut bridge_state_changed = entry.bridge_state_changed || c4.bridge_state_changed;
+            let bridge_state_changed = entry.bridge_state_changed || c4.bridge_state_changed;
             if c4.returns {
                 return Ok(bridge_state_changed);
             }
@@ -1451,8 +1447,8 @@ impl Simulation {
                     effects.flush_sound(|| self.client_world(), rules);
                 }
                 if let Some(cell) = entry_cell {
-                    bridge_state_changed |=
-                        self.infantry_full_cell_scatter(id, cell, rules, registry, effects)?;
+                    self.infantry_full_cell_scatter(id, cell, rules);
+                    self.apply_call_follow_ups(rules, effects);
                 }
             }
             if reason == PerCellReason::Arrival {
@@ -1529,18 +1525,11 @@ impl Simulation {
     /// this call, so only the men already there scatter. A barracks product
     /// is tethered until its first arrival, so the third man reaching a door
     /// cell clears it. Each admitted infantryman takes his own Scenario draw
-    /// in Scatter's null arm.
-    /// Answers whether a Scatter's immediate Process changed bridge state.
-    fn infantry_full_cell_scatter(
-        &mut self,
-        id: u64,
-        cell: (u16, u16),
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    /// in Scatter's null arm. The Scatters are left for the caller, which
+    /// makes them right after this returns.
+    fn infantry_full_cell_scatter(&mut self, id: u64, cell: (u16, u16), rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(false);
+            return;
         };
         let layer = if entity.on_bridge() {
             MovementLayer::Bridge
@@ -1557,7 +1546,7 @@ impl Simulation {
             },
         );
         if self.substrate.raw_cell_occupation.bits_at(key, layer) & 0x1C != 0x1C {
-            return Ok(false);
+            return;
         }
         self.scatter_cell_objects(
             cell,
@@ -1565,15 +1554,7 @@ impl Simulation {
             None,
             super::ScatterFlags::new(true, true),
             rules,
-            registry,
-            effects,
-        )
-        .map_err(|cause| FrameAdvanceError {
-            tick: self.session.tick(),
-            binary_frame: self.session.binary_frame(),
-            entity_id: id,
-            cause,
-        })
+        );
     }
 
     /// `0x0051A88B..0x0051A8C5`, for every arrival that reaches it: with no

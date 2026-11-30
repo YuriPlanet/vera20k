@@ -1400,7 +1400,7 @@ impl Simulation {
             //the candidate's Cell, but Scatter_Objects runs on Map[ESI], still
             //&HeadTo from 4B1BA4. The fresh-step arms scatter the candidate.
             6 => {
-                self.scatter_blocked_track_list(id, target, head_cell, rules, registry, effects)?;
+                self.scatter_blocked_track_list(id, target, head_cell, rules, effects);
                 return Ok(false);
             }
             _ => return Ok(false),

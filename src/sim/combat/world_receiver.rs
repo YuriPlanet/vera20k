@@ -2012,16 +2012,10 @@ fn commit_entity(
                     .and_then(WarheadType::ares_combat)
                     .is_some_and(|combat| combat.prevent_scatter());
             if !prevent_scatter {
-                match world.receive_damage_scatter(
-                    target_id,
-                    retaliation,
-                    rules,
-                    overlay_registry,
-                    run.effects(),
-                ) {
-                    Ok(changed) => death.bridge_state_changed |= changed,
-                    Err(cause) => log::debug!("damaged {target_id} did not scatter: {cause}"),
+                if let Err(cause) = world.receive_damage_scatter(target_id, retaliation, rules) {
+                    log::debug!("damaged {target_id} did not scatter: {cause}");
                 }
+                world.apply_call_follow_ups(rules, run.effects());
             }
         }
 

@@ -374,12 +374,12 @@ pub(crate) enum Flush {
 /// is heading elsewhere already (a NavCom other than its own cell,
 /// `0x0045EF9D..0x0045EFDF`), its cell is scattered
 /// (`CellClass::Scatter_Objects @ 0x00481670` with a null source, forced, on
-/// the ground list). The scan stops at the first blocker. A receiver error
-/// (malformed live state) is logged and leaves that cell's occupants in place.
+/// the ground list), each Scatter made before the next cell is read. The scan
+/// stops at the first blocker. A receiver error (malformed live state) is
+/// logged and leaves that receiver in place.
 pub(crate) fn flush_for_placement(
     sim: &mut Simulation,
     rules: &RuleSet,
-    registry: Option<&OverlayTypeRegistry>,
     ty: &ObjectType,
     origin: (i16, i16),
     house: InternedId,
@@ -456,9 +456,8 @@ pub(crate) fn flush_for_placement(
         {
             continue;
         }
-        if let Err(cause) = sim.scatter_cell_contacts(cell, false, true, rules, registry, effects) {
-            log::debug!("site cell {cell:?} did not scatter: {cause}");
-        }
+        sim.scatter_cell_contacts(cell, false, true, rules);
+        sim.apply_call_follow_ups(rules, effects);
     }
     if scattered {
         Flush::Scattered

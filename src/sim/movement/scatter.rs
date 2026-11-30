@@ -304,8 +304,9 @@ impl Simulation {
     /// `TechnoClass::ReceiveDamage`'s scatter tail
     /// (`0x00702B47..0x00702D0B`), after the retaliation decision and any
     /// `Override_Mission`: when [`receive_damage_scatter_admitted`] passes,
-    /// `Scatter(null, RECEIVE_DAMAGE_SCATTER_FLAGS)`. Answers whether the
-    /// Scatter's immediate Process changed bridge state.
+    /// `Scatter(null, RECEIVE_DAMAGE_SCATTER_FLAGS)`, the tail's last act: left
+    /// for the world caller ([`crate::sim::world::CallFollowUp::Scatter`]),
+    /// which makes it right after this returns.
     ///
     /// Evidence: tools/spatial_oracle/receive_damage_scatter.{py,json,meta.json}
     /// executes the original gates on both arms and records the call's
@@ -315,30 +316,24 @@ impl Simulation {
         id: u64,
         retaliation: DamageRetaliation,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(false);
+            return Ok(());
         };
         // A Foot whose type the rules do not resolve owns no locomotor;
         // native always has one, whose answers would decide the gates and the
         // Scatter body. Such a Foot never takes this Scatter.
         if entity.locomotor.is_none() {
-            return Ok(false);
+            return Ok(());
         }
         let human = owner_is_human(&self.session, &self.houses, entity.owner());
         if !receive_damage_scatter_admitted(entity, retaliation, human, rules, &self.interner)? {
-            return Ok(false);
+            return Ok(());
         }
-        self.scatter(
-            id,
-            None,
-            RECEIVE_DAMAGE_SCATTER_FLAGS,
-            rules,
-            registry,
-            frame_effects,
-        )
+        self.substrate
+            .call_follow_ups
+            .scatter(id, None, RECEIVE_DAMAGE_SCATTER_FLAGS);
+        Ok(())
     }
 
     /// `FootClass::AI`'s idle scatter (`0x004DADF5..0x004DAE59`), after the
@@ -348,29 +343,23 @@ impl Simulation {
     /// whose terrain projection names another cell (vt+0x2B0 `0x0070C620`)
     /// and with GetHeight (`0x005F5F40`) zero takes `Scatter(null, true,
     /// false)`. A unit left at the foot of a cliff, drawn over the higher
-    /// cell, moves off. Answers whether an Infantry receiver's immediate
-    /// Process changed bridge state.
-    pub(crate) fn foot_idle_scatter(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    /// cell, moves off. The Scatter ends the check: left for the world caller
+    /// ([`crate::sim::world::CallFollowUp::Scatter`]).
+    pub(crate) fn foot_idle_scatter(&mut self, id: u64) {
         if self.session.binary_frame() & 0x3F != 0x3F {
-            return Ok(false);
+            return;
         }
         let (Some(entity), Some(terrain)) = (
             self.substrate.entities.get(id),
             self.resolved_terrain.as_ref(),
         ) else {
-            return Ok(false);
+            return;
         };
         if !entity.category().is_foot()
             || entity.navigation.nav_com().is_some()
             || entity.on_bridge()
         {
-            return Ok(false);
+            return;
         }
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         let location = super::ground_pose::position_world_coord(&entity.position);
@@ -379,16 +368,11 @@ impl Simulation {
             || !super::ground_pose::terrain_projection_differs(&cells, [location.x, location.y])
             || super::air_movement::current_fly_height(entity, Some(terrain)) != 0
         {
-            return Ok(false);
+            return;
         }
-        self.scatter(
-            id,
-            None,
-            ScatterFlags::new(true, false),
-            rules,
-            registry,
-            frame_effects,
-        )
+        self.substrate
+            .call_follow_ups
+            .scatter(id, None, ScatterFlags::new(true, false));
     }
 
     /// `TechnoClass::Scatter(coord, forced, no_kidding)` (vtable `+0x174`):
@@ -661,7 +645,9 @@ impl Simulation {
     /// ground, `+0xE8` deck): the list is snapshotted, then each occupant
     /// [`retain_scatter_admitted`] selects takes `Scatter(source, flags)`
     /// (`vt+0x174`, [`Self::scatter`]) in list order. The gate reads nothing
-    /// a receiver writes, so selecting first dispatches the same objects.
+    /// a receiver writes, so selecting first dispatches the same objects, and
+    /// the walk reads nothing after it: each Scatter is left for the world
+    /// caller in list order ([`crate::sim::world::CallFollowUp::Scatter`]).
     pub(crate) fn scatter_cell_objects(
         &mut self,
         cell: (u16, u16),
@@ -669,9 +655,7 @@ impl Simulation {
         source: Option<DriveCoord>,
         flags: ScatterFlags,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) {
         let mut admitted = self
             .substrate
             .occupancy
@@ -685,12 +669,9 @@ impl Simulation {
             &self.houses,
             &self.interner,
         );
-        let mut bridge_state_changed = false;
         for id in admitted {
-            bridge_state_changed |=
-                self.scatter(id, source, flags, rules, registry, frame_effects)?;
+            self.substrate.call_follow_ups.scatter(id, source, flags);
         }
-        Ok(bridge_state_changed)
     }
 
     /// `Scatter_Objects(&Location, 1, 0, 0)` on the ground list of the
@@ -698,17 +679,16 @@ impl Simulation {
     /// on a bridge: its objects scatter away from `firer`'s Location (+0x9C).
     /// `AircraftClass::Mission_Attack` asks it after each strike (`0x004184BD`
     /// and the later shots), `InfantryClass::Fire_At_Target`'s tail after a
-    /// slow weapon's fire frame (`0x00520A85..0x00520AC7`).
+    /// slow weapon's fire frame (`0x00520A85..0x00520AC7`). Each Scatter is
+    /// left for the world caller ([`Self::scatter_cell_objects`]).
     pub(crate) fn scatter_target_cell_from(
         &mut self,
         firer: u64,
         target: crate::sim::combat::TargetKind,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) {
         let Some(actor) = self.substrate.entities.get(firer) else {
-            return Ok(false);
+            return;
         };
         let source = super::ground_pose::object_location(actor, self.resolved_terrain.as_ref());
         let cells = self
@@ -723,7 +703,7 @@ impl Simulation {
             cells.as_ref(),
         )
         .and_then(|coord| Self::map_coord_cell(&self.resolved_terrain, coord.x, coord.y)) else {
-            return Ok(false);
+            return;
         };
         self.scatter_cell_objects(
             cell,
@@ -731,9 +711,7 @@ impl Simulation {
             Some(source),
             ScatterFlags::new(true, false),
             rules,
-            registry,
-            frame_effects,
-        )
+        );
     }
 }
 

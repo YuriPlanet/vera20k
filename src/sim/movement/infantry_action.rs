@@ -1498,12 +1498,13 @@ impl Simulation {
     /// - his type has `Infiltrate=` (`+0xEBE`);
     /// - his Get_Mission is Enter.
     ///
-    /// The arm reads in that order and draws no RNG.
+    /// The arm reads in that order and draws no RNG. The setter is its last
+    /// act: left for the caller ([`crate::sim::world::CallFollowUp::NullDestination`]),
+    /// which makes it right after this returns.
     fn infantry_drop_unreachable_nav_com(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let Some(actor) = self.substrate.entities.get(id) else {
             return Ok(());
@@ -1606,7 +1607,7 @@ impl Simulation {
         {
             return Ok(());
         }
-        self.assign_null_destination(id, rules, effects);
+        self.substrate.call_follow_ups.null_destination(id);
         Ok(())
     }
 
@@ -1675,9 +1676,10 @@ impl Simulation {
                 self.infantry_enter_idle_mode(id, rules, registry, effects);
             }
         }
-        if let Err(cause) = self.infantry_drop_unreachable_nav_com(id, rules, effects) {
+        if let Err(cause) = self.infantry_drop_unreachable_nav_com(id, rules) {
             log::debug!("Infantry {id} unreachable NavCom recovery: {cause}");
         }
+        self.apply_call_follow_ups(rules, effects);
         let Some(actor) = self.substrate.entities.get(id) else {
             return;
         };

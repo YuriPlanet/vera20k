@@ -97,7 +97,8 @@ fn a_queued_post_sends_an_idle_guard_there_at_once() {
                 .radio_contacts
                 .insert(factory);
         }
-        sim.queue_navigation_list(e1, A, &rules, None, &mut FrameEffects::default());
+        sim.queue_navigation_list(e1, A, &rules);
+        sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
         if case == "guard" {
             assert_eq!(nav_com(&sim, e1), Some(A), "{case}");
             assert_eq!(list(&sim, e1), (vec![], false), "{case}");
@@ -120,11 +121,14 @@ fn queueing_itself_makes_the_list_loop() {
         .spawn_object("E1", "Americans", 10, 10, 0, &rules)
         .unwrap();
     set_mission(&mut sim, e1, MissionType::Move);
-    sim.queue_navigation_list(e1, A, &rules, None, &mut FrameEffects::default());
+    sim.queue_navigation_list(e1, A, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     let itself = NavTargetRef::object(e1);
-    sim.queue_navigation_list(e1, itself, &rules, None, &mut FrameEffects::default());
+    sim.queue_navigation_list(e1, itself, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![A], true));
-    sim.queue_navigation_list(e1, B, &rules, None, &mut FrameEffects::default());
+    sim.queue_navigation_list(e1, B, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![A, B], true));
     sim.substrate
         .entities
@@ -132,7 +136,8 @@ fn queueing_itself_makes_the_list_loop() {
         .unwrap()
         .navigation
         .set_nav_list_for_test(vec![], true);
-    sim.queue_navigation_list(e1, B, &rules, None, &mut FrameEffects::default());
+    sim.queue_navigation_list(e1, B, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![B], false));
     sim.substrate
         .entities
@@ -140,7 +145,8 @@ fn queueing_itself_makes_the_list_loop() {
         .unwrap()
         .navigation
         .set_nav_list_for_test(vec![], true);
-    sim.queue_navigation_list(e1, itself, &rules, None, &mut FrameEffects::default());
+    sim.queue_navigation_list(e1, itself, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![itself], false));
 }
 

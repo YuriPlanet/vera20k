@@ -32,7 +32,6 @@
 //! Trigger: a map or mode layer that sets the key. Effect: the order replaces
 //! the current post instead of preceding it.
 
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
@@ -45,17 +44,13 @@ impl Simulation {
     /// NavCom whose mission (Get_Mission, vt+0x184) is Guard enters idle
     /// mode (vt+0x484(0, 1), `0x004DA1A6`), unless radio contact 0 is a
     /// `WeaponsFactory=` building (`0x0065AD30`, BuildingType `+0x16BD`).
-    /// The native null-target return (`0x004DA0EB`) has no caller here.
+    /// The native null-target return (`0x004DA0EB`) has no caller here. The
+    /// idle entry ends the call: left for the world caller
+    /// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it right after
+    /// this returns.
     ///
     /// [`NavigationState::queue_nav_list`]: super::navcom::NavigationState::queue_nav_list
-    pub(crate) fn queue_navigation_list(
-        &mut self,
-        id: u64,
-        target: NavTargetRef,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn queue_navigation_list(&mut self, id: u64, target: NavTargetRef, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return;
         };
@@ -73,7 +68,7 @@ impl Simulation {
             .slot(0)
             .is_some_and(|contact| self.is_weapons_factory(contact, rules));
         if !factory_contact {
-            crate::sim::world::enter_idle_mode(self, id, rules, registry, effects);
+            self.substrate.call_follow_ups.idle(id);
         }
     }
 

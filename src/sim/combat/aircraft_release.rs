@@ -618,15 +618,9 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
         let Some(target) = self.target() else {
             return;
         };
-        if let Err(cause) = self.world.scatter_target_cell_from(
-            id,
-            target,
-            self.rules,
-            Some(self.rules.overlay_registry()),
-            self.run.effects(),
-        ) {
-            log::debug!("aircraft {id} target cell Scatter failed: {cause}");
-        }
+        self.world.scatter_target_cell_from(id, target, self.rules);
+        self.world
+            .apply_call_follow_ups(self.rules, self.run.effects());
     }
 
     fn assign_target_destination(&mut self) {

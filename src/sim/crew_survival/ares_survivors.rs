@@ -176,15 +176,14 @@ impl Simulation {
                 cell,
             );
             if self.substrate.raw_cell_occupation.bits_at(key, layer) & 0x1c == 0x1c {
-                let _ = self.scatter_cell_objects(
+                self.scatter_cell_objects(
                     (retained.0 as u16, retained.1 as u16),
                     layer,
                     None,
                     ScatterFlags::new(true, true),
                     rules,
-                    registry,
-                    effects,
                 );
+                self.apply_call_follow_ups(rules, effects);
             }
         } else {
             let _ = self.scatter(

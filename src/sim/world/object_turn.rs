@@ -199,18 +199,20 @@ impl Simulation {
     /// Scatter's51D385 draw precedes its synchronous Walk Process51D478.
     /// Evidence: basic-factory-output-idle-prerequisite-research, original
     /// construction/no-rally and planning-header controls (gamemd).
+    ///
+    /// The Scatter ends the check: left for the caller
+    /// ([`super::CallFollowUp::Scatter`]), which makes it right after this
+    /// returns.
     fn scatter_idle_infantry_from_building(
         &mut self,
         stable_id: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut super::FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         use crate::sim::mission::MissionType;
         use crate::sim::movement::ScatterFlags;
 
         let Some(infantry) = self.substrate.entities.get(stable_id) else {
-            return Ok(false);
+            return Ok(());
         };
         if infantry.category() != EntityCategory::Infantry
             || !infantry.lifecycle.object_alive()
@@ -220,10 +222,10 @@ impl Simulation {
                 Some(MissionType::Guard | MissionType::AreaGuard)
             )
         {
-            return Ok(false);
+            return Ok(());
         }
         let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return Ok(false);
+            return Ok(());
         };
         let coord = movement::ground_pose::position_world_coord(&infantry.position);
         let Some(building_id) = ground_building_in_cell(
@@ -231,7 +233,7 @@ impl Simulation {
             self.resolved_terrain.as_ref(),
             infantry,
         ) else {
-            return Ok(false);
+            return Ok(());
         };
         let Some(building) = self.substrate.entities.get(building_id) else {
             return Err("InfantryAI ground Building has a retired identity".into());
@@ -240,7 +242,7 @@ impl Simulation {
             return Err("InfantryAI ground Building has no type".into());
         };
         if object.invisible_in_game || (object.gate && building.is_open_gate()) {
-            return Ok(false);
+            return Ok(());
         }
         // Ares 3.0 InfantryClass_Update 10014DB0 (hook 0x51BD4C): an `IsPassable`
         // building is ignored (0x51BD7D); a `Firestorm.Wall` one takes the
@@ -248,14 +250,14 @@ impl Simulation {
         // only while its owner's firestorm is up does the man scatter.
         if rules.ares() {
             if object.building_type_ext().is_passable {
-                return Ok(false);
+                return Ok(());
             }
             if object.building_type_ext().firestorm_wall {
                 if !self.ares_firestorm.is_active(building.owner()) {
-                    return Ok(false);
+                    return Ok(());
                 }
             } else if object.laser_fence {
-                return Ok(false);
+                return Ok(());
             }
         }
         // RESIDUAL: specialized fence state. This prefix compares LaserFence+618
@@ -266,7 +268,7 @@ impl Simulation {
         // (While Ares plays, its firestorm arm above takes this place; the
         // hook leaves the stock `FirestormWall=` flag unread.)
         if !rules.ares() && (object.laser_fence || object.firestorm_wall) {
-            return Ok(false);
+            return Ok(());
         }
         let slaves = crate::sim::slave_deposit::SlaveDepositQuery {
             entities: &self.substrate.entities,
@@ -281,17 +283,13 @@ impl Simulation {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             let queried = movement::ground_pose::query_object_cell(&cells, coord);
             if slaves.admits(stable_id, building_id, queried) {
-                return Ok(false);
+                return Ok(());
             }
         }
-        self.scatter(
-            stable_id,
-            None,
-            ScatterFlags::new(true, true),
-            rules,
-            registry,
-            effects,
-        )
+        self.substrate
+            .call_follow_ups
+            .scatter(stable_id, None, ScatterFlags::new(true, true));
+        Ok(())
     }
 }
 
@@ -1907,10 +1905,8 @@ impl Simulation {
         sim.foot_edge_sounds(stable_id, quiet(sim), rules, &mut object_ctx.effects);
 
         // FootClass::AI 0x004DADF5..0x004DAE59: the64-frame idle Scatter.
-        match sim.foot_idle_scatter(stable_id, rules, overlay_registry, &mut object_ctx.effects) {
-            Ok(changed) => outcome.bridge_state_changed |= changed,
-            Err(cause) => log::debug!("Foot {stable_id} did not idle-scatter: {cause}"),
-        }
+        sim.foot_idle_scatter(stable_id);
+        sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
         // FootClass::AI 0x004DAE5F..0x004DAEC3: the active IPiggyback ends
         // when its Is_Ok_To_End allows.
         try_end_piggyback(
@@ -2034,19 +2030,14 @@ impl Simulation {
             //51BCA4..51BDCF follows the entire FootAI, including Process and
             // its tails. A successful Scatter invokes Process a second time
             // synchronously, before the Infantry Ready/Commence/fire suffix.
-            outcome.bridge_state_changed |= sim
-                .scatter_idle_infantry_from_building(
-                    stable_id,
-                    rules,
-                    overlay_registry,
-                    &mut object_ctx.effects,
-                )
+            sim.scatter_idle_infantry_from_building(stable_id, rules)
                 .map_err(|cause| super::FrameAdvanceError {
                     tick: sim.session.tick(),
                     binary_frame: sim.session.binary_frame(),
                     entity_id: stable_id,
                     cause,
                 })?;
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             let receipt = sim
                 .infantry_action_turn(stable_id, rules, overlay_registry, &mut object_ctx.effects)
                 .map_err(|cause| super::FrameAdvanceError {

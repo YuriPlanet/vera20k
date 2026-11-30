@@ -667,13 +667,7 @@ impl Simulation {
                     }
                 } else {
                     //4B38B3..4B393A: Scatter_Objects(Null, 1, 1, deck).
-                    self.scatter_blocked_track_cell(
-                        id,
-                        cell,
-                        rules,
-                        Some(call.rules.overlay_registry()),
-                        &mut call.frame_effects,
-                    )?;
+                    self.scatter_blocked_track_cell(id, cell, rules, &mut call.frame_effects);
                 }
                 self.substrate.track_first_rejected_tail(id);
                 Ok(false)
@@ -1145,9 +1139,8 @@ impl Simulation {
                         id,
                         second_cell,
                         rules,
-                        Some(call.rules.overlay_registry()),
                         &mut call.frame_effects,
-                    )?;
+                    );
                 }
                 let refused = track_second_refused(
                     self.playfield_bounds(),
@@ -1544,29 +1537,27 @@ impl Simulation {
         id: u64,
         cell: (i16, i16),
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        self.scatter_blocked_track_list(id, cell, cell, rules, registry, frame_effects)
+    ) {
+        self.scatter_blocked_track_list(id, cell, cell, rules, frame_effects);
     }
 
     /// The same call with the deck flag read from `deck_cell` and the
     /// objects taken from `list_cell`, which only the chain arm separates
-    /// (`0x004B1EC0..0x004B1F43`).
+    /// (`0x004B1EC0..0x004B1F43`). The Scatters are made before this returns.
     pub(super) fn scatter_blocked_track_list(
         &mut self,
         id: u64,
         deck_cell: (i16, i16),
         list_cell: (i16, i16),
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
+    ) {
         let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return Ok(());
+            return;
         };
         let Some(actor) = self.substrate.entities.get(id) else {
-            return Ok(());
+            return;
         };
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         let native = cells.lookup(deck_cell);
@@ -1577,24 +1568,21 @@ impl Simulation {
                 || (location.z / GROUND_LEVEL_HEIGHT_LEPTONS - level).abs() > 2,
                 |deck_z| location.z >= deck_z,
             );
-        self.scatter_cell_contacts(list_cell, deck, true, rules, registry, frame_effects)
+        self.scatter_cell_contacts(list_cell, deck, true, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
     }
 
     /// `CellClass::Scatter_Objects(null, 1, no_kidding, deck)` on `cell`
     /// ([`Self::scatter_cell_objects`]); also the computer's site clearing
-    /// (`sim::build_site::flush_for_placement`). The receivers' bridge-state
-    /// answer is dropped: only an Engineer arriving at a BridgeRepairHut cell
-    /// sets it, and a receiver's one Process walks toward a cell FNPC or the
-    /// neighbour search found passable, which a hut cell is not.
+    /// (`sim::build_site::flush_for_placement`). Each Scatter is left for the
+    /// world caller, which makes them right after this returns.
     pub(crate) fn scatter_cell_contacts(
         &mut self,
         cell: (i16, i16),
         deck: bool,
         no_kidding: bool,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
+    ) {
         #[cfg(test)]
         if super::fresh_oracle_seam::substitute(
             super::fresh_oracle_seam::FreshCallRecord::Scatter {
@@ -1603,10 +1591,10 @@ impl Simulation {
                 deck,
             },
         ) {
-            return Ok(());
+            return;
         }
         if cell.0 < 0 || cell.1 < 0 {
-            return Ok(());
+            return;
         }
         self.scatter_cell_objects(
             (cell.0 as u16, cell.1 as u16),
@@ -1618,10 +1606,7 @@ impl Simulation {
             None,
             super::ScatterFlags::new(true, no_kidding),
             rules,
-            registry,
-            frame_effects,
-        )?;
-        Ok(())
+        );
     }
 
     /// Unit+534(cell, 1) = 0x7416A0 with its second argument set: a Crusher
@@ -1670,14 +1655,8 @@ impl Simulation {
         ) & 0x1F
             != 0;
         if infantry {
-            self.scatter_cell_contacts(
-                cell,
-                deck,
-                false,
-                call.rules,
-                Some(call.rules.overlay_registry()),
-                &mut call.frame_effects,
-            )?;
+            self.scatter_cell_contacts(cell, deck, false, call.rules);
+            self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
         }
         Ok(())
     }
