@@ -81,7 +81,7 @@ pub(super) fn uncloak_cell_contacts(
                 .entities
                 .get(id)
                 .ok_or("cell contact has retired receiver")?;
-            if actor.cloak.is_some() {
+            if actor.cloak().is_some() {
                 let object = interner
                     .object_type(actor.type_ref(), rules)
                     .ok_or("cell contact lacks TechnoType")?;
@@ -98,8 +98,7 @@ pub(super) fn uncloak_cell_contacts(
                     .entities
                     .get_mut(id)
                     .ok_or("cell contact has retired receiver")?
-                    .cloak
-                    .as_mut()
+                    .cloak_mut()
                     .expect("same contact receiver")
                     .start_uncloaking(now, speed, stages, false);
                 if result.play_sound {

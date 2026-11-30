@@ -44,12 +44,7 @@ fn hit(sim: &mut Simulation, rules: &RuleSet, target: u64, source: u64, wh: &str
 }
 
 fn cloak(sim: &Simulation, target: u64) -> CloakRuntime {
-    *sim.entities()
-        .get(target)
-        .unwrap()
-        .cloak
-        .as_deref()
-        .unwrap()
+    *sim.entities().get(target).unwrap().cloak().unwrap()
 }
 
 #[test]
@@ -60,8 +55,7 @@ fn attached_force_decloak_new_hit_and_refresh_preserve_the_transition_clock() {
         .entities
         .get_mut(target)
         .unwrap()
-        .cloak
-        .as_mut()
+        .cloak_mut()
         .unwrap()
         .establish_unlimbo_fully_cloaked();
     let sounds = sim.sound_events.len();
@@ -103,8 +97,7 @@ fn attached_force_decloak_reverses_cloaking_but_not_visible_or_flag_off_targets(
         .entities
         .get_mut(target)
         .unwrap()
-        .cloak
-        .as_mut()
+        .cloak_mut()
         .unwrap()
         .set_state_for_test(0);
     let visible = cloak(&sim, target);
@@ -114,8 +107,7 @@ fn attached_force_decloak_reverses_cloaking_but_not_visible_or_flag_off_targets(
         .entities
         .get_mut(target)
         .unwrap()
-        .cloak
-        .as_mut()
+        .cloak_mut()
         .unwrap()
         .start_cloaking(100, 3, true);
     let cloaking = cloak(&sim, target);

@@ -462,11 +462,7 @@ pub(super) fn drop_unsensed_cloaked_target_step(
     let Some(target) = sim.substrate.entities.get(target_id) else {
         return;
     };
-    if !target
-        .cloak
-        .as_ref()
-        .is_some_and(|cloak| cloak.is_fully_cloaked())
-    {
+    if !target.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()) {
         return;
     }
     let target_cell = (target.position.rx(), target.position.ry());

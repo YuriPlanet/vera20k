@@ -677,7 +677,7 @@ fn factory_restore_rejects_inconsistent_roots() {
                 let manager = saved
                     .entity_mut_for_test(parent)
                     .unwrap()
-                    .slave_manager_mut()
+                    .slave_manager_mut_for_test()
                     .unwrap();
                 let mut nodes = manager.nodes().to_vec();
                 nodes[0].set_slave_for_test(Some(parent));

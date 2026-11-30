@@ -531,7 +531,7 @@ impl Simulation {
 pub fn is_object_cloaked(entities: &EntityStore, id: u64) -> bool {
     entities
         .get(id)
-        .and_then(|entity| entity.cloak.as_ref())
+        .and_then(|entity| entity.cloak())
         .is_some_and(|cloak| cloak.state() != 0)
 }
 

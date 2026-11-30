@@ -571,7 +571,7 @@ fn building_sleep(
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
         && entity.slave_manager().is_none()
-        && entity.cloak.is_none()
+        && entity.cloak().is_none()
         && entity.rocking.is_none()
         && entity.passenger_role().occupants().is_empty()
         && !entity.berserk.is_active()
@@ -793,7 +793,7 @@ fn infantry_rests(entity: &crate::sim::game_entity::GameEntity, object: &ObjectT
         && entity.slave_manager().is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
-        && entity.cloak.is_none()
+        && entity.cloak().is_none()
         && entity.native_stage().rests()
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         && entity.pending_entry().is_none()

@@ -64,8 +64,7 @@ fn stock_cloak_producer_healthy_trace_uses_type_speed_and_no_rng() {
             .entities
             .get(id)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         1
@@ -107,8 +106,7 @@ fn stock_cloak_producer_healthy_trace_uses_type_speed_and_no_rng() {
             .entities
             .get(id)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         2
@@ -145,8 +143,7 @@ fn stock_cloak_producer_weapons_factory_contact_blocks_entry() {
             .entities
             .get(id)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         0
@@ -171,8 +168,7 @@ fn stock_cloak_producer_weapons_factory_contact_blocks_entry() {
             .entities
             .get(id)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         1
@@ -188,8 +184,7 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
         .entities
         .get_mut(id)
         .unwrap()
-        .cloak
-        .as_mut()
+        .cloak_mut()
         .unwrap()
         .establish_unlimbo_fully_cloaked();
     sim.substrate
@@ -209,8 +204,7 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
             .entities
             .get(id)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         3
@@ -234,7 +228,14 @@ fn stock_cloak_producer_honors_rank_selected_cloak_ability() {
     let ranked = sim
         .spawn_object_at_height("RANKED", "Soviet", rx, ry, 0, 0, &rules)
         .unwrap();
-    assert!(sim.substrate.entities.get(ranked).unwrap().cloak.is_none());
+    assert!(
+        sim.substrate
+            .entities
+            .get(ranked)
+            .unwrap()
+            .cloak()
+            .is_none()
+    );
     sim.substrate
         .entities
         .get_mut(ranked)
@@ -253,8 +254,7 @@ fn stock_cloak_producer_honors_rank_selected_cloak_ability() {
             .entities
             .get(ranked)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         1
@@ -305,8 +305,7 @@ fn sensor_deposit_alone_never_force_cloaks_an_eligible_unit() {
             .entities
             .get(cloaker)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         0,
@@ -429,8 +428,7 @@ fn already_cloaked_object_is_refused_by_can_auto_cloak_step_two() {
         .entities
         .get_mut(cloaker)
         .unwrap()
-        .cloak
-        .as_mut()
+        .cloak_mut()
         .unwrap()
         .establish_unlimbo_fully_cloaked();
 
@@ -479,8 +477,7 @@ fn already_cloaked_object_is_refused_by_can_auto_cloak_step_two() {
             .entities
             .get(cloaker)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         2
@@ -556,8 +553,7 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
                 .entities
                 .get(id)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0,
@@ -577,8 +573,7 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
             .entities
             .get(id)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         1,
@@ -605,8 +600,7 @@ fn a_sensors_neighbour_asks_its_own_house_about_the_mover() {
         .entities
         .get_mut(id)
         .unwrap()
-        .cloak
-        .as_mut()
+        .cloak_mut()
         .unwrap()
         .establish_unlimbo_fully_cloaked();
     sim.spawn_object_at_height("DEST", "Americans", cell.0 + 1, cell.1, 0, 0, &rules)
@@ -733,8 +727,7 @@ fn start_cloaking_drops_every_targeter_whose_house_cannot_sense_the_cell() {
             .entities
             .get(cloaker)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state(),
         1
@@ -969,8 +962,7 @@ fn the_sensors_neighbour_pick_is_nearest_to_the_cell_origin_not_lowest_id() {
             .entities
             .get_mut(id)
             .unwrap()
-            .cloak
-            .as_mut()
+            .cloak_mut()
             .unwrap()
             .establish_unlimbo_fully_cloaked();
 
@@ -1053,8 +1045,7 @@ fn completing_the_cloak_scatters_only_a_computer_owned_unit() {
             .entities
             .get(id)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state()
     };
@@ -1131,8 +1122,7 @@ fn a_non_player_object_leaves_the_selection_as_it_cloaks_and_while_unsensed() {
             .entities
             .get(id)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state()
     };
@@ -1229,7 +1219,7 @@ fn a_dive_breaks_contact_zero_only_with_a_house_its_owner_is_not_allied_with() {
         );
 
         let cloaker = sim.substrate.entities.get(cloaker).unwrap();
-        assert_eq!(cloaker.cloak.as_ref().unwrap().state(), 1);
+        assert_eq!(cloaker.cloak().unwrap().state(), 1);
         assert_eq!(
             cloaker.has_live_contact_with(partner),
             kept,
@@ -1280,7 +1270,7 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        sim.substrate.entities.get(tank).unwrap().cloak.is_some(),
+        sim.substrate.entities.get(tank).unwrap().cloak().is_some(),
         "AE Cloakable installs the runtime for a non-Cloakable type"
     );
     let facts = stock_cloak_tick_facts(
@@ -1382,7 +1372,7 @@ fn a_cloak_granted_building_fades_out_and_a_sensor_beside_it_brings_it_back() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         let entity = sim.substrate.entities.get(id).unwrap();
-        let cloak = entity.cloak.as_ref().unwrap();
+        let cloak = entity.cloak().unwrap();
         // GetFireError's query (0x006FC25B): the firer's house holds no
         // sensor here.
         let seen = entity.visual_character(
@@ -1493,8 +1483,7 @@ fn a_natural_particle_system_goes_with_the_cloak_and_comes_back_with_it() {
             .entities
             .get(id)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state()
     };

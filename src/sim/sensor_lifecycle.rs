@@ -1223,8 +1223,7 @@ mod tests {
                 .entities
                 .get_mut(id)
                 .unwrap()
-                .cloak
-                .as_mut()
+                .cloak_mut()
                 .unwrap();
             cloak.set_state_for_test(0);
         }
@@ -1241,8 +1240,7 @@ mod tests {
                 .entities
                 .get(newer)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0,
@@ -1259,8 +1257,7 @@ mod tests {
                 .entities
                 .get_mut(id)
                 .unwrap()
-                .cloak
-                .as_mut()
+                .cloak_mut()
                 .unwrap();
             cloak.set_state_for_test(0);
         }
@@ -1357,8 +1354,7 @@ mod tests {
                 .entities
                 .get(1)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0
@@ -1381,8 +1377,7 @@ mod tests {
                 .entities
                 .get(inside)
                 .unwrap()
-                .cloak
-                .as_ref()
+                .cloak()
                 .unwrap()
                 .state(),
             0

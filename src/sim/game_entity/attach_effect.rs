@@ -1164,7 +1164,7 @@ mod receiver {
                 && let Some(cloak) = substrate
                     .entities
                     .get_mut(target)
-                    .and_then(|victim| victim.cloak.as_mut())
+                    .and_then(|victim| victim.cloak_mut())
             {
                 cloak.start_uncloaking(session.binary_frame() as i32, speed, stages, true);
             }
@@ -1205,7 +1205,7 @@ mod receiver {
             return;
         };
         if matches!(
-            victim.cloak.as_ref().map(|cloak| cloak.state()),
+            victim.cloak().map(|cloak| cloak.state()),
             Some(1 | 2)
         ) {
             return;
@@ -1423,7 +1423,7 @@ mod receiver {
         let own_settings = own_origin.settings(rules, &*interner);
         let deactivated = victim.deactivated.is_offline();
         let hidden = matches!(
-            victim.cloak.as_ref().map(|cloak| cloak.state()),
+            victim.cloak().map(|cloak| cloak.state()),
             Some(1 | 2)
         );
         if !victim.seldom.ares.attach_effects.entries.is_empty()

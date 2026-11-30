@@ -788,7 +788,7 @@ impl ObjectRecord {
                         at.binary_frame.wrapping_sub(1),
                     ),
             }),
-            cloak: entity.cloak.as_deref().map(|cloak| Cloak {
+            cloak: entity.cloak().map(|cloak| Cloak {
                 state: cloak.state(),
                 depth: cloak.depth(),
             }),

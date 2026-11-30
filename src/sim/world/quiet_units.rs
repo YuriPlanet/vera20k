@@ -168,7 +168,7 @@ pub(crate) fn rests(
         && entity.slave_manager().is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
-        && entity.cloak.is_none()
+        && entity.cloak().is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, ares)
         // The common stage clock.
         && entity.native_stage().rests()

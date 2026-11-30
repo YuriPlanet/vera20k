@@ -723,7 +723,7 @@ pub(super) fn hash_entity_owed(
     if entity.cloak_attached() {
         b"ares-attached-stealth-v1".hash(hasher);
     }
-    if let Some(cloak) = entity.cloak.as_ref() {
+    if let Some(cloak) = entity.cloak() {
         1u8.hash(hasher);
         cloak.state().hash(hasher);
         cloak.depth().hash(hasher);

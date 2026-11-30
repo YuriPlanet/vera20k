@@ -843,7 +843,11 @@ fn phobos_shield_damage_decloaks_only_when_the_warhead_allows_it() {
         let (mut sim, _) = scene(rules);
         let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
         cloak.establish_unlimbo_fully_cloaked();
-        sim.substrate.entities.get_mut(1).unwrap().cloak = Some(Box::new(cloak));
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .install_cloak(Some(Box::new(cloak)));
         hit(&mut sim, rules, 40);
         assert_eq!(shield(&sim).hp(), 60, "the shield owns the hit");
         assert_eq!(health(&sim), 200, "no hull damage reaches the receiver");
@@ -851,8 +855,7 @@ fn phobos_shield_damage_decloaks_only_when_the_warhead_allows_it() {
             .entities
             .get(1)
             .unwrap()
-            .cloak
-            .as_ref()
+            .cloak()
             .unwrap()
             .state()
     }

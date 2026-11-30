@@ -2818,7 +2818,11 @@ fn an_aircraft_asks_its_own_house_before_dropping_a_cloaked_target() {
         }
         let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
         cloak.set_state_for_test(2);
-        sim.substrate.entities.get_mut(2).unwrap().cloak = Some(Box::new(cloak));
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .install_cloak(Some(Box::new(cloak)));
         sim.substrate
             .entities
             .get_mut(1)
@@ -2875,7 +2879,11 @@ fn a_natural_attacker_lets_go_of_an_unnatural_target_on_the_sixteenth_frame() {
         if cloaked {
             let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
             cloak.set_state_for_test(2);
-            sim.substrate.entities.get_mut(2).unwrap().cloak = Some(Box::new(cloak));
+            sim.substrate
+                .entities
+                .get_mut(2)
+                .unwrap()
+                .install_cloak(Some(Box::new(cloak)));
         }
         let dog = sim.substrate.entities.get_mut(1).unwrap();
         dog.attack_target.set_for_test(Some(TargetKind::Entity(2)));

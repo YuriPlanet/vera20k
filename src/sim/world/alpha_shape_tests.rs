@@ -244,7 +244,7 @@ fn ares_draws_the_facing_frame_and_drops_a_cloaked_technos_glow() {
     let entity = sim.substrate.entities.get_mut(unit).unwrap();
     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
     cloak.set_state_for_test(2);
-    entity.cloak = Some(Box::new(cloak));
+    entity.install_cloak(Some(Box::new(cloak)));
     assert!(glows(&sim, &rules).is_empty(), "ShouldDraw skips it");
     assert_eq!(sim.alpha_shapes.shapes.len(), 1);
     sim.session.set_binary_frame_for_test(2);

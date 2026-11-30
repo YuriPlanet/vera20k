@@ -620,7 +620,11 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
     assert_eq!(owned(sim), held - 1, "destroyed when its time is up");
     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
-    sim.substrate.entities.get_mut(gi).expect("GI").cloak = Some(Box::new(cloak));
+    sim.substrate
+        .entities
+        .get_mut(gi)
+        .expect("GI")
+        .install_cloak(Some(Box::new(cloak)));
     assert_eq!(
         act(sim, ATTACH_ANIM, anim, -1).1,
         vera20k_wasm_ext::Status::Ok
@@ -630,7 +634,11 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
         held - 1,
         "attaching to a cloaked object must not reveal it"
     );
-    sim.substrate.entities.get_mut(gi).expect("GI").cloak = None;
+    sim.substrate
+        .entities
+        .get_mut(gi)
+        .expect("GI")
+        .set_cloak_for_test(None);
     sim.session.set_binary_frame_for_test(frame + 10_000);
     maintain_ext_module_anims(
         sim.object_placement_scope_depth(),

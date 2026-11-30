@@ -140,7 +140,7 @@ fn a_maps_ares_key_turns_ares_on() {
             Some(rules),
             &mut crate::sim::world::ObjectAiCtx::default(),
         );
-        sim.entities().get(id).unwrap().cloak.is_some()
+        sim.entities().get(id).unwrap().cloak().is_some()
     };
     let stock = skirmish(
         &mut owner,

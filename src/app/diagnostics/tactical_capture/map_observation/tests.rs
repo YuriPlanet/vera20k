@@ -483,8 +483,7 @@ fn cloak_runtime_snapshot_reads_timers_and_membership_without_advancing_state() 
     let cloak = sim
         .entity_mut_for_test(sub)
         .unwrap()
-        .cloak
-        .as_mut()
+        .cloak_mut_for_test()
         .unwrap();
     cloak.tick(
         CloakTickFacts::new(17, true, true, false, true, 5, 18, 9, false, true, false),
@@ -494,7 +493,7 @@ fn cloak_runtime_snapshot_reads_timers_and_membership_without_advancing_state() 
     let hash = sim.state_hash();
     let rng = sim.rng_state();
     let actor = sim.entities().get(sub).unwrap();
-    let cloak = actor.cloak.as_deref().unwrap();
+    let cloak = actor.cloak().unwrap();
     let retained = *cloak;
     assert!(actor.in_playfield());
     assert_eq!(
@@ -630,7 +629,7 @@ fn spawn_snapshots_preserve_current_type_and_ordered_pool_without_advancing_stat
     manager.set_rates_for_test(600, 150);
     manager.set_update_timer_for_test(CdTimer::from_raw(i32::MIN, 10));
     manager.set_target(Some(TargetKind::Entity(42)));
-    entity.install_spawn_manager(Box::new(manager.clone()));
+    entity.set_spawn_manager_for_test(Box::new(manager.clone()));
     let hash = sim.state_hash();
     let rng = sim.rng_state();
     let snapshot = spawn_observation(&sim, &entity, &rules).unwrap();

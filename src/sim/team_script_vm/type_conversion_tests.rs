@@ -350,11 +350,14 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .entities
         .get_mut(foot_id)
         .unwrap()
-        .cloak
-        .take();
+        .take_cloak();
     let mut cloaked = crate::sim::cloak_disguise::CloakRuntime::new(frame as i32);
     cloaked.establish_unlimbo_fully_cloaked();
-    sim.substrate.entities.get_mut(foot_id).unwrap().cloak = Some(Box::new(cloaked));
+    sim.substrate
+        .entities
+        .get_mut(foot_id)
+        .unwrap()
+        .install_cloak(Some(Box::new(cloaked)));
     assert!(
         building_spotlight(
             &sim.substrate.entities,
@@ -371,7 +374,11 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .is_none(),
         "cloaked parent suppresses drawing without deleting its light"
     );
-    sim.substrate.entities.get_mut(foot_id).unwrap().cloak = old_cloak;
+    sim.substrate
+        .entities
+        .get_mut(foot_id)
+        .unwrap()
+        .install_cloak(old_cloak);
     assert!(
         building_spotlight(
             &sim.substrate.entities,

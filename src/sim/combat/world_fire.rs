@@ -1128,7 +1128,7 @@ fn uncloak_to_fire(
     let start = substrate
         .entities
         .get_mut(id)
-        .and_then(|entity| entity.cloak.as_mut())
+        .and_then(|entity| entity.cloak_mut())
         .map(|cloak| {
             cloak.start_uncloaking(
                 binary_frame as i32,

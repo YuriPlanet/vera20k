@@ -395,7 +395,7 @@ pub struct GameEntity {
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
     /// object.
     #[serde(default)]
-    pub cloak: Option<Box<CloakRuntime>>,
+    cloak: Option<Box<CloakRuntime>>,
     /// Instance stealth grant; sim::cloak_disguise owns its mutations.
     #[serde(default)]
     pub(crate) stealth_ability: StealthAbility,
@@ -2193,6 +2193,13 @@ impl GameEntity {
         self.slave_manager.as_deref_mut()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slave_manager_mut_for_test(
+        &mut self,
+    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
+        self.slave_manager_mut()
+    }
+
     pub(crate) fn install_slave_manager(
         &mut self,
         manager: Box<crate::sim::slave_manager::SlaveManager>,
@@ -2287,6 +2294,56 @@ impl GameEntity {
     pub(crate) fn clear_spawn_manager(&mut self) {
         let _ = self.note_names();
         self.spawn_manager = None;
+    }
+
+    /// The cloak runtime owned by this entity, if any.
+    pub fn cloak(&self) -> Option<&CloakRuntime> {
+        self.cloak.as_deref()
+    }
+
+    pub(crate) fn cloak_mut(&mut self) -> Option<&mut CloakRuntime> {
+        let _ = self.note_names();
+        self.cloak.as_deref_mut()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
+        let _ = self.note_names();
+        self.cloak = cloak;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn take_cloak(&mut self) -> Option<Box<CloakRuntime>> {
+        let _ = self.note_names();
+        self.cloak.take()
+    }
+
+    pub(crate) fn install_cloak_state(&mut self, current_frame: i32, fully_cloaked: bool) {
+        let _ = self.note_names();
+        CloakRuntime::install(&mut self.cloak, current_frame, fully_cloaked);
+    }
+
+    pub(crate) fn install_cloak_if_absent(&mut self, current_frame: i32) {
+        let _ = self.note_names();
+        CloakRuntime::install_if_absent(&mut self.cloak, current_frame);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cloak_for_test(&mut self, cloak: Option<Box<CloakRuntime>>) {
+        let _ = self.note_names();
+        self.cloak = cloak;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cloak_mut_for_test(&mut self) -> Option<&mut CloakRuntime> {
+        self.cloak_mut()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cloak_or_insert_for_test(&mut self, current_frame: i32) -> &mut CloakRuntime {
+        let _ = self.note_names();
+        self.cloak
+            .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
     }
 
     /// The harvester state owned by this entity, if any.
@@ -3489,7 +3546,7 @@ mod tests {
             let mut cloak = CloakRuntime::new(0);
             cloak.set_state_for_test(row["state"].as_i64().unwrap() as i32);
             cloak.set_depth_for_test(row["depth"].as_i64().unwrap() as u32);
-            entity.cloak = Some(Box::new(cloak));
+            entity.install_cloak(Some(Box::new(cloak)));
             let owned = row["owned"].as_bool().unwrap();
             let query = if row["force"].as_bool().unwrap() {
                 crate::sim::cloak_disguise::VisualCharacterQuery::sensor(false, false, false)

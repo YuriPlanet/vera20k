@@ -76,7 +76,7 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
     );
     assert!(entity.cloak_ability_active(false));
     assert_eq!(
-        entity.cloak.as_deref().unwrap().state(),
+        entity.cloak().unwrap().state(),
         1,
         "the existing cloak AI consumes the new ability"
     );
@@ -84,8 +84,7 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
         .entities
         .get_mut(actor)
         .unwrap()
-        .cloak
-        .as_mut()
+        .cloak_mut()
         .unwrap()
         .establish_unlimbo_fully_cloaked();
     visit(&mut sim, &rules, actor, 103);
@@ -100,7 +99,7 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
     );
     assert!(!entity.cloak_ability_active(false));
     assert_eq!(
-        entity.cloak.as_deref().unwrap().state(),
+        entity.cloak().unwrap().state(),
         3,
         "losing ability must continue the existing uncloak clock"
     );
@@ -283,8 +282,7 @@ fn temporary_cloak_keeps_permanent_crate_eligibility_and_respects_type_prohibiti
         sim.entities()
             .get(blocked)
             .unwrap()
-            .cloak
-            .as_deref()
+            .cloak()
             .unwrap()
             .state(),
         0

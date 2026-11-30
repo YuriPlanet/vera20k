@@ -1164,10 +1164,7 @@ pub(crate) fn techno_target_facts<'a>(
         },
         on_bridge: target.on_bridge(),
         cell_land_type,
-        submerged: target
-            .cloak
-            .as_ref()
-            .is_some_and(|cloak| cloak.state() != 0),
+        submerged: target.cloak().is_some_and(|cloak| cloak.state() != 0),
         is_ally,
         // `0x0062A0D8` (Foot), `0x0062A0F0` (InfantryClass), `0x0062A102`
         // (Is_Immobilized), `0x0062A112` (InfantryType `+0x4B7`).
