@@ -1,16 +1,14 @@
 {
-  "version": "0.0.21",
-  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.21/vera20k-client.nro",
-  "sha256": "b3f82c60a3d27fa078ef43c7ff6849d0985fcc058b06b5d34f35f6c28ca8e1e9",
-  "size": 89990074,
+  "version": "0.0.22",
+  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.22/vera20k-client.nro",
+  "sha256": "84e8cdafdfd2b7f20823ac7969e2732460a7a6449f3040a4fda44a7841a48483",
+  "size": 89985978,
   "notes": [
-    "检查更新改为读取仓库里的 switch/latest.json，不再依赖 Gitee API，避免匿名配额用尽时报错或误报已是最新。",
-    "更新弹窗会显示本版本的更新内容，固定高度，内容多了可以滚动。",
-    "修复选中模组后重启卡在 CANNOT USE THE SETTINGS FOLDER（os error 22）：config.toml 里的 sdmc:/ 路径不再被当成相对路径拼接。",
-    "修复选完模组提示无法写入配置文件、模组不生效的问题。",
-    "NRO 内置的 HOME 转发器更新为 0.0.21。",
-    "Check for updates reads switch/latest.json from the repository instead of Gitee's API, which answered with the anonymous rate limit or the previous release.",
-    "The update offer lists what changed, in a fixed-height list that scrolls.",
-    "Selecting a mod no longer stops the next start at CANNOT USE THE SETTINGS FOLDER: sdmc: paths in config.toml stay as written."
+    "修复存档失败（os error 5）：Switch 上没有可用的 fsync，改为靠存档提交落盘；新建存档、覆盖存档和账号文件都改了这一处。",
+    "输入框改为带原文编辑：点开软键盘会带出框里已有的内容，光标在末尾，确认后整值写回，不再是追加到后面（转换存档名、选图搜索、WOL 登录用户名）。",
+    "NRO 内置的 HOME 转发器更新为 0.0.22。",
+    "Saving no longer fails with os error 5: Horizon has no working fsync, so writes rely on the save-data commit instead (new saves, overwrites and account files).",
+    "The on-screen keyboard opens on the text a field already holds, caret at the end, and its answer replaces the value instead of being appended (save conversion names, Choose Map search, WOL login name).",
+    "The HOME forwarder embedded in the NRO is 0.0.22."
   ]
 }
