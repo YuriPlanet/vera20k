@@ -166,6 +166,12 @@ pub(crate) fn line_damage(
         struck.push(id);
     }
 
+    // P1 0x70CBB0 -> 0x1004DCF0 reads Weapon+0x98. Zero jumps to
+    // 0x70CC3E past both the receiver loop and the target Cell's cliff roll.
+    if weapon.ambient_damage == 0 {
+        return target_coord;
+    }
+
     // 0x0070CBB0..0x0070CBF5: ReceiveDamage on each in list order, the
     // weapon's AmbientDamage reloaded per call, distance 0, the weapon's
     // Warhead, the firer as attacker, no House.
