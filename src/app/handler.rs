@@ -1836,16 +1836,7 @@ impl ApplicationHandler for App {
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 if matches!(touch.phase, winit::event::TouchPhase::Started) {
                     let hud = crate::app::mobile_hud::gestures(state);
-                    let pans = crate::app::mobile_hud::one_finger_pans(
-                        state,
-                        touch.location.x,
-                        touch.location.y,
-                    );
-                    state
-                        .match_state
-                        .input
-                        .touch_mapper
-                        .set_touch_hud(hud, pans);
+                    state.match_state.input.touch_mapper.set_touch_hud(hud);
                 }
                 let output = state.match_state.input.touch_mapper.translate(
                     touch,

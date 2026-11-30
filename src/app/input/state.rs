@@ -299,7 +299,6 @@ pub(crate) struct MatchInputState {
         not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
         expect(dead_code, reason = "only the browser touch HUD sets it")
     )]
-    pub(crate) touch_box_select: bool,
     /// The browser touch HUD's force-fire button: the next order is given as
     /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
     pub(crate) touch_force_fire: bool,
@@ -694,7 +693,6 @@ impl MatchInputState {
             cursor_feedback_seen: Default::default(),
             minimap_press_button: None,
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
-            touch_box_select: false,
             touch_force_fire: false,
             cursor_from_touch: false,
             selection_state: crate::sim::selection::SelectionState::new(),

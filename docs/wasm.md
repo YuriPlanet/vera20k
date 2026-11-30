@@ -381,8 +381,8 @@ in place of the sidebar and the command bar. The engine offers four calls:
 
 - `set_touch_hud(on)` before `start_spawn`/`start_game`: the match plays with
   only the radar, floating at the top left, over a full-screen battlefield and
-  without the command bar. A lone finger's drag pans the camera, unless the
-  select box is switched on or the drag starts on the radar.
+  without the command bar. A lone finger's drag draws the select box; two
+  fingers pan the camera, as does the overlay's stick (`pan`).
 - `touch_hud_state()`: what the overlay shows, a JSON string refreshed about
   every 150 ms; empty while the HUD is off. Every object has `v` (1) and
   `inGame`. In a match it also has `credits`, `power` (`out`, `drain`, `low`),
@@ -391,7 +391,7 @@ in place of the sidebar and the command bar. The engine offers four calls:
   `name`, `cost`, `progress` 0 to 1, `ready`, `hold`, `building`, `queued`,
   `enabled`, `limit`, `armed`), `supers` (`section`, `name`, `ready`,
   `progress`, `online`, `armed`, `enabled`), `selection` (`id`, `name`,
-  `count` per type), `groups` (the sizes of teams 1 to 5), `boxSelect`,
+  `count` per type), `groups` (the sizes of teams 1 to 5),
   `attackMove`, `forceFire`, `orderLock` (`attackMove`, `forceFire` or null),
   `aim` (`building` or `super` while one is aimed, else null), `building`
   (`id`, `name`, `factory`: the one selected own building), `info` (`id`,
@@ -418,7 +418,7 @@ in place of the sidebar and the command bar. The engine offers four calls:
   `primary`, on the one selected own building), `combat` (optional `kind`:
   `infantry`, `vehicle` or `aircraft`), `group` (`n`,
   optional `assign`),
-  `selectType` (`id`), `deselect`, `boxSelect` (`on`), `base`, `event`,
+  `selectType` (`id`), `deselect`, `base`, `event`,
   `menu`, `diplomacy`, `chat`, `repair`, `sell`, `scroll` (`up`) and `pan`
   (`dx`, `dy`: move the camera by that many CSS pixels of the screen, sent
   each frame a stick is held). Each goes through the input the sidebar, the
@@ -426,7 +426,7 @@ in place of the sidebar and the command bar. The engine offers four calls:
 
 With the HUD on, a finger on the battlefield plays it this way: a tap clicks,
 two taps on an own unit type select every one of them on the screen, a drag
-pans the camera, and a long press shows what is under it (`info`) or, on empty
+draws the select box, two fingers pan and pinch, and a long press shows what is under it (`info`) or, on empty
 ground, starts the select box. While a building or a superweapon is aimed
 (`aim`), the aim starts at the middle of the screen, a tap only moves it and
 `confirm` places or fires. Without the HUD none of this applies.

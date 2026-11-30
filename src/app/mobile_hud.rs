@@ -151,9 +151,6 @@ enum Command {
         id: String,
     },
     Deselect,
-    BoxSelect {
-        on: bool,
-    },
     Base,
     Event,
     Menu,
@@ -381,7 +378,6 @@ fn apply(state: &mut AppState, command: Command) {
                 &state.persistence,
             );
         }
-        Command::BoxSelect { on } => state.match_state.input.touch_box_select = on,
         Command::Base => dispatch_hud_hotkey(state, HotkeyCommand::CenterBase),
         Command::Event => dispatch_hud_hotkey(state, HotkeyCommand::CenterOnRadarEvent),
         Command::Menu => dispatch_hud_hotkey(state, HotkeyCommand::Options),
@@ -826,24 +822,6 @@ pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
     Some([rect.x / w, rect.y / h, rect.w / w, rect.h / h])
 }
 
-/// Whether a finger landing at window pixel (`x`, `y`) pans the camera when
-/// it drags: in a match, with the select box off, outside the radar.
-pub(crate) fn one_finger_pans(state: &AppState, x: f64, y: f64) -> bool {
-    if !active()
-        || state.frontend.screen != GameScreen::InGame
-        || state.match_state.input.touch_box_select
-    {
-        return false;
-    }
-    let size = state.platform.window.inner_size();
-    let (fx, fy) = (
-        (x / f64::from(size.width.max(1))) as f32,
-        (y / f64::from(size.height.max(1))) as f32,
-    );
-    !radar_fraction(state)
-        .is_some_and(|[rx, ry, rw, rh]| fx >= rx && fx < rx + rw && fy >= ry && fy < ry + rh)
-}
-
 fn snapshot(state: &mut AppState) -> Value {
     let (items, supers) = strip_items(state);
     let frontend = &state.frontend;
@@ -871,7 +849,6 @@ fn snapshot(state: &mut AppState) -> Value {
         },
         "aim": aim,
         "orderLock": lock,
-        "boxSelect": input.touch_box_select,
         "attackMove": input.queued_order_mode == crate::app::types::OrderMode::AttackMove,
         "forceFire": input.touch_force_fire,
         "repair": presentation.sidebar_gadget_state.repair_mode_on,
