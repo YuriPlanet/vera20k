@@ -129,9 +129,10 @@ const CHECKPOINT_LOAD_SAVED_GAME_0XB7_BOX: &str = "load-saved-game-0xb7-box";
 const CHECKPOINT_LOAD_SAVED_GAME_0XB7_ENTRY_PREFIX: &str = "load-saved-game-0xb7-entry-tick-";
 const CHECKPOINT_OPTIONS_0XD5_STEADY: &str = "options-0xd5-steady";
 /// A page's column button pressed on the settled `0xD5`: that page showing.
-const OPTIONS_SETTINGS_CHECKPOINTS: [(&str, Category); 9] = [
+const OPTIONS_SETTINGS_CHECKPOINTS: [(&str, Category); 10] = [
     ("options-0xd5-settings-main", Category::LauncherMain),
     ("options-0xd5-settings-enhancements", Category::Enhancements),
+    ("options-0xd5-settings-experimental", Category::Experimental),
     ("options-0xd5-settings-extensions", Category::Extensions),
     ("options-0xd5-settings-display", Category::Display),
     ("options-0xd5-settings-gameplay", Category::Gameplay),

@@ -230,8 +230,8 @@ pub(crate) const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
 /// through the older column.
 pub(crate) fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
     match category {
-        Category::LauncherMain => Some((3, HAS_MODS)),
-        Category::Enhancements | Category::Extensions => Some((0, false)),
+        Category::LauncherMain => Some((4, HAS_MODS)),
+        Category::Enhancements | Category::Experimental | Category::Extensions => Some((0, false)),
         _ => None,
     }
 }
@@ -404,10 +404,10 @@ impl LauncherOptionsLayout {
 
     /// VERA's wide launcher page (`[VERA] WideMainMenu=`): the right panel at
     /// the window's right edge and the main page's settings in three columns
-    /// beside it. Enhancements and Extensions keep their rows where the 4:3
-    /// page has them, the middle of that space, so only the panel moves. All
-    /// three pages go wide together. None in a window that cannot hold the
-    /// columns, and for a page the launcher does not show.
+    /// beside it. Enhancements, Experimental and Extensions keep their rows
+    /// where the 4:3 page has them, the middle of that space, so only the
+    /// panel moves. All four pages go wide together. None in a window that
+    /// cannot hold the columns, and for a page the launcher does not show.
     pub(crate) fn wide(width: i32, height: i32, category: Category) -> Option<Self> {
         launcher_slide_column(category)?;
         let scale = crate::ui::shell::geom::shell_scale(width, height).anchored_right();
@@ -1690,6 +1690,7 @@ mod tests {
         let pages = [
             Category::LauncherMain,
             Category::Enhancements,
+            Category::Experimental,
             Category::Extensions,
         ];
         for (w, h) in [(1280, 720), (1280, 800), (1366, 768), (1920, 1080)]
@@ -2444,7 +2445,11 @@ mod tests {
     #[test]
     fn launcher_subpages_show_previous_and_return_to_options() {
         let previous = LauncherButton::Category(Category::LauncherMain);
-        for category in [Category::Enhancements, Category::Extensions] {
+        for category in [
+            Category::Enhancements,
+            Category::Experimental,
+            Category::Extensions,
+        ] {
             let mut dialog = state();
             dialog.select_category(category);
             let layout = page(category);
@@ -2459,6 +2464,44 @@ mod tests {
             assert_eq!(dialog.category(), Category::LauncherMain);
             assert_eq!(dialog.drain_output().result, None);
         }
+    }
+
+    /// The main menu's Options column: Keyboard, Enhancements, Experimental,
+    /// then Extensions. Experimental opens its own page, with the boxes that
+    /// sat at the bottom of Enhancements.
+    #[test]
+    fn launcher_column_gives_experimental_its_own_button_after_enhancements() {
+        use LauncherCheckboxId::{AutoRepair, PerformanceStats, WideMainMenu};
+        let link = LauncherButton::Category;
+        let layout = page(Category::LauncherMain);
+        let column: Vec<_> = layout.buttons().map(|(id, _)| id).take(4).collect();
+        assert_eq!(
+            column,
+            [
+                LauncherButton::Exit(LauncherParentResult::Keyboard),
+                link(Category::Enhancements),
+                link(Category::Experimental),
+                link(Category::Extensions),
+            ]
+        );
+        let mut dialog = state();
+        assert_eq!(
+            dialog.shell_button_label(link(Category::Experimental)),
+            crate::i18n::tr("VERA:Experimental")
+        );
+        let at = button(&layout, link(Category::Experimental));
+        dialog.shell_mouse_down(at.x + 5, at.y + 5, &layout);
+        dialog.shell_mouse_up(at.x + 5, at.y + 5, &layout);
+        assert_eq!(dialog.category(), Category::Experimental);
+
+        let enhancements = page(Category::Enhancements);
+        let experimental = page(Category::Experimental);
+        for id in [PerformanceStats, WideMainMenu] {
+            assert!(enhancements.checkbox_rect(id).is_none(), "{id:?}");
+            assert!(experimental.checkbox_rect(id).is_some(), "{id:?}");
+        }
+        assert!(enhancements.checkbox_rect(AutoRepair).is_some());
+        assert!(experimental.checkbox_rect(AutoRepair).is_none());
     }
 
     /// Switching pages closes an open list: the next page starts clean.

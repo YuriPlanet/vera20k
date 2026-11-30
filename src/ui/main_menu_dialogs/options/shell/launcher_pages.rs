@@ -29,7 +29,8 @@ pub(super) fn controls(
         Category::LauncherMain => {
             column(KEYBOARD_BUTTON, Exit(Keyboard));
             column(CATEGORY_BUTTONS[0], Link(Category::Enhancements));
-            column(CATEGORY_BUTTONS[1], Link(Category::Extensions));
+            column(CATEGORY_BUTTONS[1], Link(Category::Experimental));
+            column(CATEGORY_BUTTONS[2], Link(Category::Extensions));
             if HAS_MODS {
                 let rail = panel.right_panel;
                 let rect =
@@ -38,7 +39,7 @@ pub(super) fn controls(
             }
             controls.push((Control::Button(Exit(Back)), back));
         }
-        Category::Enhancements | Category::Extensions => {
+        Category::Enhancements | Category::Experimental | Category::Extensions => {
             controls.push((Control::Button(Link(Category::LauncherMain)), back));
         }
         _ => return None,
@@ -130,7 +131,11 @@ pub(super) fn controls(
                 check(&mut row, left, x, y);
                 check(&mut row, right_id, right, y);
             }
-            heading(&mut row, "VERA:DebugHeading", 377);
+        }
+        Category::Experimental => {
+            // Enhancements' heading place, with its rows 28 pixels under it.
+            heading(&mut row, "VERA:ExperimentalHeading", 46);
+            let top = 74;
             for (i, id) in [
                 Check::SmoothSidebar,
                 Check::SmoothOnlineMenus,
@@ -143,20 +148,26 @@ pub(super) fn controls(
             .into_iter()
             .enumerate()
             {
-                check(&mut row, id, x, 405 + i as i32 * 24);
+                check(&mut row, id, x, top + i as i32 * 24);
             }
-            check(&mut row, Check::SkipIntro, right, 405);
-            check(&mut row, Check::VeraIcon, right, 429);
+            check(&mut row, Check::SkipIntro, right, top);
+            check(&mut row, Check::VeraIcon, right, top + 24);
             if HAS_HD_MAP_PREVIEWS {
-                check(&mut row, Check::HdMapPreviews, right, 453);
+                check(&mut row, Check::HdMapPreviews, right, top + 48);
             }
             if HAS_VSYNC {
-                check_with_width(&mut row, Check::HighRefreshRateInBattle, right, 477, 255);
+                check_with_width(
+                    &mut row,
+                    Check::HighRefreshRateInBattle,
+                    right,
+                    top + 72,
+                    255,
+                );
             }
             if HAS_CHECK_FOR_UPDATES {
                 row(
                     Control::Button(LauncherButton::CheckForUpdates),
-                    RectPx::new(right, 510, 140, 24),
+                    RectPx::new(right, top + 105, 140, 24),
                 );
             }
         }
