@@ -490,7 +490,24 @@ fn set_target_matches_the_original() {
             "{name}"
         );
         assert_eq!(
-            sim.building_admits_target(building, requested, &rules),
+            building_admits_target(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                building,
+                requested,
+                &rules
+            ),
             row["target"].is_string() || requested.is_none(),
             "{name} admission"
         );

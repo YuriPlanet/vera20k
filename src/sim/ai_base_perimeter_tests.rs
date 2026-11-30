@@ -174,7 +174,30 @@ fn perimeter_breaks_preserve_short_walls_and_gate_orientation_without_rng() {
     let rng = sim.scenario_rng.logical_state();
     // Building choice is the real 4FE3E0 caller. Its sibling unit choices
     // retain their own RNG draws, outside the perimeter helper's contract.
-    choose_building(&mut sim, &rules, owner, Some(rules.overlay_registry()));
+    choose_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        Some(rules.overlay_registry()),
+    );
     assert_eq!(sim.scenario_rng.logical_state(), rng);
     let nodes = sim.houses[&owner].base_plan().nodes();
     let walls: Vec<_> = nodes

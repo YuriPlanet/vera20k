@@ -43,6 +43,7 @@ use crate::sim::world::sim_map_services::map_size_diamond;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::techno_ai::target_scan::greatest_threat_represented;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::MaskedX87Chop53;
 
@@ -1056,16 +1057,32 @@ fn original_concrete_greatest_threat_matches_winner_latch_and_three_rng_streams(
         assert_eq!(mask.literal_mask(), signed(&scan["mask"]) as u32);
         // Some([0,0,0]) remains the actual native NullCoord argument, not
         // None (which means this adapter should choose its own actor XYZ).
-        let actual = fixture
-            .sim
-            .greatest_threat_represented(
-                &rules,
-                None,
-                fixture.actor,
-                mask,
-                Some(xyz(&scan["point_xyz"])),
-            )
-            .and_then(crate::sim::combat::TargetKind::object_id);
+        let actual = greatest_threat_represented(
+            fixture.sim.playfield_bounds(),
+            fixture.sim.playfield_size_height(),
+            &mut fixture.sim.substrate,
+            &fixture.sim.interner,
+            &fixture.sim.type_tech_levels,
+            &fixture.sim.terrain_objects,
+            &fixture.sim.session,
+            &mut fixture.sim.scenario_rng,
+            &fixture.sim.fog,
+            &fixture.sim.house_alliances,
+            &fixture.sim.active_wave_links,
+            &fixture.sim.team_script_vm,
+            &fixture.sim.houses,
+            fixture.sim.zone_grid.as_ref(),
+            fixture.sim.path_grid.as_deref(),
+            fixture.sim.resolved_terrain.as_ref(),
+            fixture.sim.overlay_grid.as_ref(),
+            &fixture.sim.power_states,
+            &rules,
+            None,
+            fixture.actor,
+            mask,
+            Some(xyz(&scan["point_xyz"])),
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id);
         assert_eq!(actual, expected, "{name}: original class-dispatched winner");
         let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
         assert_eq!(
@@ -1956,16 +1973,32 @@ fn original_full_retail_rescue_matches_native_scan_hit_and_empty_prefix() {
                 .seldom
                 .foot_retarget_after_stop
                 .clear_for_rescue();
-            let actual = fixture
-                .sim
-                .greatest_threat_represented(
-                    &rules,
-                    None,
-                    fixture.actor,
-                    ScanMission::Hunt,
-                    Some(xyz(&scan["anchor_xyz"])),
-                )
-                .and_then(crate::sim::combat::TargetKind::object_id);
+            let actual = greatest_threat_represented(
+                fixture.sim.playfield_bounds(),
+                fixture.sim.playfield_size_height(),
+                &mut fixture.sim.substrate,
+                &fixture.sim.interner,
+                &fixture.sim.type_tech_levels,
+                &fixture.sim.terrain_objects,
+                &fixture.sim.session,
+                &mut fixture.sim.scenario_rng,
+                &fixture.sim.fog,
+                &fixture.sim.house_alliances,
+                &fixture.sim.active_wave_links,
+                &fixture.sim.team_script_vm,
+                &fixture.sim.houses,
+                fixture.sim.zone_grid.as_ref(),
+                fixture.sim.path_grid.as_deref(),
+                fixture.sim.resolved_terrain.as_ref(),
+                fixture.sim.overlay_grid.as_ref(),
+                &fixture.sim.power_states,
+                &rules,
+                None,
+                fixture.actor,
+                ScanMission::Hunt,
+                Some(xyz(&scan["anchor_xyz"])),
+            )
+            .and_then(crate::sim::combat::TargetKind::object_id);
             assert_eq!(actual, None, "{name}: original concrete scan return");
             assert_foot_projection(&fixture, row);
             assert_destination_projection(&fixture, row);

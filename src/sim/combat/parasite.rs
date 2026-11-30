@@ -87,6 +87,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::terrain_cell_level;
+use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::unregister_non_entity_object;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 use crate::util::direction::DIRECTION_DELTAS;
@@ -1240,9 +1241,30 @@ impl Simulation {
             crate::util::fixed_math::SimFixed::from_num(coord.x.rem_euclid(256)),
             crate::util::fixed_math::SimFixed::from_num(coord.y.rem_euclid(256)),
         );
-        let Some((position, placement)) =
-            self.unlimbo_class_entry(owner, requested, PlacementEvidence::EvaluateMark, rules)
-        else {
+        let Some((position, placement)) = unlimbo_class_entry(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            owner,
+            requested,
+            PlacementEvidence::EvaluateMark,
+            rules,
+        ) else {
             return false;
         };
         matches!(

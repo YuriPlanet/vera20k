@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat;
 use crate::sim::control_authority::{CommandCapability, ControlScope};
 use crate::sim::entity_store::EntityStore;
@@ -25,10 +26,13 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::{NativePlayerIdentity, ScenarioSession};
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::sim_construction::rule_handles;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::world_commands::local_grant_source;
@@ -1765,87 +1769,150 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> bool {
-        use crate::rules::locomotor_type::SpeedType;
-        let Some(entity) = self
-            .substrate
-            .entities
-            .get(id)
-            .filter(|entity| entity.category() == EntityCategory::Unit)
-        else {
-            return false;
-        };
-        if let Some(yard) = crate::sim::mcv_deploy::deploys_into(&self.interner, entity, rules) {
-            let origin = super::world_spawn::deploy_origin_from_unit_cell(
-                entity.position.rx(),
-                entity.position.ry(),
-                &yard.foundation,
-            );
-            return !crate::sim::build_site::can_place_building_at(
-                self,
-                rules,
-                registry,
-                yard,
-                origin,
-                None,
-                None,
-                Some(&crate::sim::build_site::LiftedUnit::read(
-                    &self.substrate,
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    id,
-                )),
-            );
-        }
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return false;
-        };
-        if object.is_simple_deployer
-            || object.passengers <= 0
-            || entity.bunker.link().installed_in().is_some()
-            || entity.on_bridge()
-        {
-            return false;
-        }
-        let Some(first) = entity
-            .passenger_role()
-            .cargo()
-            .and_then(|cargo| cargo.passengers().first())
-            .and_then(|&first| self.substrate.entities.get(first))
-        else {
-            return false;
-        };
-        let terrain = self.resolved_terrain.as_ref();
-        let stranded = terrain
-            .zip(self.object_type(first.type_ref(), rules))
-            .is_some_and(|(terrain, passenger)| {
-                let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                let coord =
-                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-                let land = cells.land_type(cells.lookup_world(coord.x, coord.y));
-                land != i32::from(crate::rules::terrain_rules::LandType::Water.as_index())
-                    && u8::try_from(land)
-                        .ok()
-                        .and_then(|land| rules.terrain_rules.semantics_for_land_type(land))
-                        .is_some_and(|row| {
-                            // UnitWhatAction7400A1..7400BE: first passenger,
-                            // strictly below the native double1% threshold.
-                            row.cost_for_speed_type(passenger.speed_type)
-                                .is_some_and(|cost| {
-                                    matches!(
-                                        crate::rules::terrain_rules::compare_speed_to_one_percent(
-                                            cost
-                                        ),
-                                        crate::util::native_x87::MaskedX87Ordering::Less
-                                            | crate::util::native_x87::MaskedX87Ordering::Unordered
-                                    )
-                                })
-                        })
-            });
-        stranded
-            || (object.speed_type != SpeedType::Hover
-                && crate::sim::movement::air_movement::current_fly_height(entity, terrain) != 0)
+        unit_self_deploy_site_refused(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+            registry,
+        )
     }
+}
 
+/// The site tests of `UnitClass::What_Action_OnObject`'s self arm
+/// (`0x0073FE95..0x00740115`) that answer NoDeploy (0x1E) for a Unit's
+/// own Self (4) ahead of CanDeploySlashUnload (`0x0073FFEA`):
+/// - A `DeploysInto=` unit: that type's CanPlaceAt (vt+0xA8, no house) at
+///   the unit's cell, one cell north-west for a foundation wider or deeper
+///   than 2 (`0x0073FEAD..0x0073FF52`), with the unit lifted for the test
+///   (Mark(UP) and Mark_All_Occupation_Bits(0), `0x0073FF5C..0x0073FF81`;
+///   [`crate::sim::build_site::LiftedUnit`]).
+/// - A loaded transport (`Passengers=` above 0) off a bridge (`+0x8C`) and
+///   in no tank bunker (`+0x2E4`): its first passenger's SpeedType on its
+///   cell's land below 1% (the float table `0x0089EA40` against 0.01 at
+///   `0x007E3808`), except on Water (`0x00740078..0x007400BE`), or, for
+///   a transport whose own SpeedType is not Hover, any height above the
+///   ground (GetHeight vt+0x1C8, `0x007400C6..0x007400EB`).
+///
+/// An empty transport answers NoDeploy before these tests (`0x0074003F`);
+/// a simple deployer goes straight to CanDeploySlashUnload (`0x00740013`),
+/// as does a bunkered unit (`0x00740023`, `0x00740107`). The arm's
+/// planning test (`0x0073FEA0`) belongs to the caller, which holds
+/// Planning Mode.
+pub fn unit_self_deploy_site_refused(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> bool {
+    use crate::rules::locomotor_type::SpeedType;
+    let Some(entity) = substrate
+        .entities
+        .get(id)
+        .filter(|entity| entity.category() == EntityCategory::Unit)
+    else {
+        return false;
+    };
+    if let Some(yard) = crate::sim::mcv_deploy::deploys_into(interner, entity, rules) {
+        let origin = super::world_spawn::deploy_origin_from_unit_cell(
+            entity.position.rx(),
+            entity.position.ry(),
+            &yard.foundation,
+        );
+        return !crate::sim::build_site::can_place_building_at(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            resolved_terrain,
+            overlays,
+            rules,
+            registry,
+            yard,
+            origin,
+            None,
+            None,
+            Some(&crate::sim::build_site::LiftedUnit::read(
+                substrate,
+                path_grid,
+                resolved_terrain,
+                id,
+            )),
+        );
+    }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    if object.is_simple_deployer
+        || object.passengers <= 0
+        || entity.bunker.link().installed_in().is_some()
+        || entity.on_bridge()
+    {
+        return false;
+    }
+    let Some(first) = entity
+        .passenger_role()
+        .cargo()
+        .and_then(|cargo| cargo.passengers().first())
+        .and_then(|&first| substrate.entities.get(first))
+    else {
+        return false;
+    };
+    let terrain = resolved_terrain;
+    let stranded = terrain
+        .zip(interner.object_type(first.type_ref(), rules))
+        .is_some_and(|(terrain, passenger)| {
+            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+            let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+            let land = cells.land_type(cells.lookup_world(coord.x, coord.y));
+            land != i32::from(crate::rules::terrain_rules::LandType::Water.as_index())
+                && u8::try_from(land)
+                    .ok()
+                    .and_then(|land| rules.terrain_rules.semantics_for_land_type(land))
+                    .is_some_and(|row| {
+                        // UnitWhatAction7400A1..7400BE: first passenger,
+                        // strictly below the native double1% threshold.
+                        row.cost_for_speed_type(passenger.speed_type)
+                            .is_some_and(|cost| {
+                                matches!(
+                                    crate::rules::terrain_rules::compare_speed_to_one_percent(cost),
+                                    crate::util::native_x87::MaskedX87Ordering::Less
+                                        | crate::util::native_x87::MaskedX87Ordering::Unordered
+                                )
+                            })
+                    })
+        });
+    stranded
+        || (object.speed_type != SpeedType::Hover
+            && crate::sim::movement::air_movement::current_fly_height(entity, terrain) != 0)
+}
+
+impl Simulation {
     pub fn control_projection(&self) -> ControlProjection<'_> {
         control_projection(&self.session, &self.houses)
     }

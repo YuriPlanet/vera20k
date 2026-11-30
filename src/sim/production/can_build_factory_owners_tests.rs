@@ -461,13 +461,37 @@ fn built_at_overrides_explicit_only_and_an_offline_tail_does_not_hide_an_online_
     let target = rules.object("TARGET").unwrap();
     factory(&mut sim, &rules, 1, "YARD");
     assert_eq!(
-        find_factory(&sim, &rules, owner, target, true, true, false),
+        find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            true,
+            true,
+            false
+        ),
         Some(1)
     );
     let (_, implicit, _) = fixture("Factory.ExplicitOnly=yes", "", 1);
     assert_eq!(
         find_factory(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &implicit,
             owner,
             implicit.object("TARGET").unwrap(),
@@ -480,7 +504,15 @@ fn built_at_overrides_explicit_only_and_an_offline_tail_does_not_hide_an_online_
     let (_, other_only, _) = fixture("Factory.ExplicitOnly=yes", "BuiltAt=OTHER", 1);
     assert_eq!(
         find_factory(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &other_only,
             owner,
             other_only.object("TARGET").unwrap(),
@@ -523,7 +555,23 @@ fn built_at_overrides_explicit_only_and_an_offline_tail_does_not_hide_an_online_
         .unwrap()
         .set_building_online_for_test(true);
     assert_eq!(
-        find_factory(&sim, &rules, owner, target, true, true, false),
+        find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            true,
+            true,
+            false
+        ),
         Some(2)
     );
     assert_eq!(

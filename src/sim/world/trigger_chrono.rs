@@ -15,6 +15,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::rng::SimRng;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::object_entry::mover_can_enter;
 
 impl Simulation {
     pub(crate) fn chronoshift_house_to(
@@ -65,7 +66,23 @@ impl Simulation {
                     return Ok(());
                 };
                 let cell = (target.0.wrapping_add(dx), target.1.wrapping_add(dy));
-                if self.mover_can_enter(
+                if mover_can_enter(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
                     id,
                     cell,
                     InfantryEntryArgs::REPAIR,

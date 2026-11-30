@@ -193,7 +193,25 @@ impl Simulation {
                     id,
                     Some(attack),
                 );
-                can_fire_at(self, rules, id, attack, weapon)
+                can_fire_at(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.active_wave_links,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    &self.power_states,
+                    rules,
+                    id,
+                    attack,
+                    weapon,
+                )
             })
         {
             return ping;

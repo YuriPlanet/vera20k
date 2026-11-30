@@ -9,6 +9,7 @@ use crate::sim::world::sim_object_admission::admit_projectile;
 use crate::sim::world::sim_object_admission::admit_wave;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::techno_ai::wave_update_context;
 
 fn gsi_01_05_damage_rules() -> crate::rules::ruleset::RuleSet {
     crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
@@ -74,9 +75,26 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
         wave_id,
         wave,
     );
-    sim.active_wave_links.insert(owner_id, wave_id);
+    sim.active_wave_links.link(owner_id, wave_id);
 
-    let represented = sim.wave_update_context(sim.waves.get(wave_id).unwrap(), &rules);
+    let represented = wave_update_context(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        sim.waves.get(wave_id).unwrap(),
+        &rules,
+    );
     assert_eq!(
         represented.target_position,
         Some(ProjectileCoord::new(4 * 256 + 128, 128, 0)),
@@ -98,8 +116,25 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
         None,
         "UnInit synchronously expires +0xAC"
     );
-    assert_eq!(sim.active_wave_links.get(&owner_id), Some(&wave_id));
-    let expired = sim.wave_update_context(sim.waves.get(wave_id).unwrap(), &rules);
+    assert_eq!(sim.active_wave_links.wave_of(owner_id), Some(wave_id));
+    let expired = wave_update_context(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        sim.waves.get(wave_id).unwrap(),
+        &rules,
+    );
     assert_eq!(expired.target_position, None);
     let _ = sim
         .waves
@@ -156,7 +191,7 @@ fn wave_pointer_expiry_owner_allows_dying_damage_then_uninit_nulls_later_calls()
         wave_id,
         wave,
     );
-    sim.active_wave_links.insert(owner_id, wave_id);
+    sim.active_wave_links.link(owner_id, wave_id);
     let request = crate::sim::wave::WaveDamageRequest {
         wave_id,
         firer_id: owner_id,
@@ -165,7 +200,21 @@ fn wave_pointer_expiry_owner_allows_dying_damage_then_uninit_nulls_later_calls()
         ares_weapon: None,
     };
     assert!(
-        sim.wave_update_context(
+        wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
             sim.waves.get(wave_id).unwrap(),
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
@@ -173,7 +222,7 @@ fn wave_pointer_expiry_owner_allows_dying_damage_then_uninit_nulls_later_calls()
         .is_some(),
         "the dying-but-represented owner still supplies live Wave coordinates",
     );
-    assert_eq!(sim.active_wave_links.get(&owner_id), Some(&wave_id));
+    assert_eq!(sim.active_wave_links.wave_of(owner_id), Some(wave_id));
 
     sim.commit_logic_wave_damage_request(
         &rules,
@@ -199,7 +248,7 @@ fn wave_pointer_expiry_owner_allows_dying_damage_then_uninit_nulls_later_calls()
         Some(TargetKind::Cell(4, 5)),
         "owner expiry does not clear an unrelated CellClass target",
     );
-    assert!(!sim.active_wave_links.contains_key(&owner_id));
+    assert!(sim.active_wave_links.wave_of(owner_id).is_none());
 
     sim.commit_logic_wave_damage_request(
         &rules,
@@ -251,14 +300,14 @@ fn wave_pointer_expiry_ignores_unrelated_object_and_preserves_owner_link() {
             ProjectileCoord::new(1_024, 0, 50),
         ),
     );
-    sim.active_wave_links.insert(owner_id, wave_id);
+    sim.active_wave_links.link(owner_id, wave_id);
 
     sim.uninit(unrelated_id);
 
     let wave = sim.waves.get(wave_id).expect("unrelated expiry keeps Wave");
     assert_eq!(wave.owner_id(), Some(owner_id));
     assert_eq!(wave.target_ref(), Some(TargetKind::Entity(target_id)));
-    assert_eq!(sim.active_wave_links.get(&owner_id), Some(&wave_id));
+    assert_eq!(sim.active_wave_links.wave_of(owner_id), Some(wave_id));
 }
 
 #[test]
@@ -547,14 +596,14 @@ fn terminal_type_zero_wave_with_empty_recorded_vector_has_no_damage_area_tail() 
         wave_id,
         wave,
     );
-    sim.active_wave_links.insert(firer_id, wave_id);
+    sim.active_wave_links.link(firer_id, wave_id);
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0x45_4d_50_54_59);
     let expected_rng = sim.scenario_rng.logical_state();
 
     assert!(sim.object_ai_visit_one(wave_id, Some(&rules), &mut ObjectAiCtx::default()));
 
     assert_eq!(sim.scenario_rng.logical_state(), expected_rng);
-    assert!(!sim.active_wave_links.contains_key(&firer_id));
+    assert!(sim.active_wave_links.wave_of(firer_id).is_none());
     assert!(sim.dynamic_terrain_cells.is_empty());
     assert!(sim.dirty_cells.radar().is_empty());
     assert!(sim.dirty_cells.tactical_for_test().is_empty());
@@ -652,7 +701,7 @@ fn wave_elite_ambient_damage_carries_within_cell_and_resets_on_next_cell() {
         wave_id,
         wave,
     );
-    sim.active_wave_links.insert(firer_id, wave_id);
+    sim.active_wave_links.link(firer_id, wave_id);
     sim.lifecycle_test_events.clear();
 
     assert!(sim.object_ai_visit_one(wave_id, Some(&rules), &mut ObjectAiCtx::default()));
@@ -686,7 +735,7 @@ fn wave_elite_ambient_damage_carries_within_cell_and_resets_on_next_cell() {
         85,
         "the next recorded cell reloads elite AmbientDamage=15, never Damage=8",
     );
-    assert!(!sim.active_wave_links.contains_key(&firer_id));
+    assert!(sim.active_wave_links.wave_of(firer_id).is_none());
     let selected = sim
         .lifecycle_test_events
         .iter()

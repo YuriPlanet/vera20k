@@ -2630,7 +2630,7 @@ fn nearoref_native_start_bounds_use_inclusive_full_cell_array_endpoints() {
     sim.session.set_map_height_for_test(138);
     let terrain = ResolvedTerrainGrid::from_cells(138, 138, Vec::new());
 
-    let bounds = NativeStartBounds::from_session(&sim, &terrain);
+    let bounds = NativeStartBounds::from_session(sim.session(), &terrain);
 
     assert_eq!(
         (

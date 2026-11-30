@@ -9,6 +9,7 @@ use super::tests::{
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
+use crate::sim::world::selected_weapon_fire_error;
 use vera20k_wasm_ext::Status;
 
 const UNSUPPORTED: i32 = Status::Unsupported as i32;
@@ -500,7 +501,20 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
     aim(&mut scene, target);
     let error = {
         let runtime = &scene.runtime;
-        runtime.simulation.selected_weapon_fire_error(
+        selected_weapon_fire_error(
+            &runtime.simulation.substrate.occupancy,
+            &runtime.simulation.substrate.entities,
+            &runtime.simulation.substrate.voxel_anims,
+            &runtime.simulation.interner,
+            &runtime.simulation.terrain_objects,
+            &runtime.simulation.session,
+            &runtime.simulation.fog,
+            &runtime.simulation.house_alliances,
+            &runtime.simulation.active_wave_links,
+            &runtime.simulation.houses,
+            runtime.simulation.resolved_terrain.as_ref(),
+            runtime.simulation.overlay_grid.as_ref(),
+            &runtime.simulation.power_states,
             &runtime.resources.rules,
             attacker,
             TargetKind::Entity(target),

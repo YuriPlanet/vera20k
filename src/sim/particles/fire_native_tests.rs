@@ -7,12 +7,17 @@
 //! its ReceiveDamage calls are recorded as the native stubs record theirs.
 
 use super::fire::{FireHit, FireWorld, OwnerFacts, OwnerSweep, wobble_target};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_logic_order_for_test;
@@ -38,7 +43,17 @@ struct Replay<'a> {
 }
 
 impl FireWorld for Replay<'_> {
-    fn owner(&mut self, _: &Simulation, _: &RuleSet, owner: Option<u64>) -> Option<OwnerFacts> {
+    fn owner(
+        &mut self,
+        _entities: &EntityStore,
+        _voxel_anims: &VoxelAnimStore,
+        _interner: &StringInterner,
+        _terrain_objects: &TerrainObjectStore,
+        _terrain: Option<&ResolvedTerrainGrid>,
+        _binary_frame: u32,
+        _: &RuleSet,
+        owner: Option<u64>,
+    ) -> Option<OwnerFacts> {
         assert!(owner.is_some(), "FireAt's system keeps its owner");
         let script = &self.case["script"][self.visit - 1];
         let alive = script["alive"].as_bool().unwrap();

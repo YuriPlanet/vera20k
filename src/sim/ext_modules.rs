@@ -132,6 +132,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::trigger_runtime::stock_team_type_name;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::entity_object_type;
 #[cfg(test)]
 pub(crate) use claims::claim_for_test;
@@ -1179,7 +1180,8 @@ pub(crate) fn techno_type(
 /// The module host and client modules (`client_lookup`) both answer with it;
 /// `Property`, `ActionKind` and `ModuleAction` are the sandbox's.
 pub(crate) fn lookup_name(
-    sim: &Simulation,
+    triggers: &TriggerRuntime,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     rules: &RuleSet,
     source: ModuleSource,
     kind: i32,
@@ -1187,14 +1189,14 @@ pub(crate) fn lookup_name(
 ) -> (i32, Status) {
     let id = match kind {
         NAME_TEAM_TYPE => stock_definition(
-            &sim.trigger_runtime,
+            triggers,
             crate::sim::trigger_runtime::StockReferenceKind::Team,
             name,
         )
         .map(|index| index as i32),
-        NAME_VARIABLE => sim.ext_modules.vars.lookup(source, name),
-        NAME_STRING => sim.ext_modules.ini.string_id(name),
-        NAME_MODULE_EVENT => sim.ext_modules.ini.event_id(name),
+        NAME_VARIABLE => ext_modules.vars.lookup(source, name),
+        NAME_STRING => ext_modules.ini.string_id(name),
+        NAME_MODULE_EVENT => ext_modules.ini.event_id(name),
         _ => match rules_name_id(rules, kind, name) {
             Some(id) => id,
             None => return (-1, Status::Unsupported),
@@ -1205,19 +1207,20 @@ pub(crate) fn lookup_name(
 
 /// `name_of` of the name kinds the simulation answers ([`lookup_name`]'s).
 pub(crate) fn name_of_id(
-    sim: &Simulation,
+    triggers: &TriggerRuntime,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     rules: &RuleSet,
     kind: i32,
     id: i32,
 ) -> Result<(String, Status), Invalid> {
     let name = match kind {
-        NAME_VARIABLE => return variable_name(&sim.ext_modules.vars, id),
+        NAME_VARIABLE => return variable_name(&ext_modules.vars, id),
         NAME_STRING | NAME_MODULE_EVENT => {
-            return Ok(ini_name_of(&sim.ext_modules.ini, kind, id));
+            return Ok(ini_name_of(&ext_modules.ini, kind, id));
         }
         NAME_TEAM_TYPE => usize::try_from(id)
             .ok()
-            .and_then(|id| stock_team_type_name(&sim.trigger_runtime, id)),
+            .and_then(|id| stock_team_type_name(triggers, id)),
         _ => match rules_id_name(rules, kind, id) {
             Some(name) => name,
             None => return Ok((String::new(), Status::Unsupported)),
@@ -1260,11 +1263,24 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn lookup(&mut self, kind: i32, name: &str) -> Result<(i32, Status), Invalid> {
-        Ok(lookup_name(self.sim, self.rules, self.source, kind, name))
+        Ok(lookup_name(
+            &self.sim.trigger_runtime,
+            &self.sim.ext_modules,
+            self.rules,
+            self.source,
+            kind,
+            name,
+        ))
     }
 
     fn name_of(&mut self, kind: i32, id: i32) -> Result<(String, Status), Invalid> {
-        name_of_id(self.sim, self.rules, kind, id)
+        name_of_id(
+            &self.sim.trigger_runtime,
+            &self.sim.ext_modules,
+            self.rules,
+            kind,
+            id,
+        )
     }
 
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
@@ -2654,12 +2670,26 @@ impl Simulation {
                 ) {
                     Ok(used) => used,
                     Err(fault) => {
-                        self.disable_ext_module(index, Export::Events, fault);
+                        disable_ext_module(
+                            &mut self.trigger_effects,
+                            &mut self.trigger_runtime,
+                            &mut self.ext_modules,
+                            index,
+                            Export::Events,
+                            fault,
+                        );
                         continue;
                     }
                 };
                 let Some(left) = ONCE_BUDGET.checked_sub(used).filter(|&left| left > 0) else {
-                    self.disable_ext_module(index, Export::ScenarioStart, Fault::Budget);
+                    disable_ext_module(
+                        &mut self.trigger_effects,
+                        &mut self.trigger_runtime,
+                        &mut self.ext_modules,
+                        index,
+                        Export::ScenarioStart,
+                        Fault::Budget,
+                    );
                     continue;
                 };
                 if let Err(fault) = self.call_ext_module(
@@ -2670,7 +2700,14 @@ impl Simulation {
                     Export::ScenarioStart,
                     left,
                 ) {
-                    self.disable_ext_module(index, Export::ScenarioStart, fault);
+                    disable_ext_module(
+                        &mut self.trigger_effects,
+                        &mut self.trigger_runtime,
+                        &mut self.ext_modules,
+                        index,
+                        Export::ScenarioStart,
+                        fault,
+                    );
                     continue;
                 }
             }
@@ -2682,7 +2719,14 @@ impl Simulation {
             ) {
                 Ok(called) => called,
                 Err(fault) => {
-                    self.disable_ext_module(index, Export::Message, fault);
+                    disable_ext_module(
+                        &mut self.trigger_effects,
+                        &mut self.trigger_runtime,
+                        &mut self.ext_modules,
+                        index,
+                        Export::Message,
+                        fault,
+                    );
                     continue;
                 }
             };
@@ -2693,7 +2737,14 @@ impl Simulation {
                 index,
                 messaged,
             ) {
-                self.disable_ext_module(index, Export::Events, fault);
+                disable_ext_module(
+                    &mut self.trigger_effects,
+                    &mut self.trigger_runtime,
+                    &mut self.ext_modules,
+                    index,
+                    Export::Events,
+                    fault,
+                );
                 continue;
             }
             // Every frame, whatever the calls before it used.
@@ -2711,7 +2762,14 @@ impl Simulation {
                     slot.charge_frame_ops(frame, ops);
                     slot.last_frame_ops = ops;
                 }
-                Err(fault) => self.disable_ext_module(index, Export::Frame, fault),
+                Err(fault) => disable_ext_module(
+                    &mut self.trigger_effects,
+                    &mut self.trigger_runtime,
+                    &mut self.ext_modules,
+                    index,
+                    Export::Frame,
+                    fault,
+                ),
             }
         }
         // This frame's share of every module's memory digests, a stopped
@@ -2782,33 +2840,37 @@ impl Simulation {
         self.ext_modules.rules_ini = rules_ini;
         result
     }
+}
 
-    /// Stops a module for good. Its completed effects stay (RFC section 3).
-    fn disable_ext_module(&mut self, index: usize, export: Export, fault: Fault) {
-        let slot = &mut self.ext_modules.slots[index];
-        let reason = format!(
-            "{:?} module stopped in {}: {fault}",
-            slot.source,
-            export.name()
-        );
-        log::warn!(target: "ext_module", "{reason}");
-        slot.disabled = Some(reason.clone());
-        // Its queued orders, triggers and queued records go with it (RFC
-        // section 3).
-        slot.orders.clear();
-        let source = slot.source;
-        // Its house domain claims; the native AI takes them back (RFC 6i).
-        self.ext_modules.claims.release(source);
-        // Its waiting client messages.
-        self.ext_modules.messages.clear(source);
-        self.ext_modules.keep_log(reason.clone());
-        self.trigger_runtime
-            .module_triggers_mut()
-            .remove_source(source);
-        self.publish_trigger_effects([
-            crate::sim::trigger_runtime::TriggerEffect::ExtModuleStopped { reason },
-        ]);
-    }
+/// Stops a module for good. Its completed effects stay (RFC section 3).
+fn disable_ext_module(
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    triggers: &mut TriggerRuntime,
+    ext_modules: &mut crate::sim::ext_modules::ExtModules,
+    index: usize,
+    export: Export,
+    fault: Fault,
+) {
+    let slot = &mut ext_modules.slots[index];
+    let reason = format!(
+        "{:?} module stopped in {}: {fault}",
+        slot.source,
+        export.name()
+    );
+    log::warn!(target: "ext_module", "{reason}");
+    slot.disabled = Some(reason.clone());
+    // Its queued orders, triggers and queued records go with it (RFC
+    // section 3).
+    slot.orders.clear();
+    let source = slot.source;
+    // Its house domain claims; the native AI takes them back (RFC 6i).
+    ext_modules.claims.release(source);
+    // Its waiting client messages.
+    ext_modules.messages.clear(source);
+    ext_modules.keep_log(reason.clone());
+    triggers.module_triggers_mut().remove_source(source);
+    trigger_effects
+        .emit_all([crate::sim::trigger_runtime::TriggerEffect::ExtModuleStopped { reason }]);
 }
 
 #[cfg(all(test, tests_sim_c_g))]

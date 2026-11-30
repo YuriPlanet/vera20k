@@ -295,7 +295,18 @@ pub(crate) fn try_to_deploy(
     sim.foot_mark_remove(id, rules, registry, effects);
     if !has_destination(sim) {
         if crate::sim::build_site::can_place_building_at(
-            sim,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
             rules,
             registry,
             yard,
@@ -314,7 +325,18 @@ pub(crate) fn try_to_deploy(
             .map(|&(dx, dy)| (cell.0.wrapping_add(dx), cell.1.wrapping_add(dy)))
             .find(|&site| {
                 crate::sim::build_site::can_place_building_at(
-                    sim,
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
                     rules,
                     registry,
                     yard,

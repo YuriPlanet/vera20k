@@ -10,7 +10,7 @@ use crate::sim::world::sim_combat_commit::prepare_fired_wave;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_object_admission::admit_wave;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
-use crate::sim::world::techno_ai::active_wave_id;
+use crate::sim::world::techno_ai::wave_update_context;
 
 fn sonic_wave_test_rules(range: u8) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&format!(
@@ -182,16 +182,16 @@ fn sonic_constructor_dead_pointer_link_lives_until_deferred_delete_at_239() {
         "short ctor abort precedes CreateID"
     );
 
-    let wave_id = *sim
+    let wave_id = sim
         .active_wave_links
-        .get(&firer_id)
+        .wave_of(firer_id)
         .expect("dead pointer stored");
     assert!(sim.waves.get(wave_id).is_some());
     assert!(!sim.waves.get(wave_id).unwrap().in_logic_vector());
     assert_eq!(sim.substrate.pending_delete.object_ids(), vec![wave_id]);
 
     sim.process_pending_delete();
-    assert!(!sim.active_wave_links.contains_key(&firer_id));
+    assert!(sim.active_wave_links.wave_of(firer_id).is_none());
     assert!(sim.waves.get(wave_id).is_none());
 }
 
@@ -232,10 +232,27 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         );
     }
     admit_test_wave(&mut sim, &rules, &event);
-    let id = sim.active_wave_links[&dolphin];
+    let id = sim.active_wave_links.wave_of(dolphin).unwrap();
     assert_eq!(
-        sim.wave_update_context(sim.waves.get(id).unwrap(), &rules)
-            .target_position,
+        wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            sim.waves.get(id).unwrap(),
+            &rules
+        )
+        .target_position,
         Some(crate::sim::projectile::ProjectileCoord::new(
             centre.x, centre.y, centre.z
         ))
@@ -277,15 +294,34 @@ fn ares_wave_tracks_within_weapon_range_and_reverses_by_target_class() {
             .unwrap();
         let event = sonic_fire_event(&mut sim, &rules, dolphin, target);
         sim.commit_fired_wave(&rules, &event, 0, 0);
-        let wave = sim.waves.get(sim.active_wave_links[&dolphin]).unwrap();
+        let wave = sim
+            .waves
+            .get(sim.active_wave_links.wave_of(dolphin).unwrap())
+            .unwrap();
         assert!(
             wave.active_geometry() && !wave.decaying(),
             "reverse={reverse}"
         );
-        let aim = sim
-            .wave_update_context(wave, &rules)
-            .target_position
-            .unwrap();
+        let aim = wave_update_context(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            wave,
+            &rules,
+        )
+        .target_position
+        .unwrap();
         let expected = if reverse { aim } else { event.fire_coord };
         assert_eq!(wave.source(), expected, "reverse={reverse}");
     }
@@ -402,7 +438,7 @@ fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
                 assert_eq!(before - health(&sim), 3, "{key}: one AmbientDamage");
                 damaged_updates += 1;
             }
-            if let Some(id) = active_wave_id(&sim.active_wave_links, source) {
+            if let Some(id) = sim.active_wave_links.wave_of(source) {
                 assert_eq!(*wave_id.get_or_insert(id), id, "{key}: one shot");
                 assert_eq!(sim.waves.get(id).unwrap().wave_type(), wave_type, "{key}");
             }
@@ -447,9 +483,9 @@ fn sonic_constructor_at_240_registers_then_runs_at_same_pass_tail() {
         "admitted Wave spends the original CreateID count through the Scenario owner"
     );
 
-    let wave_id = *sim
+    let wave_id = sim
         .active_wave_links
-        .get(&firer_id)
+        .wave_of(firer_id)
         .expect("live owner link");
     let wave = sim.waves.get(wave_id).expect("registered Wave");
     assert!(wave.in_logic_vector());
@@ -516,9 +552,9 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
     event.target = crate::sim::combat::TargetKind::Cell(u16::MAX, 7);
     admit_test_wave(&mut sim, &rules, &event);
 
-    let wave_id = *sim
+    let wave_id = sim
         .active_wave_links
-        .get(&firer_id)
+        .wave_of(firer_id)
         .expect("off-map Cell target produces a live Wave");
     let wave = sim.waves.get(wave_id).expect("registered Wave");
     assert_eq!(
@@ -529,7 +565,24 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
     assert_eq!(process_dummy.snapshot().coord, (-1, 7));
 
     process_dummy.stamp_coord(-9, -9);
-    let context = sim.wave_update_context(sim.waves.get(wave_id).unwrap(), &rules);
+    let context = wave_update_context(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        sim.waves.get(wave_id).unwrap(),
+        &rules,
+    );
     assert_eq!(process_dummy.snapshot().coord, (-1, 7));
     assert_eq!(
         context.target_position,
@@ -844,9 +897,9 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
         90,
         "the appended Wave still damages its first recorded cell this frame",
     );
-    let wave_id = *sim
+    let wave_id = sim
         .active_wave_links
-        .get(&dolphin_id)
+        .wave_of(dolphin_id)
         .expect("Dolphin retains the live Wave link");
     assert_eq!(
         sim.waves
@@ -1017,10 +1070,10 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         )
         .expect("fixture frame must complete");
     assert!(output.tick.frame_committed);
-    let wave_id = *runtime
+    let wave_id = runtime
         .simulation
         .active_wave_links
-        .get(&dolphin_id)
+        .wave_of(dolphin_id)
         .expect("cell FireAt registered its Wave");
     // The Sonic bullet, Logic-appended just ahead of its Wave, strikes the
     // deck on its first AI in the same tail. Its removal shifts the Wave into

@@ -43,6 +43,7 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::infantry_can_enter;
 use crate::sim::world::object_ai_post_movement_promote_one;
 
 pub(crate) const DO_READY: i32 = 0;
@@ -948,7 +949,23 @@ impl Simulation {
                 self.resolved_terrain.as_ref(),
                 id,
             )?);
-            let answer = self.infantry_can_enter(
+            let answer = infantry_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 id,
                 cells.lookup(here),
                 super::infantry_entry::InfantryEntryArgs {

@@ -25,6 +25,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::install_ares_firewall_anim;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -38,18 +39,23 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::cell_objects;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::native_cell_content;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::object_coords_cell;
+use crate::sim::world::publish_recalculated_cells;
+use crate::sim::world::rebuild_dynamic_navigation;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Building+0x584 (Special) holds the powered anim, Building+0x588
@@ -286,50 +292,95 @@ impl Simulation {
                 ));
             }
         }
-        self.ares_firestorm_update_pathfinding(&cells, rules);
+        ares_firestorm_update_pathfinding(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &cells,
+            rules,
+        );
     }
+}
 
-    /// SetFirestormState's tail (`10022590`): `Update_Pathfinding_1`
-    /// (RebuildZoneConnectivity `0x0056C510`, from the retained classes,
-    /// before any of these cells changed) and `Update_Pathfinding_2`
-    /// (`0x00586990`) over the sections' `cells`, whose Recalc (`0x0047D2B0`)
-    /// reaches RecalcZoneType's building arm: a `Firestorm.Wall` section of
-    /// a House whose firestorm is up makes its cell Impassable (`0x00483D9E`,
-    /// Ares 10014B70, hook 0x483D94), any other leaves the terrain class.
-    /// The path grid keeps blocking every building cell either way.
-    ///
-    /// RESIDUAL: VERA's other Recalc writers (an overlay change, the
-    /// playfield resize) take the terrain inputs alone, so a later Recalc
-    /// of a powered section's cell there drops the Impassable class; a
-    /// section placed or removed while the firestorm is up keeps its
-    /// cell's class until the next toggle.
-    pub(crate) fn ares_firestorm_update_pathfinding(
-        &mut self,
-        cells: &[(u16, u16)],
-        rules: &RuleSet,
-    ) {
-        {
-            let (Some(zones), Some(path), Some(terrain)) = (
-                self.zone_grid.as_mut(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-            ) else {
-                return;
-            };
-            let records = self
-                .bridge_state
-                .as_ref()
-                .map_or(&[][..], |bridges| bridges.endpoint_records());
-            zones.rebuild_base_connectivity_preserving_hierarchy(path, terrain, records);
-        }
-        let cells: Vec<(i16, i16)> = cells.iter().map(|&(x, y)| (x as i16, y as i16)).collect();
-        let mut batch = FirestormZoneBatch { sim: self, rules };
-        if let Err(error) =
-            crate::sim::pathfinding::zone_incremental::recalculate_zone_batch(&mut batch, &cells)
-        {
-            log::warn!("firestorm zone batch fell back to a rebuild: {error}");
-            let _ = self.rebuild_dynamic_navigation(rules);
-        }
+/// SetFirestormState's tail (`10022590`): `Update_Pathfinding_1`
+/// (RebuildZoneConnectivity `0x0056C510`, from the retained classes,
+/// before any of these cells changed) and `Update_Pathfinding_2`
+/// (`0x00586990`) over the sections' `cells`, whose Recalc (`0x0047D2B0`)
+/// reaches RecalcZoneType's building arm: a `Firestorm.Wall` section of
+/// a House whose firestorm is up makes its cell Impassable (`0x00483D9E`,
+/// Ares 10014B70, hook 0x483D94), any other leaves the terrain class.
+/// The path grid keeps blocking every building cell either way.
+///
+/// RESIDUAL: VERA's other Recalc writers (an overlay change, the
+/// playfield resize) take the terrain inputs alone, so a later Recalc
+/// of a powered section's cell there drops the Impassable class; a
+/// section placed or removed while the firestorm is up keeps its
+/// cell's class until the next toggle.
+pub(crate) fn ares_firestorm_update_pathfinding(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &crate::sim::ares_firestorm::FirestormHouses,
+    cells: &[(u16, u16)],
+    rules: &RuleSet,
+) {
+    {
+        let (Some(zones), Some(path), Some(terrain)) = (
+            zone_grid_slot.as_mut(),
+            path_grid_slot.as_deref(),
+            resolved_terrain.as_ref(),
+        ) else {
+            return;
+        };
+        let records = bridge_state.map_or(&[][..], |bridges| bridges.endpoint_records());
+        zones.rebuild_base_connectivity_preserving_hierarchy(path, terrain, records);
+    }
+    let cells: Vec<(i16, i16)> = cells.iter().map(|&(x, y)| (x as i16, y as i16)).collect();
+    let mut batch = FirestormZoneBatch {
+        playfield_bounds,
+        occupancy,
+        entities,
+        interner,
+        zone_grid_slot: &mut *zone_grid_slot,
+        path_grid_slot: &mut *path_grid_slot,
+        structure_navigation_cells: &mut *structure_navigation_cells,
+        resolved_terrain: &mut *resolved_terrain,
+        bridge_state,
+        overlays,
+        ares_firestorm,
+        rules,
+    };
+    if let Err(error) =
+        crate::sim::pathfinding::zone_incremental::recalculate_zone_batch(&mut batch, &cells)
+    {
+        log::warn!("firestorm zone batch fell back to a rebuild: {error}");
+        let _ = rebuild_dynamic_navigation(
+            playfield_bounds,
+            entities,
+            interner,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            &mut *structure_navigation_cells,
+            resolved_terrain.as_ref(),
+            bridge_state,
+            overlays,
+            rules,
+        );
     }
 }
 
@@ -1365,7 +1416,17 @@ impl Simulation {
 /// order, the fine-zone clear and the hierarchy patch around each cell
 /// (`0x00584550`), with Recalc's class from the building arm.
 struct FirestormZoneBatch<'a> {
-    sim: &'a mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &'a OccupancyGrid,
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    zone_grid_slot: &'a mut Option<ZoneGrid>,
+    path_grid_slot: &'a mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &'a mut StructureNavigationCells,
+    resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
+    bridge_state: Option<&'a BridgeRuntimeState>,
+    overlays: Option<&'a OverlayGrid>,
+    ares_firestorm: &'a crate::sim::ares_firestorm::FirestormHouses,
     rules: &'a RuleSet,
 }
 
@@ -1374,21 +1435,19 @@ impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneB
 
     fn admitted(&mut self, coord: (i16, i16)) -> Result<bool, String> {
         let terrain = self
-            .sim
             .resolved_terrain
             .as_ref()
             .ok_or("firestorm zone batch has no terrain")?;
         Ok(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (i32::from(coord.0), i32::from(coord.1)),
-            self.sim.playfield_bounds(),
+            self.playfield_bounds,
             Some(terrain),
         ))
     }
 
     fn clear_fine_zone(&mut self, coord: (i16, i16)) -> Result<(), String> {
         let zones = self
-            .sim
-            .zone_grid
+            .zone_grid_slot
             .as_mut()
             .ok_or("firestorm zone batch has no zones")?;
         let (base, hierarchy) = zones.base_and_hierarchy_mut();
@@ -1402,19 +1461,31 @@ impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneB
             return Ok(());
         };
         let impassable = ares_firestorm_cell_impassable(
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.entities,
-            &self.sim.interner,
-            self.sim.resolved_terrain.as_ref(),
-            &self.sim.ares_firestorm,
+            self.occupancy,
+            self.entities,
+            self.interner,
+            self.resolved_terrain.as_ref(),
+            self.ares_firestorm,
             rx,
             ry,
             self.rules,
         );
-        if let Some(terrain) = self.sim.resolved_terrain.as_mut() {
+        if let Some(terrain) = self.resolved_terrain.as_mut() {
             terrain.recalc_zone_type_with_buildings_at((rx, ry), impassable);
         }
-        self.sim.publish_recalculated_cells(self.rules, &[(rx, ry)]);
+        publish_recalculated_cells(
+            self.playfield_bounds,
+            self.entities,
+            self.interner,
+            &mut *self.zone_grid_slot,
+            &mut *self.path_grid_slot,
+            &mut *self.structure_navigation_cells,
+            self.resolved_terrain.as_ref(),
+            self.bridge_state,
+            self.overlays,
+            self.rules,
+            &[(rx, ry)],
+        );
         Ok(())
     }
 
@@ -1422,26 +1493,23 @@ impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneB
         &self,
         coord: (i16, i16),
     ) -> Result<crate::sim::pathfinding::zone_map::ZoneId, String> {
-        self.sim
-            .zone_grid
+        self.zone_grid_slot
             .as_ref()
             .and_then(|zones| zones.hierarchy_zone_at_native(0, (coord.0 as u16, coord.1 as u16)))
             .ok_or_else(|| "firestorm zone batch has no native fine-zone storage".into())
     }
 
     fn patch_hierarchy(&mut self, coord: (i16, i16)) -> Result<(), String> {
-        let bounds = self.sim.playfield_bounds();
-        let sim = &mut *self.sim;
-        let terrain = sim
+        let bounds = self.playfield_bounds;
+        let terrain = self
             .resolved_terrain
             .as_ref()
             .ok_or("firestorm zone batch has no terrain")?;
-        let records = sim
+        let records = self
             .bridge_state
-            .as_ref()
             .map_or(&[][..], |bridges| bridges.endpoint_records());
-        let zones = sim
-            .zone_grid
+        let zones = self
+            .zone_grid_slot
             .as_mut()
             .ok_or("firestorm zone batch has no zones")?;
         crate::sim::pathfinding::zone_incremental::repair_zone_hierarchy_around_cell(

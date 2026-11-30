@@ -1058,7 +1058,26 @@ pub(super) fn update_prism(
                 .entities
                 .get(id)
                 .and_then(|entity| entity.attack_target.target())
-                && fire_error_at(sim, rules, id, Some(target), weapon, true) == FireError::Ok
+                && fire_error_at(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    rules,
+                    id,
+                    Some(target),
+                    weapon,
+                    true,
+                ) == FireError::Ok
             {
                 *bridge_state_changed |= sim
                     .commit_fire_visit(

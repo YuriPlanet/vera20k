@@ -105,6 +105,7 @@ use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::{ObjectType, TargetZoneScanType, VhpScan};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
@@ -114,17 +115,29 @@ use crate::sim::find_nearby_cell::{
 };
 use crate::sim::game_entity::{DistributedFireCandidate, GameEntity};
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
 use crate::sim::movement::coord_cell;
 use crate::sim::movement::ground_pose::{object_get_coords, position_world_coord};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::occupancy::{CellObjectMember, OccupancyGrid};
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::{ProjectileCoord, cell_ref_target_coord};
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::cost_of;
+use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::map_rect;
 use crate::sim::world::map_size_diamond;
 use crate::util::lepton::{lepton_to_cell, lepton_to_cell_packed};
@@ -776,24 +789,43 @@ struct ScanContext<'a> {
 /// then skip those reads.
 #[derive(Clone, Copy)]
 pub(crate) struct ScanWorld<'a> {
-    pub(crate) world: &'a crate::sim::world::Simulation,
+    pub(crate) playfield_bounds: Option<PlayfieldBounds>,
+    pub(crate) playfield_size_height: Option<i32>,
+    pub(crate) display: &'a DisplayLayers,
+    pub(crate) occupancy: &'a OccupancyGrid,
+    pub(crate) raw_occupation: &'a RawCellOccupationGrid,
+    pub(crate) entities: &'a EntityStore,
+    pub(crate) voxel_anims: &'a VoxelAnimStore,
+    pub(crate) interner: &'a StringInterner,
+    pub(crate) type_tech_levels: &'a TypeTechLevels,
+    pub(crate) terrain_objects: &'a TerrainObjectStore,
+    pub(crate) session: &'a ScenarioSession,
+    pub(crate) rng: &'a SimRng,
+    pub(crate) alliances: &'a HouseAlliances,
+    pub(crate) active_wave_links: &'a ActiveWaveLinks,
+    pub(crate) teams: &'a TeamScriptVm,
+    pub(crate) houses: &'a Houses,
+    pub(crate) zone_grid: Option<&'a ZoneGrid>,
+    pub(crate) path_grid: Option<&'a PathGrid>,
+    pub(crate) terrain: Option<&'a ResolvedTerrainGrid>,
+    pub(crate) overlays: Option<&'a OverlayGrid>,
+    pub(crate) power_states: &'a PowerStates,
 }
 
 impl<'a> ScanWorld<'a> {
     /// The Scenario stream (Scenario+0x218), copied at the scan's first draw.
     fn scenario_rng(&self) -> SimRng {
-        (*self.world.scenario_rng).clone()
+        (*self.rng).clone()
     }
 
     /// `HouseClass::Cost_Of` of `obj` for `owner`.
     fn cost_of(&self, owner: InternedId, obj: &ObjectType, rules: &RuleSet) -> i32 {
-        cost_of(&self.world.interner, &self.world.houses, owner, obj, rules)
+        cost_of(self.interner, self.houses, owner, obj, rules)
     }
 
     /// `owner` is `MultiplayPassive` (HouseType `+0x1A6`).
     fn house_is_passive(&self, owner: InternedId) -> bool {
-        self.world
-            .houses
+        self.houses
             .get(&owner)
             .is_some_and(|house| house.multiplay_passive())
     }
@@ -815,32 +847,28 @@ impl<'a> ScanWorld<'a> {
             building_obj,
             occupants,
             rules,
-            self.world.playfield_bounds(),
-            &self.world.interner,
-            &self.world.type_tech_levels,
-            &self.world.house_alliances,
-            &self.world.houses,
-            self.world.resolved_terrain.as_ref(),
+            self.playfield_bounds,
+            self.interner,
+            self.type_tech_levels,
+            self.alliances,
+            self.houses,
+            self.terrain,
         )
     }
 
     /// The scanner's house and the session rules its gates read.
     fn standing(&self, attacker: &AttackerSnapshot) -> ScannerStanding<'a> {
-        let house = self.world.houses.get(&attacker.owner);
-        let policy = self.world.session.rule_policy();
+        let house = self.houses.get(&attacker.owner);
+        let policy = self.session.rule_policy();
         let campaign_discovery = policy.uses_campaign_discovery();
         ScannerStanding {
             house,
             human: house.is_none_or(|house| house.is_controlled_by_human(policy)),
             requires_player_discovery: campaign_discovery
-                && !self.world.session.execution_topology().is_lockstep(),
+                && !self.session.execution_topology().is_lockstep(),
             respects_passive_houses: !campaign_discovery,
             team: (attacker.category != EntityCategory::Structure)
-                .then(|| {
-                    self.world
-                        .team_script_vm
-                        .team_for_member(attacker.stable_id)
-                })
+                .then(|| self.teams.team_for_member(attacker.stable_id))
                 .flatten()
                 .map(|(_, is_base_defense)| is_base_defense),
         }
@@ -848,40 +876,31 @@ impl<'a> ScanWorld<'a> {
 
     /// Scenario+0 bit `0x800`.
     fn harvester_immune(&self) -> bool {
-        self.world.session.harvester_immune()
+        self.session.harvester_immune()
     }
 
     /// [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`].
     fn truce_harvester_types(&self, rules: &RuleSet, interner: &StringInterner) -> Vec<InternedId> {
-        self.world.session.truce_harvester_types(rules, interner)
+        self.session.truce_harvester_types(rules, interner)
     }
 
     fn binary_frame(&self) -> u32 {
-        self.world.session.binary_frame()
+        self.session.binary_frame()
     }
 
     /// The scenario's map width and height.
     fn map_size(&self) -> (u16, u16) {
-        (
-            self.world.session.map_width(),
-            self.world.session.map_height(),
-        )
+        (self.session.map_width(), self.session.map_height())
     }
 
     /// MapRect ([`map_rect`]).
     fn map_rect(&self) -> Option<[i32; 4]> {
-        map_rect(
-            self.world.playfield_bounds(),
-            self.world.playfield_size_height(),
-        )
+        map_rect(self.playfield_bounds, self.playfield_size_height)
     }
 
     /// Size's `In_Bounds` diamond ([`map_size_diamond`]).
     fn size_diamond(&self) -> Option<(i32, i32)> {
-        map_size_diamond(
-            self.world.playfield_bounds(),
-            self.world.playfield_size_height(),
-        )
+        map_size_diamond(self.playfield_bounds, self.playfield_size_height)
     }
 
     /// [`super::can_fire_at_target`] on the live stores.
@@ -897,10 +916,10 @@ impl<'a> ScanWorld<'a> {
         los: &super::line_of_fire::LineOfFireInputs<'_>,
     ) -> bool {
         super::can_fire_at_target(
-            &self.world.substrate.entities,
-            &self.world.terrain_objects,
-            self.world.overlay_grid.as_ref(),
-            self.world.session.binary_frame(),
+            self.entities,
+            self.terrain_objects,
+            self.overlays,
+            self.session.binary_frame(),
             rules,
             interner,
             attacker_id,
@@ -912,28 +931,28 @@ impl<'a> ScanWorld<'a> {
     }
 
     fn display_layer_of(&self, id: u64) -> Option<crate::sim::world::display_layers::DisplayLayer> {
-        self.world.substrate.display.layer_of(id)
+        self.display.layer_of(id)
     }
 
     /// The terrain objects in cell `(rx, ry)`.
     fn terrain_members_at(self, cell: (u16, u16)) -> impl Iterator<Item = u64> + 'a {
-        self.world.terrain_objects.members_at(cell)
+        self.terrain_objects.members_at(cell)
     }
 
     /// [`nearby_passable_cell`] on the live map.
     fn nearby_passable_cell(&self, seed: (i32, i32), args: NearbyArgs) -> Option<(u16, u16)> {
         nearby_passable_cell(
-            self.world.playfield_bounds(),
-            self.world.playfield_size_height(),
-            &self.world.substrate.occupancy,
-            &self.world.substrate.raw_cell_occupation,
-            &self.world.substrate.entities,
-            &self.world.terrain_objects,
-            self.world.zone_grid.as_ref(),
-            self.world.path_grid.as_deref(),
-            self.world.resolved_terrain.as_ref(),
-            self.world.overlay_grid.as_ref(),
-            self.world.session.binary_frame(),
+            self.playfield_bounds,
+            self.playfield_size_height,
+            self.occupancy,
+            self.raw_occupation,
+            self.entities,
+            self.terrain_objects,
+            self.zone_grid,
+            self.path_grid,
+            self.terrain,
+            self.overlays,
+            self.session.binary_frame(),
             seed,
             args,
         )
@@ -947,7 +966,24 @@ impl<'a> ScanWorld<'a> {
         candidate: &GameEntity,
         weapon_index: i32,
     ) -> bool {
-        probe_is_illegal(ctx, state, self.world, candidate, weapon_index)
+        probe_is_illegal(
+            ctx,
+            state,
+            self.occupancy,
+            self.entities,
+            self.voxel_anims,
+            self.interner,
+            self.terrain_objects,
+            self.session,
+            self.alliances,
+            self.active_wave_links,
+            self.houses,
+            self.terrain,
+            self.overlays,
+            self.power_states,
+            candidate,
+            weapon_index,
+        )
     }
 }
 
@@ -3471,17 +3507,39 @@ fn bridge_layer_rejects_candidate(
 fn probe_is_illegal(
     ctx: &ScanContext<'_>,
     state: &mut ScanState,
-    world: &crate::sim::world::Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     candidate: &GameEntity,
     weapon_index: i32,
 ) -> bool {
-    let Some(firer) = world.substrate.entities.get(ctx.attacker.stable_id) else {
+    let Some(firer) = entities.get(ctx.attacker.stable_id) else {
         return false;
     };
     let subject = super::fire_error_world::FireSubject {
-        world,
+        occupancy,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        active_wave_links,
+        houses,
+        terrain,
+        overlays,
+        power_states,
         rules: ctx.rules,
-        fog: ctx.fog.map(|fog| fog.fire_view(&world.house_alliances)),
+        fog: ctx.fog.map(|fog| fog.fire_view(alliances)),
         firer,
         obj: ctx.attacker_obj,
         target: Some(super::TargetKind::Entity(candidate.stable_id())),
@@ -3547,7 +3605,25 @@ mod tests {
         let target = sim
             .spawn_object("MTNK", "Americans", 300, 154, 64, rules)
             .unwrap();
-        let pick = sim.greatest_threat_represented(
+        let pick = crate::sim::world::greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
             rules,
             None,
             scanner,
@@ -3862,15 +3938,32 @@ mod tests {
                 .get_mut(ifv)
                 .unwrap()
                 .set_gunner_weapon(slot, object, rules.ares());
-            let pick = sim
-                .greatest_threat_represented(
-                    &rules,
-                    None,
-                    ifv,
-                    super::super::ScanMission::Guard,
-                    None,
-                )
-                .and_then(super::super::TargetKind::object_id);
+            let pick = crate::sim::world::greatest_threat_represented(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                &rules,
+                None,
+                ifv,
+                super::super::ScanMission::Guard,
+                None,
+            )
+            .and_then(super::super::TargetKind::object_id);
             assert_eq!(
                 pick,
                 expected.then_some(target),

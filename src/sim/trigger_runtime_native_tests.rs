@@ -1713,8 +1713,10 @@ fn fresh_line_marker_writer_and_arrival_consumers_match_original_sparse_cells() 
             ),
         );
         let mut terrain = sim.resolved_terrain.take().unwrap();
-        let bounds =
-            crate::sim::scenario_bootstrap::NativeStartBounds::from_session(&sim, &terrain);
+        let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(
+            sim.session(),
+            &terrain,
+        );
         sim.trigger_runtime.initialize_cell_trigger_lines(
             bounds,
             &mut terrain,

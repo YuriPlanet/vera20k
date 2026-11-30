@@ -122,7 +122,31 @@ fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
     );
     assert!(corpse.seldom.base_defense_response.recruitable_a());
     assert!(sim.team_script_vm.team_for_member(victim).is_none());
-    crate::sim::ai_base_building::update_production_choices(&mut sim, &rules, owner, None);
+    crate::sim::ai_base_building::update_production_choices(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        None,
+    );
     assert_eq!(
         sim.houses
             .get(&owner)
@@ -516,7 +540,31 @@ fn naval_choice_runs_the_shared_harvester_branch_without_a_shipyard() {
     let owner = sim.interner.intern("AI");
     sim.houses
         .register(HouseState::new(owner, 0, Some(owner), false, 1_000, 10));
-    crate::sim::ai_base_building::update_production_choices(&mut sim, &rules, owner, None);
+    crate::sim::ai_base_building::update_production_choices(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        None,
+    );
     let choices = sim.houses[&owner].ai_unit_choices();
     assert_eq!(choices.get(UnitChoiceKind::Unit), -1);
     assert_eq!(choices.get(UnitChoiceKind::NavalUnit), 0);

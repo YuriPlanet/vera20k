@@ -132,7 +132,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::map_rect;
 pub(crate) use ares::ares_bolt_explosion;
-pub(super) use ares::{abort_fire as ares_abort_fire, launch as ares_launch};
+pub(super) use ares::{ares_abort_fire, ares_launch};
 
 /// The empty cell `0x00A9F9F8`, `(0, 0)`: Start draws a cell for it, and the
 /// end of a storm writes it.

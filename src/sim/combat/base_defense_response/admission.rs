@@ -7,15 +7,23 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
-use crate::sim::world::Simulation;
 
 use super::super::TargetKind;
 use super::super::combat_weapon::is_armed;
 use super::super::fire_error::FireError;
 use super::super::fire_error_world::FireSubject;
 use super::ExistingTargetDisposition;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 
 /// Native70829C/7082DB and7084F4/708533 query virtual+4C with a null
 /// requester. The shared coordinate owner supplies the retained locomotor head
@@ -94,7 +102,20 @@ pub(super) fn primary_range_leptons(
 /// lazy map queries can stamp the shared Dummy), so it runs where native
 /// runs it: after the recruitability gates, before the Unit-only ones.
 pub(super) fn candidate_admitted(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     rules: &RuleSet,
     candidate: &GameEntity,
     candidate_object: &ObjectType,
@@ -104,19 +125,12 @@ pub(super) fn candidate_admitted(
 ) -> bool {
     if !candidate.is_object_alive()
         || candidate.owner() != victim.owner()
-        || sim
-            .team_script_vm
+        || teams
             .team_for_member(candidate.stable_id())
             .is_some_and(|(_, is_base_defense)| !is_base_defense)
         || !candidate.seldom.base_defense_response.recruitable_a
         || !candidate.seldom.base_defense_response.recruitable_b
-        || !is_armed(
-            candidate,
-            candidate_object,
-            &sim.substrate.entities,
-            rules,
-            &sim.interner,
-        )
+        || !is_armed(candidate, candidate_object, entities, rules, interner)
         || (requires_recruitable_mission
             && !crate::sim::mission::control::current_control(rules, &candidate.mission)
                 .is_some_and(|entry| entry.recruitable))
@@ -126,9 +140,20 @@ pub(super) fn candidate_admitted(
     // An Infantry or Unit candidate: BuildingClass::GetWeapon's occupant
     // substitution is never reached.
     let peek = FireSubject {
-        world: sim,
+        occupancy,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        active_wave_links,
+        houses,
+        terrain,
+        overlays,
+        power_states,
         rules,
-        fog: Some(sim.fog.fire_view(&sim.house_alliances)),
+        fog: Some(fog.fire_view(alliances)),
         firer: candidate,
         obj: candidate_object,
         target: Some(TargetKind::Entity(attacker_id)),

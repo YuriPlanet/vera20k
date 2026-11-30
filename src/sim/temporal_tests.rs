@@ -1268,7 +1268,18 @@ fn house_cleanup_leaves_a_warped_bridge_hut_offline_when_it_survives_c4() {
         Some(cleg),
         "the ordinary shot starts the warp: fire={:?}, mission={:?}, target={:?}",
         crate::sim::combat::fire_error_world::FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: entity(&sim, cleg),
@@ -2450,7 +2461,29 @@ fn only_a_temporal_scanner_acquires_a_warped_enemy() {
             crate::sim::combat::ScanMission::Guard,
             None,
             crate::sim::combat::line_of_fire::LineOfFireInputs::default(),
-            Some(crate::sim::combat::greatest_threat::ScanWorld { world: sim }),
+            Some(crate::sim::combat::greatest_threat::ScanWorld {
+                playfield_bounds: sim.playfield_bounds(),
+                playfield_size_height: sim.playfield_size_height(),
+                display: &sim.substrate.display,
+                occupancy: &sim.substrate.occupancy,
+                raw_occupation: &sim.substrate.raw_cell_occupation,
+                entities: &sim.substrate.entities,
+                voxel_anims: &sim.substrate.voxel_anims,
+                interner: &sim.interner,
+                type_tech_levels: &sim.type_tech_levels,
+                terrain_objects: &sim.terrain_objects,
+                session: &sim.session,
+                rng: &sim.scenario_rng,
+                alliances: &sim.house_alliances,
+                active_wave_links: &sim.active_wave_links,
+                teams: &sim.team_script_vm,
+                houses: &sim.houses,
+                zone_grid: sim.zone_grid.as_ref(),
+                path_grid: sim.path_grid.as_deref(),
+                terrain: sim.resolved_terrain.as_ref(),
+                overlays: sim.overlay_grid.as_ref(),
+                power_states: &sim.power_states,
+            }),
             None,
         )
         .object()
@@ -2843,7 +2876,20 @@ fn a_warped_transport_admits_no_one() {
         }
     }
     let admits = |sim: &Simulation, carrier: u64| {
-        crate::sim::passenger::can_enter_transport(sim, &rules, gi, carrier)
+        crate::sim::passenger::can_enter_transport(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            gi,
+            carrier,
+        )
     };
     assert!(admits(&sim, fortress));
     assert!(admits(&sim, reactor));

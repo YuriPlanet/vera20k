@@ -64,15 +64,23 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::occupancy::{CellListInsertion, OBJECT_OCCUPATION_BIT};
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::world::FrameEffects;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::gated::LifecycleTestEvents;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
+use crate::sim::world::recalculate_track_cell;
 use std::sync::Arc;
 
 /// The spot an infantryman holds in its cell (0–4), which Mark puts into the
@@ -277,7 +285,20 @@ impl Simulation {
             return false;
         }
         self.techno_mark_after_object(id, rules, frame_effects);
-        self.foot_pick_up(id, rules, registry, recalc);
+        foot_pick_up(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+            recalc,
+        );
         true
     }
 
@@ -311,45 +332,70 @@ impl Simulation {
         }
         answer
     }
+}
 
-    /// `MapClass::Pick_Up` (`0x005687F0`) of a Foot: at the Cell and on the
-    /// OnBridge list [`Self::foot_mark_cell`] picks, RemoveContent
-    /// (`0x0047EA90`) unlinks it and runs its raw receiver tail, then Recalc.
-    /// Mark(UP) runs it after clearing +0x74; the Aircraft Unload ejection
-    /// calls it directly (`0x0041552E`).
-    pub(crate) fn foot_pick_up(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        recalc: bool,
+/// `MapClass::Pick_Up` (`0x005687F0`) of a Foot: at the Cell and on the
+/// OnBridge list [`Self::foot_mark_cell`] picks, RemoveContent
+/// (`0x0047EA90`) unlinks it and runs its raw receiver tail, then Recalc.
+/// Mark(UP) runs it after clearing +0x74; the Aircraft Unload ejection
+/// calls it directly (`0x0041552E`).
+pub(crate) fn foot_pick_up(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    recalc: bool,
+) {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    let Some((cell, layer)) = foot_mark_cell(&substrate.entities, resolved_terrain.as_ref(), id)
+    else {
+        return;
+    };
+    substrate
+        .occupancy
+        .remove_on_layer(cell.0, cell.1, id, layer);
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        &mut *lifecycle_test_events,
+        LifecycleTestEvent::RawOccupationListUnlinked,
+    );
+    if Simulation::foot_mark_raw(
+        &mut *substrate,
+        &*path_grid_slot,
+        &*resolved_terrain,
+        id,
+        false,
+        rules.ares_form(),
     ) {
-        let Some((cell, layer)) =
-            foot_mark_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        self.substrate
-            .occupancy
-            .remove_on_layer(cell.0, cell.1, id, layer);
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::RawOccupationListUnlinked);
-        if Self::foot_mark_raw(
-            &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
-            id,
-            false,
-            rules.ares_form(),
-        ) {
-            #[cfg(any(test, feature = "test-support"))]
-            self.trace_lifecycle_for_test(LifecycleTestEvent::RawOccupationCleared);
-        }
-        if recalc {
-            self.recalculate_track_cell(cell, registry);
-        }
+        trace_lifecycle_for_test(
+            &mut *lifecycle_test_events,
+            LifecycleTestEvent::RawOccupationCleared,
+        );
     }
+    if recalc {
+        recalculate_track_cell(
+            playfield_bounds,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            structure_navigation_cells,
+            &mut *resolved_terrain,
+            &mut *overlay_grid,
+            cell,
+            registry,
+        );
+    }
+}
 
+impl Simulation {
     pub(crate) fn foot_mark_put(
         &mut self,
         id: u64,

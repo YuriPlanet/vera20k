@@ -39,8 +39,10 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_kernel::{native_xy_distance, native_xyz_distance};
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -57,12 +59,18 @@ use crate::sim::movement::movement_tick::FootPathRequest;
 use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::movement::track_path::foot_can_fire_at_target;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::facing16_from_delta;
@@ -1000,7 +1008,28 @@ impl Simulation {
                 cell,
                 self.playfield_bounds(),
                 self.resolved_terrain.as_ref(),
-            ) && self.hover_can_enter(id, (cell.0 as i16, cell.1 as i16), direction, rules)? == 6
+            ) && hover_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                id,
+                (cell.0 as i16, cell.1 as i16),
+                direction,
+                rules,
+            )? == 6
                 && self.hover_ally_cell(id, cell, rules, registry, effects)?
             {
                 return Ok(());
@@ -1179,51 +1208,84 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    /// Unit `Can_Enter_Cell` (+0x1AC) for a Hover candidate, with the Techno
-    /// height (0x005F5F00).
-    fn hover_can_enter(
-        &self,
-        id: u64,
-        cell: (i16, i16),
-        direction: u8,
-        rules: &RuleSet,
-    ) -> Result<u8, FrameAdvanceError> {
-        let terrain = self.resolved_terrain.as_ref().ok_or_else(|| {
-            hover_error(
-                self.session.binary_frame(),
-                self.session.tick(),
-                id,
-                "Hover Can_Enter_Cell requires map cells",
-            )
-        })?;
-        let entity = self.substrate.entities.get(id).ok_or_else(|| {
-            hover_error(
-                self.session.binary_frame(),
-                self.session.tick(),
-                id,
-                "retired Hover Foot",
-            )
-        })?;
-        let cells = NativeCellQuery::canonical(terrain);
-        let height = ground_pose::query_object_cell_height(
-            &cells,
-            ground_pose::position_world_coord(&entity.position),
-            entity.on_bridge(),
-        );
-        self.foot_can_enter(
+/// Unit `Can_Enter_Cell` (+0x1AC) for a Hover candidate, with the Techno
+/// height (0x005F5F00).
+fn hover_can_enter(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    cell: (i16, i16),
+    direction: u8,
+    rules: &RuleSet,
+) -> Result<u8, FrameAdvanceError> {
+    let terrain = resolved_terrain.ok_or_else(|| {
+        hover_error(
+            session.binary_frame(),
+            session.tick(),
             id,
-            terrain.native_cell_identity(cell),
-            InfantryEntryArgs {
-                direction: i32::from(direction),
-                height,
-                previous_cell: None,
-            },
-            rules,
+            "Hover Can_Enter_Cell requires map cells",
         )
-        .map_err(|cause| hover_error(self.session.binary_frame(), self.session.tick(), id, cause))
-    }
+    })?;
+    let entity = entities.get(id).ok_or_else(|| {
+        hover_error(
+            session.binary_frame(),
+            session.tick(),
+            id,
+            "retired Hover Foot",
+        )
+    })?;
+    let cells = NativeCellQuery::canonical(terrain);
+    let height = ground_pose::query_object_cell_height(
+        &cells,
+        ground_pose::position_world_coord(&entity.position),
+        entity.on_bridge(),
+    );
+    foot_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        terrain.native_cell_identity(cell),
+        InfantryEntryArgs {
+            direction: i32::from(direction),
+            height,
+            previous_cell: None,
+        },
+        rules,
+    )
+    .map_err(|cause| hover_error(session.binary_frame(), session.tick(), id, cause))
+}
 
+impl Simulation {
     /// `ProcessMovement` 0x00514F70; `retry` is its argument. Returns its
     /// code: 0 accepted or no work, 7 stopped, else the refusal code.
     fn hover_process_movement(
@@ -1343,7 +1405,28 @@ impl Simulation {
         if probe_structural != entity.on_bridge() {
             self.substrate.latch_foot_68b(id);
         }
-        let code = self.hover_can_enter(id, cell, direction, rules)?;
+        let code = hover_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            cell,
+            direction,
+            rules,
+        )?;
         match code {
             0 => {
                 //515A1C: Per_Cell_Process(2), then the claim and the shift.

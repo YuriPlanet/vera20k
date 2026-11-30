@@ -94,6 +94,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::powered_unit::has_powered_center;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::cell_objects;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, ObjectAiCtx, Simulation};
 
@@ -1058,22 +1059,37 @@ impl Simulation {
             );
             return;
         }
-        let code = self
-            .mover_can_enter(
-                id,
-                (cx, cy),
-                InfantryEntryArgs {
-                    direction: -1,
-                    height: -1,
-                    previous_cell: None,
-                },
-                EntryQueryMode::CheckLocomotor,
-                rules,
-            )
-            .unwrap_or_else(|error| {
-                log::debug!("chrono warp {id} entry at ({cx}, {cy}): {error}");
-                0
-            });
+        let code = mover_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            (cx, cy),
+            InfantryEntryArgs {
+                direction: -1,
+                height: -1,
+                previous_cell: None,
+            },
+            EntryQueryMode::CheckLocomotor,
+            rules,
+        )
+        .unwrap_or_else(|error| {
+            log::debug!("chrono warp {id} entry at ({cx}, {cy}): {error}");
+            0
+        });
         if code != 7 && !naval_out_of_place {
             return;
         }

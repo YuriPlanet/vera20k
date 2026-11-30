@@ -49,6 +49,7 @@ use super::{
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::team_ai::team_calc_center;
 use crate::sim::team_script_vm::team_ai::team_target_xy;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 
@@ -418,7 +419,28 @@ impl Simulation {
                 .attach_team_member_trigger_tag(team_id, entity_id);
         }
         if centreless {
-            self.team_calc_center(team_id, rules);
+            team_calc_center(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                team_id,
+                rules,
+            );
         }
         if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
             team.altered = true;

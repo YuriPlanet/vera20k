@@ -432,13 +432,15 @@ impl<'a> FrameEffects<'a> {
         }
     }
 
-    pub(crate) fn consume_prefix_effects(
+    /// The outcome wait's test of a prefix effect it plays ahead of the
+    /// outcome (true: consumed); none without a wait.
+    pub(crate) fn prefix_effects_consumer(
         &mut self,
-        effects: &mut Vec<crate::sim::trigger_runtime::TriggerEffect>,
-    ) {
-        if let Some(boundary) = self.outcome_wait() {
-            effects.retain(|effect| !boundary.apply_prefix_effect(effect));
-        }
+    ) -> Option<impl FnMut(&crate::sim::trigger_runtime::TriggerEffect) -> bool + '_> {
+        let boundary = self.outcome_wait()?;
+        Some(move |effect: &crate::sim::trigger_runtime::TriggerEffect| {
+            boundary.apply_prefix_effect(effect)
+        })
     }
 
     pub(crate) fn outcome_wait_complete(

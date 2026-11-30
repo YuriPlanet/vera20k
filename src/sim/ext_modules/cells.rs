@@ -184,18 +184,40 @@ impl Reader<'_> {
         let Some(owner) = self.sim.interner.try_resolve(house) else {
             return (0, Status::Gone);
         };
-        let placeable =
-            crate::sim::production::is_within_build_area(self.sim, self.rules, owner, object, x, y)
-                && crate::sim::build_site::can_place_building_at(
-                    self.sim,
-                    self.rules,
-                    self.overlay_registry,
-                    object,
-                    (x as i16, y as i16),
-                    Some(house),
-                    None,
-                    None,
-                );
+        let placeable = crate::sim::production::is_within_build_area(
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.house_alliances,
+            &self.sim.houses,
+            self.rules,
+            owner,
+            object,
+            x,
+            y,
+        ) && crate::sim::build_site::can_place_building_at(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            self.rules,
+            self.overlay_registry,
+            object,
+            (x as i16, y as i16),
+            Some(house),
+            None,
+            None,
+        );
         (i64::from(placeable), Status::Ok)
     }
 

@@ -136,7 +136,25 @@ fn managed_ai_base_controls_reservation_and_production_together() {
             .set_credits_for_test(0);
 
         assert_eq!(
-            reserved_near(&sim, &rules, owner, building, (20, 20)),
+            reserved_near(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.base_reservations,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &rules,
+                owner,
+                building,
+                (20, 20)
+            ),
             site_admitted,
         );
         economy_state_machine(
@@ -317,7 +335,30 @@ fn the_building_choice_handles_nodes_as_native() {
             .collect();
         let expected = expect_draws(&mut sim, &draws, 0, 99);
 
-        choose_building(&mut sim, &rules, owner, None);
+        choose_building(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            None,
+        );
 
         let label = row["label"].as_str().unwrap();
         let house = &sim.houses[&owner];

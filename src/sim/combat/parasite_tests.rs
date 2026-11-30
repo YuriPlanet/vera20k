@@ -11,6 +11,7 @@ use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, 
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::path_grid_snapshot;
 
 const RULES: &str = "\
@@ -1023,15 +1024,29 @@ fn an_attached_parasite_may_enter_its_victims_cell_and_no_other_held_cell() {
     let can_enter = |arena: &Arena, cell: (i16, i16)| {
         let terrain = arena.sim.resolved_terrain.as_ref().unwrap();
         let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(cell);
-        arena
-            .sim
-            .foot_can_enter(
-                drone,
-                cell,
-                crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-                &rules,
-            )
-            .unwrap()
+        foot_can_enter(
+            arena.sim.playfield_bounds(),
+            arena.sim.object_placement_scope_depth(),
+            &arena.sim.substrate.occupancy,
+            &arena.sim.substrate.raw_cell_occupation,
+            &arena.sim.substrate.entities,
+            &arena.sim.interner,
+            &arena.sim.terrain_objects,
+            &arena.sim.session,
+            &arena.sim.debug_tools,
+            &arena.sim.fog,
+            &arena.sim.house_alliances,
+            &arena.sim.team_script_vm,
+            &arena.sim.houses,
+            arena.sim.resolved_terrain.as_ref(),
+            arena.sim.overlay_grid.as_ref(),
+            &arena.sim.ares_firestorm,
+            drone,
+            cell,
+            crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+            &rules,
+        )
+        .unwrap()
     };
     assert_ne!(can_enter(&arena, (11, 10)), 0, "a free drone is refused");
     arena.infect(&rules, drone, tank);
@@ -1072,8 +1087,22 @@ fn an_infected_unit_cannot_load_bunker_or_deploy() {
     let tank = arena.spawn(&rules, "MTNK", "Americans", (11, 10));
     let transport = arena.spawn(&rules, "TRAN", "Americans", (13, 10));
     let mcv = arena.spawn(&rules, "MCV", "Americans", (11, 14));
-    let can_load =
-        |sim: &Simulation| crate::sim::passenger::can_enter_transport(sim, &rules, tank, transport);
+    let can_load = |sim: &Simulation| {
+        crate::sim::passenger::can_enter_transport(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            tank,
+            transport,
+        )
+    };
     assert!(can_load(&arena.sim));
     assert!(crate::sim::docking::bunker_link::can_auto_deploy_here(
         &arena.sim.substrate.entities,

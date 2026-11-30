@@ -17,6 +17,8 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::movement::foot_path_zone_precheck;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::infantry_can_enter;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
 
@@ -423,7 +425,23 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         .unwrap()
         .native_cell_identity((5, 0));
     assert_eq!(
-        sim.infantry_can_enter(
+        infantry_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             engineer_id,
             target_cell,
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
@@ -473,7 +491,23 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     ] {
         let terrain = sim.resolved_terrain.as_ref().unwrap();
         assert_eq!(
-            sim.foot_can_enter(
+            foot_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
                 engineer_id,
                 terrain.native_cell_identity(candidate),
                 crate::sim::movement::infantry_entry::InfantryEntryArgs {

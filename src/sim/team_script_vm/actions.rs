@@ -88,6 +88,8 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::orders::team_member_commence;
@@ -102,12 +104,17 @@ use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::team_script_vm::team_ai::team_update_period;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::ScanBatch;
+use crate::sim::world::TypeTechLevels;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_base_coordinate;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::mover_can_enter;
+use crate::sim::world::selected_weapon_fire_error;
 
 #[path = "scout_houses.rs"]
 mod scout_houses;
@@ -1392,15 +1399,30 @@ impl Simulation {
                 team_id,
             ) {
                 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
-                let entry = self
-                    .mover_can_enter(
-                        leader,
-                        cell,
-                        InfantryEntryArgs::REPAIR,
-                        EntryQueryMode::SkipLocomotor,
-                        rules,
-                    )
-                    .expect("Team script3 uses its member's shared class entry receiver");
+                let entry = mover_can_enter(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    leader,
+                    cell,
+                    InfantryEntryArgs::REPAIR,
+                    EntryQueryMode::SkipLocomotor,
+                    rules,
+                )
+                .expect("Team script3 uses its member's shared class entry receiver");
                 if entry != 0 {
                     let speed = self
                         .substrate
@@ -1581,7 +1603,25 @@ impl Simulation {
                     rules,
                 ) {
                     let threat = crate::sim::world::direct_greatest_threat(
-                        self,
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &self.terrain_objects,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &self.active_wave_links,
+                        &self.team_script_vm,
+                        &self.houses,
+                        &mut self.scan_batch,
+                        self.zone_grid.as_ref(),
+                        self.path_grid.as_deref(),
+                        self.resolved_terrain.as_ref(),
+                        self.overlay_grid.as_ref(),
+                        &self.power_states,
                         rules,
                         registry,
                         leader,
@@ -2211,7 +2251,25 @@ impl Simulation {
                 }
                 self.foot_mark_remove(member, rules, registry, frame_effects);
                 let placeable = crate::sim::build_site::can_place_building_at(
-                    self, rules, registry, building, cell, None, None, None,
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    rules,
+                    registry,
+                    building,
+                    cell,
+                    None,
+                    None,
+                    None,
                 );
                 if !placeable {
                     let _ = crate::sim::build_site::flush_for_placement(
@@ -3123,22 +3181,64 @@ impl Simulation {
         }
         self.team_script_vm.restore_member_ids(members);
     }
+}
 
-    /// The leader's `Greatest_Threat` (vt+0x3C4) for a script argument's
-    /// quarry, as actions 0 and 57 call it (`0x006ED120..0x006ED15E`,
-    /// `0x006F0210..0x006F0253`), around a copy of the leader's Location
-    /// with [`Self::team_quarry_mission`].
-    pub(super) fn team_quarry_threat(
-        &mut self,
-        team_id: u64,
-        leader: u64,
-        quarry: i32,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Option<crate::sim::combat::TargetKind> {
-        let mission = team_quarry_mission(&self.team_script_vm, team_id, quarry);
-        crate::sim::world::direct_greatest_threat(self, rules, registry, leader, mission)
-    }
+/// The leader's `Greatest_Threat` (vt+0x3C4) for a script argument's
+/// quarry, as actions 0 and 57 call it (`0x006ED120..0x006ED15E`,
+/// `0x006F0210..0x006F0253`), around a copy of the leader's Location
+/// with [`Self::team_quarry_mission`].
+pub(super) fn team_quarry_threat(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    scan_batch_slot: &mut Option<ScanBatch>,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    team_id: u64,
+    leader: u64,
+    quarry: i32,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Option<crate::sim::combat::TargetKind> {
+    let mission = team_quarry_mission(teams, team_id, quarry);
+    crate::sim::world::direct_greatest_threat(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        type_tech_levels,
+        terrain_objects,
+        session,
+        rng,
+        fog,
+        alliances,
+        active_wave_links,
+        teams,
+        houses,
+        scan_batch_slot,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        power_states,
+        rules,
+        registry,
+        leader,
+        mission,
+    )
 }
 
 /// What [`Self::team_quarry_threat`] asks for: `Quarry_To_Threat`'s mask
@@ -3403,7 +3503,32 @@ impl Simulation {
                 rules,
             )
         {
-            let target = self.team_quarry_threat(team_id, leader, quarry, rules, registry);
+            let target = team_quarry_threat(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &self.active_wave_links,
+                &self.team_script_vm,
+                &self.houses,
+                &mut self.scan_batch,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.power_states,
+                team_id,
+                leader,
+                quarry,
+                rules,
+                registry,
+            );
             self.team_assign_mission_target(
                 team_id,
                 target.map(TeamTarget::from),
@@ -3743,8 +3868,25 @@ impl Simulation {
         // below, and a restart after the step's advance changes nothing.
         if team_attack_check_due(&self.scan_batch, self.session.binary_frame(), team_id)
             && let (Some(leader), Some(target)) = (leader, focus)
-            && self.selected_weapon_fire_error(rules, leader, target.target_kind(), true)
-                == FireError::Illegal
+            && selected_weapon_fire_error(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.active_wave_links,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.power_states,
+                rules,
+                leader,
+                target.target_kind(),
+                true,
+            ) == FireError::Illegal
             && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
         {
             team.retarget = true;

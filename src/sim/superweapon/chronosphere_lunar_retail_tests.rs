@@ -23,6 +23,7 @@ use crate::sim::production::{
 use crate::sim::superweapon::chronosphere::super_placement_anims;
 use crate::sim::world::cell_objects;
 use crate::sim::world::cost_of;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
@@ -436,7 +437,23 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .into_iter()
         .find(|&at| {
             at != from
-                && sim.foot_can_enter(
+                && foot_can_enter(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
                     mover,
                     terrain.native_cell_identity((at.0 as i16, at.1 as i16)),
                     InfantryEntryArgs::REPAIR,
@@ -516,7 +533,23 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .unwrap();
     assert!(flags.wall && !flags.crushable);
     assert_eq!(
-        sim.foot_can_enter(
+        foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             mover,
             target_cell,
             InfantryEntryArgs::REPAIR,

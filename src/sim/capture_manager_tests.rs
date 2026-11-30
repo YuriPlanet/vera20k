@@ -2423,7 +2423,20 @@ fn a_unit_transport_refuses_captives_and_their_controllers() {
     let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
     let own = spawn(&mut sim, &rules, "E1", "YuriCountry", 12, 12);
     let admits = |sim: &Simulation, pax: u64| {
-        crate::sim::passenger::can_enter_transport(sim, &rules, pax, transport)
+        crate::sim::passenger::can_enter_transport(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            pax,
+            transport,
+        )
     };
     assert!(admits(&sim, own));
     assert!(admits(&sim, yuri));

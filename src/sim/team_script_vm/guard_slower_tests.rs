@@ -9,6 +9,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::team_script_vm::reinforcements::create_team;
 use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::mover_can_enter;
 
 #[test]
 fn retail_guard_slower_center_keeps_yuri_within_stray() {
@@ -72,7 +73,23 @@ fn retail_guard_slower_center_falls_back_when_infantry_cannot_enter_water() {
     assert_eq!(state.closest_member, Some(actors[0]));
     assert_eq!(state.zone, Some(TeamTarget::Object(actors[0])));
     assert_ne!(
-        sim.mover_can_enter(
+        mover_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             actors[0],
             (14, 10),
             InfantryEntryArgs::REPAIR,

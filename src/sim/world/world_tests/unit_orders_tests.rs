@@ -9,7 +9,6 @@ use crate::sim::trigger_runtime::attach_object_trigger_tag;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_map_services::drain_trigger_effects;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
@@ -260,14 +259,14 @@ fn event33_select_command_raises_tags_once_in_payload_order_after_admission() {
         refused,
         Some("ONE"),
     );
-    let _ = drain_trigger_effects(&mut sim.trigger_effects);
+    let _ = sim.trigger_effects.take_for_test();
     let command = Command::Select {
         entity_ids: vec![second, refused, second, first],
         additive: false,
     };
     assert!(sim.apply_command("Americans", &command, Some(&rules)));
     assert_eq!(
-        drain_trigger_effects(&mut sim.trigger_effects),
+        sim.trigger_effects.take_for_test(),
         vec![
             crate::sim::trigger_runtime::TriggerEffect::LocalizedMessage {
                 csf_label: "MISSION:Second".to_string(),
@@ -289,7 +288,7 @@ fn event33_select_command_raises_tags_once_in_payload_order_after_admission() {
     );
     assert!(sim.apply_command("Americans", &command, Some(&rules)));
     assert!(
-        drain_trigger_effects(&mut sim.trigger_effects).is_empty(),
+        sim.trigger_effects.take_for_test().is_empty(),
         "retained members do not run Select again"
     );
     assert!(sim.apply_command(
@@ -302,7 +301,7 @@ fn event33_select_command_raises_tags_once_in_payload_order_after_admission() {
     ));
     assert!(sim.apply_command("Americans", &command, Some(&rules)));
     assert_eq!(
-        drain_trigger_effects(&mut sim.trigger_effects).len(),
+        sim.trigger_effects.take_for_test().len(),
         2,
         "a fresh selection raises the repeat2 Tags again"
     );

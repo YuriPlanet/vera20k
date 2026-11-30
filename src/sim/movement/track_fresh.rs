@@ -60,6 +60,7 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel::native_xyz_distance;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -67,6 +68,8 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
@@ -75,13 +78,20 @@ use crate::sim::movement::path_batch::answered_recursion;
 use crate::sim::movement::path_batch::batched_code2_urgency;
 use crate::sim::movement::track_path::track_owner_alive;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_overlay;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
 use crate::util::direction::TUBE_STEP_DIRECTION;
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEVELS, GROUND_LEVEL_HEIGHT_LEPTONS};
 
@@ -415,7 +425,29 @@ impl Simulation {
                 Some(call.rules.overlay_registry()),
                 &mut call.frame_effects,
             );
-            let code = self.track_can_enter(id, rules, cell, direction, height)?;
+            let code = track_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                id,
+                rules,
+                cell,
+                direction,
+                height,
+            )?;
             self.foot_mark_put(
                 id,
                 rules,
@@ -429,7 +461,31 @@ impl Simulation {
                 rules,
                 Some(call.rules.overlay_registry()),
                 &mut call.frame_effects,
-                |sim| sim.track_can_enter(id, rules, cell, direction, height),
+                |sim| {
+                    track_can_enter(
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        &sim.ares_firestorm,
+                        id,
+                        rules,
+                        cell,
+                        direction,
+                        height,
+                    )
+                },
             )?
         };
         let object = track_object(&self.substrate.entities, &self.interner, id, rules)?;
@@ -700,7 +756,17 @@ impl Simulation {
         let road = fixed_deck == Some(height) || (height - level).abs() >= 2;
         let height2 = if road { height } else { level };
         //4B3C8D..4B3E21: publish the target speed fraction.
-        self.publish_fresh_speed(id, cell, road, rules);
+        publish_fresh_speed(
+            *self.terrain_speed_config(),
+            &mut self.substrate.entities,
+            &self.interner,
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            id,
+            cell,
+            road,
+            rules,
+        );
         //4B3E27..4B3E65: Unit+534(cell, 1), the crusher's pre-entry scatter.
         self.track_crusher_pre_scatter(call, cell)?;
         let actor = self
@@ -886,8 +952,29 @@ impl Simulation {
         let code = match forced_code {
             Some(code) => code,
             None => {
-                let code =
-                    self.track_can_enter(call.id, call.rules, second_cell, second as u8, height2)?;
+                let code = track_can_enter(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    call.id,
+                    call.rules,
+                    second_cell,
+                    second as u8,
+                    height2,
+                )?;
                 let overlay = track_overlay(
                     self.resolved_terrain.as_ref(),
                     self.overlay_grid.as_ref(),
@@ -1092,32 +1179,60 @@ impl Simulation {
         }
         self.substrate.track_finalize_stop(id)
     }
+}
 
-    /// The live Unit+1AC answer for one candidate, arguments (cell, dir, h, 0, 1).
-    fn track_can_enter(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-        cell: (i16, i16),
-        direction: u8,
-        height: i32,
-    ) -> Result<u8, String> {
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Drive/Ship candidate query requires map cells")?;
-        let native_cell = terrain.native_cell_identity(cell);
-        self.foot_can_enter(
-            id,
-            native_cell,
-            InfantryEntryArgs {
-                direction: i32::from(direction),
-                height,
-                previous_cell: None,
-            },
-            rules,
-        )
-    }
+/// The live Unit+1AC answer for one candidate, arguments (cell, dir, h, 0, 1).
+fn track_can_enter(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+    cell: (i16, i16),
+    direction: u8,
+    height: i32,
+) -> Result<u8, String> {
+    let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
+    let native_cell = terrain.native_cell_identity(cell);
+    foot_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        native_cell,
+        InfantryEntryArgs {
+            direction: i32::from(direction),
+            height,
+            previous_cell: None,
+        },
+        rules,
+    )
 }
 
 fn track_object<'r>(
@@ -1168,39 +1283,45 @@ fn track_cell_levels(
     ))
 }
 
-impl Simulation {
-    /// 0x4B3C8D..0x4B3E21: publish the admitted candidate's target speed.
-    fn publish_fresh_speed(&mut self, id: u64, cell: (i16, i16), road: bool, rules: &RuleSet) {
-        if cell.0 < 0 || cell.1 < 0 {
-            return;
-        }
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return;
-        };
-        let Some(strength) = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|actor| self.interner.object_type(actor.type_ref(), rules))
-            .map(|object| object.strength)
-        else {
-            return;
-        };
-        let terrain_speed = *self.terrain_speed_config();
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        super::track_speed::publish_fresh_track_target(
-            actor,
-            strength,
-            rules,
-            terrain,
-            self.path_grid.as_deref(),
-            &terrain_speed,
-            (cell.0 as u16, cell.1 as u16),
-            road,
-        );
+/// 0x4B3C8D..0x4B3E21: publish the admitted candidate's target speed.
+fn publish_fresh_speed(
+    terrain_speed_config: TerrainSpeedConfig,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell: (i16, i16),
+    road: bool,
+    rules: &RuleSet,
+) {
+    if cell.0 < 0 || cell.1 < 0 {
+        return;
     }
+    let Some(terrain) = resolved_terrain else {
+        return;
+    };
+    let Some(strength) = entities
+        .get(id)
+        .and_then(|actor| interner.object_type(actor.type_ref(), rules))
+        .map(|object| object.strength)
+    else {
+        return;
+    };
+    let terrain_speed = *&terrain_speed_config;
+    let Some(actor) = entities.get_mut(id) else {
+        return;
+    };
+    super::track_speed::publish_fresh_track_target(
+        actor,
+        strength,
+        rules,
+        terrain,
+        path_grid,
+        &terrain_speed,
+        (cell.0 as u16, cell.1 as u16),
+        road,
+    );
 }
 
 /// The live Destination (+34) that 0x4B3E89 reads and 0x4B39D6 / 0x4B3E8F
@@ -1749,9 +1870,30 @@ mod tests {
             let mover = sim
                 .spawn_object(kind, "Americans", 15, y, 0, &rules)
                 .unwrap();
-            let answer = sim
-                .find_path_target_answer(mover, destination, &rules)
-                .unwrap();
+            let answer = crate::sim::movement::foot_path::find_path_target_answer(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                mover,
+                destination,
+                &rules,
+            )
+            .unwrap();
             assert_eq!(answer, Some(6), "{kind} encounters the stationary ally");
             let redirect = crate::sim::movement::foot_path::find_path_redirect(
                 sim.playfield_bounds(),
@@ -1819,7 +1961,23 @@ mod tests {
             .unwrap()
             .native_cell_identity((11, 10));
         assert_eq!(
-            sim.foot_can_enter(
+            crate::sim::world::foot_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
                 tank,
                 cell,
                 InfantryEntryArgs {

@@ -34,6 +34,9 @@ use crate::sim::radio::{self, TransmitRecord};
 use crate::sim::world::command_schedule::issue_local_command;
 use crate::sim::world::command_schedule::pending_command_snapshot;
 use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::move_cell_input::cell_click_destination;
+use crate::sim::world::move_cell_input::cell_move_action;
+use crate::sim::world::object_entry::foot_can_enter;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -983,10 +986,33 @@ fn simulation_ground_command(
     clicked: (u16, u16),
     shift: bool,
 ) -> CommandEnvelope {
-    let cell = sim
-        .cell_click_destination(owner, id, clicked, shift, rules)
-        .unwrap()
-        .unwrap();
+    let cell = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        id,
+        clicked,
+        shift,
+        rules,
+    )
+    .unwrap()
+    .unwrap();
     CommandEnvelope::new(
         owner,
         sim.session.tick(),
@@ -1279,16 +1305,33 @@ fn initialized_gi_move_clears_original_archive_before_destination() {
     );
     let owner = sim.interner.get("Americans").unwrap();
     let input = row["inputs"].as_array().unwrap().last().unwrap();
-    let resolved = sim
-        .cell_click_destination(
-            owner,
-            id,
-            fixture_cell(&input["clicked"]),
-            ground_command_shift(input),
-            &rules,
-        )
-        .unwrap()
-        .unwrap();
+    let resolved = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        id,
+        fixture_cell(&input["clicked"]),
+        ground_command_shift(input),
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
     assert!(
         (sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(None),
@@ -1362,16 +1405,33 @@ fn initialized_gi_retained_priors_and_stop_reissues_match_original_returns() {
         }
         let input = row["inputs"].as_array().unwrap().last().unwrap();
         let owner = sim.interner.get("Americans").unwrap();
-        let resolved = sim
-            .cell_click_destination(
-                owner,
-                id,
-                fixture_cell(&input["clicked"]),
-                ground_command_shift(input),
-                &rules,
-            )
-            .unwrap()
-            .unwrap();
+        let resolved = cell_click_destination(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            owner,
+            id,
+            fixture_cell(&input["clicked"]),
+            ground_command_shift(input),
+            &rules,
+        )
+        .unwrap()
+        .unwrap();
         assert!(
             (sim.apply_command_with_overlays(
                 crate::sim::command::CommandSender::Player(None),
@@ -1449,9 +1509,29 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
             .as_ref()
             .unwrap()
             .native_cell_identity((xy.0.try_into().unwrap(), xy.1.try_into().unwrap()));
-        let answer = sim
-            .foot_can_enter(id, cell, InfantryEntryArgs::REPAIR, &rules)
-            .unwrap();
+        let answer = foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            id,
+            cell,
+            InfantryEntryArgs::REPAIR,
+            &rules,
+        )
+        .unwrap();
         let native_entry = calls
             .iter()
             .find(|call| call["kind"] == "GI_CanEnter")
@@ -1526,18 +1606,33 @@ fn initialized_cell_what_action_matches_every_original_query() {
                 replay_original_stop(&mut sim, &rules, &registry, id, row);
             }
             let owner = sim.interner.get("Americans").unwrap();
-            let action = sim
-                .cell_move_action(
-                    owner,
-                    id,
-                    fixture_cell(&input["clicked"]),
-                    crate::sim::world::CellActionQuery {
-                        mouse_over: false,
-                        shift: ground_command_shift(input),
-                    },
-                    &rules,
-                )
-                .unwrap();
+            let action = cell_move_action(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                owner,
+                id,
+                fixture_cell(&input["clicked"]),
+                crate::sim::world::CellActionQuery {
+                    mouse_over: false,
+                    shift: ground_command_shift(input),
+                },
+                &rules,
+            )
+            .unwrap();
             assert_eq!(
                 json!(action.native()),
                 input["queried_action"],
@@ -1622,7 +1717,25 @@ fn check_initialized_no_order_contexts(names: &[&str]) {
             let input = &row["inputs"][0];
             let owner = sim.interner.get("Americans").unwrap();
             assert_eq!(
-                sim.cell_click_destination(
+                cell_click_destination(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.zone_grid.as_ref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
                     owner,
                     id,
                     fixture_cell(&input["clicked"]),
@@ -1655,16 +1768,33 @@ fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
     };
     assert!(!rules.object("E1").unwrap().deployer);
     let owner = sim.interner.get("Americans").unwrap();
-    let resolved = sim
-        .cell_click_destination(
-            owner,
-            id,
-            fixture_cell(&row["inputs"][0]["clicked"]),
-            false,
-            &rules,
-        )
-        .unwrap()
-        .unwrap();
+    let resolved = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        id,
+        fixture_cell(&row["inputs"][0]["clicked"]),
+        false,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
     assert!(
         (sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(None),

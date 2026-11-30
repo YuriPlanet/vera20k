@@ -921,7 +921,26 @@ pub(super) fn illegal_target_drop_step(sim: &mut Simulation, id: u64, rules: &Ru
     {
         return;
     }
-    let code = target_scan::fire_error_at(sim, rules, id, Some(target), weapon, false);
+    let code = target_scan::fire_error_at(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        id,
+        Some(target),
+        weapon,
+        false,
+    );
     if matches!(code, FireError::Illegal | FireError::Cant) {
         //6FA4CB dispatches class+3C8 before this object's mission handler:
         // Infantry51B1F0 clears68D/requests its action and invalidates5E0.
@@ -1056,7 +1075,25 @@ pub(super) fn target_reach_step(
         id,
         Some(target),
     );
-    if target_scan::can_fire_at(sim, rules, id, target, weapon) {
+    if target_scan::can_fire_at(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        id,
+        target,
+        weapon,
+    ) {
         return;
     }
     let _ = sim.assign_target_represented(id, None, rules, effects);

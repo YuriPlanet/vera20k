@@ -2121,8 +2121,7 @@ mod retail_construction_tests {
                 "YENGINEER",
             ],
         );
-        let factory_scan = crate::sim::world::direct_greatest_threat(
-            sim,
+        let factory_scan = sim.direct_greatest_threat_for_test(
             &resources.rules,
             None,
             spawned[5],
@@ -2712,28 +2711,21 @@ mod retail_construction_tests {
                 return false;
             };
             let natbnk = placing.rules.object("NATBNK").expect("retail NATBNK");
-            crate::sim::build_site::can_place_building_at(
-                sim,
-                &placing.rules,
-                Some(placing.rules.overlay_registry()),
-                natbnk,
-                (x, y),
-                None,
-                None,
-                None,
-            ) && (-1..3).all(|dy| {
-                (-1..3).all(|dx| {
-                    let (Ok(x), Ok(y)) = (u16::try_from(rx + dx), u16::try_from(ry + dy)) else {
-                        return false;
-                    };
-                    sim.path_grid()
-                        .is_some_and(|grid| grid.is_walkable_for_infantry(x, y))
-                        && sim
-                            .occupancy()
-                            .get(x, y)
-                            .is_none_or(|cell| cell.is_empty_on(MovementLayer::Ground))
+            sim.can_place_building_at_for_test(&placing.rules, natbnk, (x, y))
+                && (-1..3).all(|dy| {
+                    (-1..3).all(|dx| {
+                        let (Ok(x), Ok(y)) = (u16::try_from(rx + dx), u16::try_from(ry + dy))
+                        else {
+                            return false;
+                        };
+                        sim.path_grid()
+                            .is_some_and(|grid| grid.is_walkable_for_infantry(x, y))
+                            && sim
+                                .occupancy()
+                                .get(x, y)
+                                .is_none_or(|cell| cell.is_empty_on(MovementLayer::Ground))
+                    })
                 })
-            })
         };
         let (rx, ry) = cells_nearest((i32::from(bx), i32::from(by)))
             .into_iter()
@@ -3222,16 +3214,7 @@ mod retail_construction_tests {
                         else {
                             return false;
                         };
-                        crate::sim::build_site::can_place_building_at(
-                            sim,
-                            &resources.rules,
-                            Some(resources.rules.overlay_registry()),
-                            yard,
-                            (x, y),
-                            None,
-                            None,
-                            None,
-                        )
+                        sim.can_place_building_at_for_test(&resources.rules, yard, (x, y))
                     })
                 })
             })

@@ -3,8 +3,15 @@
 //! input, and the fatal lifecycle stages the world runs around them.
 
 use super::*;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::emit_debris_voxel;
 use crate::sim::world::house_is_human_player;
@@ -100,65 +107,65 @@ pub(crate) fn ares_building_lost_event(
     })
 }
 
-impl crate::sim::world::Simulation {
-    /// `BuildingClass::Death_Announcement @ 0x0044D760` (vt+0x3B8) of
-    /// building `id`, from the Temporal erase (`0x0071AA3A`) and, under Ares,
-    /// from ReceiveDamage after DestructionEffects (10014520, hook
-    /// 0x44266B). When Ares plays (`RuleSet::ares_form`), its head (10013F10)
-    /// first speaks the type's `EVA.Lost` ([`ares_building_lost_event`])
-    /// unless SuppressUnitLost is set. Then, with a Killer, a current
-    /// player's building (`0x0050B6F0`) pushes the Cell of its +4C coordinate
-    /// (`0x00447E90`, no requester) onto the Spacebar ring (`0x00660B80`); no
-    /// EVA, no radar event.
-    pub(crate) fn building_death_announcement(
-        &mut self,
-        id: u64,
-        has_killer: bool,
-        unit_lost_suppressed: bool,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        if rules.ares_form()
-            && !unit_lost_suppressed
-            && let Some(entity) = self.substrate.entities.get(id)
-            && let Some(object) = self.object_type(entity.type_ref(), rules)
-            && let Some(event) = ares_building_lost_event(
-                object,
-                entity.type_ref(),
-                entity.position.rx(),
-                entity.position.ry(),
-                entity.owner(),
-            )
-        {
-            dispatch_unit_lost_events(
-                &mut self.interner,
-                &self.session,
-                &mut self.sound_events,
-                &self.houses,
-                &[event],
-            );
-        }
-        if !has_killer {
-            return;
-        }
-        if let Some(entity) = self.substrate.entities.get(id)
-            && house_is_human_player(&self.session, &self.houses, entity.owner())
-            && let Ok(coord) = navigation_target_coordinate(
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                crate::sim::components::NavTargetRef::Object { id },
-                None,
-                rules,
-            )
-        {
-            self.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::RecentEventCell {
-                    cell: ((coord.x / 256) as i16, (coord.y / 256) as i16),
-                },
-            ]);
-        }
+/// `BuildingClass::Death_Announcement @ 0x0044D760` (vt+0x3B8) of
+/// building `id`, from the Temporal erase (`0x0071AA3A`) and, under Ares,
+/// from ReceiveDamage after DestructionEffects (10014520, hook
+/// 0x44266B). When Ares plays (`RuleSet::ares_form`), its head (10013F10)
+/// first speaks the type's `EVA.Lost` ([`ares_building_lost_event`])
+/// unless SuppressUnitLost is set. Then, with a Killer, a current
+/// player's building (`0x0050B6F0`) pushes the Cell of its +4C coordinate
+/// (`0x00447E90`, no requester) onto the Spacebar ring (`0x00660B80`); no
+/// EVA, no radar event.
+pub(crate) fn building_death_announcement(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    has_killer: bool,
+    unit_lost_suppressed: bool,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    if rules.ares_form()
+        && !unit_lost_suppressed
+        && let Some(entity) = entities.get(id)
+        && let Some(object) = interner.object_type(entity.type_ref(), rules)
+        && let Some(event) = ares_building_lost_event(
+            object,
+            entity.type_ref(),
+            entity.position.rx(),
+            entity.position.ry(),
+            entity.owner(),
+        )
+    {
+        dispatch_unit_lost_events(&mut *interner, session, &mut *sounds, houses, &[event]);
+    }
+    if !has_killer {
+        return;
+    }
+    if let Some(entity) = entities.get(id)
+        && house_is_human_player(session, houses, entity.owner())
+        && let Ok(coord) = navigation_target_coordinate(
+            entities,
+            voxel_anims,
+            &*interner,
+            terrain_objects,
+            terrain,
+            crate::sim::components::NavTargetRef::Object { id },
+            None,
+            rules,
+        )
+    {
+        trigger_effects.emit_all([
+            crate::sim::trigger_runtime::TriggerEffect::RecentEventCell {
+                cell: ((coord.x / 256) as i16, (coord.y / 256) as i16),
+            },
+        ]);
     }
 }
 

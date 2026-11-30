@@ -205,9 +205,46 @@ pub(crate) fn enqueue_selected<'k>(
             },
         );
     }
-    let held_start = if find_factory(sim, rules, owner_id, obj, false, true, true).is_some() {
+    let held_start = if find_factory(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        rules,
+        owner_id,
+        obj,
+        false,
+        true,
+        true,
+    )
+    .is_some()
+    {
         false
-    } else if force && find_factory(sim, rules, owner_id, obj, true, false, true).is_some() {
+    } else if force
+        && find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner_id,
+            obj,
+            true,
+            false,
+            true,
+        )
+        .is_some()
+    {
         // House4FA45B's forced fallback alone supplies Resume(1).
         true
     } else {
@@ -1188,7 +1225,24 @@ pub(in crate::sim) fn update_factory_queue(
             .interner
             .object_type_in_category(type_id, category.object_category(), rules)
             .is_none_or(|object| {
-                find_factory(sim, rules, owner, object, true, false, true).is_none()
+                find_factory(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    rules,
+                    owner,
+                    object,
+                    true,
+                    false,
+                    true,
+                )
+                .is_none()
             });
         if lost {
             sim.production
@@ -1205,7 +1259,24 @@ pub(in crate::sim) fn update_factory_queue(
         sim.interner
             .object_type_in_category(type_id, category.object_category(), rules)
             .is_none_or(|object| {
-                find_factory(sim, rules, owner, object, true, false, true).is_none()
+                find_factory(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    rules,
+                    owner,
+                    object,
+                    true,
+                    false,
+                    true,
+                )
+                .is_none()
             })
     }) {
         if let Some(abandoned) = sim
@@ -1230,7 +1301,25 @@ pub(in crate::sim) fn update_factory_queue(
     {
         //50922A..509287 only visits the ORIGINAL retained head. The loss
         //branch above jumps past this even if StartNext constructs a successor.
-        if find_factory(sim, rules, owner, object, true, true, true).is_none() {
+        if find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner,
+            object,
+            true,
+            true,
+            true,
+        )
+        .is_none()
+        {
             let frame = sim.session.binary_frame();
             sim.production
                 .edit_factories()
@@ -1348,7 +1437,24 @@ pub(in crate::sim) fn detach_building_production(
                 .interner
                 .object_type_in_category(type_id, category.object_category(), rules)
                 .filter(|object| {
-                    find_factory(sim, rules, owner, object, true, false, false).is_none()
+                    find_factory(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        &sim.trigger_runtime,
+                        &sim.ext_modules,
+                        rules,
+                        owner,
+                        object,
+                        true,
+                        false,
+                        false,
+                    )
+                    .is_none()
                 })
                 .and_then(|object| {
                     // Detach44EE9E..44EEC3 uses the held type's array index,

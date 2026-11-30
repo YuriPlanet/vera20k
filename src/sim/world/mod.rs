@@ -99,7 +99,7 @@ mod house_cheer_tests;
 mod house_defeat;
 pub(crate) use house_defeat::{HouseBlowupSubset, PlayerOutcomeRequest};
 mod alpha_shape;
-mod ion_blast;
+pub(crate) mod ion_blast;
 mod spotlight;
 pub(crate) use house_base::HouseBaseState;
 pub use ion_blast::RetainedDominatorRipples;
@@ -626,7 +626,15 @@ pub(crate) use lifecycle::shared_owned_by_current_house;
 pub(crate) use lifecycle::techno_discovered_by_viewer;
 pub(crate) use lifecycle::unregister_non_entity_object;
 pub(crate) use lifecycle::update_techno_discovery_from_shroud;
+#[cfg(test)]
+pub(crate) use move_cell_input::cell_click_destination;
+#[cfg(test)]
+pub(crate) use move_cell_input::cell_move_action;
 pub(crate) use move_cell_input::object_coords_cell;
+pub(crate) use object_entry::foot_can_enter;
+pub(crate) use object_entry::foot_entry_receiver;
+pub(crate) use object_entry::infantry_can_enter;
+pub(crate) use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
 #[cfg(test)]
 pub(crate) use planning::encode_planning_order_record;
@@ -678,8 +686,11 @@ pub(crate) use sim_map_services::map_size_diamond;
 pub(crate) use sim_map_services::prepare_fog_view_for;
 #[cfg(test)]
 pub(crate) use sim_map_services::tick_scenario_lighting_transition;
+pub(crate) use sim_navigation_rebuild::StructureNavigationCells;
 pub(crate) use sim_navigation_rebuild::apply_wall_damage;
 pub(crate) use sim_navigation_rebuild::path_grid_snapshot;
+pub(crate) use sim_navigation_rebuild::publish_recalculated_cells;
+pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_navigation_rebuild::rebuild_zone_grid;
@@ -745,23 +756,32 @@ pub(crate) use spotlight::spotlight_object_coord;
 pub(crate) use spotlight::validate_restored_spotlights;
 pub(crate) use techno_ai::ScanBatch;
 pub(crate) use techno_ai::anim_bounce_update;
+pub(crate) use techno_ai::answer_batched_direct_scans;
 pub(crate) use techno_ai::ares_prism_breaks_support;
 pub(crate) use techno_ai::ares_prism_shot_damage_add;
 pub(crate) use techno_ai::batch_target_scans;
 #[cfg(test)]
 pub(crate) use techno_ai::batched_scans_used;
 pub(crate) use techno_ai::bounce_cell_is_water;
+pub(crate) use techno_ai::building_admits_target;
+pub(crate) use techno_ai::engage_check;
 pub(crate) use techno_ai::finish_batched_scans;
+pub(crate) use techno_ai::greatest_threat_represented;
 #[cfg(test)]
 pub(crate) use techno_ai::infantry_idle_guard_pick_for_test;
 pub(crate) use techno_ai::note_disguise_blink_started;
 pub(crate) use techno_ai::object_ai_post_movement_promote_one;
 pub(crate) use techno_ai::object_seen_by;
+pub(crate) use techno_ai::selected_weapon_fire_error;
+pub(crate) use techno_ai::target_check;
+pub(crate) use track_cell_recalc::recalculate_track_cell;
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub(crate) use trigger_camera::trigger_waypoint_location;
 pub(crate) use trigger_chrono::chrono_warp_coord;
 pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
+pub(crate) use voxel_anim_effects::voxel_type_damage;
+pub(crate) use voxel_anim_effects::write_voxel_type_damage;
 #[cfg(test)]
 pub(crate) use world_commands::decode_native_command_record;
 #[cfg(test)]
@@ -822,6 +842,7 @@ pub(crate) use world_spawn::entity_object_type;
 #[cfg(all(feature = "telemetry", test))]
 pub(crate) use world_spawn::insert_synthetic_techno_for_diagnostics;
 pub(crate) use world_spawn::is_evacuation_civilian;
+pub(crate) use world_spawn::unlimbo_class_entry;
 
 /// Named observations of the three native RNG authorities. Main is an owned
 /// coherent boundary because retained playback may draw on another thread.
@@ -871,7 +892,7 @@ pub struct Simulation {
         Forked<crate::sim::building_upgrades::BuildingUpgradeArtNames>,
     /// VoxelAnimAI74A8F8 supplies the live Type Damage field to receivers.
     #[serde(default)]
-    voxel_type_damage: Forked<crate::sim::voxel_anim::VoxelTypeDamage>,
+    pub(crate) voxel_type_damage: Forked<crate::sim::voxel_anim::VoxelTypeDamage>,
     /// Pre-resolved `[CombatDamage]` warhead handles (F04). Built by
     /// `resolve_type_handles` beside the type table; rebuilt from rules on
     /// load. NOT serialized, NOT hashed. `None` until resolved.
@@ -1031,7 +1052,7 @@ pub struct Simulation {
     /// Trigger actions mutate `trigger_runtime` during the frame; only their
     /// presentation outcomes are moved into `SimFrameOutput` after the tick.
     #[serde(skip)]
-    trigger_effects: Forked<Vec<TriggerEffect>>,
+    pub(crate) trigger_effects: Forked<FrameChannel<TriggerEffect>>,
     /// [`Self::revision`]'s count. Never hashed or saved: a loaded world
     /// starts again from zero under its own rules serial.
     #[serde(skip)]
@@ -1071,11 +1092,9 @@ pub struct Simulation {
     /// Persistent WaveClass registrations. They have their own logic lifetime;
     /// this is not a one-frame weapon-fire presentation list.
     pub(crate) waves: Forked<crate::sim::wave::WaveStore>,
-    /// Stable form of TechnoClass +0x324: owner stable id -> exact Wave stable
-    /// id. The native link is installed even for a constructor-short Wave and
-    /// is cleared only by exact pointer-expiry cleanup.
+    /// TechnoClass +0x324: each techno's Wave.
     #[serde(default)]
-    active_wave_links: Forked<BTreeMap<u64, u64>>,
+    pub(crate) active_wave_links: Forked<crate::sim::wave::ActiveWaveLinks>,
     /// `ObjectClass+0x64`: the custom sound trigger action 99 gave an object
     /// (a Building or Terrain), keyed by stable id. Absent is the
     /// constructor's -1. Only `object_sound` writes it; the object's
@@ -1140,14 +1159,9 @@ pub struct Simulation {
     /// shared copies.
     #[serde(skip)]
     pub(crate) path_grid: Forked<Option<Arc<PathGrid>>>,
-    /// Derived cache: the marked-structure movement cells last published into
-    /// `path_grid`. Source of truth is the marked structures themselves
-    /// (`navigation::structure_movement_cells`). A full navigation rebuild
-    /// resets it; synchronous Mark/Recalc publication updates affected cells.
-    /// Frame-end structure publication reconciles the union of this set and
-    /// the current one, skipping cells already current.
+    /// The marked-structure movement cells last published into `path_grid`.
     #[serde(skip)]
-    structure_navigation_cells: Forked<BTreeSet<(u16, u16)>>,
+    pub(crate) structure_navigation_cells: Forked<sim_navigation_rebuild::StructureNavigationCells>,
     #[serde(skip)]
     pub(crate) resolved_terrain: Forked<Option<ResolvedTerrainGrid>>,
     /// Process-global MapClass fallback CellClass identity. Native owns this at
@@ -1277,7 +1291,7 @@ pub struct Simulation {
         serialize_with = "ion_blast::save",
         deserialize_with = "ion_blast::load"
     )]
-    ion_blasts: Forked<Vec<ion_blast::IonBlast>>,
+    pub(crate) ion_blasts: Forked<ion_blast::IonBlasts>,
     /// AlphaShapeClass's vector (`0x0088A0F0`), owned by `alpha_shape`.
     /// Saved, never hashed.
     #[serde(default)]

@@ -88,6 +88,7 @@ use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head}
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, SimSoundEvent,
@@ -276,7 +277,28 @@ fn drop_passenger(
     if let Some(cell) = cell {
         #[cfg(any(test, feature = "test-support"))]
         observe(Observed::CanEnter(passenger, ammo));
-        match sim.foot_can_enter(passenger, cell, InfantryEntryArgs::REPAIR, rules) {
+        match foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            passenger,
+            cell,
+            InfantryEntryArgs::REPAIR,
+            rules,
+        ) {
             Ok(0) => {}
             Ok(_) => return Err(DepartureFailure::Placement),
             Err(cause) => {

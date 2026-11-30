@@ -672,22 +672,6 @@ pub(crate) fn note_mission_spawned_entities(mission_spawned_entities: &mut bool)
 }
 
 impl Simulation {
-    /// Every Techno+324 Wave link, by owner.
-    pub(crate) fn active_wave_links(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
-        active_wave_links(&self.active_wave_links)
-    }
-}
-
-/// Every Techno+324 Wave link, by owner.
-pub(crate) fn active_wave_links(
-    active_wave_links: &std::collections::BTreeMap<u64, u64>,
-) -> impl Iterator<Item = (u64, u64)> + '_ {
-    active_wave_links
-        .iter()
-        .map(|(&owner, &wave)| (owner, wave))
-}
-
-impl Simulation {
     /// Objects holding a custom sound loop.
     pub(crate) fn custom_sound_objects(&self) -> impl Iterator<Item = u64> + '_ {
         custom_sound_objects(&self.object_custom_sounds)
@@ -1647,22 +1631,6 @@ pub fn set_terrain_speed_config_for_test(
     config: terrain_speed::TerrainSpeedConfig,
 ) {
     *terrain_speed_config = config;
-}
-
-impl Simulation {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn link_active_wave_for_test(&mut self, owner: u64, wave: u64) {
-        link_active_wave_for_test(&mut self.active_wave_links, owner, wave)
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn link_active_wave_for_test(
-    active_wave_links: &mut std::collections::BTreeMap<u64, u64>,
-    owner: u64,
-    wave: u64,
-) {
-    active_wave_links.insert(owner, wave);
 }
 
 impl Simulation {

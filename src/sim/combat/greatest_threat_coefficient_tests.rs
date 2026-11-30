@@ -4,6 +4,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::threat_range::ScanMission;
+use crate::sim::world::greatest_threat_represented;
 use crate::sim::world::intern_rule_type_ids;
 
 fn guard_pick(rules: &RuleSet) -> (Option<u64>, u64) {
@@ -25,8 +26,32 @@ fn guard_pick(rules: &RuleSet) -> (Option<u64>, u64) {
         .expect("healthy enemy GI in the same scan ring");
     crate::sim::arena_fixture::discover(&mut sim, enemy_gi);
     (
-        sim.greatest_threat_represented(rules, None, gi, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id),
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            None,
+            gi,
+            ScanMission::Guard,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id),
         tank,
     )
 }

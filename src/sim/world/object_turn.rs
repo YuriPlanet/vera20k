@@ -18,6 +18,7 @@ use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::{self, teleport_movement};
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::world::idle_sleep::sleep_after_turn;
 use crate::sim::world::lifecycle::lose_projectile_targets;
 use crate::sim::world::playfield_membership::promote_balloon_playfield_membership_before_process;
 #[cfg(debug_assertions)]
@@ -1120,7 +1121,33 @@ impl Simulation {
         let scanned = match self.answer_batched_path_searches(
             rules,
             (objects, |world: &Simulation, index: usize| {
-                scans.as_ref()?.answer(world, index)
+                scans.as_ref()?.answer(
+                    world.playfield_bounds(),
+                    world.playfield_size_height(),
+                    &world.substrate.logic,
+                    &world.substrate.display,
+                    &world.substrate.occupancy,
+                    &world.substrate.raw_cell_occupation,
+                    &world.substrate.entities,
+                    &world.substrate.voxel_anims,
+                    &world.interner,
+                    &world.type_tech_levels,
+                    &world.terrain_objects,
+                    &world.session,
+                    &world.scenario_rng,
+                    &world.fog,
+                    &world.house_alliances,
+                    &world.active_wave_links,
+                    &world.team_script_vm,
+                    &world.houses,
+                    world.zone_grid.as_ref(),
+                    world.path_grid.as_deref(),
+                    world.resolved_terrain.as_ref(),
+                    world.overlay_grid.as_ref(),
+                    &world.power_states,
+                    &world.planning,
+                    index,
+                )
             }),
         ) {
             Some(scanned) => scanned,
@@ -1130,7 +1157,33 @@ impl Simulation {
                     crate::sim::frame_profile::area(crate::sim::frame_profile::phase::TARGETING);
                 let world = &*self;
                 crate::sim::parallel::filter_map_indices(objects, |index| {
-                    scans.as_ref()?.answer(world, index)
+                    scans.as_ref()?.answer(
+                        world.playfield_bounds(),
+                        world.playfield_size_height(),
+                        &world.substrate.logic,
+                        &world.substrate.display,
+                        &world.substrate.occupancy,
+                        &world.substrate.raw_cell_occupation,
+                        &world.substrate.entities,
+                        &world.substrate.voxel_anims,
+                        &world.interner,
+                        &world.type_tech_levels,
+                        &world.terrain_objects,
+                        &world.session,
+                        &world.scenario_rng,
+                        &world.fog,
+                        &world.house_alliances,
+                        &world.active_wave_links,
+                        &world.team_script_vm,
+                        &world.houses,
+                        world.zone_grid.as_ref(),
+                        world.path_grid.as_deref(),
+                        world.resolved_terrain.as_ref(),
+                        world.overlay_grid.as_ref(),
+                        &world.power_states,
+                        &world.planning,
+                        index,
+                    )
                 })
             }
         };
@@ -1247,7 +1300,29 @@ fn visit_live_object(
     // owner note must be the power this turn ran under. The quiet
     // and steady marks are asked after the pass
     // (`mark_resting_after_pass`).
-    sim.sleep_after_turn(stable_id, rules);
+    sleep_after_turn(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.object_custom_sounds,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.idle_sleep,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        &sim.planning,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        stable_id,
+        rules,
+    );
     #[cfg(feature = "debug-tools")]
     if let Some(before) = debug_before
         && let Some(entity) = sim.substrate.entities.get_mut(stable_id)

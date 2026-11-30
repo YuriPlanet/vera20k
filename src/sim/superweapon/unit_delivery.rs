@@ -9,11 +9,13 @@
 //! deterministic placement seeds. This is not an Ares RNG/order oracle.
 
 use super::targeting::on_map;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::DeliveryType;
 use crate::rules::superweapon_type::{DeliveryOwner, SuperWeaponType};
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
@@ -119,7 +121,8 @@ fn a_game_without_ares_rejects_pending_unit_delivery_state() {
 }
 
 fn delivery_owner(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     invoker: InternedId,
     owner: DeliveryOwner,
@@ -135,11 +138,11 @@ fn delivery_owner(
         DeliveryOwner::Special => HouseSelector::Special,
     };
     house_kind(
-        &sim.interner,
-        &sim.houses,
+        interner,
+        houses,
         selector,
         None,
-        sim.houses.contains_key(&invoker).then_some(invoker),
+        houses.contains_key(&invoker).then_some(invoker),
         None,
         None,
         rules,
@@ -150,20 +153,23 @@ fn delivery_owner(
 /// Reject malformed extension requests before the common Fire_SW transaction.
 /// Lack of a free landing site is an effect-time outcome, not this admission.
 pub(crate) fn admits(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
 ) -> bool {
-    on_map(sim.playfield_bounds(), sim.resolved_terrain.as_ref(), cell)
-        && configured(sim, rules, owner, sw)
+    on_map(playfield_bounds, terrain, cell) && configured(interner, houses, rules, owner, sw)
 }
 
 /// Target-independent preflight is also shared with the AI before search/RNG.
 /// Only a game Ares plays in ([`RuleSet::ares`]) delivers.
 pub(crate) fn configured(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
@@ -174,7 +180,7 @@ pub(crate) fn configured(
         && !sw.use_charge_drain
         && sw.unit_delivery.as_ref().is_some_and(|delivery| {
             !delivery.types.is_empty()
-                && delivery_owner(sim, rules, owner, delivery.owner).is_some()
+                && delivery_owner(interner, houses, rules, owner, delivery.owner).is_some()
                 && delivery
                     .types
                     .iter()
@@ -195,7 +201,9 @@ pub(crate) fn launch(
     let Some(config) = sw.unit_delivery.as_ref() else {
         return false;
     };
-    let Some(delivery_owner) = delivery_owner(sim, rules, owner, config.owner) else {
+    let Some(delivery_house) =
+        delivery_owner(&sim.interner, &sim.houses, rules, owner, config.owner)
+    else {
         return false;
     };
     // SW_UnitDelivery::Activate (Ares 3.0 10075920; Ares source
@@ -210,7 +218,7 @@ pub(crate) fn launch(
     let frame = sim.session.binary_frame();
     let request = PendingDelivery {
         sw_type,
-        owner: delivery_owner,
+        owner: delivery_house,
         cell,
         issued_frame: frame,
         due_frame: frame.wrapping_add(deferment as u32),

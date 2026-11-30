@@ -501,7 +501,9 @@ fn press_ready_cameo(fixture: &mut Fixture, name: &str, tab: SidebarTab) -> bool
         type_id,
     )
     .expect("completed product comes from the authoritative House factory");
-    production::object_find_factory(&fixture.sim, &fixture.rules, product, false, false)
+    fixture
+        .sim
+        .object_find_factory(&fixture.rules, product, false, false)
         .expect("the actual held object finds its healthy retail builder");
     fixture.input.begin_building_placement(
         fixture.sim.interner().resolve(type_id),
@@ -607,9 +609,10 @@ fn ares_ready_buildings_wait_for_a_powered_construction_yard() {
     };
     let take_yard_offline = |fixture: &mut Fixture| {
         let product = ready_product(fixture, "GAPOWR");
-        let yard =
-            production::object_find_factory(&fixture.sim, &fixture.rules, product, false, false)
-                .unwrap();
+        let yard = fixture
+            .sim
+            .object_find_factory(&fixture.rules, product, false, false)
+            .unwrap();
         fixture
             .sim
             .entity_mut_for_test(yard)
@@ -2095,9 +2098,10 @@ fn mixed_infantry_terminal_delivery_clears_old_cameo_before_same_factory_promoti
         let frame = advance_commands(&mut fixture, &[]);
         consume_frame_outputs(&mut fixture, &frame, Some(owner));
     }
-    let producer =
-        production::object_find_factory(&fixture.sim, &fixture.rules, product, false, true)
-            .expect("the actual paid E1 finds its barracks");
+    let producer = fixture
+        .sim
+        .object_find_factory(&fixture.rules, product, false, true)
+        .expect("the actual paid E1 finds its barracks");
     assert!(
         fixture
             .sim
@@ -3071,7 +3075,9 @@ fn unlinked_abandon_clears_current_before_product_expiry() {
             Some(owner),
             ares_way,
         );
-        production::object_find_factory(&fixture.sim, &fixture.rules, power_product, false, false)
+        fixture
+            .sim
+            .object_find_factory(&fixture.rules, power_product, false, false)
             .expect("the real completed product finds its healthy builder");
         assert!(
             fixture
@@ -3856,7 +3862,9 @@ fn sentinel_placement_keeps_human_factories_and_current_without_retry_or_eva() {
     let pending = fixture.input.targeting_mode.clone();
     let identities = ready_identities(&fixture);
     let product = ready_product(&fixture, "GAPOWR");
-    production::object_find_factory(&fixture.sim, &fixture.rules, product, false, true)
+    fixture
+        .sim
+        .object_find_factory(&fixture.rules, product, false, true)
         .expect("the sentinel's alternate ObjectFindFactory(0,1) finds the actual healthy yard");
     let credits = production::credits_for_owner(&fixture.sim, "Americans");
     let spent = fixture.sim.houses()[&fixture.owner]

@@ -12,6 +12,8 @@ use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::snapshot::GameSnapshot;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::master_frame::take_frame_step_trace;
+use crate::sim::world::move_cell_input::cell_move_action;
+use crate::sim::world::object_entry::building_can_enter;
 use crate::sim::world::rally_cell_input::factory_rally_cell_input;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -300,31 +302,59 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
         runtime.simulation.resolved_terrain.as_ref(),
     ));
     assert_eq!(
-        runtime
-            .simulation
-            .building_can_enter(
-                yard,
-                (clicked.0 as i16, clicked.1 as i16),
-                &runtime.resources.rules,
-            )
-            .unwrap(),
+        building_can_enter(
+            runtime.simulation.playfield_bounds(),
+            runtime.simulation.object_placement_scope_depth(),
+            &runtime.simulation.substrate.occupancy,
+            &runtime.simulation.substrate.raw_cell_occupation,
+            &runtime.simulation.substrate.entities,
+            &runtime.simulation.interner,
+            &runtime.simulation.terrain_objects,
+            &runtime.simulation.session,
+            &runtime.simulation.debug_tools,
+            &runtime.simulation.fog,
+            &runtime.simulation.house_alliances,
+            &runtime.simulation.team_script_vm,
+            &runtime.simulation.houses,
+            runtime.simulation.resolved_terrain.as_ref(),
+            runtime.simulation.overlay_grid.as_ref(),
+            &runtime.simulation.ares_firestorm,
+            yard,
+            (clicked.0 as i16, clicked.1 as i16),
+            &runtime.resources.rules,
+        )
+        .unwrap(),
         0,
         "ordinary marked yard admits the empty clear clicked Cell"
     );
     assert_eq!(
-        runtime
-            .simulation
-            .cell_move_action(
-                owner,
-                yard,
-                clicked,
-                CellActionQuery {
-                    mouse_over: false,
-                    shift: false
-                },
-                &runtime.resources.rules,
-            )
-            .unwrap(),
+        cell_move_action(
+            runtime.simulation.playfield_bounds(),
+            runtime.simulation.object_placement_scope_depth(),
+            &runtime.simulation.substrate.occupancy,
+            &runtime.simulation.substrate.raw_cell_occupation,
+            &runtime.simulation.substrate.entities,
+            &runtime.simulation.interner,
+            &runtime.simulation.terrain_objects,
+            &runtime.simulation.session,
+            &runtime.simulation.debug_tools,
+            &runtime.simulation.fog,
+            &runtime.simulation.house_alliances,
+            &runtime.simulation.team_script_vm,
+            &runtime.simulation.houses,
+            runtime.simulation.resolved_terrain.as_ref(),
+            runtime.simulation.overlay_grid.as_ref(),
+            &runtime.simulation.ares_firestorm,
+            owner,
+            yard,
+            clicked,
+            CellActionQuery {
+                mouse_over: false,
+                shift: false
+            },
+            &runtime.resources.rules,
+        )
+        .unwrap(),
         MoveAction::Move
     );
     let archive = factory_rally_cell_input(

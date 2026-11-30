@@ -20,6 +20,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::command::{
     ABSTRACT_OBJECT_TARGET_KIND, CELL_TARGET_KIND, Command, CommandEnvelope, CommandSender,
@@ -32,18 +33,27 @@ use crate::sim::command_queue::DoList;
 use crate::sim::command_queue::LocalCommandStage;
 use crate::sim::command_queue::NativeCommandOccupancy;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::group_destination;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::jumpjet_cruise::airborne_jumpjet_bound_for;
 use crate::sim::world::network_commands::network_timing_host_house;
+use crate::sim::world::object_entry::mover_can_enter;
 use crate::sim::world::world_commands::command_actor_outside_scope;
 use crate::sim::world::world_commands::decode_native_command_record;
 use crate::sim::world::world_commands::encode_archive_record;
@@ -1747,314 +1757,423 @@ fn group_member_target(
     }
 }
 
-impl Simulation {
-    /// One candidate's gates for one member, as `0x0064CDA0` reads them:
-    /// - the candidate's cell (`0x0064D4D6`) and `IsCellInPlayfield(candidate,
-    ///   1)` (`0x0064D4E9`);
-    /// - its zone (`0x0056D230` with the cell's own bridge flag, `0x0064D51B`),
-    ///   compared with the target's as the native DWORD (`0x0064D537`);
-    /// - the member's own `Can_Enter_Cell` (`vt+0x1AC` at `0x0064D52F`) with
-    ///   no direction, the target's height and no source cell;
-    /// - the height band ([`within_spread_band`], `0x0064D53D..0x0064D592`).
-    ///
-    /// A `None` zone is an inactive-deck walk that native never finishes; it
-    /// compares equal only to another `None`. A member whose `Can_Enter_Cell`
-    /// VERA cannot read (a retired receiver, a missing type or overlay registry)
-    /// refuses the candidate with 7 and a warning; native has no such outcome.
-    fn group_destination_candidate_facts(
-        &self,
-        rules: &RuleSet,
-        terrain: &ResolvedTerrainGrid,
-        zones: &ZoneGrid,
-        target: &GroupMemberTarget,
-        candidate: (i16, i16),
-    ) -> group_destination::CandidateFacts {
-        let cells = NativeCellQuery::canonical(terrain);
-        let cell = cells.lookup(candidate);
-        if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-            (i32::from(candidate.0), i32::from(candidate.1)),
-            *self.playfield_bounds,
-            Some(terrain),
-        ) {
-            return group_destination::CandidateFacts::outside_playfield();
-        }
-        let id = target.entity_id;
-        let bridge = terrain.native_cell_flags(cell) & BRIDGE_FLAG_STRUCTURAL != 0;
-        let zone = zones.get_zone_id_native(
-            terrain,
-            (candidate.0 as u16, candidate.1 as u16),
-            target.movement_zone,
-            bridge,
-        );
-        let args = InfantryEntryArgs {
-            direction: -1,
-            height: target.height,
-            previous_cell: None,
-        };
-        let can_enter_code = self
-            .mover_can_enter(
-                id,
-                candidate,
-                args,
-                crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-                rules,
-            )
-            .unwrap_or_else(|error| {
-                log::warn!("group destination entry for {id}: {error}");
-                7
-            });
-        group_destination::CandidateFacts {
-            in_playfield: true,
-            same_zone: zone == target.zone,
-            height_band_ok: within_spread_band(target.height, spread_height(terrain, cell)),
-            can_enter_code,
-        }
-    }
-
-    /// Adjust consecutive same-target movement runs after their house's
-    /// non-megamission scan, immediately before staged command execution.
-    /// The group spread `0x0064CDA0` per run (`0x0064CB0A..0x0064CB60`): each Foot
-    /// member's coordinates (Location) and source cell.
-    ///
-    /// VERA-only: in a LAN or WOL game a member outside the sender's scope is
-    /// left out, and a run left with fewer than two orders keeps its clicked
-    /// cells, as if `sender` had not ordered that member. Retail's member loop
-    /// (`0x0064CE59..0x0064CEDF`) tests only Foot and tube (`+0x684`), never
-    /// the owner, and `Execute_DoList` spreads every run of two or more
-    /// (`0x0064CBA4..0x0064CBDB`). Fixtures that skip the rule pass `None`.
-    pub(super) fn adjust_staged_megamission_destinations(
-        &self,
-        commands: &mut [impl FormationCommand],
-        rules: &RuleSet,
-        sender: Option<CommandDispatchHouse>,
+/// One candidate's gates for one member, as `0x0064CDA0` reads them:
+/// - the candidate's cell (`0x0064D4D6`) and `IsCellInPlayfield(candidate,
+///   1)` (`0x0064D4E9`);
+/// - its zone (`0x0056D230` with the cell's own bridge flag, `0x0064D51B`),
+///   compared with the target's as the native DWORD (`0x0064D537`);
+/// - the member's own `Can_Enter_Cell` (`vt+0x1AC` at `0x0064D52F`) with
+///   no direction, the target's height and no source cell;
+/// - the height band ([`within_spread_band`], `0x0064D53D..0x0064D592`).
+///
+/// A `None` zone is an inactive-deck walk that native never finishes; it
+/// compares equal only to another `None`. A member whose `Can_Enter_Cell`
+/// VERA cannot read (a retired receiver, a missing type or overlay registry)
+/// refuses the candidate with 7 and a warning; native has no such outcome.
+fn group_destination_candidate_facts(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    rules: &RuleSet,
+    terrain: &ResolvedTerrainGrid,
+    zones: &ZoneGrid,
+    target: &GroupMemberTarget,
+    candidate: (i16, i16),
+) -> group_destination::CandidateFacts {
+    let cells = NativeCellQuery::canonical(terrain);
+    let cell = cells.lookup(candidate);
+    if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+        (i32::from(candidate.0), i32::from(candidate.1)),
+        playfield_bounds,
+        Some(terrain),
     ) {
-        let (Some(terrain), Some(zones)) =
-            (self.resolved_terrain.as_ref(), self.zone_grid.as_ref())
-        else {
-            return;
-        };
-        let sender = sender
-            .filter(|_| self.session.execution_topology().is_lockstep())
-            .map(|house| {
-                (
-                    house.owner,
+        return group_destination::CandidateFacts::outside_playfield();
+    }
+    let id = target.entity_id;
+    let bridge = terrain.native_cell_flags(cell) & BRIDGE_FLAG_STRUCTURAL != 0;
+    let zone = zones.get_zone_id_native(
+        terrain,
+        (candidate.0 as u16, candidate.1 as u16),
+        target.movement_zone,
+        bridge,
+    );
+    let args = InfantryEntryArgs {
+        direction: -1,
+        height: target.height,
+        previous_cell: None,
+    };
+    let can_enter_code = mover_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        candidate,
+        args,
+        crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
+        rules,
+    )
+    .unwrap_or_else(|error| {
+        log::warn!("group destination entry for {id}: {error}");
+        7
+    });
+    group_destination::CandidateFacts {
+        in_playfield: true,
+        same_zone: zone == target.zone,
+        height_band_ok: within_spread_band(target.height, spread_height(terrain, cell)),
+        can_enter_code,
+    }
+}
+
+/// Adjust consecutive same-target movement runs after their house's
+/// non-megamission scan, immediately before staged command execution.
+/// The group spread `0x0064CDA0` per run (`0x0064CB0A..0x0064CB60`): each Foot
+/// member's coordinates (Location) and source cell.
+///
+/// VERA-only: in a LAN or WOL game a member outside the sender's scope is
+/// left out, and a run left with fewer than two orders keeps its clicked
+/// cells, as if `sender` had not ordered that member. Retail's member loop
+/// (`0x0064CE59..0x0064CEDF`) tests only Foot and tube (`+0x684`), never
+/// the owner, and `Execute_DoList` spreads every run of two or more
+/// (`0x0064CBA4..0x0064CBDB`). Fixtures that skip the rule pass `None`.
+pub(super) fn adjust_staged_megamission_destinations(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    commands: &mut [impl FormationCommand],
+    rules: &RuleSet,
+    sender: Option<CommandDispatchHouse>,
+) {
+    let (Some(terrain), Some(zones)) = (resolved_terrain, zone_grid) else {
+        return;
+    };
+    let sender = sender
+        .filter(|_| session.execution_topology().is_lockstep())
+        .map(|house| {
+            (
+                house.owner,
+                house.house_id,
+                resolve_command_grant_source(
+                    interner,
+                    session,
+                    houses,
+                    house.owner.into(),
                     house.house_id,
-                    resolve_command_grant_source(
-                        &self.interner,
-                        &self.session,
-                        &self.houses,
-                        house.owner.into(),
-                        house.house_id,
-                    ),
-                )
-            });
-        let mut run_start = 0;
-        while run_start < commands.len() {
-            let Some(key) = Self::formation_key(&commands[run_start]) else {
-                run_start += 1;
+                ),
+            )
+        });
+    let mut run_start = 0;
+    while run_start < commands.len() {
+        let Some(key) = crate::sim::world::Simulation::formation_key(&commands[run_start]) else {
+            run_start += 1;
+            continue;
+        };
+        let mut run_end = run_start + 1;
+        while run_end < commands.len()
+            && crate::sim::world::Simulation::formation_key(&commands[run_end]) == Some(key)
+        {
+            run_end += 1;
+        }
+        let mut orders = run_end - run_start;
+        if orders > 1 {
+            let clicked_target = (key.1 as i16, key.2 as i16);
+            //64CDE9 resolves the Cell;64CDF6 returns for the shared
+            // dummy before member collection or destination rewrites.
+            if NativeCellQuery::canonical(terrain).lookup(clicked_target)
+                == NativeCellIdentity::Dummy
+            {
+                run_start = run_end;
                 continue;
-            };
-            let mut run_end = run_start + 1;
-            while run_end < commands.len() && Self::formation_key(&commands[run_end]) == Some(key) {
-                run_end += 1;
             }
-            let mut orders = run_end - run_start;
-            if orders > 1 {
-                let clicked_target = (key.1 as i16, key.2 as i16);
-                //64CDE9 resolves the Cell;64CDF6 returns for the shared
-                // dummy before member collection or destination rewrites.
-                if NativeCellQuery::canonical(terrain).lookup(clicked_target)
-                    == NativeCellIdentity::Dummy
-                {
-                    run_start = run_end;
+            let mut members = Vec::new();
+            for (command_index, command) in commands[run_start..run_end].iter().enumerate() {
+                let Some(entity_id) = crate::sim::world::Simulation::formation_entity_id(command)
+                else {
+                    continue;
+                };
+                let Some(entity) = entities.get(entity_id) else {
+                    continue;
+                };
+                // The receiver refuses an attached slave in every game mode.
+                if entity.seldom.slave.owner().is_some() {
+                    orders -= 1;
                     continue;
                 }
-                let mut members = Vec::new();
-                for (command_index, command) in commands[run_start..run_end].iter().enumerate() {
-                    let Some(entity_id) = Self::formation_entity_id(command) else {
-                        continue;
-                    };
-                    let Some(entity) = self.substrate.entities.get(entity_id) else {
-                        continue;
-                    };
-                    // The receiver refuses an attached slave in every game mode.
-                    if entity.seldom.slave.owner().is_some() {
-                        orders -= 1;
-                        continue;
-                    }
-                    if sender.is_some_and(|(owner, source, granted_source)| {
-                        // A semantic PlanningRecord can have native payload
-                        // bytes without coming from the native queue.
-                        let granted_source = granted_source.filter(|_| {
-                            command.admitted_formation_record().is_some_and(|record| {
-                                record.house_id() == source
-                                    && MegaMissionRecord::decode_planned(record).is_some()
-                            })
-                        });
-                        let capability = if granted_source.is_some() {
-                            CommandCapability::Tactical
-                        } else {
-                            CommandCapability::PrimaryHouse
-                        };
-                        command_actor_outside_scope(
-                            &self.substrate.entities,
-                            &self.interner,
-                            &self.session,
-                            &self.houses,
-                            owner.into(),
-                            granted_source,
-                            entity_id,
-                            capability,
-                        )
-                    }) {
-                        orders -= 1;
-                        continue;
-                    }
-                    if !matches!(
-                        entity.category(),
-                        EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-                    ) || entity.active_tube().is_some()
-                    {
-                        continue;
-                    }
-                    let location =
-                        crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
-                    //64D27A reads the probe ray's origin through vt+0x4C. An
-                    // error names a state native has no outcome for (a Tube
-                    // member is filtered above, a Foot always has a
-                    // locomotor), where the Location is the Head_To fallback.
-                    let navigation = foot_navigation_coordinate(
-                        &self.substrate.entities,
-                        self.resolved_terrain.as_ref(),
-                        entity_id,
-                    )
-                    .unwrap_or(location);
-                    members.push(group_destination::GroupDestinationMember {
-                        command_index,
-                        entity_id,
-                        coord: [location.x, location.y, location.z],
-                        source_cell: (entity.position.rx() as i16, entity.position.ry() as i16),
-                        navigation_cell: (
-                            crate::util::lepton::lepton_to_cell(navigation.x),
-                            crate::util::lepton::lepton_to_cell(navigation.y),
-                        ),
+                if sender.is_some_and(|(owner, source, granted_source)| {
+                    // A semantic PlanningRecord can have native payload
+                    // bytes without coming from the native queue.
+                    let granted_source = granted_source.filter(|_| {
+                        command.admitted_formation_record().is_some_and(|record| {
+                            record.house_id() == source
+                                && MegaMissionRecord::decode_planned(record).is_some()
+                        })
                     });
-                }
-                if orders < 2 {
-                    run_start = run_end;
+                    let capability = if granted_source.is_some() {
+                        CommandCapability::Tactical
+                    } else {
+                        CommandCapability::PrimaryHouse
+                    };
+                    command_actor_outside_scope(
+                        entities,
+                        interner,
+                        session,
+                        houses,
+                        owner.into(),
+                        granted_source,
+                        entity_id,
+                        capability,
+                    )
+                }) {
+                    orders -= 1;
                     continue;
                 }
-                let mut member_target: Option<GroupMemberTarget> = None;
-                let mut assignments = group_destination::distribute_group_destinations(
-                    clicked_target,
-                    &members,
-                    |member, candidate| {
-                        if member_target
-                            .as_ref()
-                            .is_none_or(|target| target.entity_id != member.entity_id)
-                        {
-                            member_target = Some(group_member_target(
-                                &self.substrate.entities,
-                                &self.interner,
-                                rules,
-                                terrain,
-                                zones,
-                                clicked_target,
-                                member.entity_id,
-                            ));
-                        }
-                        let target = member_target.as_ref().expect("read for this member");
-                        self.group_destination_candidate_facts(
-                            rules, terrain, zones, target, candidate,
-                        )
-                    },
-                );
-                self.keep_jumpjets_off_promised_cells(&members, &mut assignments, rules);
-                for assignment in assignments {
-                    let Some(command) = commands.get_mut(run_start + assignment.command_index)
-                    else {
-                        continue;
-                    };
-                    command.set_formation_destination(assignment.destination);
+                if !matches!(
+                    entity.category(),
+                    EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+                ) || entity.active_tube().is_some()
+                {
+                    continue;
                 }
+                let location =
+                    crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
+                //64D27A reads the probe ray's origin through vt+0x4C. An
+                // error names a state native has no outcome for (a Tube
+                // member is filtered above, a Foot always has a
+                // locomotor), where the Location is the Head_To fallback.
+                let navigation = foot_navigation_coordinate(entities, resolved_terrain, entity_id)
+                    .unwrap_or(location);
+                members.push(group_destination::GroupDestinationMember {
+                    command_index,
+                    entity_id,
+                    coord: [location.x, location.y, location.z],
+                    source_cell: (entity.position.rx() as i16, entity.position.ry() as i16),
+                    navigation_cell: (
+                        crate::util::lepton::lepton_to_cell(navigation.x),
+                        crate::util::lepton::lepton_to_cell(navigation.y),
+                    ),
+                });
             }
-            run_start = run_end;
+            if orders < 2 {
+                run_start = run_end;
+                continue;
+            }
+            let mut member_target: Option<GroupMemberTarget> = None;
+            let mut assignments = group_destination::distribute_group_destinations(
+                clicked_target,
+                &members,
+                |member, candidate| {
+                    if member_target
+                        .as_ref()
+                        .is_none_or(|target| target.entity_id != member.entity_id)
+                    {
+                        member_target = Some(group_member_target(
+                            entities,
+                            interner,
+                            rules,
+                            terrain,
+                            zones,
+                            clicked_target,
+                            member.entity_id,
+                        ));
+                    }
+                    let target = member_target.as_ref().expect("read for this member");
+                    group_destination_candidate_facts(
+                        playfield_bounds,
+                        object_placement_scope_depth,
+                        occupancy,
+                        raw_occupation,
+                        entities,
+                        interner,
+                        terrain_objects,
+                        session,
+                        debug_tools,
+                        fog,
+                        alliances,
+                        teams,
+                        houses,
+                        resolved_terrain,
+                        overlays,
+                        ares_firestorm,
+                        rules,
+                        terrain,
+                        zones,
+                        target,
+                        candidate,
+                    )
+                },
+            );
+            keep_jumpjets_off_promised_cells(
+                playfield_bounds,
+                object_placement_scope_depth,
+                occupancy,
+                raw_occupation,
+                entities,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                fog,
+                alliances,
+                teams,
+                houses,
+                resolved_terrain,
+                overlays,
+                ares_firestorm,
+                &members,
+                &mut assignments,
+                rules,
+            );
+            for assignment in assignments {
+                let Some(command) = commands.get_mut(run_start + assignment.command_index) else {
+                    continue;
+                };
+                command.set_formation_destination(assignment.destination);
+            }
         }
+        run_start = run_end;
     }
+}
 
-    /// VERA `[JumpjetControls] LandNearby=` (off by default, no native
-    /// counterpart), after the spread `0x0064CDA0` has run unchanged: a
-    /// Jumpjet member whose cell another airborne Jumpjet is bound for, or an
-    /// earlier Jumpjet of this run was given, takes the nearest cell within
-    /// the key's range that neither holds and that it may enter outright. With
-    /// no such cell it keeps the spread's.
-    fn keep_jumpjets_off_promised_cells(
-        &self,
-        members: &[group_destination::GroupDestinationMember],
-        assignments: &mut [group_destination::GroupDestinationAssignment],
-        rules: &RuleSet,
-    ) {
-        let range = rules.general.jumpjet_land_nearby;
-        if range <= 0 {
-            return;
+/// VERA `[JumpjetControls] LandNearby=` (off by default, no native
+/// counterpart), after the spread `0x0064CDA0` has run unchanged: a
+/// Jumpjet member whose cell another airborne Jumpjet is bound for, or an
+/// earlier Jumpjet of this run was given, takes the nearest cell within
+/// the key's range that neither holds and that it may enter outright. With
+/// no such cell it keeps the spread's.
+fn keep_jumpjets_off_promised_cells(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    members: &[group_destination::GroupDestinationMember],
+    assignments: &mut [group_destination::GroupDestinationAssignment],
+    rules: &RuleSet,
+) {
+    let range = rules.general.jumpjet_land_nearby;
+    if range <= 0 {
+        return;
+    }
+    let mut given = std::collections::BTreeSet::new();
+    for assignment in assignments {
+        let Some(id) = members
+            .iter()
+            .find(|member| member.command_index == assignment.command_index)
+            .map(|member| member.entity_id)
+        else {
+            continue;
+        };
+        let jumpjet = entities.get(id).is_some_and(|entity| {
+            entity.locomotor.as_ref().is_some_and(|locomotor| {
+                locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+            })
+        });
+        if !jumpjet {
+            continue;
         }
-        let mut given = std::collections::BTreeSet::new();
-        for assignment in assignments {
-            let Some(id) = members
-                .iter()
-                .find(|member| member.command_index == assignment.command_index)
-                .map(|member| member.entity_id)
-            else {
-                continue;
-            };
-            let jumpjet = self.substrate.entities.get(id).is_some_and(|entity| {
-                entity.locomotor.as_ref().is_some_and(|locomotor| {
-                    locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
-                })
-            });
-            if !jumpjet {
-                continue;
-            }
-            let promised = |cell: (i16, i16), given: &std::collections::BTreeSet<(i16, i16)>| {
-                given.contains(&cell)
-                    || airborne_jumpjet_bound_for(&self.substrate.entities, cell, id).is_some()
-            };
-            let from = assignment.destination;
-            if promised(from, &given) {
-                let mut cells: Vec<(i32, i32, i32)> = Vec::new();
-                for dy in -range..=range {
-                    for dx in -range..=range {
-                        let distance = dx * dx + dy * dy;
-                        if distance != 0 && distance <= range * range {
-                            cells.push((distance, dy, dx));
-                        }
+        let promised = |cell: (i16, i16), given: &std::collections::BTreeSet<(i16, i16)>| {
+            given.contains(&cell) || airborne_jumpjet_bound_for(entities, cell, id).is_some()
+        };
+        let from = assignment.destination;
+        if promised(from, &given) {
+            let mut cells: Vec<(i32, i32, i32)> = Vec::new();
+            for dy in -range..=range {
+                for dx in -range..=range {
+                    let distance = dx * dx + dy * dy;
+                    if distance != 0 && distance <= range * range {
+                        cells.push((distance, dy, dx));
                     }
                 }
-                cells.sort_unstable();
-                let free = cells.into_iter().find_map(|(_, dy, dx)| {
-                    let x = i16::try_from(i32::from(from.0) + dx)
-                        .ok()
-                        .filter(|x| *x >= 0)?;
-                    let y = i16::try_from(i32::from(from.1) + dy)
-                        .ok()
-                        .filter(|y| *y >= 0)?;
-                    let clear = self
-                        .mover_can_enter(
-                            id,
-                            (x, y),
-                            InfantryEntryArgs::REPAIR,
-                            crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-                            rules,
-                        )
-                        .is_ok_and(|code| code == 0);
-                    (clear && !promised((x, y), &given)).then_some((x, y))
-                });
-                if let Some(cell) = free {
-                    assignment.destination = cell;
-                }
             }
-            given.insert(assignment.destination);
+            cells.sort_unstable();
+            let free = cells.into_iter().find_map(|(_, dy, dx)| {
+                let x = i16::try_from(i32::from(from.0) + dx)
+                    .ok()
+                    .filter(|x| *x >= 0)?;
+                let y = i16::try_from(i32::from(from.1) + dy)
+                    .ok()
+                    .filter(|y| *y >= 0)?;
+                let clear = mover_can_enter(
+                    playfield_bounds,
+                    object_placement_scope_depth,
+                    occupancy,
+                    raw_occupation,
+                    entities,
+                    interner,
+                    terrain_objects,
+                    session,
+                    debug_tools,
+                    fog,
+                    alliances,
+                    teams,
+                    houses,
+                    terrain,
+                    overlays,
+                    ares_firestorm,
+                    id,
+                    (x, y),
+                    InfantryEntryArgs::REPAIR,
+                    crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
+                    rules,
+                )
+                .is_ok_and(|code| code == 0);
+                (clear && !promised((x, y), &given)).then_some((x, y))
+            });
+            if let Some(cell) = free {
+                assignment.destination = cell;
+            }
         }
+        given.insert(assignment.destination);
     }
 }
 
@@ -2174,7 +2293,28 @@ impl Simulation {
             self.session.tick(),
             rules,
         ) {
-            self.adjust_staged_megamission_destinations(&mut order, rules, None);
+            adjust_staged_megamission_destinations(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &mut order,
+                rules,
+                None,
+            );
             // One order is one `Commanded` serial.
             self.ext_modules.begin_command_group();
             for command in &order {
@@ -2417,8 +2557,28 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
     }
 
     fn adjust_megamissions(&mut self, house: CommandDispatchHouse, entries: &mut [QueuedCommand]) {
-        self.sim
-            .adjust_staged_megamission_destinations(entries, self.rules, Some(house));
+        adjust_staged_megamission_destinations(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &self.sim.team_script_vm,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            &self.sim.ares_firestorm,
+            entries,
+            self.rules,
+            Some(house),
+        );
     }
 
     fn execute(

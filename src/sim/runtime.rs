@@ -1185,7 +1185,7 @@ where
             map_data.header.height as i32,
         );
         let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(
-            sim,
+            sim.session(),
             sim.resolved_terrain.as_ref().expect("populated map cells"),
         );
         let terrain = sim.resolved_terrain.as_mut().expect("populated map cells");
@@ -1446,7 +1446,8 @@ where
     //568CDB..568DCA reads each retained CellTag before its Recalc. This
     //read-only definition decision spends no RNG/native IDs and only ORs
     //line bits that neither tiberium valuation nor Recalc changes.
-    let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(sim, &terrain);
+    let bounds =
+        crate::sim::scenario_bootstrap::NativeStartBounds::from_session(sim.session(), &terrain);
     sim.trigger_runtime.initialize_cell_trigger_lines(
         bounds,
         &mut terrain,

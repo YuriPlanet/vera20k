@@ -75,12 +75,15 @@
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::techno_nearby_location;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -90,13 +93,18 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
 #[cfg(all(test, tests_sim_c_g))]
 use crate::sim::world::StableIdCursor;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::map_cell_in_bounds;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 ///Type+ED4: original45C300 startup's22 terminated rows at89D368+id*78.
@@ -934,27 +942,63 @@ static FOUNDATION_EXIT_ROWS: [[(i32, i32); 30]; 22] = [
 /// Parsed types have a saved row; native pre-ReadINI null-table objects have
 /// no registered counterpart here. Hospital uses the original generic scan.
 pub(crate) fn building_dock_cell(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
     producer_id: u64,
     mover_id: u64,
     offered: (i16, i16),
     rules: &RuleSet,
 ) -> Option<(u16, u16)> {
     use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
-    let producer = sim.substrate.entities.get(producer_id)?;
-    let object = entity_object_type(&sim.interner, producer, rules)?;
-    let location =
-        crate::sim::movement::ground_pose::object_location(producer, sim.resolved_terrain.as_ref());
+    let producer = entities.get(producer_id)?;
+    let object = entity_object_type(interner, producer, rules)?;
+    let location = crate::sim::movement::ground_pose::object_location(producer, terrain);
     let nw = (
         crate::util::lepton::lepton_to_cell_packed(location.x),
         crate::util::lepton::lepton_to_cell_packed(location.y),
     );
     let relative = |dx: i16, dy: i16| (nw.0.wrapping_add(dx), nw.1.wrapping_add(dy));
     let admits = |cell, mode| {
-        map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell)
-            && sim
-                .mover_can_enter(mover_id, cell, InfantryEntryArgs::REPAIR, mode, rules)
-                .is_ok_and(|code| code == 0)
+        map_cell_in_bounds(playfield_bounds, playfield_size_height, cell)
+            && mover_can_enter(
+                playfield_bounds,
+                object_placement_scope_depth,
+                occupancy,
+                raw_occupation,
+                entities,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                fog,
+                alliances,
+                teams,
+                houses,
+                terrain,
+                overlays,
+                ares_firestorm,
+                mover_id,
+                cell,
+                InfantryEntryArgs::REPAIR,
+                mode,
+                rules,
+            )
+            .is_ok_and(|code| code == 0)
     };
     let published = |cell: (i16, i16)| (cell.0 as u16, cell.1 as u16);
 
@@ -974,12 +1018,12 @@ pub(crate) fn building_dock_cell(
     if object.naval
         && object.weapons_factory
         && let Some((x, y)) = crate::sim::movement::building_dock_cell(
-            &sim.substrate.entities,
+            entities,
             producer_id,
             Some(mover_id),
-            sim.resolved_terrain.as_ref(),
+            terrain,
             rules,
-            &sim.interner,
+            interner,
         )
     {
         let (x, y) = (x as i16, y as i16);
@@ -1445,7 +1489,29 @@ fn release_contact(
         };
         // Original runs the exit search before a rally overrides its answer.
         // One GetDockCell44EFB0 port supplies depot and factory callers.
-        let exit = building_dock_cell(sim, depot, unit, (0, 0), rules);
+        let exit = building_dock_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            depot,
+            unit,
+            (0, 0),
+            rules,
+        );
         depot_rally_cell(&sim.substrate.entities, building)
             .or(exit)
             .map(|(x, y)| crate::sim::components::NavTargetRef::cell(x, y))
@@ -2117,7 +2183,32 @@ mod tests {
                 sim.scenario_rng.logical_state(),
                 sim.mapgen_rng.logical_state(),
             );
-            assert_eq!(building_dock_cell(&sim, DEPOT, 1, (0, 0), &rules), expected);
+            assert_eq!(
+                building_dock_cell(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                    DEPOT,
+                    1,
+                    (0, 0),
+                    &rules
+                ),
+                expected
+            );
             assert_eq!(
                 before,
                 (
@@ -2142,7 +2233,29 @@ mod tests {
         ] {
             let (sim, rules) = factory_exit_fixture(extra);
             assert_eq!(
-                building_dock_cell(&sim, DEPOT, 1, offered, &rules),
+                building_dock_cell(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                    DEPOT,
+                    1,
+                    offered,
+                    &rules
+                ),
                 expected
             );
         }
@@ -2163,9 +2276,56 @@ mod tests {
             .unwrap()
             .position
             .set_ry_for_test(0);
-        assert_eq!(building_dock_cell(&sim, DEPOT, 1, (0, 0), &rules), None);
         assert_eq!(
-            building_dock_cell(&sim, DEPOT, 1, (20, 20), &rules),
+            building_dock_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                DEPOT,
+                1,
+                (0, 0),
+                &rules
+            ),
+            None
+        );
+        assert_eq!(
+            building_dock_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                DEPOT,
+                1,
+                (20, 20),
+                &rules
+            ),
             Some((20, 20))
         );
     }
@@ -2232,7 +2392,23 @@ mod tests {
         );
         for cell in [(6, 12), (7, 12), (8, 12), (5, 12), (9, 12)] {
             assert_eq!(
-                sim.mover_can_enter(
+                crate::sim::world::mover_can_enter(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
                     1,
                     cell,
                     InfantryEntryArgs::REPAIR,
@@ -2244,7 +2420,23 @@ mod tests {
             );
         }
         assert_eq!(
-            sim.mover_can_enter(
+            crate::sim::world::mover_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
                 1,
                 (9, 11),
                 InfantryEntryArgs::REPAIR,
@@ -2254,7 +2446,29 @@ mod tests {
             Ok(0)
         );
         assert_eq!(
-            building_dock_cell(&sim, DEPOT, 1, (0, 0), &rules),
+            building_dock_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                DEPOT,
+                1,
+                (0, 0),
+                &rules
+            ),
             Some((9, 11))
         );
         assert_eq!(
@@ -2377,8 +2591,30 @@ mod tests {
             .get_mut(aircraft)
             .unwrap()
             .mark_live_contact_with(depot);
-        let exit = building_dock_cell(&sim, depot, aircraft, (0, 0), &rules)
-            .expect("an exit cell for the aircraft");
+        let exit = building_dock_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            depot,
+            aircraft,
+            (0, 0),
+            &rules,
+        )
+        .expect("an exit cell for the aircraft");
 
         release_contact(
             &mut sim,

@@ -103,12 +103,7 @@ fn retail_gi_group_boards_a_4x4_garrison_from_its_far_side() {
         stable_id: castle,
     };
     for &gi in &gis {
-        assert!(crate::sim::passenger::can_enter_transport(
-            &runtime.simulation,
-            rules,
-            gi,
-            castle
-        ));
+        assert!(runtime.simulation.can_enter_transport(rules, gi, castle));
     }
     let best = select_best_for_action(
         &runtime.simulation,

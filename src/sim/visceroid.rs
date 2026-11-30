@@ -24,16 +24,29 @@
 //! Ares merges them ([`Simulation::ares_visceroid_merge`], hook `0x00739F21`).
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::store_techno_type;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::refresh_spatial_threat;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::first_ground_cell_object;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
 
@@ -156,8 +169,29 @@ impl Simulation {
         };
         let (dx, dy) = DIRECTION_DELTAS[(direction & 7) as usize];
         let target = (cell.0 + dx, cell.1 + dy);
-        if self.wander_cell_admits(id, cell, target, direction, rules)
-            && let (Ok(rx), Ok(ry)) = (u16::try_from(target.0), u16::try_from(target.1))
+        if wander_cell_admits(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            cell,
+            target,
+            direction,
+            rules,
+        ) && let (Ok(rx), Ok(ry)) = (u16::try_from(target.0), u16::try_from(target.1))
         {
             let _ = self.assign_destination_represented(
                 id,
@@ -190,40 +224,73 @@ fn first_ground_unit(
     }
 }
 
-impl Simulation {
-    /// The wander's Can_Enter_Cell (vt+0x1AC) for `target` in `direction`,
-    /// at the visceroid's effective cell level (`0x005F5F00`) from its own
-    /// cell: code 0 admits.
-    fn wander_cell_admits(
-        &self,
-        id: u64,
-        cell: (i32, i32),
-        target: (i32, i32),
-        direction: i32,
-        rules: &RuleSet,
-    ) -> bool {
-        let (Some(terrain), Some(entity)) = (
-            self.resolved_terrain.as_ref(),
-            self.substrate.entities.get(id),
-        ) else {
-            return false;
-        };
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let narrow = |(x, y): (i32, i32)| (x as i16, y as i16);
-        let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-        let args = InfantryEntryArgs {
-            direction,
-            height: crate::sim::movement::ground_pose::query_object_cell_height(
-                &cells,
-                coord,
-                entity.on_bridge(),
-            ),
-            previous_cell: Some(cells.lookup(narrow(cell))),
-        };
-        self.foot_can_enter(id, cells.lookup(narrow(target)), args, rules)
-            .is_ok_and(|code| code == 0)
-    }
+/// The wander's Can_Enter_Cell (vt+0x1AC) for `target` in `direction`,
+/// at the visceroid's effective cell level (`0x005F5F00`) from its own
+/// cell: code 0 admits.
+fn wander_cell_admits(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    cell: (i32, i32),
+    target: (i32, i32),
+    direction: i32,
+    rules: &RuleSet,
+) -> bool {
+    let (Some(terrain), Some(entity)) = (resolved_terrain, entities.get(id)) else {
+        return false;
+    };
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let narrow = |(x, y): (i32, i32)| (x as i16, y as i16);
+    let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+    let args = InfantryEntryArgs {
+        direction,
+        height: crate::sim::movement::ground_pose::query_object_cell_height(
+            &cells,
+            coord,
+            entity.on_bridge(),
+        ),
+        previous_cell: Some(cells.lookup(narrow(cell))),
+    };
+    foot_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        cells.lookup(narrow(target)),
+        args,
+        rules,
+    )
+    .is_ok_and(|code| code == 0)
+}
 
+impl Simulation {
     /// Ares 3.0 `UnitClass_UpdatePosition_Visceroid @ 1004C530` (hook
     /// `0x00739F21`, Per_Cell_Process's arrival arm right after
     /// Contact_With_Whom): a small visceroid whose NavCom (`+0x5A4`) is

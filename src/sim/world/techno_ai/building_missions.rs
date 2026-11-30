@@ -129,9 +129,16 @@ use crate::sim::building_art::aim_building_turret_anim;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::gap_generator::toggle_gap_supercharge;
 use crate::sim::world::planning::planning_enter_idle;
@@ -1072,7 +1079,26 @@ fn mission_attack(
     let Some((target, weapon)) = attack_prelude(sim, id, rules) else {
         return 1;
     };
-    let mut code = fire_error_at(sim, rules, id, Some(target), weapon, true);
+    let mut code = fire_error_at(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        id,
+        Some(target),
+        weapon,
+        true,
+    );
     if code == FireError::Facing
         && voxel_turret_snaps(
             &mut sim.substrate.entities,
@@ -1085,7 +1111,26 @@ fn mission_attack(
             target,
         )
     {
-        code = fire_error_at(sim, rules, id, Some(target), weapon, true);
+        code = fire_error_at(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            id,
+            Some(target),
+            weapon,
+            true,
+        );
     }
     attack_arm(
         sim,
@@ -1828,7 +1873,27 @@ fn stock_delayed_fire(
                 WeaponSlot::Primary => 0,
                 WeaponSlot::Secondary => 1,
             };
-            if fire_error_at(sim, rules, id, Some(target), weapon, true) == FireError::Ok {
+            if fire_error_at(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                rules,
+                id,
+                Some(target),
+                weapon,
+                true,
+            ) == FireError::Ok
+            {
                 *bridge_state_changed |= sim
                     .commit_fire_visit(
                         crate::sim::combat::world_fire::FireVisit::Building {
@@ -2009,7 +2074,25 @@ pub(super) fn range_drop(
         id,
         Some(target),
     );
-    if can_fire_at(sim, rules, id, target, weapon) {
+    if can_fire_at(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        id,
+        target,
+        weapon,
+    ) {
         return;
     }
     if let TargetKind::Entity(target_id) = target
@@ -2027,60 +2110,90 @@ pub(super) fn range_drop(
     let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
 }
 
-impl Simulation {
-    /// `BuildingClass::SetTarget` (vt+0x3C8, `0x00443B90`)'s admission of a
-    /// requested target for a building: a Selling building (`+0xAC`) or one
-    /// not operational (vt+0x350, `0x004555D0`) takes none; any other keeps a
-    /// target its slot-0 weapon cannot aim (none, or an `AA=` projectile,
-    /// BulletType `+0x2A4`) or one in range of SelectWeapon's weapon
-    /// (vt+0x3AC), including its overlay line-of-fire checks. Other objects
-    /// admit every target here.
-    ///
-    pub(crate) fn building_admits_target(
-        &self,
-        id: u64,
-        requested: Option<TargetKind>,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return true;
-        };
-        if entity.category() != EntityCategory::Structure {
-            return true;
-        }
-        if entity.mission.current().known() == Some(MissionType::Selling)
-            || building_operational_state(
-                &self.substrate.entities,
-                &self.interner,
-                &self.power_states,
-                self.session.binary_frame(),
-                id,
-                rules,
-            ) == Some(false)
-        {
-            return false;
-        }
-        let Some(target) = requested else {
-            return true;
-        };
-        if !building_weapon0_aims(&self.substrate.entities, &self.interner, rules, id) {
-            return true;
-        }
-        let weapon = select_weapon(
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            rules,
-            id,
-            Some(target),
-        );
-        can_fire_at(self, rules, id, target, weapon)
+/// `BuildingClass::SetTarget` (vt+0x3C8, `0x00443B90`)'s admission of a
+/// requested target for a building: a Selling building (`+0xAC`) or one
+/// not operational (vt+0x350, `0x004555D0`) takes none; any other keeps a
+/// target its slot-0 weapon cannot aim (none, or an `AA=` projectile,
+/// BulletType `+0x2A4`) or one in range of SelectWeapon's weapon
+/// (vt+0x3AC), including its overlay line-of-fire checks. Other objects
+/// admit every target here.
+///
+pub(crate) fn building_admits_target(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    id: u64,
+    requested: Option<TargetKind>,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return true;
+    };
+    if entity.category() != EntityCategory::Structure {
+        return true;
     }
+    if entity.mission.current().known() == Some(MissionType::Selling)
+        || building_operational_state(
+            entities,
+            interner,
+            power_states,
+            session.binary_frame(),
+            id,
+            rules,
+        ) == Some(false)
+    {
+        return false;
+    }
+    let Some(target) = requested else {
+        return true;
+    };
+    if !building_weapon0_aims(entities, interner, rules, id) {
+        return true;
+    }
+    let weapon = select_weapon(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        session.binary_frame(),
+        rules,
+        id,
+        Some(target),
+    );
+    can_fire_at(
+        occupancy,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        fog,
+        alliances,
+        active_wave_links,
+        houses,
+        terrain,
+        overlays,
+        power_states,
+        rules,
+        id,
+        target,
+        weapon,
+    )
+}
 
+impl Simulation {
     /// The phase-level combat fixture's stand-in for a building's object-pass
     /// visit (`combat::receiver_fixture`): Mission_Attack when the building
     /// holds a target, then ProcessDelayedFire. Both use the live receiver;

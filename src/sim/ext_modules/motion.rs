@@ -114,6 +114,7 @@ use crate::sim::movement::foot_current_coordinate;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 
 /// The longest `Push`, in leptons (eight cells).
@@ -370,7 +371,23 @@ impl Simulation {
             if !on_map || on_bridge {
                 return Ok(stay);
             }
-            let entry = self.mover_can_enter(
+            let entry = mover_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 id,
                 to_cell,
                 InfantryEntryArgs::REPAIR,

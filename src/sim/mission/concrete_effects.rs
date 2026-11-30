@@ -27,6 +27,7 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::building_admits_target;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::infiltrator_target_building;
 
@@ -391,8 +392,26 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             &sim.trigger_runtime,
             prepared.receiver,
         );
-        let requested = requested
-            .filter(|_| sim.building_admits_target(prepared.receiver, requested, self.rules));
+        let requested = requested.filter(|_| {
+            building_admits_target(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                prepared.receiver,
+                requested,
+                self.rules,
+            )
+        });
         let entity = sim
             .substrate
             .entities

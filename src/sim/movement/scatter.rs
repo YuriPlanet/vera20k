@@ -39,6 +39,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::scatter_cell::foot_scatter_neighbor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -556,7 +557,28 @@ impl Simulation {
             OctantJitter::Unit,
             &mut self.scenario_rng,
         );
-        let Some(cell) = self.foot_scatter_neighbor(id, start, rules)? else {
+        let Some(cell) = foot_scatter_neighbor(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            start,
+            rules,
+        )?
+        else {
             return Ok(());
         };
         if let Some(unit) = self.substrate.entities.get_mut(id) {

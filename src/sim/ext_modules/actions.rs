@@ -145,6 +145,7 @@ use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenc
 use crate::sim::world::chrono_warp_coord;
 use crate::sim::world::emit_trigger_sound;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
 /// Atomic action IDs (appendix 5.3 order from 1000; open question 5).
@@ -1044,7 +1045,18 @@ impl Run<'_, '_, '_, '_> {
                 && !firer.lifecycle.in_limbo()
                 && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
                     FireSubject {
-                        world: sim,
+                        occupancy: &sim.substrate.occupancy,
+                        entities: &sim.substrate.entities,
+                        voxel_anims: &sim.substrate.voxel_anims,
+                        interner: &sim.interner,
+                        terrain_objects: &sim.terrain_objects,
+                        session: &sim.session,
+                        alliances: &sim.house_alliances,
+                        active_wave_links: &sim.active_wave_links,
+                        houses: &sim.houses,
+                        terrain: sim.resolved_terrain.as_ref(),
+                        overlays: sim.overlay_grid.as_ref(),
+                        power_states: &sim.power_states,
                         rules,
                         fog: None,
                         firer,
@@ -1144,7 +1156,22 @@ impl Run<'_, '_, '_, '_> {
             EntityCategory::Unit => BoardingArm::UnitTransport,
             _ => return status(Status::Refused),
         };
-        if carrier == passenger || !can_enter_transport(sim, rules, passenger, carrier) {
+        if carrier == passenger
+            || !can_enter_transport(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                rules,
+                passenger,
+                carrier,
+            )
+        {
             return status(Status::Refused);
         }
         if board_passenger(
@@ -1298,7 +1325,23 @@ impl Run<'_, '_, '_, '_> {
             _ => return status(Status::Refused),
         };
         if fail {
-            let entry = self.sim.mover_can_enter(
+            let entry = mover_can_enter(
+                self.sim.playfield_bounds(),
+                self.sim.object_placement_scope_depth(),
+                &self.sim.substrate.occupancy,
+                &self.sim.substrate.raw_cell_occupation,
+                &self.sim.substrate.entities,
+                &self.sim.interner,
+                &self.sim.terrain_objects,
+                &self.sim.session,
+                &self.sim.debug_tools,
+                &self.sim.fog,
+                &self.sim.house_alliances,
+                &self.sim.team_script_vm,
+                &self.sim.houses,
+                self.sim.resolved_terrain.as_ref(),
+                self.sim.overlay_grid.as_ref(),
+                &self.sim.ares_firestorm,
                 id,
                 cell,
                 InfantryEntryArgs::REPAIR,

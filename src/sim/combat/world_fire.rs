@@ -14,10 +14,14 @@ use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::deploy::packed_map_cell;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
@@ -25,6 +29,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 #[cfg(all(test, tests_sim_combat_d_z))]
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
@@ -347,7 +352,18 @@ fn admit_attacker_fire<'r>(
                    answer: &mut dyn FnMut(&fire_error_world::FireSubject<'_>)| {
         if let Some(firer) = world.substrate.entities.get(snap.stable_id) {
             answer(&fire_error_world::FireSubject {
-                world,
+                occupancy: &world.substrate.occupancy,
+                entities: &world.substrate.entities,
+                voxel_anims: &world.substrate.voxel_anims,
+                interner: &world.interner,
+                terrain_objects: &world.terrain_objects,
+                session: &world.session,
+                alliances: &world.house_alliances,
+                active_wave_links: &world.active_wave_links,
+                houses: &world.houses,
+                terrain: world.resolved_terrain.as_ref(),
+                overlays: world.overlay_grid.as_ref(),
+                power_states: &world.power_states,
                 rules,
                 fog: fog_enabled.then(|| world.fog.fire_view(&world.house_alliances)),
                 firer,
@@ -644,7 +660,18 @@ fn admit_attacker_fire<'r>(
             fog_enabled.then_some(&world.house_alliances),
         )?;
         let code = fire_error_world::FireSubject {
-            world,
+            occupancy: &world.substrate.occupancy,
+            entities: &world.substrate.entities,
+            voxel_anims: &world.substrate.voxel_anims,
+            interner: &world.interner,
+            terrain_objects: &world.terrain_objects,
+            session: &world.session,
+            alliances: &world.house_alliances,
+            active_wave_links: &world.active_wave_links,
+            houses: &world.houses,
+            terrain: world.resolved_terrain.as_ref(),
+            overlays: world.overlay_grid.as_ref(),
+            power_states: &world.power_states,
             rules,
             fog: fog_enabled.then(|| world.fog.fire_view(&world.house_alliances)),
             firer: actor,
@@ -997,36 +1024,59 @@ pub(super) fn object_get_coords(
 /// GetCoords at most `(Sight + 0.5) * 256` (`0x00702A8A..0x00702B2C`). A
 /// player's unit therefore does not charge an out-of-sight V3 or Grand Cannon.
 pub(super) fn retaliation_reaches(
-    world: &Simulation,
+    occupancy: &OccupancyGrid,
+    entity_store: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     rules: &RuleSet,
     victim_id: u64,
     source_id: u64,
 ) -> bool {
-    let entities = &world.substrate.entities;
+    let entities = entity_store;
     let (Some(victim), Some(source)) = (entities.get(victim_id), entities.get(source_id)) else {
         return false;
     };
     let (Some(victim_type), Some(source_type)) = (
-        world.interner.object_type(victim.type_ref(), rules),
-        world.interner.object_type(source.type_ref(), rules),
+        interner.object_type(victim.type_ref(), rules),
+        interner.object_type(source.type_ref(), rules),
     ) else {
         return false;
     };
     // Original702A69 asks CanFireAt(vt+3A8), including the shared wall
     // query, before the human Sight fallback at702A7D..702B2C.
     let in_range = super::fire_error_world::FireSubject {
-        world,
+        occupancy,
+        entities: entity_store,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        active_wave_links,
+        houses,
+        terrain,
+        overlays,
+        power_states,
         rules,
-        fog: Some(world.fog.fire_view(&world.house_alliances)),
+        fog: Some(fog.fire_view(alliances)),
         firer: victim,
         obj: victim_type,
         target: Some(TargetKind::Entity(source_id)),
         weapon_index: combat_targeting::retaliation_weapon_index(
-            &world.substrate.entities,
-            &world.interner,
-            &world.house_alliances,
-            world.resolved_terrain.as_ref(),
-            world.session.binary_frame(),
+            entity_store,
+            interner,
+            alliances,
+            terrain,
+            session.binary_frame(),
             rules,
             victim,
             victim_type,
@@ -1035,23 +1085,23 @@ pub(super) fn retaliation_reaches(
         ),
     }
     .in_range();
-    let human = owner_is_human(&world.session, &world.houses, victim.owner());
+    let human = owner_is_human(session, houses, victim.owner());
     if in_range || !human {
         return true;
     }
     let (Some(from), Some(to)) = (
         object_get_coords(
-            &world.substrate.entities,
-            &world.substrate.voxel_anims,
-            &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
+            entity_store,
+            voxel_anims,
+            terrain_objects,
+            terrain,
             victim_id,
         ),
         object_get_coords(
-            &world.substrate.entities,
-            &world.substrate.voxel_anims,
-            &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
+            entity_store,
+            voxel_anims,
+            terrain_objects,
+            terrain,
             source_id,
         ),
     ) else {

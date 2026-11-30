@@ -42,6 +42,7 @@ use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_object_admission::admit_wave;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
+use crate::sim::world::techno_ai::wave_update_context;
 
 impl Simulation {
     /// The live CellClass level of a cell in the terrain the simulation owns,
@@ -477,7 +478,7 @@ impl Simulation {
             // but FireAt stores the returned dead pointer. The stable id only
             // represents that same-frame deferred cleanup window.
             self.waves.spawn(stable_id, wave);
-            self.active_wave_links.insert(attacker_id, stable_id);
+            self.active_wave_links.link(attacker_id, stable_id);
             let retired = self.retire_non_entity_object(stable_id, UninitContext::new(rules));
             debug_assert!(retired);
             return;
@@ -488,7 +489,24 @@ impl Simulation {
         next_native_runtime_id(&mut self.native_unique_ids);
         // Constructor75E950 runs an immediate Update_Wave762AF0, including
         // current target+58 and GetFLH(0), before the first Logic AI visit.
-        let context = self.wave_update_context(&wave, rules);
+        let context = wave_update_context(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &self.active_wave_links,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.power_states,
+            &wave,
+            rules,
+        );
         let terminal = wave.initialize(context, self.resolved_terrain.as_ref());
         admit_wave(
             &mut self.substrate,
@@ -500,7 +518,7 @@ impl Simulation {
             stable_id,
             wave,
         );
-        self.active_wave_links.insert(attacker_id, stable_id);
+        self.active_wave_links.link(attacker_id, stable_id);
         if terminal {
             let retired = self.retire_non_entity_object(stable_id, UninitContext::new(rules));
             debug_assert!(retired);

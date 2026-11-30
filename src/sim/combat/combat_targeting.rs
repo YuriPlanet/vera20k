@@ -45,8 +45,16 @@ use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{
     MaskedX87Chop53 as X87Chop53, MaskedX87Ordering as X87Ordering, MaskedX87Value,
@@ -267,14 +275,27 @@ pub(crate) fn retaliation_weapon_index(
 /// turns on `source`. Every gate is a pure read (no RNG), taken in native
 /// order.
 pub(crate) fn should_retaliate(
-    world: &crate::sim::world::Simulation,
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entity_store: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    string_interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     rules: &RuleSet,
     victim_id: u64,
     source_id: u64,
 ) -> bool {
     use crate::rules::object_type::Ability;
-    let entities = &world.substrate.entities;
-    let interner = &world.interner;
+    let entities = entity_store;
+    let interner = string_interner;
     let (Some(victim), Some(source)) = (entities.get(victim_id), entities.get(source_id)) else {
         return false;
     };
@@ -293,9 +314,8 @@ pub(crate) fn should_retaliate(
     ) else {
         return false;
     };
-    let house = world.houses.get(&victim.owner());
-    let human =
-        house.is_some_and(|house| house.is_controlled_by_human(world.session.rule_policy()));
+    let house = houses.get(&victim.owner());
+    let human = house.is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
     // `0x007087DD` CanRetaliate; `0x007087EB` a slave (SlaveOwner `+0x2DC`);
     // `0x007087F9` a slaver (SlaveManager `+0x2D8`). A slave freed by its
     // master's death (`0x006B0B73`) retaliates again.
@@ -317,12 +337,8 @@ pub(crate) fn should_retaliate(
     // `0x0070882F` a full CaptureManager (being controlled is no gate);
     // `0x0070883C` a SpawnManager; `0x0070884A` a human's object that already
     // has a Target; `0x00708867` the mission's `Retaliate=`.
-    if capture_manager_is_full(
-        &world.substrate.entities,
-        &world.interner,
-        victim.stable_id(),
-        rules,
-    ) || victim.spawn_manager.is_some()
+    if capture_manager_is_full(entity_store, string_interner, victim.stable_id(), rules)
+        || victim.spawn_manager.is_some()
         || ((human || rules.npatch_fixes()) && victim.attack_target.target().is_some())
         || crate::sim::mission::control::current_control(rules, &victim.mission)
             .is_some_and(|entry| !entry.retaliate)
@@ -331,29 +347,28 @@ pub(crate) fn should_retaliate(
     }
     // `0x00708880`: the owner's one-way alliance with the source's house;
     // `0x00708899`: the source is disguised to the owner (vt+0xC8).
-    let allied = is_ally_by_object(
-        Some(&world.house_alliances),
-        interner,
-        victim.owner(),
-        source.owner(),
-    );
-    if allied
-        || source.is_disguised_to(
-            victim.owner(),
-            Some(&world.fog),
-            Some(&world.house_alliances),
-            interner,
-        )
-    {
+    let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
+    if allied || source.is_disguised_to(victim.owner(), Some(fog), Some(alliances), interner) {
         return false;
     }
     // Every weapon read below goes through GetWeapon (vt+0x3F8), which for an
     // occupied building answers its firing occupant's weapon for every slot
     // (`BuildingClass::GetWeapon @ 0x004526F0`).
     let mut subject = super::fire_error_world::FireSubject {
-        world,
+        occupancy,
+        entities: entity_store,
+        voxel_anims,
+        interner: string_interner,
+        terrain_objects,
+        session,
+        alliances,
+        active_wave_links,
+        houses,
+        terrain,
+        overlays,
+        power_states,
         rules,
-        fog: Some(world.fog.fire_view(&world.house_alliances)),
+        fog: Some(fog.fire_view(alliances)),
         firer: victim,
         obj: victim_type,
         target: Some(TargetKind::Entity(source_id)),
@@ -363,24 +378,18 @@ pub(crate) fn should_retaliate(
     // `0x007088BC` Is_Armed (`BuildingClass::Is_Armed @ 0x00458DB0` answers
     // true for an occupied building).
     if subject.weapon_damage_value() <= 0
-        || !super::combat_weapon::is_armed(
-            victim,
-            victim_type,
-            &world.substrate.entities,
-            rules,
-            interner,
-        )
+        || !super::combat_weapon::is_armed(victim, victim_type, entity_store, rules, interner)
     {
         return false;
     }
     // `0x007088CA..0x007088FF`: SelectWeapon(source), then GetFireError
     // without the range test (vt+0x3BC); Illegal or Cant refuses.
     subject.weapon_index = retaliation_weapon_index(
-        &world.substrate.entities,
-        &world.interner,
-        &world.house_alliances,
-        world.resolved_terrain.as_ref(),
-        world.session.binary_frame(),
+        entity_store,
+        string_interner,
+        alliances,
+        terrain,
+        session.binary_frame(),
         rules,
         victim,
         victim_type,
@@ -431,8 +440,7 @@ pub(crate) fn should_retaliate(
     }
     // `0x00708A2C..0x00708A54`: a member of a `Suicide=` team.
     if victim.category() != EntityCategory::Structure
-        && world
-            .team_script_vm
+        && teams
             .member_team_type(victim_id)
             .is_some_and(|team_type| team_type.suicide)
     {
@@ -441,8 +449,7 @@ pub(crate) fn should_retaliate(
     // `0x00708A5A..0x00708AA8`: a computer house keeps a current object
     // target (the `+0x14` Object flag, `0x00708A73`) whose raw float10 threat
     // score is strictly greater.
-    let victim_enemy = world
-        .houses
+    let victim_enemy = houses
         .get(&victim.owner())
         .and_then(|house| house.enemy_house());
     if !human
@@ -454,10 +461,10 @@ pub(crate) fn should_retaliate(
                 current_id,
                 rules,
                 interner,
-                world.resolved_terrain.as_ref(),
-                Some(&world.house_alliances),
+                terrain,
+                Some(alliances),
                 victim_enemy,
-                world.session.binary_frame() as i32,
+                session.binary_frame() as i32,
             ),
             calculate_ai_threat_score(
                 entities,
@@ -465,10 +472,10 @@ pub(crate) fn should_retaliate(
                 source_id,
                 rules,
                 interner,
-                world.resolved_terrain.as_ref(),
-                Some(&world.house_alliances),
+                terrain,
+                Some(alliances),
                 victim_enemy,
-                world.session.binary_frame() as i32,
+                session.binary_frame() as i32,
             ),
         )
         && retaliation_score_refuses(current_score, source_score)

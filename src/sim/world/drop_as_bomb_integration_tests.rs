@@ -71,7 +71,20 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
             e.position.ry(),
             e.lifecycle.in_limbo()
         )),
-        crate::sim::passenger::can_enter_transport(sim, rules, passenger, carrier)
+        crate::sim::passenger::can_enter_transport(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            rules,
+            passenger,
+            carrier
+        )
     );
     let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..240 {

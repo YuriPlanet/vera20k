@@ -518,7 +518,24 @@ pub fn cameo_draw_state(
     obj: &ObjectType,
 ) -> CameoDrawState {
     CameoDrawState {
-        enabled: find_factory(sim, rules, owner, obj, true, true, true).is_some()
+        enabled: find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner,
+            obj,
+            true,
+            true,
+            true,
+        )
+        .is_some()
             && !draw_at_build_limit(
                 &sim.substrate.entities,
                 &sim.interner,

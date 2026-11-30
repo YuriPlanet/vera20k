@@ -11,6 +11,7 @@ use super::{ModuleSource, PreparedExtModules};
 use crate::headless_scenario::HeadlessScenario;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::ext_modules::disable_ext_module;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::terrain_cell_level;
 
@@ -192,10 +193,14 @@ fn an_e1_tag_trigger_runs_its_stock_action_and_delivers_a_filtered_hit() {
     assert_eq!(record.len(), EventRecord::SIZE);
 
     // A stopped module takes only the trigger's module action along.
-    scene
-        .runtime
-        .simulation
-        .disable_ext_module(0, Export::Frame, Fault::Budget);
+    disable_ext_module(
+        &mut scene.runtime.simulation.trigger_effects,
+        &mut scene.runtime.simulation.trigger_runtime,
+        &mut scene.runtime.simulation.ext_modules,
+        0,
+        Export::Frame,
+        Fault::Budget,
+    );
     let triggers = scene.sim().trigger_runtime.module_triggers();
     let actions = &triggers
         .get(trigger)

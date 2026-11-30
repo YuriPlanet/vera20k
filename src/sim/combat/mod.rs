@@ -277,6 +277,7 @@ use super::game_entity::GameEntity;
 use super::occupancy::OccupancyGrid;
 pub(crate) use projectile_delivery::ares_inviso_obstacle;
 pub(crate) use projectile_delivery::ares_shrapnel_flak_placement;
+pub(crate) use techno_death::building_death_announcement;
 
 /// One Unit's post-Foot Facing slot output for this tick — the write half of
 /// `UnitClass::Facing_Update @ 0x00736990` plus the `Fire_At_Target @

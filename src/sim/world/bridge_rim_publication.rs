@@ -25,7 +25,7 @@ pub(super) fn update(publication: &mut LivePublication<'_>, input: RimCoord, fam
             RimBounds::Diamond { width, height }
         }
         Family::Low => RimBounds::Rect(NativeStartBounds::from_session(
-            publication.sim,
+            publication.sim.session(),
             publication.terrain(),
         )),
     };

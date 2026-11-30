@@ -98,9 +98,11 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::ext_modules::held::ext_module_image;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::world::engage_check;
 use crate::sim::world::entity_display_layer;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::object_seen_by;
+use crate::sim::world::target_check;
 
 /// `Relation` values (appendix 8.3, enum 9).
 const RELATION_SELF: i64 = 0;
@@ -343,7 +345,24 @@ impl Reader<'_> {
             "TargetInRange" | "CanFireAtTarget" => match entity.attack_target.target() {
                 None => 0,
                 Some(target) => {
-                    let (in_range, can_fire) = self.sim.target_check(self.rules, id, target);
+                    let (in_range, can_fire) = target_check(
+                        &self.sim.substrate.occupancy,
+                        &self.sim.substrate.entities,
+                        &self.sim.substrate.voxel_anims,
+                        &self.sim.interner,
+                        &self.sim.terrain_objects,
+                        &self.sim.session,
+                        &self.sim.fog,
+                        &self.sim.house_alliances,
+                        &self.sim.active_wave_links,
+                        &self.sim.houses,
+                        self.sim.resolved_terrain.as_ref(),
+                        self.sim.overlay_grid.as_ref(),
+                        &self.sim.power_states,
+                        self.rules,
+                        id,
+                        target,
+                    );
                     i64::from(if name == "TargetInRange" {
                         in_range
                     } else {
@@ -552,7 +571,24 @@ impl Reader<'_> {
         if self.sim.entities().get(shooter).is_none() {
             return (0, Status::Gone);
         }
-        let (error, no_damage, in_range) = self.sim.engage_check(self.rules, shooter, target);
+        let (error, no_damage, in_range) = engage_check(
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &self.sim.active_wave_links,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            &self.sim.power_states,
+            self.rules,
+            shooter,
+            target,
+        );
         let value = match error {
             FireError::Illegal | FireError::Cant => ENGAGE_ILLEGAL,
             _ if no_damage => ENGAGE_NO_DAMAGE,

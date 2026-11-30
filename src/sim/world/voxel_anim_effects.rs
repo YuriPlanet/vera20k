@@ -78,17 +78,6 @@ pub fn voxel_type_damage(
     voxel_type_damage.get(type_id, rules.voxel_anim_type(type_id).damage)
 }
 
-impl Simulation {
-    pub(crate) fn write_voxel_type_damage(
-        &mut self,
-        type_id: VoxelAnimTypeId,
-        value: i32,
-        rules: &RuleSet,
-    ) {
-        write_voxel_type_damage(&mut self.voxel_type_damage, type_id, value, rules)
-    }
-}
-
 pub(crate) fn write_voxel_type_damage(
     voxel_type_damage: &mut VoxelTypeDamage,
     type_id: VoxelAnimTypeId,

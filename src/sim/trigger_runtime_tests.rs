@@ -3050,7 +3050,8 @@ fn line_arrival_rereads_later_cell_attachments_after_real_tag_cleanup() {
          [CellTags]\n2003=TAG\n3003=TAG\n",
     );
     let mut terrain = sim.resolved_terrain.take().unwrap();
-    let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(&sim, &terrain);
+    let bounds =
+        crate::sim::scenario_bootstrap::NativeStartBounds::from_session(sim.session(), &terrain);
     sim.trigger_runtime.initialize_cell_trigger_lines(
         bounds,
         &mut terrain,
@@ -3240,7 +3241,18 @@ fn create_building_type10_reaches_placement_and_house_publication() {
         .register(HouseState::new(owner, 0, Some(owner), false, 0, 10));
     sim.session.install_waypoints(&waypoint_map(139, (10, 10)));
     assert!(crate::sim::build_site::can_place_building_at(
-        &sim,
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
         &rules,
         Some(&overlays),
         rules.object("GTGCAN").unwrap(),

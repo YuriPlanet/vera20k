@@ -8,6 +8,7 @@ use crate::sim::world::command_schedule::queue_command;
 use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::techno_ai::selected_weapon_fire_error;
 use crate::sim::world::voxel_anim_effects::voxel_type_damage;
 
 fn scene() -> Option<(Simulation, RuleSet)> {
@@ -134,7 +135,25 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
     assert!(
         fired,
         "MTNK must fire; error={:?}, target={:?}, turret={:?}, latch={:?}",
-        sim.selected_weapon_fire_error(&rules, tank, TargetKind::Cell(12, 12), true,),
+        selected_weapon_fire_error(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            tank,
+            TargetKind::Cell(12, 12),
+            true,
+        ),
         sim.entities().get(tank).unwrap().attack_target.target(),
         sim.entities().get(tank).unwrap().barrel_facing,
         sim.entities().get(tank).unwrap().turret_rotation_latch,

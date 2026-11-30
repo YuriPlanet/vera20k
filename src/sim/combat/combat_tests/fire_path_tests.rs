@@ -927,7 +927,18 @@ fn an_illegal_shot_is_still_in_range() {
     let target = TargetKind::Entity(2);
     let tank = sim.substrate.entities.get(1).unwrap();
     let code = crate::sim::combat::fire_error_world::FireSubject {
-        world: &sim,
+        occupancy: &sim.substrate.occupancy,
+        entities: &sim.substrate.entities,
+        voxel_anims: &sim.substrate.voxel_anims,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        alliances: &sim.house_alliances,
+        active_wave_links: &sim.active_wave_links,
+        houses: &sim.houses,
+        terrain: sim.resolved_terrain.as_ref(),
+        overlays: sim.overlay_grid.as_ref(),
+        power_states: &sim.power_states,
         rules: &rules,
         fog: None,
         firer: tank,

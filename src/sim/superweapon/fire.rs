@@ -41,7 +41,9 @@ use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::superweapon::two_stage::next_paid_super_weapon_selection;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -206,7 +208,16 @@ impl Simulation {
         }
         if ares
             && sw.kind == SuperWeaponKind::UnitDelivery
-            && !super::unit_delivery::admits(self, rules, owner, sw, cell)
+            && !super::unit_delivery::admits(
+                self.playfield_bounds(),
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                rules,
+                owner,
+                sw,
+                cell,
+            )
         {
             return false;
         }
@@ -346,14 +357,22 @@ impl Simulation {
                     sw,
                     cell,
                 )
-            }) || !click_fire_admission(self, owner, sw_type_id, sw, ares)
-                || !super::money::admit(
-                    &mut self.sound_events,
-                    &self.houses,
-                    owner,
-                    payment.0,
-                    payment.1,
-                ))
+            }) || !click_fire_admission(
+                &mut self.sound_events,
+                &mut self.super_weapons,
+                &self.lightning_storm,
+                &self.psychic_dominator,
+                owner,
+                sw_type_id,
+                sw,
+                ares,
+            ) || !super::money::admit(
+                &mut self.sound_events,
+                &self.houses,
+                owner,
+                payment.0,
+                payment.1,
+            ))
         {
             return false;
         }
@@ -557,7 +576,18 @@ fn click_fire(
     }
     // Paid launches passed this same owner before the outer transaction writes.
     let needs_native_admission = !ares || sw.money_amount == 0;
-    if needs_native_admission && !click_fire_admission(sim, owner, sw_type_id, sw, ares) {
+    if needs_native_admission
+        && !click_fire_admission(
+            &mut sim.sound_events,
+            &mut sim.super_weapons,
+            &sim.lightning_storm,
+            &sim.psychic_dominator,
+            owner,
+            sw_type_id,
+            sw,
+            ares,
+        )
+    {
         return false;
     }
     if ares
@@ -659,7 +689,10 @@ fn click_fire(
 /// Pure admission apart from existing type-specific refusal feedback. Reused
 /// before paid paired-Super writes; successful checks neither charge nor pay.
 fn click_fire_admission(
-    sim: &mut Simulation,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    super_weapons: &mut SuperWeapons,
+    lightning_storm: &crate::sim::superweapon::lightning_storm::LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
     owner: InternedId,
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
@@ -668,7 +701,7 @@ fn click_fire_admission(
     if sw.use_charge_drain {
         return false;
     }
-    let Some(instance) = super_instance(&mut sim.super_weapons, owner, sw_type_id) else {
+    let Some(instance) = super_instance(&mut *super_weapons, owner, sw_type_id) else {
         return false;
     };
     if !instance.click_fire_admits() && !sw.post_click {
@@ -676,29 +709,32 @@ fn click_fire_admission(
     }
     // Installed Ares asks the handler's AbortFire (10072AB0) instead.
     if ares && sw.kind == SuperWeaponKind::LightningStorm {
-        return !super::lightning_storm::ares_abort_fire(sim, owner, sw_type_id);
+        return !super::lightning_storm::ares_abort_fire(
+            sounds,
+            lightning_storm,
+            owner,
+            sw_type_id,
+        );
     }
     if sw.kind == SuperWeaponKind::LightningStorm
-        && super::lightning_storm::has_deferment(&sim.lightning_storm)
+        && super::lightning_storm::has_deferment(lightning_storm)
     {
-        sim.sound_events
-            .emit(SimSoundEvent::LightningStormRefused { owner });
+        sounds.emit(SimSoundEvent::LightningStormRefused { owner });
         return false;
     }
     // Installed Ares asks the handler's AbortFire (10070780) instead.
     if ares && sw.kind == SuperWeaponKind::PsychicDominator {
         return !super::psychic_dominator::ares_abort_fire(
-            &mut sim.sound_events,
-            &sim.psychic_dominator,
+            &mut *sounds,
+            psychic_dominator,
             owner,
             sw_type_id,
         );
     }
     if sw.kind == SuperWeaponKind::PsychicDominator
-        && super::psychic_dominator::active(&sim.psychic_dominator)
+        && super::psychic_dominator::active(psychic_dominator)
     {
-        sim.sound_events
-            .emit(SimSoundEvent::PsychicDominatorRefused { owner });
+        sounds.emit(SimSoundEvent::PsychicDominatorRefused { owner });
         return false;
     }
     true
@@ -794,9 +830,27 @@ fn launch(
                 );
                 true
             }
-            SuperWeaponKind::LightningStorm => {
-                super::lightning_storm::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
-            }
+            SuperWeaponKind::LightningStorm => super::lightning_storm::ares_launch(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.interner,
+                &mut sim.session,
+                &mut sim.scenario_rng,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.power_states,
+                &sim.super_weapons,
+                &mut sim.lightning_storm,
+                &sim.psychic_dominator,
+                rules,
+                owner,
+                sw_type_id,
+                sw,
+                (rx, ry),
+            ),
             SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop => {
                 super::paradrop::ares_launch(
                     sim,
@@ -1053,7 +1107,15 @@ fn launch(
         // VERA's Tiberian Sun type: Firestorm 2.0 SuperClass::Place case 3
         // (0x60BE21), in every game, Ares or not.
         SuperWeaponKind::IonCannon => {
-            super::ion_cannon::launch(sim, owner, sw_type_id, (rx, ry));
+            super::ion_cannon::launch(
+                &mut sim.sound_events,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                &mut sim.ion_blasts,
+                owner,
+                sw_type_id,
+                (rx, ry),
+            );
         }
         SuperWeaponKind::GenericWarhead => {
             let activated = super::generic_warhead::launch(

@@ -895,7 +895,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                 .unwrap()
                 .require_playfield_membership = require_playfield_membership;
             for &owner in active_wave_owners {
-                world.link_active_wave_for_test(owner, 0);
+                world.active_wave_links.link(owner, 0);
             }
             if let Some(radiation) = radiation.as_deref() {
                 *world.radiation = radiation.clone();

@@ -1482,7 +1482,9 @@ impl Simulation {
                 effects.extend(Vec::from(self.session.pause_scenario(value.unwrap_or(0))));
                 // ScenarioPause684060 pauses elapsed time and Vox inline,
                 // before a following result action or House's Vox poll.
-                frame_effects.consume_prefix_effects(effects);
+                if let Some(mut consumed) = frame_effects.prefix_effects_consumer() {
+                    effects.retain(|effect| !consumed(effect));
+                }
             }
             87 => {
                 // Steam gamemd, Execute6DDBD5..6DDBF3.

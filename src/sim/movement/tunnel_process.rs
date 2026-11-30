@@ -57,6 +57,7 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::map_size_diamond;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::world_orders::house_is_human_player;
 
 /// The AnimClass constructor's draw flags the dig anim passes (`0x600`).
@@ -693,19 +694,34 @@ impl Simulation {
             z: TUNNEL_DEPTH_Z,
         };
         let cell = (location.x / 256, location.y / 256);
-        let blocked = self
-            .mover_can_enter(
-                id,
-                (cell.0 as i16, cell.1 as i16),
-                crate::sim::movement::infantry_entry::InfantryEntryArgs {
-                    direction: -1,
-                    height: -1,
-                    previous_cell: None,
-                },
-                crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-                rules,
-            )
-            .is_ok_and(|code| code != 0);
+        let blocked = mover_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            (cell.0 as i16, cell.1 as i16),
+            crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                direction: -1,
+                height: -1,
+                previous_cell: None,
+            },
+            crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
+            rules,
+        )
+        .is_ok_and(|code| code != 0);
         let in_playfield = crate::sim::cell_rect::cell_is_in_playfield_leptons(
             (location.x, location.y, location.z),
             self.playfield_bounds(),

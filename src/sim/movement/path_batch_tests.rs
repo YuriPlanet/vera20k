@@ -8,6 +8,8 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::movement::FacingClass;
 use crate::sim::movement::foot_path::astar_code2_chain;
 use crate::sim::movement::foot_path::find_path_redirect;
+use crate::sim::movement::foot_path::find_path_target_answer;
+use crate::sim::movement::foot_path::foot_core_search;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::FrameEffects;
@@ -525,10 +527,31 @@ fn a_redirected_request_is_left_to_find_path() {
         code2_ladder_request(sim.playfield_bounds(), &sim.substrate.entities, tank, 1)
             .unwrap()
             .destination;
-    let answer = sim
-        .find_path_target_answer(tank, destination, &rules)
-        .unwrap()
-        .expect("the precheck admits the search");
+    let answer = find_path_target_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        tank,
+        destination,
+        &rules,
+    )
+    .unwrap()
+    .expect("the precheck admits the search");
     assert!(
         find_path_redirect(
             sim.playfield_bounds(),
@@ -592,9 +615,30 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     terrain.test_set_native_allocated_cells(&allocated);
     let request =
         code2_ladder_request(sim.playfield_bounds(), &sim.substrate.entities, tank, 1).unwrap();
-    let answer = sim
-        .find_path_target_answer(tank, request.destination, &rules)
-        .unwrap();
+    let answer = find_path_target_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        tank,
+        request.destination,
+        &rules,
+    )
+    .unwrap();
     assert_eq!(answer, Some(7), "the hut on the destination answers code 7");
     let cell = |coord: DriveCoord| (coord.x / 256, coord.y / 256);
     fresh_oracle_seam::install_nearby_only(vec![None, None]);
@@ -670,8 +714,36 @@ fn batched_answers_do_not_depend_on_the_threads() {
     let ready = &sim.path_batch.as_ref().unwrap().ready;
     let mut routes = 0;
     for &(id, request) in &movers {
-        let alone =
-            dummy.detached(|| sim.batched_search(id, request, &rules, &grid, counts, None, None));
+        let alone = dummy.detached(|| {
+            batched_search(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                id,
+                request,
+                &rules,
+                &grid,
+                counts,
+                None,
+                None,
+            )
+        });
         routes += usize::from(alone.as_ref().is_some_and(|answer| answer.found.is_ok()));
         assert_eq!(ready[&id].answer, alone, "mover {id}");
     }
@@ -1531,7 +1603,34 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                 .map(|&id| {
                     let before = search_steps();
                     let answer = dummy.detached(|| {
-                        sim.batched_search(id, repath, &rules, &grid, counts, None, None)
+                        batched_search(
+                            sim.playfield_bounds(),
+                            sim.playfield_size_height(),
+                            sim.object_placement_scope_depth(),
+                            &sim.substrate.occupancy,
+                            &sim.substrate.raw_cell_occupation,
+                            &sim.substrate.entities,
+                            &sim.interner,
+                            &sim.terrain_objects,
+                            &sim.session,
+                            &sim.debug_tools,
+                            &sim.fog,
+                            &sim.house_alliances,
+                            &sim.team_script_vm,
+                            &sim.houses,
+                            sim.zone_grid.as_ref(),
+                            sim.path_grid.as_deref(),
+                            sim.resolved_terrain.as_ref(),
+                            sim.overlay_grid.as_ref(),
+                            &sim.ares_firestorm,
+                            id,
+                            repath,
+                            &rules,
+                            &grid,
+                            counts,
+                            None,
+                            None,
+                        )
                     });
                     (answer, search_steps() - before)
                 })
@@ -1624,7 +1723,34 @@ fn a_repath_past_the_budget_stops_or_does_not_start() {
             let search = |id, keep_searching: Option<&dyn Fn(u32) -> bool>| {
                 let before = search_steps();
                 let answer = dummy.detached(|| {
-                    sim.batched_search(id, URGENT, &rules, &grid, counts, None, keep_searching)
+                    batched_search(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.zone_grid.as_ref(),
+                        sim.path_grid.as_deref(),
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        &sim.ares_firestorm,
+                        id,
+                        URGENT,
+                        &rules,
+                        &grid,
+                        counts,
+                        None,
+                        keep_searching,
+                    )
                 });
                 (answer, search_steps() - before)
             };
@@ -2092,7 +2218,24 @@ fn a_mover_allowed_to_leave_the_map_searches_across_zones() {
     let grid = path_grid_snapshot(&sim.path_grid).expect("grid");
     let counts = BlockerNeighborCounts::new(9, 9);
     let search = |sim: &Simulation| {
-        sim.foot_core_search(
+        foot_core_search(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             &request,
             goal,
             &rules,
