@@ -615,11 +615,11 @@ pub(crate) fn place_production_with_overlays<'k>(
         .reason
         .is_some()
         {
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(sim, rules, owner_id, yard);
             return Err(CommandRefusal::CannotPlace);
         }
         let Some(registry) = overlay_registry else {
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(sim, rules, owner_id, yard);
             return Err(CommandRefusal::CannotPlace);
         };
         //4FB1F7..4FB22E forms centered XY and literal Z0 for +D8. The
@@ -640,7 +640,7 @@ pub(crate) fn place_production_with_overlays<'k>(
             )
             .is_none()
         {
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(sim, rules, owner_id, yard);
             return Err(CommandRefusal::CannotPlace);
         }
         wall_placement::autofill_walls(sim, rules, registry, obj, (rx, ry), owner_id, effects);
@@ -690,7 +690,7 @@ pub(crate) fn place_production_with_overlays<'k>(
         .reason
         .is_some()
         {
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(sim, rules, owner_id, yard);
             return Err(CommandRefusal::CannotPlace);
         }
         let Some(new_sid) = sim.reveal_constructed_object_at_height(
@@ -705,7 +705,7 @@ pub(crate) fn place_production_with_overlays<'k>(
         ) else {
             // The failed placement reaches the same4FB4A6 FirstContact teardown;
             // its retained limbo object remains in the house factory for retry.
-            failed_building_unlimbo(sim, rules, owner_id, yard, effects);
+            failed_building_unlimbo(sim, rules, owner_id, yard);
             return Err(CommandRefusal::CannotPlace);
         };
         // Log screen position for debugging placement alignment.
@@ -808,23 +808,24 @@ pub(crate) fn place_production_with_overlays<'k>(
 /// factory/product/builder guards never enter it. The local-client half of
 /// retry and EVA is consumed by existing app output owners.
 /// Source: tools/sidebar_oracle/cameo_order.md, ready-building histories.
-fn failed_building_unlimbo(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    owner: InternedId,
-    yard: u64,
-    effects: &mut FrameEffects<'_>,
-) {
+fn failed_building_unlimbo(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, yard: u64) {
     sim.sound_events
         .emit(crate::sim::world::SimSoundEvent::CannotDeployHere { owner });
     sim.lifecycle_outputs
         .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRetry { owner });
-    crate::sim::radio::transmit_to_contact(
-        sim,
+    crate::sim::radio::transmit_object_message_to_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         yard,
         crate::sim::radio::RadioMessage::Break,
         rules,
-        effects,
     );
 }
 

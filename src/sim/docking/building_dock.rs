@@ -1105,27 +1105,28 @@ fn depot_rally_cell(
 /// BREAK the unit↔depot link over the bus (both slots cleared). No-op when the
 /// unit holds no contact with the depot. This is the refusal BREAK of
 /// `FootClass::TryEnterTransport` (`0x0070D7E0`, `0x0070D85E..0x0070D889`).
-fn break_depot_contact(
-    sim: &mut Simulation,
-    unit_id: u64,
-    depot_id: u64,
-    rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
-) {
+fn break_depot_contact(sim: &mut Simulation, unit_id: u64, depot_id: u64, rules: &RuleSet) {
     let linked = sim
         .substrate
         .entities
         .get(unit_id)
         .is_some_and(|unit| unit.seldom.radio_contacts.contains(depot_id));
     if linked {
-        let _ = radio::transmit(
-            sim,
+        let _ = crate::sim::radio::transmit_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             unit_id,
             depot_id,
             RadioMessage::Break,
             RadioPayload::default(),
             rules,
-            frame_effects,
         );
     }
 }
@@ -1230,26 +1231,40 @@ pub(crate) fn try_pending_entry(
     //70D846 passes the actual Techno target, a depot or a mobile Unit,
     //tagged as the MEGAMISSION arm tags an Enter destination.
     let destination = crate::sim::components::NavTargetRef::object(depot);
-    if radio::transmit(
-        sim,
+    if crate::sim::radio::transmit_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         id,
         depot,
         RadioMessage::Hello,
         RadioPayload::default(),
         rules,
-        frame_effects,
     ) != RadioResponse::Roger
     {
         return;
     }
-    let reply = radio::transmit(
-        sim,
+    let reply = crate::sim::radio::transmit_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         id,
         depot,
         RadioMessage::CanEnter,
         RadioPayload::default(),
         rules,
-        frame_effects,
     );
     if reply == RadioResponse::Roger {
         // Foot70D83C calls Queue(Enter,1) before its class setter. Queued
@@ -1280,7 +1295,7 @@ pub(crate) fn try_pending_entry(
         if let Some(unit) = sim.substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
-        break_depot_contact(sim, id, depot, rules, frame_effects);
+        break_depot_contact(sim, id, depot, rules);
     }
 }
 
@@ -1644,7 +1659,20 @@ fn release_contact(
     {
         contact.pending_entry.clear();
     }
-    radio::transmit_to_contact(sim, depot, RadioMessage::Break, rules, frame_effects);
+    crate::sim::radio::transmit_object_message_to_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
+        depot,
+        RadioMessage::Break,
+        rules,
+    );
     if !(state1 && ai_archive.is_some())
         && let Some(contact) = sim.substrate.entities.get_mut(unit)
     {

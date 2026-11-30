@@ -256,21 +256,24 @@ pub(crate) fn install_bunker_link(
 /// Clear BOTH sides of the link and send the radio BREAK. Returns the unit id
 /// that was installed (for callers that re-place it). Does NOT reveal/place/anim.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn break_bunker_link(
-    sim: &mut Simulation,
-    building_id: u64,
-    effects: &mut FrameEffects<'_>,
-) -> Option<u64> {
+pub(crate) fn break_bunker_link(sim: &mut Simulation, building_id: u64) -> Option<u64> {
     let unit_id = sim.substrate.entities.get(building_id)?.bunker.occupant()?;
     // BREAK over the bus (clears any bus-level radio contact both ways).
-    crate::sim::radio::transmit(
-        sim,
+    crate::sim::radio::transmit_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         building_id,
         unit_id,
         crate::sim::radio::RadioMessage::Break,
         crate::sim::radio::RadioPayload::default(),
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        effects,
     );
     if let Some(u) = sim.substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::None;
@@ -1382,8 +1385,7 @@ mod tests {
             &rules,
         );
 
-        let released =
-            break_bunker_link(&mut sim, 2, &mut crate::sim::world::FrameEffects::default());
+        let released = break_bunker_link(&mut sim, 2);
         assert_eq!(released, Some(1));
         assert_eq!(
             sim.substrate.entities.get(2).unwrap().bunker.occupant(),

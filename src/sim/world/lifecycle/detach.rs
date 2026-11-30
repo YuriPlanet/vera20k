@@ -128,14 +128,21 @@ impl Simulation {
                         .and_then(|entity| entity.seldom.radio_contacts.slot(slot))
                         .filter(|&contact| !allied_with(self, contact))
                     {
-                        crate::sim::radio::transmit(
-                            self,
+                        crate::sim::radio::transmit_object_message(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.house_alliances,
+                            &self.houses,
+                            &self.ares_tunnels,
+                            &self.terrain_objects,
+                            self.resolved_terrain.as_ref(),
+                            self.session.binary_frame(),
+                            &mut self.lifecycle_test_events,
                             stable_id,
                             contact,
                             crate::sim::radio::RadioMessage::Break,
                             crate::sim::radio::RadioPayload::default(),
                             context.rules(),
-                            context.effects(),
                         );
                     }
                 }
@@ -154,14 +161,21 @@ impl Simulation {
                     .and_then(|entity| entity.seldom.radio_contacts.slot(0))
                     .filter(|&contact| all || !allied_with(self, contact))
                 {
-                    crate::sim::radio::transmit(
-                        self,
+                    crate::sim::radio::transmit_object_message(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.house_alliances,
+                        &self.houses,
+                        &self.ares_tunnels,
+                        &self.terrain_objects,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        &mut self.lifecycle_test_events,
                         stable_id,
                         contact,
                         crate::sim::radio::RadioMessage::Break,
                         crate::sim::radio::RadioPayload::default(),
                         context.rules(),
-                        context.effects(),
                     );
                 }
             }

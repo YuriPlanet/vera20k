@@ -19,7 +19,7 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::mega_mission::foot_assign_target_command;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::radio::{self, RadioMessage};
+use crate::sim::radio::RadioMessage;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -68,7 +68,20 @@ impl Simulation {
                 .and_then(|contact| self.object_type(contact.type_ref(), rules))
                 .is_some_and(|object| object.dock_unload);
         if !tethered || break_tether {
-            radio::transmit_to_contact(self, id, RadioMessage::Break, rules, frame_effects);
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                id,
+                RadioMessage::Break,
+                rules,
+            );
         }
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             if break_tether {

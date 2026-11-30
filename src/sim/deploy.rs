@@ -157,12 +157,19 @@ pub(crate) fn issue_order(
     // actor's class setter takes a null destination (`0x004C77F8`, Building
     // `0x00455D50` / Unit `0x00741970`) and a null target (`0x004C7804`)
     // before Queue_Mission(Unload) (`0x004C7812`).
-    crate::sim::radio::transmit_to_contact(
-        sim,
+    crate::sim::radio::transmit_object_message_to_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         id,
         crate::sim::radio::RadioMessage::Break,
         rules,
-        effects,
     );
     // Queue's same-mission guard keeps the handler and timer on a repeated D.
     sim.assign_null_destination(id, rules, Some(rules.overlay_registry()), effects);

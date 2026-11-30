@@ -71,7 +71,7 @@ use crate::sim::aircraft::airfield::aircraft_nearest_friendly_airfield_cell;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::team_script_vm::team_has_entered_map;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
@@ -587,14 +587,21 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn hello(&mut self, dock: u64) -> bool {
-        radio::transmit(
-            self.sim,
+        crate::sim::radio::transmit_object_message(
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.house_alliances,
+            &self.sim.houses,
+            &self.sim.ares_tunnels,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.session.binary_frame(),
+            &mut self.sim.lifecycle_test_events,
             self.id,
             dock,
             RadioMessage::Hello,
             RadioPayload::default(),
             self.rules,
-            &mut self.frame_effects,
         ) == RadioResponse::Roger
     }
 

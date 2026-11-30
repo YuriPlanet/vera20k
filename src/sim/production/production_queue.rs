@@ -1137,24 +1137,38 @@ fn infantry_exit_tail(
     }
     // Shared radio owner supplies HELLO bookkeeping and the
     // literal9 receiver; neither is an invented contact write.
-    if crate::sim::radio::transmit(
-        sim,
+    if crate::sim::radio::transmit_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         producer_id,
         spawned,
         crate::sim::radio::RadioMessage::Hello,
         crate::sim::radio::RadioPayload::default(),
         rules,
-        effects,
     ) == crate::sim::radio::RadioResponse::Roger
     {
-        crate::sim::radio::transmit(
-            sim,
+        crate::sim::radio::transmit_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             producer_id,
             spawned,
             crate::sim::radio::RadioMessage::TetherBack,
             crate::sim::radio::RadioPayload::default(),
             rules,
-            effects,
         );
     }
 }

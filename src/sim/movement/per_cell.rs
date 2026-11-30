@@ -1348,12 +1348,19 @@ impl Simulation {
                     .get(id)
                     .is_some_and(|entity| entity.seldom.tether.partner().is_some())
             {
-                radio::transmit_to_contact(
-                    self,
+                crate::sim::radio::transmit_object_message_to_contact(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
                     id,
                     RadioMessage::RequestClearance,
                     rules,
-                    effects,
                 );
                 // 0x0051A812..0x0051A84A: a type with two or more
                 // VoiceComment sounds plays the second at the arrival's
@@ -1873,14 +1880,21 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        if radio::transmit(
-            self,
+        if crate::sim::radio::transmit_object_message(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
             id,
             carrier,
             RadioMessage::CanEnter,
             RadioPayload::default(),
             rules,
-            effects,
         ) == crate::sim::radio::RadioResponse::Roger
         {
             crate::sim::passenger::board_passenger(

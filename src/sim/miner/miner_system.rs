@@ -21,7 +21,7 @@ use crate::sim::miner::{CargoBale, Miner, MinerState};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -912,14 +912,21 @@ fn handle_return(
             bay,
             too_far,
         ) == Some(false)
-        && radio::transmit(
-            sim,
+        && crate::sim::radio::transmit_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             id,
             bay,
             RadioMessage::Hello,
             RadioPayload::default(),
             rules,
-            frame_effects,
         ) == RadioResponse::Roger
     {
         snap.state = MinerState::Dock;

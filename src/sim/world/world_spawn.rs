@@ -3234,12 +3234,19 @@ impl Simulation {
             {
                 crate::sim::movement::drive_do_turn(entity, u16::from(deploy_facing) << 8, now);
             }
-            crate::sim::radio::transmit_to_contact(
-                self,
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
                 stable_id,
                 crate::sim::radio::RadioMessage::Break,
                 rules,
-                frame_effects,
             );
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.raise();
@@ -3430,12 +3437,19 @@ impl Simulation {
             return false;
         }
         // 0x0073971F: OVER_OUT to radio contact 0.
-        crate::sim::radio::transmit_to_contact(
-            self,
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
             stable_id,
             crate::sim::radio::RadioMessage::Break,
             rules,
-            frame_effects,
         );
         // 0x0073972C..0x007397C0: every live Techno targeting the unit, in
         // TechnoClass::Array order, targets the building instead; a
