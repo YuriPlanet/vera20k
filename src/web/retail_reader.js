@@ -28,7 +28,7 @@ const TIMEOUT_MS = 5000;
 // The worker's source, inline so a page deploys no extra file. A string, not a
 // function's text, so a bundler that rewrites functions cannot break it.
 const WORKER = `
-const IDLE = ${IDLE}, READ = ${READ}, CLOSE = ${CLOSE}, DONE = ${DONE}, FAILED = ${FAILED}, CLOSED = ${CLOSED};
+const READ = ${READ}, CLOSE = ${CLOSE}, DONE = ${DONE}, FAILED = ${FAILED}, CLOSED = ${CLOSED};
 const describe = (error) => String(error?.name ?? 'Error') + ': ' + String(error?.message ?? error);
 // A file's handle from its path in the origin private file system.
 const open = async (path) => {
@@ -104,24 +104,33 @@ let reader = null;
 // Mounts run one after another: each closes the one before.
 let mounts = Promise.resolve();
 
-function closeReader() {
+// Ask the open reader's worker to close its files, and forget the reader.
+// Returns the reader whose worker is closing them; a reader that stopped
+// answering cannot close, so its worker is ended at once, which releases the
+// handles.
+function stopReader() {
   const current = reader;
   reader = null;
+  if (!current) return null;
+  if (current.broken || Atomics.load(current.state, 0) === READ) {
+    current.worker.terminate();
+    return null;
+  }
+  Atomics.store(current.state, 0, CLOSE);
+  Atomics.notify(current.state, 0);
+  return current;
+}
+
+function closeReader() {
+  const current = stopReader();
   if (!current) return Promise.resolve();
   return new Promise((resolve) => {
-    const finish = () => {
-      current.worker.terminate();
-      resolve();
-    };
-    // A reader that stopped answering cannot close; ending its worker
-    // releases the handles.
-    if (current.broken || Atomics.load(current.state, 0) === READ) return finish();
-    Atomics.store(current.state, 0, CLOSE);
-    Atomics.notify(current.state, 0);
     const started = performance.now();
     const poll = () => {
-      if (Atomics.load(current.state, 0) === CLOSED || performance.now() - started > TIMEOUT_MS) finish();
-      else setTimeout(poll, 5);
+      if (Atomics.load(current.state, 0) === CLOSED || performance.now() - started > TIMEOUT_MS) {
+        current.worker.terminate();
+        resolve();
+      } else setTimeout(poll, 5);
     };
     poll();
   });
@@ -230,15 +239,4 @@ export function veraReadRetail(id, at, into) {
 
 // The page is going: release the files for another page. Nothing waits here;
 // the worker closes them as soon as it reads the request.
-if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => {
-    const current = reader;
-    reader = null;
-    if (!current || current.broken || Atomics.load(current.state, 0) === READ) {
-      current?.worker.terminate();
-      return;
-    }
-    Atomics.store(current.state, 0, CLOSE);
-    Atomics.notify(current.state, 0);
-  });
-}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => stopReader());
