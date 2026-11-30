@@ -1929,10 +1929,11 @@ fn admit_row(
     if row.watch {
         let watch = lobby.matches.get(row.record);
         let watchable = watch.is_some_and(|watch| watch.watchable);
-        // VERA: Join on a match the player may not watch waits for its room
-        // instead, where the lobby names it ([`wait_for_room`]).
-        let waitable = watch.is_some_and(service::WolMatch::waitable);
         let visiting = lobby.visit.is_some();
+        // VERA: Join on a match the player may not watch waits for its room
+        // instead, where the lobby names it ([`wait_for_room`]); a visitor
+        // has a room of their own.
+        let waitable = !visiting && watch.is_some_and(service::WolMatch::waitable);
         if !watchable && !waitable && show {
             let text = crate::i18n::tr(RUNNING_NOT_WATCHABLE);
             message_line(frontend, match_state, process_assets, renderer, text);
@@ -2556,19 +2557,18 @@ fn wait_for_room(
 }
 
 /// VERA: the game list shows the room this player waits for open again.
-/// While the lobby is idle, the wait ends and the room is joined as Join on
-/// its row would; a refused admission says why.
+/// While the custom lobby's page takes input, as Join needs, the wait ends
+/// and the room is joined as Join on its row would; a refusal names the
+/// room, then says why.
 fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
-    let page_open = super::page::page_dialog(state.frontend.wol.as_ref()).is_some();
+    let takes_input = input::takes_input(&state.frontend);
     let lobby = lobby_mut(state.frontend.wol.as_mut())?;
     let channel = lobby.next_room.as_ref()?.listed(&lobby.games)?.clone();
-    let idle = lobby.runner == Runner::Lobby
+    if !(takes_input
+        && lobby.runner == Runner::Lobby
         && matches!(lobby.step, Step::Ready)
-        && lobby.interactive()
-        && lobby.ui.popup.is_none()
-        && lobby.visit.is_none()
-        && !page_open;
-    if !idle {
+        && lobby.visit.is_none())
+    {
         return None;
     }
     lobby.next_room = None;
@@ -2576,6 +2576,14 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
     let observer = state.frontend.multiplayer_shell_runtime.lan_observer();
     let context = admission_context(state.frontend.wol.as_ref(), &state.process_assets);
     if let Err(key) = admit(&channel, observer, context) {
+        let text = crate::i18n::tr_fill("VERA:NextRoomRefused", &[("room", &channel.name)]);
+        message_line(
+            &mut state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &state.renderer,
+            text,
+        );
         if let Some(key) = key {
             admission_refused(
                 &mut state.frontend,

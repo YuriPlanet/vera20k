@@ -315,11 +315,14 @@ Join on such a match waits for its room, so that a new game can start soon after
 the row is tagged Queued, the chat says so, and the player stays in the lobby. When the
 match ends and its room opens again, the game list shows the room by the `id` the match
 named (`room_id`), and the game joins it as Join on its row would, so the room must
-still admit the player (version, rules, a free seat, its password). A Quick Match or
-Quick Co-op names no room: its players never go back to it. The wait ends on
-Join on the row again, on joining or creating another game, on watching a match, and,
-with a line in the chat, when the room has been in neither list for two minutes (a
-starting match is in neither for up to one). Only `room_id` on each match is new; each
+still admit the player (version, rules, a free seat, its password); if it does not,
+the chat names the room and says why. The join waits until the lobby page takes input,
+as Join does: not while it slides out or a popup, page or box is over it. A Quick Match
+or Quick Co-op names no room: its players never go back to it. The wait ends on Join
+on the row again, on joining or creating another game, on watching a match, on leaving
+the custom game list (Back, Quick Match, the Buddy List), and, with a line in the chat,
+when the room has been in neither list for two minutes (a starting match is in neither
+for up to one). Only `room_id` on each match is new; each
 room's `id` was sent before. A released game ignores both, a lobby from before
 `room_id` names no room and the game says its match can't be watched, and the room the
 game joins sees an ordinary join.
